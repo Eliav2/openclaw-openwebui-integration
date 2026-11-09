@@ -192,6 +192,8 @@ SHARDS = {
         f"{BROWSER}::test_a_channel_mention_opens_a_thread_the_agent_follows",
         f"{BROWSER}::test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_another_users_goes_to_the_agent",
         f"{BROWSER}::test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn",
+        f"{BROWSER}::test_a_map_shows_on_a_phone_with_its_stops_and_survives_a_reload",
+        f"{BROWSER}::test_a_map_without_webgl_keeps_the_drawing_of_its_stops_and_route",
     ],
 }
 
