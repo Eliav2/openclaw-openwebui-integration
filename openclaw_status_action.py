@@ -74,6 +74,7 @@ Manual alternative:
 # --- _prelude --------------------------------------------------------------
 
 import asyncio
+import datetime
 import errno
 import json
 import html
@@ -239,6 +240,10 @@ UI_TEXT = {
                      "he": "_(נשלחה ב-{when}, כשלא היה חיבור. נמסרה עכשיו.)_"},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
+    "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",
+                     "he": "_(נגמר התקציב עד {when}, אמשיך לבד.)_"},
+    "limit_parked_unknown": {"en": "_(Out of model budget for now. I'll try again on my own within the hour.)_",
+                             "he": "_(נגמר התקציב כרגע, אנסה שוב לבד בתוך שעה.)_"},
     "turn_cut_off": {"en": "_(This reply was cut off: the run was interrupted again after "
                            "{tries} attempts to continue it.)_",
                      "he": "_(התשובה נקטעה ולא הצלחתי להשלים אותה. אפשר לשלוח שוב.)_"},

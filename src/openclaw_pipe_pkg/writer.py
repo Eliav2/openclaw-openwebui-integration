@@ -436,6 +436,15 @@ def _resume_directive(shown: str | None, request: str | None = None,
         "the interruption.")
 
 
+def _limit_resume_directive(request: str | None) -> str:
+    """The message a resume after the usage limit sends (ELI-556)."""
+    request = (request or "").strip()
+    quoted = (f" The message you did not answer was:\n\n{_quote_block(_clip_middle(request))}\n"
+              if request else "")
+    return ("[system] Your previous run failed before it started: the model account had hit its "
+            f"usage limit, which has now reset.{quoted} Answer it now. Do not mention the limit.")
+
+
 def _is_sentinel_message_item(item: dict) -> bool:
     if item.get("type") != "message":
         return False
@@ -1600,6 +1609,17 @@ class _TurnWriter:
         """The run settled (DESIGN 2.5, 2.7): keep M open, resume, or finalize."""
         if self.closed:
             return
+        park = getattr(self, "limit_park", None)
+        if park and _limit_error((row or {}).get("lastRunError")):
+            # The resume after a usage limit hit it again: park M once more (ELI-556).
+            now = time.time()
+            reset_at = _limit_reset_at(row["lastRunError"], now)
+            note = _limit_note(reset_at, self.lang, _limit_zone(row["lastRunError"]))
+            await self.finalize(note=note)
+            state_dir = _state_dir(getattr(self.conn._valves(), "STATE_DIR", ""))
+            await _limit_park(self.conn, state_dir, {**park, "failed_at": now, "reset_at": reset_at,
+                                                     "note": note, "last_try": now})
+            return
         decision = next_continuation(row, stop_notice_before, self.resumes, after_restart,
                                     resumes_a_restart_run(self.conn.gateway_version))
         if self.holds_for_resume and decision not in ("gateway", "wait"):
@@ -1792,12 +1812,16 @@ class _TurnWriter:
                 return text, attachments
         return None, 0
 
-    async def _send_resume(self) -> None:
+    async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
+        """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
         if not self.request and not self.request_attachments:
             self.request, self.request_attachments = await self._run_request()
-        directive = _resume_directive(self.renderer.visible_text, self.request,
-                                      self.request_attachments)
-        key = pipe_run_id(self.chat_id, self.message_id, "resume")
+        if limit:
+            directive = _limit_resume_directive(self.request)
+        else:
+            directive = _resume_directive(self.renderer.visible_text, self.request,
+                                          self.request_attachments)
+        key = key or pipe_run_id(self.chat_id, self.message_id, "resume")
         try:
             resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
                 session_key=self.session_key, message=directive, idempotency_key=key,
@@ -3172,6 +3196,9 @@ async def _note_cron_run_finished(conn: "_GatewayConnection", cron_run: dict) ->
 
 async def _turn_after_hello(conn: "_GatewayConnection") -> None:
     """After a reconnect: send refused resumes and end runs whose settle was missed."""
+    timer = getattr(conn, "_limit_timer", None)
+    if timer is None or timer.done():
+        await _limit_reload(conn, _state_dir(getattr(conn._valves(), "STATE_DIR", "")))
     for writer in list(conn._turn_writers.values()):
         if writer.pending_resume:
             await writer.on_hello()

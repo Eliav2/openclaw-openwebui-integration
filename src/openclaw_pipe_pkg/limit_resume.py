@@ -1,0 +1,242 @@
+# ------------------------------------------------------------------
+# BUILD FRAGMENT -- do not edit the built artifacts directly.
+# Source of truth: src/openclaw_pipe_pkg/<module>.py + build.py
+# ------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# A reply that failed on the model account's usage limit, answered on its own
+# once the limit resets (ELI-556).
+#
+# OpenClaw surfaces an exhausted subscription window as the run's error and
+# does not wait for it (docs/concepts/retry.md). The Pipe parks the reply M
+# instead: M is saved with one line saying it will go on by itself, and a
+# record in M's meta and in the state dir's index names the reset time. Just
+# after it, the Pipe sends a resume into the session (`_send_resume`, as after
+# a restart) quoting the user's message, and a turn writer writes the answer
+# into M over the note. One resume per park; a second limit parks it again.
+#
+# M is saved finished, not kept running: a running M holds an Open WebUI task
+# for hours, which shows a Stop button and makes every new message in the
+# chat a message "sent while the agent works".
+# ---------------------------------------------------------------------------
+
+LIMIT_PARK_META = "openclaw_limit_park"
+# Open WebUI's roles: the owner's account is an admin, and fires first.
+_OWNER_ROLE = "admin"
+_USER_ROLE = "user"
+LIMIT_INDEX_FILE = "limit-parked.json"
+# The wording of the limit error as claude-cli reports it, e.g. "You've hit
+# your session limit · resets 2:10pm (Asia/Jerusalem)".
+_LIMIT_RE = re.compile(r"hit your (?:session |weekly |usage )?limit", re.I)
+_LIMIT_RESET_RE = re.compile(
+    r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\s*(?:\(([A-Za-z_]+/[A-Za-z_/+-]+|UTC)\))?", re.I)
+# How long after the reset the resume goes: the window must have opened on the provider's side too.
+LIMIT_RESUME_AFTER_S = 90
+# A reset time the error does not give: try again this often, for this long.
+LIMIT_RETRY_S = 3600
+LIMIT_GIVE_UP_S = 5 * 3600
+
+
+def _limit_error(text) -> bool:
+    return bool(text) and bool(_LIMIT_RE.search(str(text)))
+
+
+def _limit_zone(text: str):
+    """The time zone the limit error names, else UTC."""
+    m = _LIMIT_RESET_RE.search(text or "")
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(m.group(4)) if m and m.group(4) else datetime.timezone.utc
+    except Exception:
+        return datetime.timezone.utc
+
+
+def _limit_reset_at(text: str, now: float) -> float | None:
+    """The epoch time the limit in `text` resets: the next time that wall
+    clock time comes in its time zone. None when the text names no time."""
+    m = _LIMIT_RESET_RE.search(text or "")
+    if not m:
+        return None
+    clock = f"{m.group(1)}:{m.group(2) or '00'}{m.group(3) or ''}"
+    try:
+        parsed = datetime.datetime.strptime(clock, "%I:%M%p" if m.group(3) else "%H:%M")
+    except ValueError:
+        return None
+    here = datetime.datetime.fromtimestamp(now, _limit_zone(text))
+    at = here.replace(hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0)
+    if at.timestamp() <= now:
+        at += datetime.timedelta(days=1)
+    return at.timestamp()
+
+
+def _limit_fire_at(rec: dict, now: float) -> float | None:
+    """When the parked reply `rec` resumes; None once it is past giving up."""
+    if rec.get("reset_at"):
+        return rec["reset_at"] + LIMIT_RESUME_AFTER_S
+    if now - rec["failed_at"] > LIMIT_GIVE_UP_S:
+        return None
+    return max(now, rec.get("last_try", rec["failed_at"]) + LIMIT_RETRY_S)
+
+
+def _limit_note(reset_at: float | None, lang: str, zone=None) -> str:
+    """The line a parked reply shows. `zone`: the one the error named, so the
+    time reads as the error gave it."""
+    if reset_at is None:
+        return ui_text("limit_parked_unknown", lang)
+    when = datetime.datetime.fromtimestamp(reset_at, zone or datetime.timezone.utc).strftime("%H:%M")
+    return ui_text("limit_parked", lang, when=when)
+
+
+async def _limit_user_message(rec: dict) -> tuple:
+    """(id, timestamp) of the user message M answers: M's parent."""
+    from open_webui.models.chats import Chats
+
+    try:
+        chat = await Chats.get_chat_by_id(rec["chat_id"])
+        messages = ((chat.chat or {}).get("history") or {}).get("messages") or {}
+        parent = messages.get((messages.get(rec["message_id"]) or {}).get("parentId")) or {}
+        if parent.get("role") == _USER_ROLE:
+            return parent.get("id"), parent.get("timestamp") or int(rec["failed_at"])
+    except Exception as ex:
+        pipe_log(f"  limit: reading the parked message's chat failed: {ex!r}")
+    return None, int(rec["failed_at"])
+
+
+@contextlib.contextmanager
+def _limit_index(state_dir: str):
+    """The parked replies, read and written back under an flock: {M: record}."""
+    path = os.path.join(state_dir, LIMIT_INDEX_FILE)
+    with open(path + ".lock", "a") as lock:
+        try:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except ImportError:
+            pass
+        data = _read_json_file(path) or {}
+        yield data
+        _write_json_file(path, data)
+
+
+def _limit_order(records) -> list:
+    """Fire order: admins' replies (the owner) first, then by when they failed."""
+    return sorted(records, key=lambda r: (r.get("role") != _OWNER_ROLE, r["failed_at"]))
+
+
+async def _limit_park(conn: "_GatewayConnection", state_dir: str, rec: dict) -> None:
+    """Park M: its meta, the index, and its timer. A newer park of the same
+    chat replaces an older one: only the last unanswered message resumes."""
+    if rec.get("user_ts") is None:
+        rec["user_message_id"], rec["user_ts"] = await _limit_user_message(rec)
+    await _set_turn_meta(rec["chat_id"], rec["message_id"], {LIMIT_PARK_META: rec})
+    with _limit_index(state_dir) as idx:
+        for mid, old in list(idx.items()):
+            if old.get("chat_id") == rec["chat_id"] and mid != rec["message_id"]:
+                idx.pop(mid)
+        idx[rec["message_id"]] = rec
+    when = rec.get("reset_at")
+    pipe_log(f"  limit: parked {rec['message_id'][:8]}... in chat {rec['chat_id'][:8]}... until "
+             f"{datetime.datetime.fromtimestamp(when).isoformat(timespec='minutes') if when else 'unknown, retried hourly'}")
+    _limit_arm(conn, state_dir)
+
+
+def _limit_arm(conn: "_GatewayConnection", state_dir: str) -> None:
+    """(Re)start the one timer that fires the parked replies in order."""
+    task = getattr(conn, "_limit_timer", None)
+    if task is not None and not task.done():
+        task.cancel()
+    conn._limit_timer = spawn_background(_limit_timer(conn, state_dir))
+
+
+async def _limit_timer(conn: "_GatewayConnection", state_dir: str) -> None:
+    while True:
+        if conn._retired:
+            return  # a newer deploy's connection reloads the index and fires them
+        with _limit_index(state_dir) as idx:
+            records = list(idx.values())
+        if not records:
+            return
+        now = time.time()
+        due, next_at = [], None
+        for rec in _limit_order(records):
+            at = _limit_fire_at(rec, now)
+            if at is None or at <= now:
+                due.append((rec, at is None))
+            else:
+                next_at = at if next_at is None else min(next_at, at)
+        for rec, gave_up in due:
+            with _limit_index(state_dir) as idx:
+                idx.pop(rec["message_id"], None)
+            # The parked chat's ids on these lines, not those of the turn that armed this timer.
+            with log_scope(chat_id=rec["chat_id"]):
+                if gave_up:
+                    pipe_log(f"  limit: gave up on {rec['message_id'][:8]}... (no reset time in {LIMIT_GIVE_UP_S // 3600} h)")
+                    continue
+                try:
+                    await _limit_fire(conn, state_dir, rec)
+                except Exception as ex:
+                    pipe_log(f"  limit: resuming {rec['message_id'][:8]}... failed: {ex!r}")
+        if next_at is not None:
+            await asyncio.sleep(max(0.0, next_at - time.time()))
+
+
+def _limit_skip_reason(history: dict, rec: dict) -> str | None:
+    """Why the parked reply must not resume now, from the chat as it is."""
+    messages = (history or {}).get("messages") or {}
+    m = messages.get(rec["message_id"])
+    if m is None:
+        return "its message is gone"
+    if not (m.get("content") or "").strip().endswith(rec["note"].strip()):
+        return "its message has other content"
+    branch, cur, seen = set(), history.get("currentId"), set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        branch.add(cur)
+        cur = (messages.get(cur) or {}).get("parentId")
+    if rec["message_id"] not in branch:
+        return "its message is off the chat's current branch"
+    if any(x.get("role") == _USER_ROLE and x.get("id") != rec.get("user_message_id")
+           and (x.get("timestamp") or 0) >= rec["user_ts"] for x in messages.values()):
+        return "a newer user message is in the chat"
+    return None
+
+
+async def _limit_fire(conn: "_GatewayConnection", state_dir: str, rec: dict) -> None:
+    """Resume the parked reply, unless the chat moved on."""
+    from open_webui.models.chats import Chats
+
+    chat = await Chats.get_chat_by_id(rec["chat_id"])
+    why = "the chat is gone" if chat is None else _limit_skip_reason((chat.chat or {}).get("history"), rec)
+    if why:
+        pipe_log(f"  limit: not resuming {rec['message_id'][:8]}...: {why}")
+        return
+    sess, mid = rec["session_key"], rec["message_id"]
+    run = pipe_run_id(rec["chat_id"], mid, "limit", at=rec["failed_at"])
+    if (sess, run) in conn._turn_pumps or (rec["chat_id"], mid) in conn._turn_writers:
+        return
+    # Registered before the send, so the resume's events find M's writer (as `_adopt_turn_message`).
+    pump = conn._turn_pumps[(sess, run)] = _RunPump()
+    pump.restarts_before = conn.gateway_restarts
+    writer = pump.writer = _TurnWriter(conn, session_key=sess, chat_id=rec["chat_id"], user_id=rec["user_id"],
+                                       run_id=run, message_id=mid, takeover=True)
+    writer.adopted = True
+    writer.limit_park = rec
+    writer.request = rec["text"]
+    conn._turn_writers[(rec["chat_id"], mid)] = writer
+    log_run(run)
+    pump.task = spawn_background(_turn_pump_loop(conn, sess, run, (rec["user_id"], rec["chat_id"]), pump))
+    spawn_background(conn.ensure_message_subscription(sess))
+    pipe_log(f"  limit: resuming {mid[:8]}... in chat {rec['chat_id'][:8]}... as {run[:40]}...")
+    await writer._send_resume(limit=True, key=run)
+
+
+async def _limit_reload(conn: "_GatewayConnection", state_dir: str) -> None:
+    """At load: arm the timer for replies parked before a restart."""
+    try:
+        with _limit_index(state_dir) as idx:
+            parked = bool(idx)
+    except Exception as ex:
+        pipe_log(f"  limit: reading {LIMIT_INDEX_FILE} failed: {ex!r}")
+        return
+    if parked:
+        _limit_arm(conn, state_dir)

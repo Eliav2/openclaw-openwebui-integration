@@ -2047,6 +2047,24 @@ class _PipeTurn:
                 return True
         return False
 
+    def park_on_limit(self, err) -> str | None:
+        """A run refused for the account's usage limit: park this reply to go on
+        by itself after the reset (ELI-556). Returns the note it shows, or None
+        when the error is another one or the reply has no chat to come back to."""
+        if not _limit_error(err) or self.channel_id or not self.owui_message_id \
+                or not self.owui_origin_chat_id or str(self.chat_id).startswith("local:"):
+            return None
+        now = time.time()
+        reset_at = _limit_reset_at(str(err), now)
+        prefix = "\n\n" if self.text_yielded else ""
+        note = _limit_note(reset_at, self.lang, _limit_zone(str(err)))
+        rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
+               "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
+               "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note}
+        state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
+        spawn_background(_limit_park(self.conn, state_dir, rec))
+        return prefix + note
+
     async def on_completion(self, payload, stream, phase, state, err, aborted_run):
         """The run's end signals and the error lines they show."""
         if stream == "lifecycle" and phase == "end":
@@ -2063,6 +2081,12 @@ class _PipeTurn:
         elif _is_model_silence(err):
             self.model_silent = self.done = True
             pipe_log("  lifecycle error: the model ended without text -> done, nothing shown")
+        elif err and (note := self.park_on_limit(err)):
+            self.error_shown = note
+            self.record_visible_chunk(note)
+            yield note
+            self.done = True
+            pipe_log("  lifecycle error: the usage limit -> parked")
         elif err:
             self.error_shown = "\n\n" + _plain_error(ERROR_RUN, err, self.text)
             self.record_visible_chunk(self.error_shown)
@@ -2083,6 +2107,10 @@ class _PipeTurn:
             if state == "error" else ""
         if _is_model_silence(run_error):
             self.model_silent = True
+        elif run_error and not self.error_shown and (note := self.park_on_limit(run_error)):
+            self.error_shown = note
+            self.record_visible_chunk(note)
+            yield note
         elif (run_error and not self.error_shown
                 and _thinking_rejection_retry_body(
                     self.body, run_error, self.resolved_thinking) is None):

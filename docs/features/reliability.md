@@ -108,6 +108,18 @@ On a resume, the agent is told what you can already see and what you asked, so i
 
 Resumes are capped at 3 per reply. Past that, the reply is finished with what it has and a note: "_(This reply was cut off: the run was interrupted again after 3 attempts to continue it.)_".
 
+## The model account's usage limit
+
+When the agent's model account has used up its usage window (Claude's "You've hit your session limit · resets 2:10pm"), OpenClaw ends the run with that error and does not wait for the reset. The Pipe does not show the error. The reply says it will go on by itself, "_(Out of model budget until 14:10. I'll continue on my own then.)_" (in Hebrew: "_(נגמר התקציב עד 14:10, אמשיך לבד.)_"), and 90 seconds after the reset the answer comes into that same message, with no new message from you. The time is the one the error names, in its time zone.
+
+- **One message per chat.** When you send another message while the limit lasts, it is parked too and only the latest one is answered after the reset; the earlier reply keeps its note.
+- **Sending again after the reset** answers you as usual, and the parked reply is left as it is: a parked reply goes on only if nothing happened in the chat since. It is skipped when the chat has a newer message of yours, when the reply was regenerated or edited, or when the reply or the chat was deleted.
+- **Order.** Replies parked in several chats go on in the order they failed, the owner's (an admin's) first.
+- **Hitting the limit again** parks the reply once more, until the next reset.
+- **No reset time in the error:** it is tried again every hour, for up to 5 hours.
+
+Parked replies are kept in the Pipe's state directory (`limit-parked.json`), so a restart of Open WebUI in the meantime loses none. This covers chats in Open WebUI, including messages the agent's own scripts send into a chat. Telegram, WhatsApp and scheduled jobs are not covered.
+
 ## A reply that ends before its run
 
 Sometimes the reply's request ends while the run is still going: Open WebUI closed the stream, the request was torn down, or a restart was detected. The reply is not left short, and the rest does not show up in a second message. The Pipe has been following the same run on its persistent connection all along, so it keeps streaming text and tool cards into the same message until the run ends. Then it rebuilds the message from the run's transcript (`chat.history`), so it ends exactly as an uninterrupted reply would have. Images from `MEDIA:` lines and questions still work on this path.
