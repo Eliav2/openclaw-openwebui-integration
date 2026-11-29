@@ -1195,6 +1195,7 @@ class _TurnWriter:
         # chat under the claim's lock (a reason refuses the claim), and that reason.
         self.limit_park: dict | None = None
         self.limit_reparked = False
+        self.final_saved = False   # finalize saved M finished
         self.claim_check = None
         self.claim_refused: str | None = None
         self.request: str | None = None  # the user's message M answers, quoted by a resume
@@ -1613,6 +1614,9 @@ class _TurnWriter:
         run `run_id` ahead of the resume: the transcript may lack that text, and
         `_from_transcript` keeps a run's streamed items the transcript lacks."""
         self.renderer.restore(output, text)
+        # The resume's text starts an item of its own, so the seeded items hold only the old text.
+        self.renderer.sealed_item = self.renderer.output[-1] if self.renderer.output else None
+        self.renderer.run_boundary = True
         self.runs = [run_id, *self.runs]
         self.run_marks = [(run_id, 0, 0), *((r, len(self.renderer.output), len(self.renderer.text))
                                             for r, _o, _t in self.run_marks)]
@@ -1838,6 +1842,8 @@ class _TurnWriter:
     def _limit_parkable(self) -> bool:
         """A reply of a saved chat's message, which a usage limit may park: the
         Pipe's own runs (a handed-over reply, ELI-556), not a cron's or a wake's."""
+        if self.cron_run is not None or self.wake is not None:
+            return False   # a cron's or a wake's reply, even one that adopted a Pipe input run
         return bool(self.message_id) and not _is_temporary_chat(self.chat_id) and any(
             (parse_pipe_run_id(r) or {}).get("chat") == self.chat_id for r in self.runs)
 
@@ -1853,12 +1859,14 @@ class _TurnWriter:
         reset_at = _limit_reset_at(err, now)
         note = _limit_note(reset_at, self.lang, _limit_zone(err))
         if park is not None:
-            rec = {**park, "failed_at": now, "reset_at": reset_at, "note": note, "last_try": now}
+            # A new note: its baseline is taken again.
+            rec = {**park, "failed_at": now, "reset_at": reset_at, "note": note, "last_try": now,
+                   "prefix_digest": None}
         else:
             rec = {"chat_id": self.chat_id, "message_id": self.message_id, "session_key": self.session_key,
                    "user_id": self.user_id, "role": await _owui_user_role(self.user_id),
                    "text": self.request or "", "failed_at": now, "reset_at": reset_at, "note": note,
-                   "run_id": self.runs[0]}
+                   "run_id": self.runs[0], "thinking": self.thinking}
         state_dir = _state_dir(getattr(self.conn._valves(), "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return False
@@ -1866,6 +1874,13 @@ class _TurnWriter:
         self.limit_reparked = True
         self.limit_park = park or {"note": ""}
         await self.finalize(note=note)
+        if not self.final_saved:
+            # The note is not in the saved reply, so no resume may be promised by the index:
+            # M stays as its mid-turn copy for a later load to adopt.
+            with contextlib.suppress(Exception), _limit_index(state_dir) as idx:
+                idx.pop(self.message_id, None)
+            pipe_log(f"  limit: {self.message_id[:8]}...'s note was not saved; not parked")
+            return True
         await _limit_park(self.conn, state_dir, rec)
         return True
 
@@ -1999,6 +2014,7 @@ class _TurnWriter:
             # loading across the save shows M cut, and keeps the push over its
             # fetch. A failed save keeps the copy, the only whole one left.
             pushed = False
+            self.final_saved = bool(saved)
             if saved:
                 await _clear_response_stream(self.task_id)
                 async with self._push_lock:

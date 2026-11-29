@@ -219,6 +219,7 @@ class _TurnState:
     parked: bool = False
     note_only: bool = False
     limit_parked: bool = False
+    parent: object = None   # the outer reply's state, for a reply run again inside it
 
 
 class Pipe:
@@ -2064,16 +2065,25 @@ class _PipeTurn:
         rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
                "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
                "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note,
-               "run_id": self.our_run_id}
+               "run_id": self.our_run_id, "thinking": self.resolved_thinking}
         state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return None   # not parked: the error shows as any other, with no promise
-        self.turn.limit_parked = True
+        # Up to the request's own state, which decides its publish (a retry runs a reply inside it).
+        t = self.turn
+        while t is not None:
+            t.limit_parked, t = True, t.parent
         spawn_background(_limit_park(self.conn, state_dir, rec))
         return prefix + note
 
     async def on_completion(self, payload, stream, phase, state, err, aborted_run):
         """The run's end signals and the error lines they show."""
+        if _limit_error(err) or _limit_error(payload.get("errorMessage")):
+            # Text the renderer holds goes out first: a park's note must end the reply (ELI-556).
+            released = self.renderer.flush()
+            if released:
+                async for chunk in self.show_text(released):
+                    yield chunk
         if stream == "lifecycle" and phase == "end":
             self.done = True
             if (payload.get("data") or {}).get("yielded") is True and self.renderer.yielded is None:
@@ -2434,6 +2444,7 @@ class _PipeTurn:
                 _initial_visible_text=self.visible_message_text,
                 _send_texts=send_texts, _waiting=waiting,
                 _send_attachments=send_attachments,
+                _turn=_TurnState(waiting=list(waiting or []), parent=self.turn),
             )) as continuation:
                 async for item in continuation:
                     yield item
@@ -2551,6 +2562,7 @@ class _PipeTurn:
                     _initial_visible_text=self.visible_message_text,
                     _send_texts=self.sent_texts,
                     _send_attachments=self.sent_attachments,
+                    _turn=_TurnState(parent=self.turn),
                 )) as retry:
                     async for item in retry:
                         yield item

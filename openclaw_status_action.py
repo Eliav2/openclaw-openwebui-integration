@@ -2842,6 +2842,8 @@ class _TurnRenderer:
         # A new run continuing the message needs the message break; the
         # Gateway only inserts it inside one run.
         self.run_boundary = False
+        # A message item later text must not extend: a restored reply's last one (ELI-556).
+        self.sealed_item: dict | None = None
         # A possible silent sentinel at a message start (`_add_text`).
         self._held = ""
         # A model's `<details>` line, put in Open WebUI's shape (`_add_text`).
@@ -2971,7 +2973,7 @@ class _TurnRenderer:
         self._add(chunk)
         self.text += chunk
         last = self.output[-1] if self.output else None
-        if (last is None or last.get("type") != "message"
+        if (last is None or last.get("type") != OUTPUT_MESSAGE_ITEM or last is self.sealed_item
                 or str(last.get("id", "")).startswith(_NOTE_ITEM_PREFIX)):
             last = {
                 "type": "message",

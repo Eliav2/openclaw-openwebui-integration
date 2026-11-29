@@ -937,6 +937,15 @@ def test_a_turn_the_model_ends_silent_shows_no_error(token):
 # The longest a parked reply waits: the reset the fake names (the next whole minute at least
 # 30 s ahead, e2e/fake_claude.py), the Pipe's 90 s after it, and the resumed turn.
 LIMIT_RESUME_WAIT_S = 330
+# Chat B's decision comes at its own reset + 90 s, up to a minute after A's answer.
+LIMIT_DECISION_WAIT_S = 180
+LIMIT_DECISION_POLL_S = 5.0
+
+
+def _owui_backend_log() -> str:
+    """Open WebUI's backend log, where the Pipe's lines go."""
+    out = subprocess.run(["docker", "logs", "owui"], capture_output=True, timeout=60)
+    return (out.stdout + out.stderr).decode(errors="replace")
 
 
 def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token):
@@ -948,9 +957,6 @@ def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token)
     a, b = (f"lim{uuid.uuid4().hex[:8]}" for _ in range(2))
     chat_a, parked_a = _chat_turn(token, f"E2E_CLI_LIMIT {a}", model=CLI_MODEL)
     chat_b, parked_b = _chat_turn(token, f"E2E_CLI_LIMIT {b}", model=CLI_MODEL)
-    # The latest B's resume can come: B failed by now, and the fake names the next whole minute
-    # at least 30 s after the failure (e2e/fake_claude.py); the Pipe fires 90 s after it.
-    b_fires_by = (int(time.time() + 30) // 60 + 1) * 60 + 90
     for parked in (parked_a, parked_b):
         assert "continue on my own" in parked["content"], parked["content"]
         assert "session limit" not in parked["content"], "the note, not the error"
@@ -969,9 +975,11 @@ def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token)
     answers = [m for m in _chat_messages(token, chat_a).values() if m.get("role") == "assistant"]
     assert len(answers) == 1, [m.get("content") for m in answers]
 
-    # Chat B's own resume chance has passed (its reset can be a minute after A's): its parked
-    # reply stays the note.
-    time.sleep(max(10.0, b_fires_by + 15 - time.time()))
+    # Chat B's timer decision, which can be a minute after A's (its reset can be): the Pipe logs
+    # it. Only then is B's parked reply checked, which stays the note.
+    skipped = f"limit: not resuming {parked_b['id'][:8]}..."
+    _until("the Pipe's decision on chat B's parked reply", lambda: skipped in _owui_backend_log(),
+           timeout_s=LIMIT_DECISION_WAIT_S, every_s=LIMIT_DECISION_POLL_S)
     msgs_b = _chat_messages(token, chat_b)
     assert "continue on my own" in msgs_b[parked_b["id"]]["content"], msgs_b[parked_b["id"]]
     answered = [m for m in msgs_b.values() if f"E2E_CLI_LIMIT_ANSWER {b}" in (m.get("content") or "")]
