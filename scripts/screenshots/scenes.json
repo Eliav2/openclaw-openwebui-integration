@@ -615,7 +615,7 @@
       ]
     },
     {
-      "match": "Summarise this week's support tickets",
+      "match": "support tickets",
       "steps": [
         {
           "http_error": 400,
