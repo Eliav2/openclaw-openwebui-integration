@@ -62,6 +62,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(ocp._limit_fire_at(unknown, FAILED), FAILED + ocp.LIMIT_RETRY_S, "hourly")
         self.assertIsNone(ocp._limit_fire_at(unknown, FAILED + ocp.LIMIT_GIVE_UP_S + 1), "up to 5 h")
 
+    def test_the_give_up_counts_from_the_first_failure(self):
+        # CodeRabbit on #440: a re-park moves `failed_at`; the 5 h cap must not restart with it.
+        rec = {"reset_at": None, "failed_at": FAILED + 4 * 3600, "first_failed_at": FAILED,
+               "last_try": FAILED + 4 * 3600}
+        self.assertIsNone(ocp._limit_fire_at(rec, FAILED + ocp.LIMIT_GIVE_UP_S + 1))
+
     def test_owner_first_then_by_failure(self):
         recs = [{"message_id": "x", "role": "user", "failed_at": 1},
                 {"message_id": "y", "role": "admin", "failed_at": 3},
@@ -118,6 +124,29 @@ class SkipTests(unittest.TestCase):
         h["currentId"] = "m1"
         self.assertIn("newer user message", ocp._limit_skip_reason(h, REC),
                       "a re-send in the same second counts too")
+
+
+class SiblingTests(unittest.TestCase):
+    def history(self):
+        return chat_history(u0={"id": "u0", "role": "user", "parentId": None, "timestamp": 100})
+
+    def test_an_older_branch_question_of_the_same_second_is_not_news(self):
+        self.assertIsNone(ocp._limit_skip_reason(self.history(), {**REC, "user_same_ts": ["u0"]}))
+
+    def test_a_new_one_of_the_same_second_is(self):
+        self.assertIn("newer user message", ocp._limit_skip_reason(self.history(), REC))
+
+
+class StripNoteTests(unittest.TestCase):
+    def test_keeps_what_streamed_before_the_note(self):
+        out = [{"type": "message", "content": [{"type": "output_text", "text": "Part one.\n\n" + NOTE}]}]
+        o, t = ocp._limit_strip_note(out, "Part one.\n\n" + NOTE, NOTE)
+        self.assertEqual(t, "Part one.")
+        self.assertEqual(o[0]["content"][0]["text"], "Part one.")
+
+    def test_a_note_only_reply_leaves_nothing(self):
+        out = [{"type": "message", "content": [{"type": "output_text", "text": NOTE}]}]
+        self.assertEqual(ocp._limit_strip_note(out, NOTE, NOTE), ([], ""))
 
 
 class _LimitCase(_TurnWriterCase):
@@ -295,6 +324,52 @@ class FireTests(_LimitCase):
         self.assertNotIn((self.CHAT, "a1"), self.conn._turn_writers)
 
 
+    async def test_a_reply_deleted_before_the_claim_is_never_put_back(self):
+        # CodeRabbit on #440: the claim checks M under the chat's lock; a missing M is not inserted.
+        self.owui.chat.chat["history"]["messages"].pop("a1")
+        await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90))
+        self.assertEqual(self.sent, [])
+        self.assertNotIn("a1", self.owui.chat.chat["history"]["messages"])
+
+    async def test_text_streamed_before_the_limit_is_kept_and_continued(self):
+        msgs = self.owui.chat.chat["history"]["messages"]
+        msgs["a1"]["content"] = "The tickets so far: 12 open.\n\n" + NOTE
+        msgs["a1"]["output"] = [{"type": "message", "content": [
+            {"type": "output_text", "text": msgs["a1"]["content"]}]}]
+        await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90))
+        (params,) = self.sent
+        self.assertIn("12 open.", params["message"], "the directive quotes what the user saw")
+        self.assertIn("Continue that reply", params["message"])
+        writer = self.conn._turn_writers[(self.CHAT, "a1")]
+        self.assertEqual(writer.renderer.text, "The tickets so far: 12 open.")
+        self.assertEqual(len(writer.runs), 2, "the seeded run, then the resume")
+
+    async def test_an_image_the_resume_cannot_carry_is_named(self):
+        async def run_request():
+            return "", 1
+        with mock.patch.object(_TurnWriter, "_run_request", lambda self: run_request()):
+            await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90, text=""))
+        (params,) = self.sent
+        self.assertIn("1 attachment", params["message"])
+
+    async def test_a_refused_limit_resume_is_sent_again_as_itself(self):
+        calls = []
+
+        async def refuse(conn, kind, params, timeout=30):
+            calls.append(params)
+            if len(calls) == 1:
+                raise ConnectionError("closing")
+            return {"runId": params["idempotencyKey"]}
+        with mock.patch.object(ocp, "_run_request", refuse):
+            await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90))
+            writer = self.conn._turn_writers[(self.CHAT, "a1")]
+            self.assertTrue(writer.pending_resume)
+            await writer.on_hello()
+        self.assertEqual(calls[0]["idempotencyKey"], calls[1]["idempotencyKey"])
+        self.assertIn("usage limit", calls[1]["message"])
+        self.assertFalse(writer.pending_resume)
+
+
 class ReparkTests(_LimitCase):
     async def test_a_second_limit_parks_m_again(self):
         w = _TurnWriter(self.conn, session_key=self.KEY, chat_id=self.CHAT, user_id=self.USER,
@@ -310,6 +385,34 @@ class ReparkTests(_LimitCase):
         self.assertEqual(rec["note"], note)
         self.assertEqual((rec["message_id"], rec["user_message_id"]), ("a1", "q1"))
 
+    async def test_a_handed_over_reply_parks_on_its_first_limit(self):
+        # CodeRabbit on #440: a reply a socket gap handed to the writer has no park yet.
+        chat = "24c342e4-50fa-442e-9b93-c215ed135f3a"   # a saved chat's ids (a pipe run id names them)
+        mid = "5b0e2f8c-6f1a-4a43-9a51-3c1d2e4f5a6b"
+        run = ocp.pipe_run_id(chat, mid)
+        w = _TurnWriter(self.conn, session_key=self.KEY, chat_id=chat, user_id=self.USER,
+                        run_id=run, message_id=mid)
+        w.finalize = mock.AsyncMock()
+        with mock.patch.object(ocp, "_limit_park", mock.AsyncMock()) as park, \
+                mock.patch.object(ocp, "_state_dir", lambda _d: self.state):
+            await w.end({"status": "failed", "lastRunError": ERR, "lastRunId": run})
+        rec = park.await_args.args[2]
+        self.assertEqual((rec["message_id"], rec["run_id"]), (mid, run))
+        self.assertIn(mid, self.index(), "on disk before the note shows")
+        self.assertEqual(w.finalize.await_args.kwargs["note"], rec["note"])
+        self.assertTrue(w.limit_reparked, "a note-only reply: nothing published")
+
+    async def test_a_park_that_cannot_be_written_shows_the_error(self):
+        w = _TurnWriter(self.conn, session_key=self.KEY, chat_id=self.CHAT, user_id=self.USER,
+                        run_id="r1", message_id="a1", takeover=True)
+        w.limit_park = self.rec()
+        w.finalize = mock.AsyncMock()
+        with mock.patch.object(ocp, "_limit_park", mock.AsyncMock()) as park, \
+                mock.patch.object(ocp, "_write_json_file", lambda *_a: False):
+            await w.end({"status": "failed", "lastRunError": ERR, "lastRunId": "r1"})
+        park.assert_not_awaited()
+        self.assertNotIn("note", w.finalize.await_args.kwargs if w.finalize.await_args else {})
+
     async def test_another_error_is_not_parked(self):
         w = _TurnWriter(self.conn, session_key=self.KEY, chat_id=self.CHAT, user_id=self.USER,
                         run_id="r1", message_id="a1", takeover=True)
@@ -323,9 +426,13 @@ class ReparkTests(_LimitCase):
 class InlineTests(unittest.TestCase):
     def turn(self, **kw):
         t = ocp._PipeTurn.__new__(ocp._PipeTurn)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = tmp.name
         base = dict(channel_id=None, owui_message_id="m1", owui_origin_chat_id="c1", chat_id="c1",
                     owui_origin_user_id="u1", session_key="k", text="hi", lang="he", text_yielded=False,
-                    pipe=types.SimpleNamespace(valves=types.SimpleNamespace(STATE_DIR="")), conn=None)
+                    pipe=types.SimpleNamespace(valves=types.SimpleNamespace(STATE_DIR=self.state)), conn=None,
+                    turn=ocp._TurnState(), _our_run_id="r1")
         t.__dict__.update(base, **kw)
         t.__user__ = {"role": "admin"}
         return t
@@ -339,10 +446,27 @@ class InlineTests(unittest.TestCase):
         rec = park.call_args.args[2]
         self.assertEqual((rec["chat_id"], rec["message_id"], rec["text"], rec["role"]), ("c1", "m1", "hi", "admin"))
 
+    def test_the_park_is_on_disk_before_the_note_and_blocks_the_publish(self):
+        t = self.turn()
+        with mock.patch.object(ocp, "spawn_background"), mock.patch.object(ocp, "_limit_park", mock.MagicMock()):
+            t.park_on_limit(ERR)
+        with open(os.path.join(self.state, ocp.LIMIT_INDEX_FILE)) as f:
+            self.assertEqual(json.load(f)["m1"]["run_id"], "r1")
+        self.assertTrue(t.turn.limit_parked)
+
+    def test_no_note_when_the_park_cannot_be_written(self):
+        # CodeRabbit on #440: a note promising a resume the index never got.
+        with mock.patch.object(ocp, "_write_json_file", lambda *_a: False), \
+                mock.patch.object(ocp, "spawn_background") as spawn:
+            self.assertIsNone(self.turn().park_on_limit(ERR))
+        spawn.assert_not_called()
+
     def test_other_errors_and_channels_do_not_park(self):
         self.assertIsNone(self.turn().park_on_limit("boom"))
         self.assertIsNone(self.turn(channel_id="ch1").park_on_limit(ERR))
         self.assertIsNone(self.turn(owui_message_id=None).park_on_limit(ERR))
+        for temp in ("local:abc", "temporary:abc"):
+            self.assertIsNone(self.turn(chat_id=temp).park_on_limit(ERR), temp)
 
 
 if __name__ == "__main__":

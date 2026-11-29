@@ -80,7 +80,8 @@ def _limit_fire_at(rec: dict, now: float) -> float | None:
     """When the parked reply `rec` resumes; None once it is past giving up."""
     if rec.get("reset_at"):
         return rec["reset_at"] + LIMIT_RESUME_AFTER_S
-    if now - rec["failed_at"] > LIMIT_GIVE_UP_S:
+    # From the first failure: a re-park moves `failed_at`, not `first_failed_at`.
+    if now - rec.get("first_failed_at", rec["failed_at"]) > LIMIT_GIVE_UP_S:
         return None
     return max(now, rec.get("last_try", rec["failed_at"]) + LIMIT_RETRY_S)
 
@@ -95,7 +96,9 @@ def _limit_note(reset_at: float | None, lang: str, zone=None) -> str:
 
 
 async def _limit_user_message(rec: dict) -> tuple:
-    """(id, timestamp) of the user message M answers: M's parent."""
+    """(id, timestamp, others) of the user message M answers, M's parent.
+    `others`: the user messages of that same second already in the chat (an
+    older branch's question), which are not news when the reply fires."""
     from open_webui.models.chats import Chats
 
     try:
@@ -103,10 +106,14 @@ async def _limit_user_message(rec: dict) -> tuple:
         messages = ((chat.chat or {}).get("history") or {}).get("messages") or {}
         parent = messages.get((messages.get(rec["message_id"]) or {}).get("parentId")) or {}
         if parent.get("role") == _USER_ROLE:
-            return parent.get("id"), parent.get("timestamp") or int(rec["failed_at"])
+            ts = parent.get("timestamp") or int(rec["failed_at"])
+            others = sorted(m.get("id") for m in messages.values()
+                            if m.get("role") == _USER_ROLE and m.get("id") != parent.get("id")
+                            and (m.get("timestamp") or 0) == ts)
+            return parent.get("id"), ts, others
     except Exception as ex:
         pipe_log(f"  limit: reading the parked message's chat failed: {ex!r}")
-    return None, int(rec["failed_at"])
+    return None, int(rec["failed_at"]), []
 
 
 @contextlib.contextmanager
@@ -121,7 +128,18 @@ def _limit_index(state_dir: str):
             pass
         data = _read_json_file(path) or {}
         yield data
-        _write_json_file(path, data)
+        if not _write_json_file(path, data):
+            raise OSError(f"writing {LIMIT_INDEX_FILE} failed")
+
+
+async def _owui_user_role(user_id: str) -> str:
+    """The Open WebUI role of `user_id`, for the fire order; "user" when unknown."""
+    try:
+        from open_webui.models.users import Users
+        user = await _owui_call(Users.get_user_by_id, user_id)
+        return getattr(user, "role", None) or _USER_ROLE
+    except Exception:
+        return _USER_ROLE
 
 
 def _limit_order(records) -> list:
@@ -129,17 +147,32 @@ def _limit_order(records) -> list:
     return sorted(records, key=lambda r: (r.get("role") != _OWNER_ROLE, r["failed_at"]))
 
 
+def _limit_enqueue(state_dir: str, rec: dict) -> bool:
+    """Put M in the index; whether that is on disk. Before the note shows: a
+    note promising a resume the index never got would wait forever. A newer
+    park of the same chat replaces an older one: only the last unanswered
+    message resumes."""
+    rec.setdefault("first_failed_at", rec["failed_at"])
+    try:
+        with _limit_index(state_dir) as idx:
+            for mid, old in list(idx.items()):
+                if old.get("chat_id") == rec["chat_id"] and mid != rec["message_id"]:
+                    idx.pop(mid)
+            idx[rec["message_id"]] = rec
+        return True
+    except Exception as ex:
+        pipe_log(f"  limit: could not park {rec['message_id'][:8]}...: {ex!r}")
+        return False
+
+
 async def _limit_park(conn: "_GatewayConnection", state_dir: str, rec: dict) -> None:
-    """Park M: its meta, the index, and its timer. A newer park of the same
-    chat replaces an older one: only the last unanswered message resumes."""
+    """Complete a park `_limit_enqueue` made: the user message it answers, M's
+    meta, the index again with those, and the timer."""
     if rec.get("user_ts") is None:
-        rec["user_message_id"], rec["user_ts"] = await _limit_user_message(rec)
+        rec["user_message_id"], rec["user_ts"], rec["user_same_ts"] = await _limit_user_message(rec)
     await _set_turn_meta(rec["chat_id"], rec["message_id"], {LIMIT_PARK_META: rec})
-    with _limit_index(state_dir) as idx:
-        for mid, old in list(idx.items()):
-            if old.get("chat_id") == rec["chat_id"] and mid != rec["message_id"]:
-                idx.pop(mid)
-        idx[rec["message_id"]] = rec
+    if not _limit_enqueue(state_dir, rec):
+        return
     when = rec.get("reset_at")
     pipe_log(f"  limit: parked {rec['message_id'][:8]}... in chat {rec['chat_id'][:8]}... until "
              f"{datetime.datetime.fromtimestamp(when).isoformat(timespec='minutes') if when else 'unknown, retried hourly'}")
@@ -220,33 +253,64 @@ def _limit_skip_reason(history: dict, rec: dict) -> str | None:
         cur = (messages.get(cur) or {}).get("parentId")
     if rec["message_id"] not in branch:
         return "its message is off the chat's current branch"
-    if any(x.get("role") == _USER_ROLE and x.get("id") != rec.get("user_message_id")
-           and (x.get("timestamp") or 0) >= rec["user_ts"] for x in messages.values()):
+    known = {rec.get("user_message_id"), *(rec.get("user_same_ts") or ())}
+    user_ts = rec.get("user_ts") or int(rec["failed_at"])
+    if any(x.get("role") == _USER_ROLE and x.get("id") not in known
+           and (x.get("timestamp") or 0) >= user_ts for x in messages.values()):
         return "a newer user message is in the chat"
     return None
 
 
+def _limit_strip_note(output: list, content: str, note: str) -> tuple[list, str]:
+    """M's saved (output, content) without the park note: what the user saw
+    stream before the limit, which the resumed answer goes on from."""
+    note = (note or "").strip()
+    content = (content or "").rstrip()
+    if note and content.endswith(note):
+        content = content[:-len(note)].rstrip()
+    output = copy.deepcopy(output or [])
+    while output and note:
+        last = output[-1]
+        part = ((last.get("content") or [{}])[0]) if last.get("type") == "message" else {}
+        text = (part.get("text") or "").rstrip()
+        if not text.endswith(note):
+            break
+        part["text"] = text[:-len(note)].rstrip()
+        if part["text"]:
+            break
+        output.pop()
+    return output, content
+
+
 async def _limit_fire(conn: "_GatewayConnection", state_dir: str, rec: dict) -> None:
     """Resume the parked reply, unless the chat moved on."""
-    from open_webui.models.chats import Chats
-
-    chat = await Chats.get_chat_by_id(rec["chat_id"])
-    why = "the chat is gone" if chat is None else _limit_skip_reason((chat.chat or {}).get("history"), rec)
-    if why:
-        pipe_log(f"  limit: not resuming {rec['message_id'][:8]}...: {why}")
-        return
     sess, mid = rec["session_key"], rec["message_id"]
     run = pipe_run_id(rec["chat_id"], mid, "limit", at=rec["failed_at"])
     if (sess, run) in conn._turn_pumps or (rec["chat_id"], mid) in conn._turn_writers:
         return
-    # Registered before the send, so the resume's events find M's writer (as `_adopt_turn_message`).
-    pump = conn._turn_pumps[(sess, run)] = _RunPump()
-    pump.restarts_before = conn.gateway_restarts
-    writer = pump.writer = _TurnWriter(conn, session_key=sess, chat_id=rec["chat_id"], user_id=rec["user_id"],
-                                       run_id=run, message_id=mid, takeover=True)
+    writer = _TurnWriter(conn, session_key=sess, chat_id=rec["chat_id"], user_id=rec["user_id"],
+                         run_id=run, message_id=mid, takeover=True)
     writer.adopted = True
     writer.limit_park = rec
     writer.request = rec["text"]
+    # Claimed before the send, in one transaction with the check that M is still there and
+    # still the parked note: a writer never puts back a reply the user deleted meanwhile.
+    writer.claim_check = lambda history: _limit_skip_reason(history, rec)
+    if not await writer.open(takeover=True):
+        why = (writer.claim_refused or "the chat is gone or another writer holds it")
+        pipe_log(f"  limit: not resuming {mid[:8]}...: {why}")
+        return
+    saved = writer._claim["messages"].get(mid) or {}
+    prefix_out, prefix_text = _limit_strip_note(saved.get("output"), _coerce_text(saved.get("content")),
+                                                rec.get("note"))
+    if prefix_text.strip() or prefix_out:
+        # Text streamed before the limit: the answer goes on from it, never over it.
+        writer.seed_prefix(rec.get("run_id") or pipe_run_id(rec["chat_id"], mid, "parked"),
+                           prefix_out, prefix_text)
+    # Registered before the send, so the resume's events find M's writer (as `_adopt_turn_message`).
+    pump = conn._turn_pumps[(sess, run)] = _RunPump()
+    pump.restarts_before = conn.gateway_restarts
+    pump.writer = writer
     conn._turn_writers[(rec["chat_id"], mid)] = writer
     log_run(run)
     pump.task = spawn_background(_turn_pump_loop(conn, sess, run, (rec["user_id"], rec["chat_id"]), pump))

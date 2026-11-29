@@ -201,6 +201,7 @@ class _TurnState:
     `handed_over`: the turn writer took the message over. `deferred`: the Gateway
     was unreachable, so the message waits in the chat for the pending worker (ELI-504).
     `note_only`: the reply's whole text is a Pipe note saying where its answer is.
+    `limit_parked`: a usage limit parked the reply (ELI-556); its resume publishes the answer.
     """
     conn: object = None
     session_key: str | None = None
@@ -217,6 +218,7 @@ class _TurnState:
     run_text: dict | None = None
     parked: bool = False
     note_only: bool = False
+    limit_parked: bool = False
 
 
 class Pipe:
@@ -759,6 +761,7 @@ class Pipe:
                 # A reply that is only the Pipe's note is no news: nothing to publish (ELI-512).
                 elif (not _task.cancelled() and _task.exception() is None and not turn.parked
                         and not turn.handed_over and turn.reply and not turn.note_only
+                        and not turn.limit_parked
                         and getattr(self.valves, "PUBLISH_CHAT_FINISHED", False)):
                     r = turn.reply
                     spawn_background(_publish_chat_finished(r["chat_id"], r["message_id"], r["user_id"]))
@@ -2052,7 +2055,7 @@ class _PipeTurn:
         by itself after the reset (ELI-556). Returns the note it shows, or None
         when the error is another one or the reply has no chat to come back to."""
         if not _limit_error(err) or self.channel_id or not self.owui_message_id \
-                or not self.owui_origin_chat_id or str(self.chat_id).startswith("local:"):
+                or not self.owui_origin_chat_id or _is_temporary_chat(self.chat_id):
             return None
         now = time.time()
         reset_at = _limit_reset_at(str(err), now)
@@ -2060,8 +2063,12 @@ class _PipeTurn:
         note = _limit_note(reset_at, self.lang, _limit_zone(str(err)))
         rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
                "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
-               "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note}
+               "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note,
+               "run_id": self.our_run_id}
         state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
+        if not _limit_enqueue(state_dir, rec):
+            return None   # not parked: the error shows as any other, with no promise
+        self.turn.limit_parked = True
         spawn_background(_limit_park(self.conn, state_dir, rec))
         return prefix + note
 
