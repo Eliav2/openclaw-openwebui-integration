@@ -158,6 +158,8 @@ function servedStale(reason) {
   return { ...cached.snapshot, stale: true, staleReason: reason };
 }
 
+let inflight = null; // the fetch in progress: callers that arrive while it runs share it
+
 export async function getClaudeCliUsage({ fetchFn, now = Date.now(), clock = Date.now } = {}) {
   if (cached && now - cached.at < CACHE_TTL_MS) return cached.snapshot;
   // A failure holds every caller off the endpoint until its Retry-After (or one cache period) is over:
@@ -165,6 +167,13 @@ export async function getClaudeCliUsage({ fetchFn, now = Date.now(), clock = Dat
   if (failure && now < failure.until) {
     return cached?.snapshot.windows.length ? servedStale(failure.snapshot.error) : failure.snapshot;
   }
+  // Single flight: callers that arrive while a fetch is running (the dialog, the Status action and a poll opening together,
+  // before the first answer fills the cache) get that fetch's answer, not a request each.
+  inflight ??= refresh(fetchFn, now, clock).finally(() => { inflight = null; });
+  return inflight;
+}
+
+async function refresh(fetchFn, now, clock) {
   let snapshot;
   let retryUntil;
   const startedAt = clock();

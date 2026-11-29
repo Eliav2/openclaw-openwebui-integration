@@ -217,3 +217,39 @@ test("a thrown fetch (timeout, network) is held one cache period as well", async
   await fresh.getClaudeCliUsage({ fetchFn, now: T0 + 90_000, clock: clock.now });
   assert.equal(n, 2);
 });
+
+test("callers that arrive while a fetch is running share it: 5 concurrent callers send one usage request", async () => {
+  const fresh = await import("./index.js?single-flight");
+  const calls = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const fetchFn = async (url) => {
+    calls.push(url);
+    if (!url.endsWith("/usage")) return new Response(JSON.stringify({ organization: { plan_display_name: "Ultra" } }));
+    await gate;
+    return new Response(JSON.stringify(USAGE));
+  };
+  const callers = Array.from({ length: 5 }, () => fresh.getClaudeCliUsage({ fetchFn, now: T0, clock: () => T0 }));
+  release();
+  const snaps = await Promise.all(callers);
+  assert.equal(calls.filter((u) => u.endsWith("/usage")).length, 1);
+  assert.ok(snaps.every((s) => s === snaps[0]));
+  assert.equal(snaps[0].windows[0].label, "Week");
+});
+
+test("a failed shared fetch is shared too, and the next call after it settles is held by the failure, not by the flight", async () => {
+  const fresh = await import("./index.js?single-flight-fail");
+  let usage = 0;
+  const fetchFn = async (url) => {
+    if (!url.endsWith("/usage")) return new Response("{}", { status: 500 });
+    usage += 1;
+    return new Response("{}", { status: 429, headers: { "retry-after": "600" } });
+  };
+  const snaps = await Promise.all(Array.from({ length: 3 }, () => fresh.getClaudeCliUsage({ fetchFn, now: T0, clock: () => T0 })));
+  assert.equal(usage, 1);
+  assert.ok(snaps.every((s) => s.error === "Anthropic usage HTTP 429"));
+  await fresh.getClaudeCliUsage({ fetchFn, now: T0 + 120_000, clock: () => T0 + 120_000 });
+  assert.equal(usage, 1);                                                       // inside Retry-After: nothing asked
+  await fresh.getClaudeCliUsage({ fetchFn, now: T0 + 601_000, clock: () => T0 + 601_000 });
+  assert.equal(usage, 2);                                                       // the flight cleared itself: a new fetch can start
+});
