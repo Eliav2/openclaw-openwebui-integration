@@ -28,6 +28,15 @@ After answering, the agent follows the thread. When someone writes there without
 
 When unsure, the agent stays silent. A mention always gets an answer.
 
+### Commands from an owner
+
+A message in a followed thread that starts with `/`, such as `/think high`, `/status` or `/compact`, goes to the Gateway exactly as you typed it when you are in [`OWNER_USERS`](../configuration.md#owner_users): no relevance question and no thread block around it, so the Gateway reads it as a command for the thread's session. The reply is posted in the thread. When the command fails or gives no reply, one short line in the thread says so. The messages around it still reach the agent with its next turn there.
+
+- Only the newest message of a burst is looked at: in "text, then a command" the command runs; in "a command, then text" the burst gets the relevance question as usual.
+- Someone not in `OWNER_USERS` who starts a message with `/` gets the relevance question like any other message. With `OWNER_USERS` empty, no one's commands skip it: everyone in a thread would.
+- Channel turns run without owner rights (see [Who has which rights](#who-has-which-rights)), so the Gateway refuses commands that need them, such as `/new` and `/reset`.
+- A message that mentions the agent is a normal mention turn, even when it contains a command.
+
 If the agent is still busy in that thread (a long run, or a scheduled wake that is replying there), the follow-up waits for the run to end, however long that takes, and is sent then.
 
 A thread with no message for [`CHANNEL_THREAD_IDLE_HOURS`](../configuration.md#channel_thread_idle_hours) hours (24 by default) is no longer followed; a new mention there follows it again. The Pipe reads the channel only while it follows at least one thread, and only the followed threads' new messages.

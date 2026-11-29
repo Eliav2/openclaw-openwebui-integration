@@ -16867,6 +16867,11 @@ _CHANNEL_FOLLOW_NOTE = (
     "else: nothing is posted then. When unsure, reply [skip]."
 )
 _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it."
+# `_channel_run` outcomes. Another turn had the message: nothing to post.
+_CHANNEL_RUN_STARTED = "started"
+_CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
+# How much of an owner command's first word goes into a log line or a failure line.
+_CHANNEL_COMMAND_WORD_CHARS = 32
 
 
 def _channel_id_of(chat_id) -> "str | None":
@@ -17186,10 +17191,51 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
             return "started", final or text
 
 
+async def _channel_owner_command(valves, message) -> "str | None":
+    """The text of a thread message, exactly as typed, when it is a Gateway
+    command (`/think high`, `/status`) from a user in OWNER_USERS; else None.
+    With OWNER_USERS empty no one gets this: a thread is shared, and anyone
+    there would otherwise skip the judge. The agent's own messages never count."""
+    if not message or (message.get("meta") or {}).get("model_id"):
+        return None
+    text = (message.get("content") or "").strip()
+    if not text or not _is_gateway_command(text):
+        return None
+    owners = _parse_owner_users(getattr(valves, "OWNER_USERS", "") or "")
+    user_id = message.get("user_id")
+    if not owners or not user_id or not _is_owner_user(owners, user_id, await _user_email(user_id)):
+        return None
+    return text
+
+
+async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict, thread: dict, root: str,
+                                      *, owner: bool, still_needed, mark, post) -> str:
+    """Send an owner's command as typed, with no judge and no thread block, and
+    post its reply in the thread, or one line saying it gave none. The cursor
+    stays, so the next normal turn still shows the messages around it."""
+    word = command.split()[0][:_CHANNEL_COMMAND_WORD_CHARS]
+    pipe_log(f"[channels] thread {root[:8]}: owner command {word} sent as typed")
+    status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=owner,
+                                       still_needed=still_needed)
+    if status == _CHANNEL_RUN_STARTED:
+        mark(judged=newest["created_at"], active=newest["created_at"])
+    else:
+        mark(judged=newest["created_at"])
+    if status in _CHANNEL_RUN_NOT_MINE:
+        return status
+    reply = _channel_reply_text(final) if status == _CHANNEL_RUN_STARTED else None
+    if not reply:
+        pipe_log(f"[channels] thread {root[:8]}: owner command {word} {status}, no reply text")
+    await post(thread["channel"], root, newest["user_id"], thread.get("model_id") or "",
+               thread.get("model_name") or "", reply or f"`{word}`: {status}, no reply from the Gateway")
+    return "posted" if reply else status
+
+
 async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: dict, pending: list,
                              *, use_judge: bool = True, post=None) -> str:
     """Judge, maybe run, maybe post. Returns "judged-no", "skip", "posted",
-    "taken" or "failed"."""
+    "taken", "covered" or "failed". An owner's command as the newest message
+    skips the judge and goes as typed (`_channel_owner_command_turn`)."""
     post = post or _channel_post_reply
     channel_id = thread["channel"]
     agent_id = getattr(valves, "AGENT_ID", "main") or "main"
@@ -17201,7 +17247,8 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
     since = [m for m in since if (m["content"] or "").strip() and not (m.get("meta") or {}).get("model_id")]
     names = await _channel_names(m["user_id"] for m in since)
     verdict = None
-    if use_judge:
+    command = await _channel_owner_command(valves, newest)
+    if use_judge and command is None:
         recent = await _channel_rows(channel_id, parent_id=root, upto_ns=newest["created_at"])
         tail_msgs = [m for m in recent if (m["content"] or "").strip()][-_CHANNEL_JUDGE_TAIL:]
         names.update(await _channel_names(m["user_id"] for m in tail_msgs))
@@ -17221,12 +17268,15 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
     if verdict is False:
         mark(judged=newest["created_at"], active=newest["created_at"])
         return "judged-no"
-    limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
-    text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
     def still_needed():
         with _channel_state(state_dir) as st:
             return (st["threads"].get(root) or {}).get("cursor", 0) < newest["created_at"]
 
+    if command is not None:
+        return await _channel_owner_command_turn(conn, key, command, newest, thread, root, owner=owner,
+                                                 still_needed=still_needed, mark=mark, post=post)
+    limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
+    text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
     status, final = await _channel_run(conn, key, text, f"chanfollow-{newest['id']}", owner=owner,
                                        still_needed=still_needed)
     if status in ("taken", "covered"):

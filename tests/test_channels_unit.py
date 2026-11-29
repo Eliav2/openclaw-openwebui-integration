@@ -23,6 +23,7 @@ from openclaw_pipe import (  # noqa: E402
     _channel_follow_up,
     _channel_id_of,
     _channel_mention_context,
+    _channel_owner_command,
     _channel_reply_text,
     _channel_run,
     _channel_session_key,
@@ -465,6 +466,97 @@ class RunTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_run_gives_no_text(self):
         conn = FakeRunConn("started", [delta("[sk"), {"payload": {"state": "error"}}])
         self.assertEqual(await _channel_run(conn, "k", "m", "chanfollow-x", owner=True), ("failed", None))
+
+
+class OwnerCommandTests(ChannelCase):
+    """A Gateway command from an OWNER_USERS account, as the newest message of a
+    followed thread, skips the judge and goes as typed."""
+
+    def setUp(self):
+        super().setUp()
+        self.follow(at=2)
+        self.chan.messages = [msg(ROOT, 1), msg("ph", 2, parent=ROOT, bot=True, text="Booked."),
+                              msg("q", 5, parent=ROOT, user=BOB, text="and for 4 people?")]
+        self.posted = []
+        p = mock.patch.object(openclaw_pipe, "_user_email", mock.AsyncMock(return_value=None))
+        p.start()
+        self.addCleanup(p.stop)
+
+    async def post(self, *args):
+        self.posted.append(args)
+        return "new-id"
+
+    async def follow_up(self, restricted, owners=ALICE):
+        """One follow-up for the newest message, as a Pipe with OWNER_USERS=`owners`
+        runs it: a channel thread always goes over the restricted connection."""
+        conn = FakeRunConn("started", companion="NO")
+        conn._valves = lambda: types.SimpleNamespace(OWNER_USERS=owners, AGENT_ID="main")
+        restricted.queues = conn.queues
+        valves = types.SimpleNamespace(AGENT_ID="main", CHANNEL_CONTEXT_LIMIT=50, OWNER_USERS=owners)
+        thread = self.state()["threads"][ROOT]
+        with mock.patch.object(openclaw_pipe, "_get_restricted_connection", mock.AsyncMock(return_value=restricted)):
+            return await _channel_follow_up(conn, valves, self.tmp, ROOT, thread, [self.chan.messages[-1]],
+                                            post=self.post)
+
+    async def test_an_owners_command_skips_the_judge_and_goes_as_typed(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/think high"))
+        restricted = FakeRunConn("started", [final("Thinking level set to high.")], companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "posted")
+        self.assertEqual(restricted.methods(), ["chat.send"], "the judge was asked")
+        send = dict(restricted.requests)["chat.send"]
+        self.assertEqual(send["message"], "/think high")
+        self.assertEqual(send["idempotencyKey"], "chanfollow-c")
+        self.assertEqual(send["sessionKey"], _channel_session_key("main", CID, ROOT))
+        (channel_id, root, user, model_id, _name, text), = self.posted
+        self.assertEqual((channel_id, root, user, model_id, text), (CID, ROOT, ALICE, MODEL, "Thinking level set to high."))
+        t = self.state()["threads"][ROOT]
+        self.assertEqual(t["cursor"], 2 * S, "the cursor moved: the next turn would lose Bob's message")
+        self.assertEqual(t["judged"], 10 * S)
+
+    async def test_another_users_command_goes_to_the_judge(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=BOB, text="/think high"))
+        restricted = FakeRunConn("started", [final("never")], companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "judged-no")
+        self.assertEqual(restricted.methods(), ["sessions.companion.ask"])
+        self.assertEqual(self.posted, [])
+
+    async def test_with_owner_users_empty_no_one_skips_the_judge(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/think high"))
+        conn = FakeRunConn("started", [final("never")], companion="NO")
+        valves = types.SimpleNamespace(AGENT_ID="main", CHANNEL_CONTEXT_LIMIT=50, OWNER_USERS="")
+        thread = self.state()["threads"][ROOT]
+        got = await _channel_follow_up(conn, valves, self.tmp, ROOT, thread, [self.chan.messages[-1]], post=self.post)
+        self.assertEqual(got, "judged-no")
+        self.assertEqual(conn.methods(), ["sessions.companion.ask"])
+
+    async def test_an_owners_plain_message_still_goes_to_the_judge(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="thanks, all good"))
+        restricted = FakeRunConn("started", [final("never")], companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "judged-no")
+        self.assertEqual(restricted.methods(), ["sessions.companion.ask"])
+
+    async def test_a_failed_command_says_so_in_the_thread(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/status"))
+        restricted = FakeRunConn("started", [{"payload": {"state": "error"}}], companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "failed")
+        (*_, text), = self.posted
+        self.assertEqual(text, "`/status`: failed, no reply from the Gateway")
+        self.assertEqual(self.state()["threads"][ROOT]["cursor"], 2 * S)
+
+    async def test_a_command_another_turn_had_posts_nothing(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/status"))
+        restricted = FakeRunConn("in_flight", companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "taken")
+        self.assertEqual(self.posted, [])
+
+    async def test_what_counts_as_an_owner_command(self):
+        valves = types.SimpleNamespace(OWNER_USERS=ALICE)
+        self.assertEqual(await _channel_owner_command(valves, msg("a", 1, text="  /model gpt <@U:x|Bob>  ")),
+                         "/model gpt <@U:x|Bob>")
+        self.assertIsNone(await _channel_owner_command(valves, msg("b", 1, text="<@M:m|OpenClaw> /status")))
+        self.assertIsNone(await _channel_owner_command(valves, msg("c", 1, text="/status", bot=True)))
+        self.assertIsNone(await _channel_owner_command(valves, msg("d", 1, user=BOB, text="/status")))
+        self.assertIsNone(await _channel_owner_command(valves, None))
 
 
 class FollowUpTests(ChannelCase):

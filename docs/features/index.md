@@ -46,6 +46,7 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 
 - [**Threads in channels**](./channels.md#a-mention-opens-a-thread): a mention in an Open WebUI channel gets its answer in a thread, one session shared by everyone in it, with what was said before the mention
 - [**Following a thread**](./channels.md#following-the-thread): the agent answers a message in its thread that is meant for it without a new mention, and stays out of the rest
+- [**Owner commands in a thread**](./channels.md#commands-from-an-owner): a `/think`, `/status` or other Gateway command from an owner in a followed thread goes to the Gateway as typed, with no relevance question, and its reply is posted in the thread
 
 ## Status
 
