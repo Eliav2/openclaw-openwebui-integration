@@ -271,7 +271,7 @@ def _limit_strip_note(output: list, content: str, note: str) -> tuple[list, str]
     output = copy.deepcopy(output or [])
     while output and note:
         last = output[-1]
-        part = ((last.get("content") or [{}])[0]) if last.get("type") == "message" else {}
+        part = ((last.get("content") or [{}])[0]) if last.get("type") == OUTPUT_MESSAGE_ITEM else {}
         text = (part.get("text") or "").rstrip()
         if not text.endswith(note):
             break

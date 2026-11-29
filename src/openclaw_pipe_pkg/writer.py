@@ -1258,9 +1258,9 @@ class _TurnWriter:
                                               self.run_id, self.conn.writer_id, takeover=takeover,
                                               check=self.claim_check)
             if not claim["claimed"]:
-                if claim["how"] == "refused":
+                if claim["how"] == CLAIM_REFUSED:
                     self.claim_refused = claim.get("why")
-                elif claim["how"] == "gone":
+                elif claim["how"] == CLAIM_GONE:
                     pipe_log(f"  turn writer: chat {self.chat_id[:8]}... is gone; run "
                              f"{self.run_id[:24]}... is not written")
                 else:

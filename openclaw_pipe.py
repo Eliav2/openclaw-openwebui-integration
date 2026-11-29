@@ -582,6 +582,9 @@ def _subagent_index_mark_seeded(rows=()) -> None:
 TURN_NS = uuid.UUID("6f1c3e2a-9d4b-4c6e-8a1f-0e0a1b100100")
 ACTION_RUN_PREFIX = "owui-action-"
 _UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+# `_claim_turn_message`'s `how` for a chat deleted in Open WebUI, and for a claim its `check` refused.
+CLAIM_GONE = "gone"
+CLAIM_REFUSED = "refused"
 # `parse_pipe_run_id`'s kind of a run that writes a reply.
 PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
@@ -970,7 +973,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
     async with Chats._chat_transaction(chat_id) as (db, chat):
         if chat is None:
             # Deleted in Open WebUI while its session lives on (ELI-218).
-            return {"claimed": False, "how": "gone", "message_id": message_id,
+            return {"claimed": False, "how": CLAIM_GONE, "message_id": message_id,
                     "parent": None, "messages": {}}
         data = chat.chat or {}
         history = await _owui_locked_history(db, chat)
@@ -978,7 +981,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
         existing = msgs.get(message_id)
         why = check(history) if check is not None else None
         if why:
-            return {"claimed": False, "how": "refused", "why": why, "message_id": message_id,
+            return {"claimed": False, "how": CLAIM_REFUSED, "why": why, "message_id": message_id,
                     "parent": None, "messages": {}}
         if existing is not None:
             holder = (existing.get("meta") or {}).get("openclaw_writer")
@@ -11160,9 +11163,9 @@ class _TurnWriter:
                                               self.run_id, self.conn.writer_id, takeover=takeover,
                                               check=self.claim_check)
             if not claim["claimed"]:
-                if claim["how"] == "refused":
+                if claim["how"] == CLAIM_REFUSED:
                     self.claim_refused = claim.get("why")
-                elif claim["how"] == "gone":
+                elif claim["how"] == CLAIM_GONE:
                     pipe_log(f"  turn writer: chat {self.chat_id[:8]}... is gone; run "
                              f"{self.run_id[:24]}... is not written")
                 else:
@@ -14517,7 +14520,7 @@ def _limit_strip_note(output: list, content: str, note: str) -> tuple[list, str]
     output = copy.deepcopy(output or [])
     while output and note:
         last = output[-1]
-        part = ((last.get("content") or [{}])[0]) if last.get("type") == "message" else {}
+        part = ((last.get("content") or [{}])[0]) if last.get("type") == OUTPUT_MESSAGE_ITEM else {}
         text = (part.get("text") or "").rstrip()
         if not text.endswith(note):
             break
