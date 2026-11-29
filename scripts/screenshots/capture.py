@@ -1294,10 +1294,7 @@ class Scenes:
         Claude Code's limit text."""
         new_chat(page)
         chat = send(page, "Summarise this week's support tickets.")
-        # Either the note, or (a Before shot on main's Pipe) the limit error as a failed reply.
-        wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; if (!a) return false; const t = a.innerText;"
-                      " return t.includes('continue on my own') || /hit your session limit/i.test(t); }",
-                "the limit note")
+        wait_js(page, last_text_has("continue on my own"), "the limit note")
         set_title(self.token, chat, "Support tickets")
         self.s.shot(page, "limit-note")
 

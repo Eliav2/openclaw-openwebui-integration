@@ -33,6 +33,14 @@ class ParseTests(unittest.TestCase):
     def test_reset_time_in_its_time_zone(self):
         self.assertEqual(ocp._limit_reset_at(ERR, FAILED), RESET)
 
+    def test_the_markdown_escaped_error_as_openclaw_passes_it(self):
+        # Screenshots run 46215553318: the Gateway's error reads "resets 3\\:00pm \\(UTC\\)",
+        # which parsed as 03:00 with no zone. Doubly escaped too, as some log paths carry it.
+        esc = "LLM request rejected: You\\'ve hit your session limit · resets 2\\:10pm \\(Asia/Jerusalem\\)"
+        self.assertEqual(ocp._limit_reset_at(esc, FAILED), RESET)
+        self.assertEqual(ocp._limit_reset_at(esc.replace("\\", "\\\\"), FAILED), RESET)
+        self.assertIn("14:10", ocp._limit_note(RESET, "en", ocp._limit_zone(esc)))
+
     def test_a_reset_before_now_is_tomorrow(self):
         late = datetime.datetime(2026, 11, 28, 23, 50, tzinfo=IL).timestamp()
         at = ocp._limit_reset_at("You've hit your session limit · resets 2:10am (Asia/Jerusalem)", late)

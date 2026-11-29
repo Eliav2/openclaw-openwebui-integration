@@ -14213,9 +14213,15 @@ def _limit_error(text) -> bool:
     return bool(text) and bool(_LIMIT_RE.search(str(text)))
 
 
+def _limit_plain(text) -> str:
+    """The error without markdown escapes: the Gateway passes it as
+    "resets 3\\:00pm \\(UTC\\)", sometimes escaped twice."""
+    return re.sub(r"\\+([^\w\s])", r"\1", str(text or ""))
+
+
 def _limit_zone(text: str):
     """The time zone the limit error names, else UTC."""
-    m = _LIMIT_RESET_RE.search(text or "")
+    m = _LIMIT_RESET_RE.search(_limit_plain(text))
     try:
         from zoneinfo import ZoneInfo
         return ZoneInfo(m.group(4)) if m and m.group(4) else datetime.timezone.utc
@@ -14226,7 +14232,7 @@ def _limit_zone(text: str):
 def _limit_reset_at(text: str, now: float) -> float | None:
     """The epoch time the limit in `text` resets: the next time that wall
     clock time comes in its time zone. None when the text names no time."""
-    m = _LIMIT_RESET_RE.search(text or "")
+    m = _LIMIT_RESET_RE.search(_limit_plain(text))
     if not m:
         return None
     clock = f"{m.group(1)}:{m.group(2) or '00'}{m.group(3) or ''}"
