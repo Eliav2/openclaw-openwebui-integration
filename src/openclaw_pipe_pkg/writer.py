@@ -436,6 +436,27 @@ def _resume_directive(shown: str | None, request: str | None = None,
         "the interruption.")
 
 
+def _limit_resume_directive(request: str | None, attachments: int = 0, shown: str | None = None) -> str:
+    """The message a resume after the usage limit sends (ELI-556). `shown`: what
+    the user saw stream before the limit, which the answer continues."""
+    request = (request or "").strip()
+    quoted = (f" The message you did not answer was:\n\n{_quote_block(_clip_middle(request))}\n"
+              if request else "")
+    if attachments:
+        quoted += (f" That message also carried {attachments} attachment{'s' if attachments > 1 else ''}"
+                   " (an image or a file) that this session cannot see; if the request needs it, ask "
+                   "the user to send it again.")
+    shown = (shown or "").strip()
+    if shown:
+        return ("[system] Your previous reply was cut off partway through: the model account had hit "
+                f"its usage limit, which has now reset.{quoted} The user can already see the following "
+                f"partial text, and it cannot be edited or retracted:\n\n{_quote_block(shown[-1500:])}\n\n"
+                "Continue that reply seamlessly from exactly where it stops and finish the request. Do "
+                "not repeat any of it, do not restart the answer, and do not mention the limit.")
+    return ("[system] Your previous run failed before it started: the model account had hit its "
+            f"usage limit, which has now reset.{quoted} Answer it now. Do not mention the limit.")
+
+
 def _is_sentinel_message_item(item: dict) -> bool:
     if item.get("type") != "message":
         return False
@@ -1169,8 +1190,17 @@ class _TurnWriter:
         self.run_started: dict[str, float] = {}
         self.resumes = 0                # resume budget, counted on M (MAX_TURN_RESUMES)
         self.pending_resume = False     # a resume the Gateway refused; sent on the next hello-ok
+        self.resume_args: dict = {}     # how to send that refused resume again (a limit resume's key)
+        # ELI-556: the park record of a reply resumed after a usage limit; a check run on the
+        # chat under the claim's lock (a reason refuses the claim), and that reason.
+        self.limit_park: dict | None = None
+        self.limit_reparked = False
+        self.final_saved = False   # finalize saved M finished
+        self.claim_check = None
+        self.claim_refused: str | None = None
         self.request: str | None = None  # the user's message M answers, quoted by a resume
         self.request_attachments = 0    # its images or files, which a resume cannot carry
+        self.request_read = False       # read from the transcript (a limit resume reads it once)
         self.awaiting_row = False       # kept open for a Gateway recovery
         self.holds_for_resume = False   # a run with no turn may be its resume (rule F): `end` waits for the verdict
         self.held_end: tuple | None = None   # the row an `end` held back meanwhile, replayed if the run is not its resume
@@ -1226,9 +1256,12 @@ class _TurnWriter:
         # claim committed, and a retry must not read it as another writer's.
         if self._claim is None:
             claim = await _claim_turn_message(self.chat_id, self.user_id, self.message_id,
-                                              self.run_id, self.conn.writer_id, takeover=takeover)
+                                              self.run_id, self.conn.writer_id, takeover=takeover,
+                                              check=self.claim_check)
             if not claim["claimed"]:
-                if claim["how"] == "gone":
+                if claim["how"] == CLAIM_REFUSED:
+                    self.claim_refused = claim.get("why")
+                elif claim["how"] == CLAIM_GONE:
                     pipe_log(f"  turn writer: chat {self.chat_id[:8]}... is gone; run "
                              f"{self.run_id[:24]}... is not written")
                 else:
@@ -1576,6 +1609,18 @@ class _TurnWriter:
         except Exception as ex:
             pipe_log(f"  turn writer: repeating the end of {self.message_id[:8]}... failed: {ex!r}")
 
+    def seed_prefix(self, run_id: str, output: list, text: str) -> None:
+        """Start M from what streamed before a usage limit cut it (ELI-556), as
+        run `run_id` ahead of the resume: the transcript may lack that text, and
+        `_from_transcript` keeps a run's streamed items the transcript lacks."""
+        self.renderer.restore(output, text)
+        # The resume's text starts an item of its own, so the seeded items hold only the old text.
+        self.renderer.sealed_item = self.renderer.output[-1] if self.renderer.output else None
+        self.renderer.run_boundary = True
+        self.runs = [run_id, *self.runs]
+        self.run_marks = [(run_id, 0, 0), *((r, len(self.renderer.output), len(self.renderer.text))
+                                            for r, _o, _t in self.run_marks)]
+
     def adopt(self, run_id: str) -> None:
         """Write a run that continues M (resume or recovery) into M."""
         self.awaiting_row = False       # the recovery took M over
@@ -1599,6 +1644,8 @@ class _TurnWriter:
                   after_restart: bool = False) -> None:
         """The run settled (DESIGN 2.5, 2.7): keep M open, resume, or finalize."""
         if self.closed:
+            return
+        if _limit_error((row or {}).get("lastRunError")) and await self._park_on_limit(row["lastRunError"]):
             return
         decision = next_continuation(row, stop_notice_before, self.resumes, after_restart,
                                     resumes_a_restart_run(self.conn.gateway_version))
@@ -1758,7 +1805,7 @@ class _TurnWriter:
     async def on_hello(self) -> None:
         """A new socket: send a resume the closing Gateway refused."""
         if self.pending_resume and not self.closed:
-            await self._send_resume()
+            await self._send_resume(**self.resume_args)
 
     async def _run_request(self) -> tuple[str | None, int]:
         """(text, attachments) of the user's message M answers: the first
@@ -1792,12 +1839,65 @@ class _TurnWriter:
                 return text, attachments
         return None, 0
 
-    async def _send_resume(self) -> None:
-        if not self.request and not self.request_attachments:
-            self.request, self.request_attachments = await self._run_request()
-        directive = _resume_directive(self.renderer.visible_text, self.request,
-                                      self.request_attachments)
-        key = pipe_run_id(self.chat_id, self.message_id, "resume")
+    def _limit_parkable(self) -> bool:
+        """A reply of a saved chat's message, which a usage limit may park: the
+        Pipe's own runs (a handed-over reply, ELI-556), not a cron's or a wake's."""
+        if self.cron_run is not None or self.wake is not None:
+            return False   # a cron's or a wake's reply, even one that adopted a Pipe input run
+        return bool(self.message_id) and not _is_temporary_chat(self.chat_id) and any(
+            (parse_pipe_run_id(r) or {}).get("chat") == self.chat_id for r in self.runs)
+
+    async def _park_on_limit(self, err: str) -> bool:
+        """The run failed on the usage limit: park M to go on by itself after the
+        reset (ELI-556). A limit resume that hits it again parks once more, with
+        one note; a reply handed over to this writer parks the first time.
+        False when M cannot be parked: the error is shown as any other."""
+        park = self.limit_park
+        if park is None and not self._limit_parkable():
+            return False
+        now = time.time()
+        reset_at = _limit_reset_at(err, now)
+        note = _limit_note(reset_at, self.lang, _limit_zone(err))
+        if park is not None:
+            # A new note: its baseline is taken again.
+            rec = {**park, "failed_at": now, "reset_at": reset_at, "note": note, "last_try": now,
+                   "prefix_digest": None}
+        else:
+            rec = {"chat_id": self.chat_id, "message_id": self.message_id, "session_key": self.session_key,
+                   "user_id": self.user_id, "role": await _owui_user_role(self.user_id),
+                   "text": self.request or "", "failed_at": now, "reset_at": reset_at, "note": note,
+                   "run_id": self.runs[0], "thinking": self.thinking, "owner": _limit_owner(self.conn._valves())}
+        state_dir = _state_dir(getattr(self.conn._valves(), "STATE_DIR", ""))
+        if not _limit_enqueue(state_dir, rec):
+            return False
+        # A note-only reply: nothing to publish, and an earlier note is replaced (`finalize`).
+        self.limit_reparked = True
+        self.limit_park = park or {"note": ""}
+        await self.finalize(note=note)
+        if not self.final_saved:
+            # The note is not in the saved reply, so no resume may be promised by the index:
+            # M stays as its mid-turn copy for a later load to adopt.
+            with contextlib.suppress(Exception), _limit_index(state_dir) as idx:
+                idx.pop(self.message_id, None)
+            pipe_log(f"  limit: {self.message_id[:8]}...'s note was not saved; not parked")
+            return True
+        await _limit_park(self.conn, state_dir, rec)
+        return True
+
+    async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
+        """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
+        if (not self.request and not self.request_attachments) or (limit and not self.request_read):
+            # A limit park saved the text only: its attachments are read here (ELI-556).
+            text, self.request_attachments = await self._run_request()
+            self.request = self.request or text
+            self.request_read = True
+        if limit:
+            directive = _limit_resume_directive(self.request, self.request_attachments,
+                                                self.renderer.visible_text)
+        else:
+            directive = _resume_directive(self.renderer.visible_text, self.request,
+                                          self.request_attachments)
+        key = key or pipe_run_id(self.chat_id, self.message_id, "resume")
         try:
             resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
                 session_key=self.session_key, message=directive, idempotency_key=key,
@@ -1805,8 +1905,10 @@ class _TurnWriter:
                 thinking=self.thinking), timeout=30)
         except Exception as ex:
             pipe_log(f"  turn writer: resume refused ({ex}); sending it on the next hello")
+            # Sent again as this resume: a limit one keeps its directive and its key.
+            self.pending_resume, self.resume_args = True, {"limit": limit, "key": key}
             return
-        self.pending_resume = False
+        self.pending_resume, self.resume_args = False, {}
         self.adopt(resp.get("runId") or key)
         pipe_log(f"  turn writer: resumed {self.message_id[:8]}... as {self.run_id[:32]}... "
                  f"({self.resumes}/{MAX_TURN_RESUMES})")
@@ -1884,6 +1986,9 @@ class _TurnWriter:
                 # showed, not left unfinished for every load to adopt again.
                 shown = self._claim["messages"].get(self.message_id) or {}
                 output, text = copy.deepcopy(shown.get("output") or []), shown.get("content") or ""
+                if self.limit_park is not None:
+                    # A parked reply that hit the limit again: its old note goes, the new one is added.
+                    output, text = _limit_strip_note(output, _coerce_text(text), self.limit_park.get("note"))
             output = [i for i in output if not _is_sentinel_message_item(i)]
             text = text.strip()
             if text in _SILENT_SENTINELS:
@@ -1909,13 +2014,17 @@ class _TurnWriter:
             # loading across the save shows M cut, and keeps the push over its
             # fetch. A failed save keeps the copy, the only whole one left.
             pushed = False
+            self.final_saved = bool(saved)
             if saved:
                 await _clear_response_stream(self.task_id)
                 async with self._push_lock:
                     pushed = await self._push_final(text, output, history)
                 # A finished reply this writer took over was published when it
                 # first finished: the run continues into it, with no second publish.
-                if (not stopped and not self._claim.get("was_done") and not _is_note_only(output)
+                # A limit resume took over the parked note, never published: its answer is (ELI-556).
+                resumed = self.limit_park is not None and not self.limit_reparked
+                if (not stopped and (resumed or not self._claim.get("was_done")) and not _is_note_only(output)
+                        and not self.limit_reparked
                         and getattr(self.conn._valves(), "PUBLISH_CHAT_FINISHED", False)):
                     await _publish_chat_finished(self.chat_id, self.message_id, self.user_id, text)
             else:
@@ -3172,6 +3281,9 @@ async def _note_cron_run_finished(conn: "_GatewayConnection", cron_run: dict) ->
 
 async def _turn_after_hello(conn: "_GatewayConnection") -> None:
     """After a reconnect: send refused resumes and end runs whose settle was missed."""
+    timer = getattr(conn, "_limit_timer", None)
+    if timer is None or timer.done():
+        await _limit_reload(conn, _state_dir(getattr(conn._valves(), "STATE_DIR", "")))
     for writer in list(conn._turn_writers.values()):
         if writer.pending_resume:
             await writer.on_hello()

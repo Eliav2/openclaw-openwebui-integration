@@ -1288,6 +1288,16 @@ class Scenes:
         finally:
             pipe_valves(self.token, **old)
 
+    def limit_note(self, page: Page) -> None:
+        """A reply cut by the model account's usage limit (ELI-556): one line saying until
+        when, and that it goes on by itself then. The scene's model fails the request with
+        Claude Code's limit text."""
+        new_chat(page)
+        chat = send(page, "Summarise this week's support tickets.")
+        wait_js(page, last_text_has("continue on my own"), "the limit note")
+        set_title(self.token, chat, "Support tickets")
+        self.s.shot(page, "limit-note")
+
     def chat_titles(self, page: Page) -> None:
         """Two messages in one chat; the Pipe's auto-title names it after the
         second, and the phone header shows the title."""
@@ -1686,6 +1696,8 @@ def main(argv=None) -> int:
             shooter.run("channel-thread", scenes.channel_thread, cpage)
             qpage = signed_in_page(browser, token, DESKTOP)
             shooter.run("queued-together-desktop", scenes.queued_together_desktop, qpage)
+            # Last: the failed request can put the model's route in a cooldown.
+            shooter.run("limit-note", scenes.limit_note, page)
         finally:
             browser.close()
     shooter.fail_unrun_selection()

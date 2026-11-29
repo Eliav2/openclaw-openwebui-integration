@@ -74,6 +74,7 @@ Manual alternative:
 # --- _prelude --------------------------------------------------------------
 
 import asyncio
+import datetime
 import errno
 import json
 import html
@@ -239,6 +240,10 @@ UI_TEXT = {
                      "he": "_(נשלחה ב-{when}, כשלא היה חיבור. נמסרה עכשיו.)_"},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
+    "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",
+                     "he": "_(נגמר התקציב עד {when}, אמשיך לבד.)_"},
+    "limit_parked_unknown": {"en": "_(Out of model budget for now. I'll try again on my own within the hour.)_",
+                             "he": "_(נגמר התקציב כרגע, אנסה שוב לבד בתוך שעה.)_"},
     "turn_cut_off": {"en": "_(This reply was cut off: the run was interrupted again after "
                            "{tries} attempts to continue it.)_",
                      "he": "_(התשובה נקטעה ולא הצלחתי להשלים אותה. אפשר לשלוח שוב.)_"},
@@ -571,6 +576,9 @@ def _subagent_index_mark_seeded(rows=()) -> None:
 TURN_NS = uuid.UUID("6f1c3e2a-9d4b-4c6e-8a1f-0e0a1b100100")
 ACTION_RUN_PREFIX = "owui-action-"
 _UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+# `_claim_turn_message`'s `how` for a chat deleted in Open WebUI, and for a claim its `check` refused.
+CLAIM_GONE = "gone"
+CLAIM_REFUSED = "refused"
 # `parse_pipe_run_id`'s kind of a run that writes a reply.
 PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
@@ -939,30 +947,36 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
 
 
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
-                              writer_id: str, takeover: bool = False) -> dict:
+                              writer_id: str, takeover: bool = False, check=None) -> dict:
     """Claim `message_id` for `run_id` under the chat's row lock, inserting it
     under the deepest leaf. Never cut short by a cancel (ELI-205).
+    `check(history)`: run under the same lock; a reason it returns refuses the
+    claim, and then a missing message is never inserted (ELI-556).
 
-    Returns {claimed, how: new|takeover|taken, message_id, parent, messages,
-    was_done: a taken-over message was already finished}."""
+    Returns {claimed, how: new|takeover|taken|gone|refused, message_id, parent,
+    messages, was_done: a taken-over message was already finished, why}."""
     return await _uncancellable(_claim_turn_message_now(
-        chat_id, user_id, message_id, run_id, writer_id, takeover))
+        chat_id, user_id, message_id, run_id, writer_id, takeover, check))
 
 
 async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, run_id: str,
-                                  writer_id: str, takeover: bool) -> dict:
+                                  writer_id: str, takeover: bool, check=None) -> dict:
     from open_webui.models.chats import Chats
     from open_webui.models.chat_messages import ChatMessages
 
     async with Chats._chat_transaction(chat_id) as (db, chat):
         if chat is None:
             # Deleted in Open WebUI while its session lives on (ELI-218).
-            return {"claimed": False, "how": "gone", "message_id": message_id,
+            return {"claimed": False, "how": CLAIM_GONE, "message_id": message_id,
                     "parent": None, "messages": {}}
         data = chat.chat or {}
         history = await _owui_locked_history(db, chat)
         msgs = history.setdefault("messages", {})
         existing = msgs.get(message_id)
+        why = check(history) if check is not None else None
+        if why:
+            return {"claimed": False, "how": CLAIM_REFUSED, "why": why, "message_id": message_id,
+                    "parent": None, "messages": {}}
         if existing is not None:
             holder = (existing.get("meta") or {}).get("openclaw_writer")
             held = bool(holder) and holder != writer_id and _turn_writer_alive(holder)
@@ -2828,6 +2842,8 @@ class _TurnRenderer:
         # A new run continuing the message needs the message break; the
         # Gateway only inserts it inside one run.
         self.run_boundary = False
+        # A message item later text must not extend: a restored reply's last one (ELI-556).
+        self.sealed_item: dict | None = None
         # A possible silent sentinel at a message start (`_add_text`).
         self._held = ""
         # A model's `<details>` line, put in Open WebUI's shape (`_add_text`).
@@ -2957,7 +2973,7 @@ class _TurnRenderer:
         self._add(chunk)
         self.text += chunk
         last = self.output[-1] if self.output else None
-        if (last is None or last.get("type") != "message"
+        if (last is None or last.get("type") != OUTPUT_MESSAGE_ITEM or last is self.sealed_item
                 or str(last.get("id", "")).startswith(_NOTE_ITEM_PREFIX)):
             last = {
                 "type": "message",

@@ -39,6 +39,9 @@ Replies:
   ref, `anthropic/<--model>`, as session_status would give it.
 * a message saying `No reply needed` -> a bare `NO_REPLY`, the agent's silence (ELI-336). The
   Gateway fails such a turn as `CLI backend returned an empty response.`.
+* `E2E_CLI_LIMIT TOKEN` -> the first time for TOKEN, ends with the error result Claude Code gives
+  when the account's usage limit is hit ("You've hit your session limit · resets 2:10pm (UTC)",
+  the next whole minute at least 30 s ahead); after that, `E2E_CLI_LIMIT_ANSWER TOKEN` (ELI-556).
 * anything else -> `E2E_CLI_REPLY`.
 """
 import json
@@ -53,7 +56,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 if sys.argv[1:2] == ["auth"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
@@ -68,6 +71,8 @@ TOOL_HOLD = re.compile(r"E2E_CLI_TOOL_HOLD\s+([A-Za-z0-9_]{3,})")
 ABORT_TOOL = re.compile(r"E2E_CLI_ABORT_TOOL\s+([A-Za-z0-9_]{3,})")
 LATE_STEER = re.compile(r"E2E_CLI_LATE_STEER\s+([A-Za-z0-9_]{3,})")
 SPAWN_YIELD = re.compile(r"E2E_CLI_SPAWN_YIELD\s+([A-Za-z0-9_]{3,})")
+LIMIT = re.compile(r"E2E_CLI_LIMIT\s+([A-Za-z0-9_]{3,})")
+LIMIT_AHEAD_S = 30   # the reset the error names is the next whole minute at least this far ahead
 # What Claude Code records for a turn it never answered (one a yield ended), at the next input.
 SYNTHETIC_MODEL = "<synthetic>"
 SYNTHETIC_NO_RESPONSE = "No response requested."
@@ -175,6 +180,17 @@ def result(text):
     emit({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 5, "duration_api_ms": 5,
           "num_turns": 1, "result": text, "session_id": sid, "stop_reason": "end_turn",
           "usage": {"input_tokens": 10, "output_tokens": 2}})
+
+
+def limit_reached():
+    """The result Claude Code ends a turn with once the account's usage limit is hit."""
+    at = datetime.now(timezone.utc) + timedelta(seconds=LIMIT_AHEAD_S)
+    at = at.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    clock = at.strftime("%I:%M%p").lstrip("0").lower()
+    text = f"You've hit your session limit · resets {clock} (UTC)"
+    emit({"type": "result", "subtype": "success", "is_error": True, "duration_ms": 5, "duration_api_ms": 0,
+          "num_turns": 1, "result": text, "session_id": sid, "stop_reason": "stop_sequence",
+          "usage": {"input_tokens": 0, "output_tokens": 0}})
 
 
 def tool_step(n, token):
@@ -375,6 +391,19 @@ while True:
                     continue
         lifecycle("completed", msg.get("uuid"))
         result(answer)
+        continue
+    limit = LIMIT.search(text_of(msg))
+    if limit:
+        mark = os.path.join(DIR, f"limit-{limit.group(1)}")
+        if not os.path.exists(mark):
+            open(mark, "w").close()
+            note(f"limit {limit.group(1)}")
+            limit_reached()
+            continue
+        reply = f"E2E_CLI_LIMIT_ANSWER {limit.group(1)}"
+        say(reply)
+        lifecycle("completed", msg.get("uuid"))
+        result(reply)
         continue
     tool_hold = TOOL_HOLD.search(text_of(msg))
     if tool_hold:

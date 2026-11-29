@@ -145,7 +145,8 @@ and only a core set is sent as real schemas.
   (scripts/demos/demos.json, loaded first). A scene is picked by a
   phrase in the user's own message, so the request in a screenshot reads like
   a real one. Step n of a scene answers the request that carries n tool
-  results; a step can say something and call a tool in the same message.
+  results; a step can say something and call a tool in the same message, or fail the
+  request with `http_error` (its status; `say` is the error's message).
 * anything else                        -> `E2E fake model reply.` (or
   $FAKE_LLM_DEFAULT)
 
@@ -299,13 +300,16 @@ SCENES = _load_scenes()
 
 def _scene_step(user_text: str, n_results: int, offered: list) -> dict | None:
     """The scripted reply for this request, if the user's message names a scene.
-    Returns {"text": str, "tool"?: name, "args"?: dict, "delay"?: s}."""
+    Returns {"text": str, "tool"?: name, "args"?: dict, "delay"?: s, "http_error"?: status}."""
     for scene in SCENES:
         if scene["match"] not in user_text:
             continue
         steps = scene["steps"]
         step = steps[min(n_results, len(steps) - 1)]
         out = {"text": step.get("say", ""), "delay": step.get("delay", 0.02)}
+        if "http_error" in step:
+            out["http_error"] = step["http_error"]
+            return out
         if "tool" in step and n_results < len(steps) - 1:
             call = _call(step["tool"], offered)
             if call:

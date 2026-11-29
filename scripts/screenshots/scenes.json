@@ -613,6 +613,15 @@
           "delay": 0.03
         }
       ]
+    },
+    {
+      "match": "support tickets",
+      "steps": [
+        {
+          "http_error": 400,
+          "say": "You've hit your session limit · resets 3:00pm (UTC)"
+        }
+      ]
     }
   ]
 }

@@ -934,6 +934,58 @@ def test_a_turn_the_model_ends_silent_shows_no_error(token):
     assert reply["content"].strip() == "", reply["content"]
 
 
+# The longest a parked reply waits: the reset the fake names (the next whole minute at least
+# 30 s ahead, e2e/fake_claude.py), the Pipe's 90 s after it, and the resumed turn.
+LIMIT_RESUME_WAIT_S = 330
+# Chat B's decision comes at its own reset + 90 s, up to a minute after A's answer.
+LIMIT_DECISION_WAIT_S = 180
+LIMIT_DECISION_POLL_S = 5.0
+
+
+def _owui_backend_log() -> str:
+    """Open WebUI's backend log, where the Pipe's lines go."""
+    out = subprocess.run(["docker", "logs", "owui"], capture_output=True, timeout=60)
+    return (out.stdout + out.stderr).decode(errors="replace")
+
+
+def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token):
+    """ELI-556 (Eliav's chat c9dc45f0, 11-28: 15 messages lost to "You've hit your session limit ·
+    resets 2:10pm" until he wrote again). A claude-cli turn that fails on the account's usage limit
+    shows one line saying it will go on by itself, and once the limit resets the answer comes into
+    that same message. A chat where the user sent again before the reset gets one answer only: the
+    parked reply is left as it was."""
+    a, b = (f"lim{uuid.uuid4().hex[:8]}" for _ in range(2))
+    chat_a, parked_a = _chat_turn(token, f"E2E_CLI_LIMIT {a}", model=CLI_MODEL)
+    chat_b, parked_b = _chat_turn(token, f"E2E_CLI_LIMIT {b}", model=CLI_MODEL)
+    for parked in (parked_a, parked_b):
+        assert "continue on my own" in parked["content"], parked["content"]
+        assert "session limit" not in parked["content"], "the note, not the error"
+    resent = _await_reply(token, chat_b, _post_turn(token, chat_b, f"E2E_CLI_LIMIT {b} once more", model=CLI_MODEL))
+    assert f"E2E_CLI_LIMIT_ANSWER {b}" in resent["content"], resent["content"]
+
+    deadline = time.time() + LIMIT_RESUME_WAIT_S
+    while time.time() < deadline:
+        msg = _chat_messages(token, chat_a)[parked_a["id"]]
+        if msg.get("done") and f"E2E_CLI_LIMIT_ANSWER {a}" in (msg.get("content") or ""):
+            break
+        time.sleep(2)
+    else:
+        pytest.fail(f"the parked reply was not answered after the reset: {msg}")
+    assert "continue on my own" not in msg["content"], "the answer replaces the note"
+    answers = [m for m in _chat_messages(token, chat_a).values() if m.get("role") == "assistant"]
+    assert len(answers) == 1, [m.get("content") for m in answers]
+
+    # Chat B's timer decision, which can be a minute after A's (its reset can be): the Pipe logs
+    # it. Only then is B's parked reply checked, which stays the note.
+    skipped = f"limit: not resuming {parked_b['id'][:8]}..."
+    _until("the Pipe's decision on chat B's parked reply", lambda: skipped in _owui_backend_log(),
+           timeout_s=LIMIT_DECISION_WAIT_S, every_s=LIMIT_DECISION_POLL_S)
+    msgs_b = _chat_messages(token, chat_b)
+    assert "continue on my own" in msgs_b[parked_b["id"]]["content"], msgs_b[parked_b["id"]]
+    answered = [m for m in msgs_b.values() if f"E2E_CLI_LIMIT_ANSWER {b}" in (m.get("content") or "")]
+    assert len(answered) == 1, [m.get("content") for m in msgs_b.values()]
+
+
 def test_no_tool_runs_after_the_run_is_aborted(token):
     """What the user stopped runs nothing more (gate 280c, chat 2ddcf087):
     a Claude Code the abort has not killed yet can still call a tool, as the

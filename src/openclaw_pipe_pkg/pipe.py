@@ -201,6 +201,7 @@ class _TurnState:
     `handed_over`: the turn writer took the message over. `deferred`: the Gateway
     was unreachable, so the message waits in the chat for the pending worker (ELI-504).
     `note_only`: the reply's whole text is a Pipe note saying where its answer is.
+    `limit_parked`: a usage limit parked the reply (ELI-556); its resume publishes the answer.
     """
     conn: object = None
     session_key: str | None = None
@@ -217,6 +218,8 @@ class _TurnState:
     run_text: dict | None = None
     parked: bool = False
     note_only: bool = False
+    limit_parked: bool = False
+    parent: object = None   # the outer reply's state, for a reply run again inside it
 
 
 class Pipe:
@@ -759,6 +762,7 @@ class Pipe:
                 # A reply that is only the Pipe's note is no news: nothing to publish (ELI-512).
                 elif (not _task.cancelled() and _task.exception() is None and not turn.parked
                         and not turn.handed_over and turn.reply and not turn.note_only
+                        and not turn.limit_parked
                         and getattr(self.valves, "PUBLISH_CHAT_FINISHED", False)):
                     r = turn.reply
                     spawn_background(_publish_chat_finished(r["chat_id"], r["message_id"], r["user_id"]))
@@ -2047,8 +2051,48 @@ class _PipeTurn:
                 return True
         return False
 
+    def park_on_limit(self, err) -> str | None:
+        """A run refused for the account's usage limit: park this reply to go on
+        by itself after the reset (ELI-556). Returns the note it shows, or None
+        when the error is another one or the reply has no chat to come back to."""
+        if not _limit_error(err) or self.channel_id or not self.owui_message_id \
+                or not self.owui_origin_chat_id or _is_temporary_chat(self.chat_id):
+            return None
+        now = time.time()
+        reset_at = _limit_reset_at(str(err), now)
+        prefix = "\n\n" if self.text_yielded else ""
+        note = _limit_note(reset_at, self.lang, _limit_zone(str(err)))
+        rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
+               "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
+               "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note,
+               "run_id": self.our_run_id, "thinking": self.resolved_thinking, "owner": _limit_owner(self.pipe.valves)}
+        state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
+        if not _limit_enqueue(state_dir, rec):
+            return None   # not parked: the error shows as any other, with no promise
+        # Up to the request's own state, which decides its publish (a retry runs a reply inside it).
+        t = self.turn
+        while t is not None:
+            t.limit_parked, t = True, t.parent
+        spawn_background(_limit_park(self.conn, state_dir, rec))
+        return prefix + note
+
     async def on_completion(self, payload, stream, phase, state, err, aborted_run):
         """The run's end signals and the error lines they show."""
+        if _limit_error(err) or _limit_error(payload.get("errorMessage")):
+            # Text the renderer holds goes out first: a park's note must end the reply (ELI-556).
+            released = self.renderer.flush()
+            if released:
+                async for chunk in self.show_text(released):
+                    yield chunk
+            if self.pending_media_text:
+                # A held `MEDIA:` directive too, after the flush (which can hold a new one).
+                held, self.pending_media_text = self.pending_media_text, ""
+                resolved = await self.settle_held_media(held)
+                self.assistant_stream_text += held
+                self.record_visible_chunk(resolved)
+                if resolved:
+                    yield resolved
+                    self.text_yielded = True
         if stream == "lifecycle" and phase == "end":
             self.done = True
             if (payload.get("data") or {}).get("yielded") is True and self.renderer.yielded is None:
@@ -2063,6 +2107,12 @@ class _PipeTurn:
         elif _is_model_silence(err):
             self.model_silent = self.done = True
             pipe_log("  lifecycle error: the model ended without text -> done, nothing shown")
+        elif err and (note := self.park_on_limit(err)):
+            self.error_shown = note
+            self.record_visible_chunk(note)
+            yield note
+            self.done = True
+            pipe_log("  lifecycle error: the usage limit -> parked")
         elif err:
             self.error_shown = "\n\n" + _plain_error(ERROR_RUN, err, self.text)
             self.record_visible_chunk(self.error_shown)
@@ -2083,6 +2133,10 @@ class _PipeTurn:
             if state == "error" else ""
         if _is_model_silence(run_error):
             self.model_silent = True
+        elif run_error and not self.error_shown and (note := self.park_on_limit(run_error)):
+            self.error_shown = note
+            self.record_visible_chunk(note)
+            yield note
         elif (run_error and not self.error_shown
                 and _thinking_rejection_retry_body(
                     self.body, run_error, self.resolved_thinking) is None):
@@ -2399,6 +2453,7 @@ class _PipeTurn:
                 _initial_visible_text=self.visible_message_text,
                 _send_texts=send_texts, _waiting=waiting,
                 _send_attachments=send_attachments,
+                _turn=_TurnState(waiting=list(waiting or []), parent=self.turn),
             )) as continuation:
                 async for item in continuation:
                     yield item
@@ -2516,6 +2571,7 @@ class _PipeTurn:
                     _initial_visible_text=self.visible_message_text,
                     _send_texts=self.sent_texts,
                     _send_attachments=self.sent_attachments,
+                    _turn=_TurnState(parent=self.turn),
                 )) as retry:
                     async for item in retry:
                         yield item
