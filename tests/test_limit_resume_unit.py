@@ -215,6 +215,29 @@ class ParkTests(_LimitCase):
             await ocp._limit_park(self.conn, self.state, self.rec(user_ts=1))
         self.arm.assert_called_once()
 
+    async def test_an_unreadable_index_is_never_written_over(self):
+        path = os.path.join(self.state, ocp.LIMIT_INDEX_FILE)
+        with open(path, "w") as f:
+            f.write("{not json")
+        with self.assertRaises(OSError):
+            with ocp._limit_index(self.state) as idx:
+                idx["x"] = 1
+        with open(path) as f:
+            self.assertEqual(f.read(), "{not json")
+
+    async def test_an_older_completion_does_not_overwrite_a_newer_park_of_m(self):
+        old = self.rec(user_ts=1)
+        ocp._limit_enqueue(self.state, self.rec(user_ts=1, failed_at=FAILED + 600, reset_at=RESET + 3600))
+        self.assertFalse(ocp._limit_enqueue(self.state, old, ocp.LIMIT_ENQUEUE_UPDATE))
+        self.assertEqual(self.index()["a1"]["failed_at"], FAILED + 600)
+
+    async def test_a_failed_meta_write_still_arms_the_timer(self):
+        rec = self.rec(user_ts=1)
+        ocp._limit_enqueue(self.state, rec)
+        with mock.patch.object(ocp, "_set_turn_meta", mock.AsyncMock(side_effect=RuntimeError("locked"))):
+            await ocp._limit_park(self.conn, self.state, rec)
+        self.arm.assert_called_once()
+
     async def test_the_baseline_is_what_m_shows_before_its_note(self):
         self.owui.chat.chat["history"]["messages"]["a1"]["content"] = "Part one.\n\n" + NOTE
         rec = self.rec(user_ts=1)
@@ -291,6 +314,14 @@ class TimerTests(_LimitCase):
         with mock.patch.object(ocp, "_limit_index", flaky), mock.patch.object(ocp, "_limit_wait", wait):
             await ocp._limit_timer(self.conn, self.state)   # ends only on an empty index
         self.assertGreaterEqual(len(calls), 2)
+
+    async def test_another_functions_parks_are_left_alone(self):
+        with ocp._limit_index(self.state) as idx:
+            idx["a"] = self.rec(message_id="a", reset_at=1, user_ts=1, owner="other|ws://elsewhere")
+        with mock.patch.object(ocp, "_limit_fire", mock.AsyncMock()) as fire:
+            await ocp._limit_timer(self.conn, self.state)
+        fire.assert_not_awaited()
+        self.assertEqual(list(self.index()), ["a"])
 
     async def test_a_park_during_a_fire_does_not_cancel_that_resume(self):
         # W8 on #440: several chats fire at reset+90 s while one hits the limit again;
@@ -420,6 +451,26 @@ class FireTests(_LimitCase):
         self.assertEqual(back["claim_tries"], 1)
         self.assertGreater(ocp._limit_fire_at(back, ocp.time.time()), ocp.time.time())
         self.assertEqual(self.sent, [])
+
+    async def test_a_failed_claim_releases_its_writer_and_wakes_the_timer(self):
+        self.conn._limit_wake = ocp.asyncio.Event()
+        released = []
+        with mock.patch.object(_TurnWriter, "open", mock.AsyncMock(side_effect=RuntimeError("locked"))), \
+                mock.patch.object(_TurnWriter, "release", lambda w: released.append(w)):
+            await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90))
+        self.assertEqual(len(released), 1)
+        self.assertTrue(self.conn._limit_wake.is_set())
+
+    async def test_a_connection_retired_during_the_open_leaves_the_park_to_its_successor(self):
+        async def open_and_retire(w, takeover=False):
+            self.conn._retired = True
+            return True
+        with mock.patch.object(_TurnWriter, "open", open_and_retire):
+            await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90))
+        self.conn._retired = False
+        self.assertEqual(self.sent, [])
+        self.assertIn("a1", self.index())
+        self.assertNotIn((self.CHAT, "a1"), self.conn._turn_writers)
 
     async def test_the_resume_keeps_the_requests_thinking(self):
         await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90, thinking="off"))
@@ -569,7 +620,7 @@ class InlineTests(unittest.TestCase):
         self.assertTrue(outer.limit_parked)
 
     def test_held_text_goes_out_before_the_note(self):
-        t = self.turn(visible_message_text="", error_shown=None, done=False)
+        t = self.turn(visible_message_text="", error_shown=None, done=False, pending_media_text="")
         t.renderer = types.SimpleNamespace(flush=lambda: "held tail")
 
         async def show_text(text):
@@ -581,6 +632,23 @@ class InlineTests(unittest.TestCase):
         with mock.patch.object(ocp, "spawn_background"), mock.patch.object(ocp, "_limit_park", mock.MagicMock()):
             chunks = ocp.asyncio.run(collect())
         self.assertEqual(chunks[0], "held tail")
+        self.assertIn("אמשיך לבד", chunks[-1])
+
+    def test_a_held_media_directive_is_settled_before_the_note(self):
+        t = self.turn(visible_message_text="", error_shown=None, done=False, assistant_stream_text="",
+                      pending_media_text="MEDIA:/tmp/x.png")
+        t.renderer = types.SimpleNamespace(flush=lambda: "")
+
+        async def settle(held):
+            return "![x](/files/x)"
+        t.settle_held_media = settle
+
+        async def collect():
+            return [c async for c in t.on_completion({}, "lifecycle", "error", None, ERR, None)]
+        with mock.patch.object(ocp, "spawn_background"), mock.patch.object(ocp, "_limit_park", mock.MagicMock()):
+            chunks = ocp.asyncio.run(collect())
+        self.assertEqual(chunks[0], "![x](/files/x)")
+        self.assertEqual(t.pending_media_text, "")
         self.assertIn("אמשיך לבד", chunks[-1])
 
     def test_no_note_when_the_park_cannot_be_written(self):

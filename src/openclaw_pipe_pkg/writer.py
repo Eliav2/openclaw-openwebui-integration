@@ -1866,7 +1866,7 @@ class _TurnWriter:
             rec = {"chat_id": self.chat_id, "message_id": self.message_id, "session_key": self.session_key,
                    "user_id": self.user_id, "role": await _owui_user_role(self.user_id),
                    "text": self.request or "", "failed_at": now, "reset_at": reset_at, "note": note,
-                   "run_id": self.runs[0], "thinking": self.thinking}
+                   "run_id": self.runs[0], "thinking": self.thinking, "owner": _limit_owner(self.conn._valves())}
         state_dir = _state_dir(getattr(self.conn._valves(), "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return False

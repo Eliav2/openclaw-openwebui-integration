@@ -2065,7 +2065,7 @@ class _PipeTurn:
         rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
                "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
                "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note,
-               "run_id": self.our_run_id, "thinking": self.resolved_thinking}
+               "run_id": self.our_run_id, "thinking": self.resolved_thinking, "owner": _limit_owner(self.pipe.valves)}
         state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return None   # not parked: the error shows as any other, with no promise
@@ -2084,6 +2084,15 @@ class _PipeTurn:
             if released:
                 async for chunk in self.show_text(released):
                     yield chunk
+            if self.pending_media_text:
+                # A held `MEDIA:` directive too, after the flush (which can hold a new one).
+                held, self.pending_media_text = self.pending_media_text, ""
+                resolved = await self.settle_held_media(held)
+                self.assistant_stream_text += held
+                self.record_visible_chunk(resolved)
+                if resolved:
+                    yield resolved
+                    self.text_yielded = True
         if stream == "lifecycle" and phase == "end":
             self.done = True
             if (payload.get("data") or {}).get("yielded") is True and self.renderer.yielded is None:

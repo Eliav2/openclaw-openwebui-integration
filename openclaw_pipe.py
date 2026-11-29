@@ -11773,7 +11773,7 @@ class _TurnWriter:
             rec = {"chat_id": self.chat_id, "message_id": self.message_id, "session_key": self.session_key,
                    "user_id": self.user_id, "role": await _owui_user_role(self.user_id),
                    "text": self.request or "", "failed_at": now, "reset_at": reset_at, "note": note,
-                   "run_id": self.runs[0], "thinking": self.thinking}
+                   "run_id": self.runs[0], "thinking": self.thinking, "owner": _limit_owner(self.conn._valves())}
         state_dir = _state_dir(getattr(self.conn._valves(), "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return False
@@ -14406,7 +14406,12 @@ def _limit_index(state_dir: str):
             fcntl.flock(lock, fcntl.LOCK_EX)
         except ImportError:
             pass
-        data = _read_json_file(path) or {}
+        data = _read_json_file(path)
+        if data is None:
+            if os.path.exists(path):
+                # Unreadable, not absent: raise before the body, so nothing writes `{}` over the parks.
+                raise OSError(f"reading {LIMIT_INDEX_FILE} failed")
+            data = {}
         yield data
         if not _write_json_file(path, data):
             raise OSError(f"writing {LIMIT_INDEX_FILE} failed")
@@ -14420,6 +14425,18 @@ async def _owui_user_role(user_id: str) -> str:
         return getattr(user, "role", None) or _USER_ROLE
     except Exception:
         return _USER_ROLE
+
+
+def _limit_owner(valves) -> str:
+    """Which Pipe Function and Gateway a park belongs to: two Functions can share
+    the state dir, and each resumes only its own replies, on its own Gateway."""
+    url = str(getattr(valves, "GATEWAY_URL", "") or "")
+    return f"{_composer_own_function_id() or ''}|{url}"
+
+
+def _limit_mine(conn: "_GatewayConnection", rec: dict) -> bool:
+    # A park from before the owner was recorded is this Function's.
+    return rec.get("owner") in (None, _limit_owner(conn._valves()))
 
 
 def _limit_order(records) -> list:
@@ -14439,7 +14456,9 @@ def _limit_enqueue(state_dir: str, rec: dict, mode: str = LIMIT_ENQUEUE_PARK) ->
         with _limit_index(state_dir) as idx:
             same_chat = [mid for mid, old in idx.items()
                          if old.get("chat_id") == rec["chat_id"] and mid != rec["message_id"]]
-            if mode == LIMIT_ENQUEUE_UPDATE and rec["message_id"] not in idx:
+            # The same park, by its failure time: a newer park of M (fired and parked again
+            # meanwhile) is not overwritten by an older one's completion.
+            if mode == LIMIT_ENQUEUE_UPDATE and (idx.get(rec["message_id"]) or {}).get("failed_at") != rec["failed_at"]:
                 return False
             if mode == LIMIT_ENQUEUE_RESTORE and same_chat:
                 return False
@@ -14487,7 +14506,10 @@ async def _limit_park(conn: "_GatewayConnection", state_dir: str, rec: dict) -> 
         rec["user_message_id"], rec["user_ts"], rec["user_same_ts"] = await _limit_user_message(rec)
     if rec.get("prefix_digest") is None:
         rec["prefix_digest"] = await _limit_prefix_baseline(rec)
-    await _set_turn_meta(rec["chat_id"], rec["message_id"], {LIMIT_PARK_META: rec})
+    try:
+        await _set_turn_meta(rec["chat_id"], rec["message_id"], {LIMIT_PARK_META: rec})
+    except Exception as ex:
+        pipe_log(f"  limit: writing {rec['message_id'][:8]}...'s park meta failed: {ex!r}")
     _limit_enqueue(state_dir, rec, LIMIT_ENQUEUE_UPDATE)
     when = rec.get("reset_at")
     pipe_log(f"  limit: parked {rec['message_id'][:8]}... in chat {rec['chat_id'][:8]}... until "
@@ -14505,6 +14527,13 @@ def _limit_arm(conn: "_GatewayConnection", state_dir: str) -> None:
         return
     conn._limit_wake = asyncio.Event()
     conn._limit_timer = spawn_background(_limit_timer(conn, state_dir))
+
+
+def _limit_wake_timer(conn: "_GatewayConnection") -> None:
+    """Make a sleeping timer read the index again now."""
+    wake = getattr(conn, "_limit_wake", None)
+    if wake is not None:
+        wake.set()
 
 
 async def _limit_wait(conn: "_GatewayConnection", delay: float) -> None:
@@ -14531,6 +14560,7 @@ async def _limit_timer(conn: "_GatewayConnection", state_dir: str) -> None:
             pipe_log(f"  limit: reading {LIMIT_INDEX_FILE} failed: {ex!r}; trying again in {LIMIT_IO_RETRY_S} s")
             await _limit_wait(conn, LIMIT_IO_RETRY_S)
             continue
+        records = [r for r in records if _limit_mine(conn, r)]
         if not records:
             return
         now = time.time()
@@ -14650,12 +14680,20 @@ async def _limit_fire(conn: "_GatewayConnection", state_dir: str, rec: dict) -> 
             pipe_log(f"  limit: gave up on {mid[:8]}... after {LIMIT_CLAIM_TRIES} failed claims: {ex!r}")
             return
         pipe_log(f"  limit: claiming {mid[:8]}... failed ({ex!r}); trying again in {LIMIT_CLAIM_RETRY_S} s")
-        _limit_enqueue(state_dir, {**rec, "claim_tries": tries, "retry_at": time.time() + LIMIT_CLAIM_RETRY_S},
-                       LIMIT_ENQUEUE_RESTORE)
+        writer.release()   # an open that got as far as its Open WebUI task: that task ends here
+        if _limit_enqueue(state_dir, {**rec, "claim_tries": tries,
+                                      "retry_at": time.time() + LIMIT_CLAIM_RETRY_S}, LIMIT_ENQUEUE_RESTORE):
+            _limit_wake_timer(conn)
         return
     if not opened:
         why = (writer.claim_refused or "the chat is gone or another writer holds it")
         pipe_log(f"  limit: not resuming {mid[:8]}...: {why}")
+        return
+    if conn._retired:
+        # A newer deploy retired this connection during the open: its timer fires this park.
+        writer.release()
+        _limit_enqueue(state_dir, rec, LIMIT_ENQUEUE_RESTORE)
+        pipe_log(f"  limit: {mid[:8]}... left to the newer connection")
         return
     saved = writer._claim["messages"].get(mid) or {}
     prefix_out, prefix_text = _limit_strip_note(saved.get("output"), _coerce_text(saved.get("content")),
@@ -14680,7 +14718,7 @@ async def _limit_reload(conn: "_GatewayConnection", state_dir: str) -> None:
     """At load: arm the timer for replies parked before a restart."""
     try:
         with _limit_index(state_dir) as idx:
-            parked = bool(idx)
+            parked = any(_limit_mine(conn, r) for r in idx.values())
     except Exception as ex:
         pipe_log(f"  limit: reading {LIMIT_INDEX_FILE} failed: {ex!r}")
         return
@@ -19389,7 +19427,7 @@ class _PipeTurn:
         rec = {"chat_id": self.chat_id, "message_id": self.owui_message_id, "session_key": self.session_key,
                "user_id": self.owui_origin_user_id, "role": (self.__user__ or {}).get("role"),
                "text": self.text or "", "failed_at": now, "reset_at": reset_at, "note": note,
-               "run_id": self.our_run_id, "thinking": self.resolved_thinking}
+               "run_id": self.our_run_id, "thinking": self.resolved_thinking, "owner": _limit_owner(self.pipe.valves)}
         state_dir = _state_dir(getattr(self.pipe.valves, "STATE_DIR", ""))
         if not _limit_enqueue(state_dir, rec):
             return None   # not parked: the error shows as any other, with no promise
@@ -19408,6 +19446,15 @@ class _PipeTurn:
             if released:
                 async for chunk in self.show_text(released):
                     yield chunk
+            if self.pending_media_text:
+                # A held `MEDIA:` directive too, after the flush (which can hold a new one).
+                held, self.pending_media_text = self.pending_media_text, ""
+                resolved = await self.settle_held_media(held)
+                self.assistant_stream_text += held
+                self.record_visible_chunk(resolved)
+                if resolved:
+                    yield resolved
+                    self.text_yielded = True
         if stream == "lifecycle" and phase == "end":
             self.done = True
             if (payload.get("data") or {}).get("yielded") is True and self.renderer.yielded is None:
