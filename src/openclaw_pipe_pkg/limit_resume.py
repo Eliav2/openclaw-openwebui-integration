@@ -141,15 +141,31 @@ async def _limit_park(conn: "_GatewayConnection", state_dir: str, rec: dict) -> 
 
 
 def _limit_arm(conn: "_GatewayConnection", state_dir: str) -> None:
-    """(Re)start the one timer that fires the parked replies in order."""
+    """Start the one timer that fires the parked replies in order, or wake the
+    running one to read the index again. Never cancel it: it may be inside a
+    fire, which has already taken its record out of the index."""
     task = getattr(conn, "_limit_timer", None)
     if task is not None and not task.done():
-        task.cancel()
+        conn._limit_wake.set()
+        return
+    conn._limit_wake = asyncio.Event()
     conn._limit_timer = spawn_background(_limit_timer(conn, state_dir))
 
 
+async def _limit_wait(conn: "_GatewayConnection", delay: float) -> None:
+    """Sleep until the next fire is due, or until a park wakes the timer."""
+    try:
+        await asyncio.wait_for(conn._limit_wake.wait(), timeout=max(0.0, delay))
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _limit_timer(conn: "_GatewayConnection", state_dir: str) -> None:
+    if getattr(conn, "_limit_wake", None) is None:
+        conn._limit_wake = asyncio.Event()
     while True:
+        # Cleared before the index is read: a park after this read wakes the wait below.
+        conn._limit_wake.clear()
         if conn._retired:
             return  # a newer deploy's connection reloads the index and fires them
         with _limit_index(state_dir) as idx:
@@ -166,7 +182,10 @@ async def _limit_timer(conn: "_GatewayConnection", state_dir: str) -> None:
                 next_at = at if next_at is None else min(next_at, at)
         for rec, gave_up in due:
             with _limit_index(state_dir) as idx:
-                idx.pop(rec["message_id"], None)
+                # Only the record read above: a re-park since then replaced it.
+                if idx.get(rec["message_id"]) != rec:
+                    continue
+                idx.pop(rec["message_id"])
             # The parked chat's ids on these lines, not those of the turn that armed this timer.
             with log_scope(chat_id=rec["chat_id"]):
                 if gave_up:
@@ -177,7 +196,7 @@ async def _limit_timer(conn: "_GatewayConnection", state_dir: str) -> None:
                 except Exception as ex:
                     pipe_log(f"  limit: resuming {rec['message_id'][:8]}... failed: {ex!r}")
         if next_at is not None:
-            await asyncio.sleep(max(0.0, next_at - time.time()))
+            await _limit_wait(conn, next_at - time.time())
 
 
 def _limit_skip_reason(history: dict, rec: dict) -> str | None:

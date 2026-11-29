@@ -124,6 +124,7 @@ class _LimitCase(_TurnWriterCase):
         async def get_chat_by_id(chat_id):
             return types.SimpleNamespace(id=chat_id, chat=owui.chat.chat) if chat_id == owui.chat_id else None
         chats.get_chat_by_id = staticmethod(get_chat_by_id)
+        self.real_arm = ocp._limit_arm
         arm = mock.patch.object(ocp, "_limit_arm")
         self.arm = arm.start()
         self.addCleanup(arm.stop)
@@ -173,9 +174,9 @@ class TimerTests(_LimitCase):
         async def fire(conn, state_dir, rec):
             fired.append(rec["message_id"])
 
-        async def stop(_s):
+        async def stop(_conn, _s):
             raise ocp.asyncio.CancelledError
-        with mock.patch.object(ocp, "_limit_fire", fire), mock.patch.object(ocp.asyncio, "sleep", stop):
+        with mock.patch.object(ocp, "_limit_fire", fire), mock.patch.object(ocp, "_limit_wait", stop):
             with self.assertRaises(ocp.asyncio.CancelledError):
                 await ocp._limit_timer(self.conn, self.state)
         self.assertEqual(fired, ["a", "b"], "the owner's first; past 5 h with no reset time: dropped")
@@ -193,6 +194,45 @@ class TimerTests(_LimitCase):
                 await ocp._limit_timer(self.conn, self.state)
             self.assertEqual(ocp._LOG_CHAT.get(), "arming-chat")
         self.assertEqual(seen, ["parked-chat"])
+
+    async def test_a_park_during_a_fire_does_not_cancel_that_resume(self):
+        # W8 on #440: several chats fire at reset+90 s while one hits the limit again;
+        # that park re-arms the timer, which must not cancel the fire it is inside.
+        with ocp._limit_index(self.state) as idx:
+            idx["a"] = self.rec(message_id="a", chat_id="c-a", reset_at=1, failed_at=1, user_ts=1)
+            idx["b"] = self.rec(message_id="b", chat_id="c-b", reset_at=1, failed_at=2, user_ts=1)
+        done = []
+
+        async def fire(conn, state_dir, rec):
+            if rec["message_id"] == "a":
+                with ocp._limit_index(state_dir) as idx:
+                    idx["c"] = self.rec(message_id="c", chat_id="c-c", reset_at=ocp.time.time() + 3600, user_ts=1)
+                ocp._limit_arm(conn, state_dir)
+            await ocp.asyncio.sleep(0)
+            done.append(rec["message_id"])
+        with mock.patch.object(ocp, "_limit_fire", fire), mock.patch.object(ocp, "_limit_arm", self.real_arm):
+            ocp._limit_arm(self.conn, self.state)
+            for _ in range(20):
+                await ocp.asyncio.sleep(0)
+            self.assertEqual(done, ["a", "b"], "both resumes ran to the end")
+            self.assertEqual(list(self.index()), ["c"])
+            self.conn._limit_timer.cancel()
+
+    async def test_fires_only_the_record_it_popped(self):
+        # A record re-parked (or fired by another timer) since the snapshot is not fired.
+        with ocp._limit_index(self.state) as idx:
+            idx["a"] = self.rec(message_id="a", reset_at=1, user_ts=1)
+        real = ocp._limit_order
+
+        def order(records):
+            out = real(records)
+            with ocp._limit_index(self.state) as idx:
+                idx.pop("a")
+            return out
+        with mock.patch.object(ocp, "_limit_order", order), \
+                mock.patch.object(ocp, "_limit_fire", mock.AsyncMock()) as fire:
+            await ocp._limit_timer(self.conn, self.state)
+        fire.assert_not_awaited()
 
     async def test_a_retired_connection_fires_nothing(self):
         with ocp._limit_index(self.state) as idx:
