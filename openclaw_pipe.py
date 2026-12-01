@@ -2676,7 +2676,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "11"
+_COMPOSER_BUTTON_VERSION = "12"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -3005,9 +3005,28 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // Integrations into the + menu, so the row is found from the + button and
   // known by its shape. A channel's composer keeps its + inside the row's
   // flex-1 group: that is not a chat composer.
+  // The element with this id that is on screen. OWUI 0.13.5's folder tabs mount one composer per
+  // pane with the same ids, and the folder's own chat pane comes first in the page and is hidden
+  // while a chat tab is open, so getElementById would hand back that hidden composer (ELI-576).
+  // With several on screen (split panes) the one in the open chat's pane wins. Nothing on screen:
+  // none. A page with a single one (every other layout) is answered by getElementById, as before.
+  function composerEl(id) {
+    const all = document.querySelectorAll('[id="' + id + '"]');
+    if (all.length < 2) return document.getElementById(id);
+    const chatId = currentChatId();
+    let shown = null;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      const pane = el.closest('[data-chat-id]');
+      if (pane && chatId && pane.dataset.chatId === chatId) return el;
+      shown = shown || el;
+    }
+    return shown;
+  }
+
   function composerRow() {
-    const integ = document.getElementById('input-menu-button')
-      || document.getElementById('integration-menu-button');
+    const integ = composerEl('input-menu-button') || composerEl('integration-menu-button');
     const form = integ ? integ.closest('form') : null;
     const row = integ ? integ.closest('div.justify-between') : null;
     if (!form || !row || !form.contains(row)) return null;

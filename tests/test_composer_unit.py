@@ -856,10 +856,12 @@ class El {
   }
   get parentElement() { return this.parent; }
   matches(sel) {
+    if (sel === '[data-chat-id]') return this.dataset.chatId !== undefined;
     const [tag, ...cls] = sel.split('.');
     return (!tag || this.tagName === tag.toUpperCase()) && cls.every((c) => this.cls.includes(c));
   }
   closest(sel) { for (let e = this; e; e = e.parent) if (e.matches(sel)) return e; return null; }
+  checkVisibility() { for (let e = this; e; e = e.parent) if (e.hidden) return false; return true; }
   contains(e) { for (; e; e = e.parent) if (e === this) return true; return false; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   querySelectorAll(sel) {
@@ -882,10 +884,28 @@ class El {
   set innerHTML(v) {}
 }
 const root = new El('div');
-const form = new El('form', '', root);
-const row = new El('div', 'flex justify-between', form);
+// OWUI 0.13.5 folder tabs: every tab's chat is a pane of its own with its own composer and the
+// same ids. The folder's main chat is the first pane and is hidden while a chat tab is open.
+const pane = (chatId, hidden) => {
+  const p = new El('div', '', root);
+  p.dataset.chatId = chatId; p.hidden = hidden;
+  const f = new El('form', '', p);
+  const r = new El('div', 'flex justify-between', f);
+  new El('button', '', new El('div', 'ml-1 self-end flex items-center', r)).id = 'input-menu-button';
+  return new El('div', 'shrink-0', new El('div', 'flex-1', r));
+};
 let group = null;
-if (layout === 'channel') {
+let form = null;
+let row = null;
+if (layout === 'folder-tab') {
+  pane('', true);
+  group = pane('chat-1', false);
+} else {
+  form = new El('form', '', root);
+  row = new El('div', 'flex justify-between', form);
+}
+if (layout === 'folder-tab') {
+} else if (layout === 'channel') {
   const left = new El('div', 'flex items-center flex-1 min-w-0', row);
   new El('button', '', left).id = 'input-menu-button';
 } else {
@@ -900,12 +920,22 @@ const byId = (id) => {
   walk(root);
   return f;
 };
+const all = (id) => {
+  const out = [];
+  const walk = (e) => { for (const c of e.children) { if (c.id === id) out.push(c); walk(c); } };
+  walk(root);
+  return out;
+};
 const BTN = 'openclaw-composer-status-button';
 globalThis.document = {
   body: { appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: byId,
-  querySelectorAll: function (sel) { const b = byId(BTN); return b && sel === '#' + BTN ? [b] : []; },
+  querySelectorAll: function (sel) {
+    if (sel === '[id="input-menu-button"]') return all('input-menu-button');
+    const b = byId(BTN);
+    return b && sel === '#' + BTN ? [b] : [];
+  },
   createElement: function (t) { return new El(t); },
   addEventListener: function () {},
   removeEventListener: function () {},
@@ -976,6 +1006,12 @@ class SnippetUnderNodeTests(unittest.TestCase):
     def test_the_button_finds_the_composer_without_integrations_from_0_13_1(self):
         """0.13.1 moved Integrations into the + menu: the row is found from the +."""
         self.assertEqual(self._placed("0.13.2"), "chips")
+
+    def test_the_button_goes_in_the_open_folder_tabs_composer_not_a_hidden_tabs(self):
+        """ELI-576: 0.13.5 folder tabs mount one composer per pane with the same ids; the
+        folder's main chat pane is first in the page and hidden. The first id match is not the one
+        on screen."""
+        self.assertEqual(self._placed("folder-tab"), "chips")
 
     def test_a_channels_composer_gets_no_button(self):
         self.assertEqual(self._placed("channel"), "none")
