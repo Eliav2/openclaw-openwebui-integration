@@ -2676,7 +2676,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "11"
+_COMPOSER_BUTTON_VERSION = "12"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -2811,8 +2811,17 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   // The chat's own messages on screen. A side chat's panel (Open WebUI 0.13.2)
-  // renders its messages after them, in its own container.
+  // renders its messages after them, in its own container. In a folder's tab
+  // view each chat is a pane (`[data-chat-id]`) around its own composer, and
+  // `messages-container` is the folder's own chat pane, hidden while a chat tab
+  // is open: read the pane the button sits in (ELI-576).
   function chatMessages(sel) {
+    const c = composerRow();
+    const pane = c ? c.form.closest('[data-chat-id]') : null;
+    if (pane) {
+      return (pane.querySelector('[id="messages-container"]') || pane.querySelector('[id^="note-messages-"]') || pane)
+        .querySelectorAll(sel);
+    }
     return (document.getElementById('messages-container') || document).querySelectorAll(sel);
   }
 
@@ -3005,9 +3014,28 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // Integrations into the + menu, so the row is found from the + button and
   // known by its shape. A channel's composer keeps its + inside the row's
   // flex-1 group: that is not a chat composer.
+  // The element with this id that is on screen. OWUI's folder tabs view (0.13.4 and later) mounts
+  // one composer per pane with the same ids, and the folder's own chat pane comes first in the page and is hidden
+  // while a chat tab is open, so getElementById would hand back that hidden composer (ELI-576).
+  // With several on screen (split panes) the one in the open chat's pane wins. Nothing on screen:
+  // none. A page with a single one (every other layout) is answered by getElementById, as before.
+  function composerEl(id) {
+    const all = document.querySelectorAll('[id="' + id + '"]');
+    if (all.length < 2) return document.getElementById(id);
+    const chatId = currentChatId();
+    let shown = null;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      const pane = el.closest('[data-chat-id]');
+      if (pane && chatId && pane.dataset.chatId === chatId) return el;
+      shown = shown || el;
+    }
+    return shown;
+  }
+
   function composerRow() {
-    const integ = document.getElementById('input-menu-button')
-      || document.getElementById('integration-menu-button');
+    const integ = composerEl('input-menu-button') || composerEl('integration-menu-button');
     const form = integ ? integ.closest('form') : null;
     const row = integ ? integ.closest('div.justify-between') : null;
     if (!form || !row || !form.contains(row)) return null;
