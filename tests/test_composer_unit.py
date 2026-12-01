@@ -844,19 +844,23 @@ globalThis.window = globalThis;
 window.innerWidth = 1280;
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
-globalThis.location = { pathname: '/c/chat-1' };
+globalThis.location = { pathname: '/c/chat-1', origin: 'http://owui.test' };
 globalThis.localStorage = { getItem: function () { return 'tok'; } };
 globalThis.MutationObserver = class { observe() {} disconnect() {} };
 globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 class El {
   constructor(tag, cls, parent) {
     this.tagName = tag.toUpperCase(); this.cls = (cls || '').split(' ').filter(Boolean);
-    this.children = []; this.parent = null; this.dataset = {}; this.attrs = {}; this.id = '';
+    this.children = []; this.parent = null; this.dataset = {}; this.attrs = {}; this.id = ''; this.style = {};
     if (parent) parent.appendChild(this);
   }
   get parentElement() { return this.parent; }
   matches(sel) {
     if (sel === '[data-chat-id]') return this.dataset.chatId !== undefined;
+    if (sel === '[id="messages-container"]') return this.id === 'messages-container';
+    if (sel === '[id^="note-messages-"]') return this.id.startsWith('note-messages-');
+    if (sel === '[id^="message-"]') return this.id.startsWith('message-');
+    if (sel.startsWith('img[src*=')) return this.tagName === 'IMG' && (this.attrs.src || '').includes('/models/model/profile/image?id=');
     const [tag, ...cls] = sel.split('.');
     return (!tag || this.tagName === tag.toUpperCase()) && cls.every((c) => this.cls.includes(c));
   }
@@ -886,9 +890,22 @@ class El {
 const root = new El('div');
 // OWUI 0.13.5 folder tabs: every tab's chat is a pane of its own with its own composer and the
 // same ids. The folder's main chat is the first pane and is hidden while a chat tab is open.
+// A message as Open WebUI renders it: `message-<id>` around the author's avatar for a reply.
+const message = (parent, role, id, model) => {
+  const m = new El('div', 'chat-' + role, parent);
+  m.id = 'message-' + id;
+  if (model) { const img = new El('img', '', m); img.attrs.src = '/models/model/profile/image?id=' + model; }
+};
 const pane = (chatId, hidden) => {
   const p = new El('div', '', root);
   p.dataset.chatId = chatId; p.hidden = hidden;
+  if (chatId === '') {   // the folder's own chat: `messages-container` is its, and it shows another chat
+    const c = new El('div', '', p); c.id = 'messages-container';
+    message(c, 'user', 'u-main'); message(c, 'assistant', 'a-main', 'openclaw_gateway.main');
+  } else {               // a tab's chat: the embedded chat's container
+    const c = new El('div', '', p); c.id = 'note-messages-' + chatId;
+    message(c, 'user', 'u-' + chatId); message(c, 'assistant', 'a-' + chatId, 'openclaw_gateway.' + chatId);
+  }
   const f = new El('form', '', p);
   const r = new El('div', 'flex justify-between', f);
   new El('button', '', new El('div', 'ml-1 self-end flex items-center', r)).id = 'input-menu-button';
@@ -899,7 +916,9 @@ let form = null;
 let row = null;
 if (layout === 'folder-tab') {
   pane('', true);
+  pane('chat-2', true);   // another tab, mounted and hidden, with the newest message on the page
   group = pane('chat-1', false);
+  pane('chat-3', true);
 } else {
   form = new El('form', '', root);
   row = new El('div', 'flex justify-between', form);
@@ -945,7 +964,13 @@ globalThis.fetch = function () { return Promise.reject(new Error('no fetch expec
   await new Function('return (async () => { ' + code + ' })()')();
   window.__openclawComposerBtn.ensure();
   const b = byId(BTN);
-  console.log(JSON.stringify({ placed: !b ? 'none' : b.parent === group ? 'chips' : 'elsewhere' }));
+  let body = null;
+  if (b && layout === 'folder-tab') {
+    globalThis.fetch = function (url, init) { body = JSON.parse(init.body); return Promise.resolve({ ok: true }); };
+    window.__openclawComposerBtn.openStatus(b);
+    await new Promise(function (r) { setTimeout(r, 50); });
+  }
+  console.log(JSON.stringify({ placed: !b ? 'none' : b.parent === group ? 'chips' : 'elsewhere', body: body }));
   process.exit(0);
 })().catch(function (e) { console.log('ERR ' + e); process.exit(1); });
 """
@@ -1000,6 +1025,13 @@ class SnippetUnderNodeTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return json.loads(proc.stdout.strip().splitlines()[-1])["placed"]
 
+    def _status_body(self, layout):
+        snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
+        harness = self._write(_NODE_ANCHOR_HARNESS, ".cjs")
+        proc = subprocess.run(["node", harness, snippet, layout], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout.strip().splitlines()[-1])["body"]
+
     def test_the_button_finds_the_composer_of_open_webui_0_13_0(self):
         self.assertEqual(self._placed("0.13.0"), "chips")
 
@@ -1012,6 +1044,13 @@ class SnippetUnderNodeTests(unittest.TestCase):
         folder's main chat pane is first in the page and hidden. The first id match is not the one
         on screen."""
         self.assertEqual(self._placed("folder-tab"), "chips")
+
+    def test_status_in_a_folder_tab_posts_that_tabs_message_and_model(self):
+        """The folder's own pane (`messages-container`, hidden) and other mounted tabs hold messages too.
+        Status posts the open pane's latest user message and the model of its latest reply."""
+        body = self._status_body("folder-tab")
+        self.assertEqual((body["chat_id"], body["id"], body["model"]),
+                         ("chat-1", "u-chat-1", "openclaw_gateway.chat-1"))
 
     def test_a_channels_composer_gets_no_button(self):
         self.assertEqual(self._placed("channel"), "none")

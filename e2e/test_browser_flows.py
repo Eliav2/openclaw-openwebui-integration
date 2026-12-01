@@ -2150,16 +2150,12 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
         phone.context.close()
 
 
-FOLDER_TABS_SINCE = (0, 13, 5)   # Open WebUI opens a folder's chats as tabs from this release
+FOLDER_TABS_SINCE = (0, 13, 5)   # the release with the folder view API this test sets its tabs up with
 STATUS_BUTTON = 'button[aria-label="OpenClaw status"]'
 
 
-def _owui_version(token: str) -> tuple:
-    return tuple(int(n) for n in re.findall(r"\d+", capture.api("GET", "/api/version", token=token)["version"])[:3])
-
-
-def _chat_in_folder(token: str, title: str, folder_id: str) -> str:
-    """A saved OpenClaw chat (one exchange) in the folder."""
+def _chat_in_folder(token: str, title: str, folder_id: str) -> tuple:
+    """A saved OpenClaw chat (one exchange) in the folder: (chat id, its user message's id)."""
     user, reply = str(uuid.uuid4()), str(uuid.uuid4())
     msgs = {user: {"id": user, "role": "user", "content": "hi", "parentId": None, "childrenIds": [reply]},
             reply: {"id": reply, "role": "assistant", "content": "hello", "parentId": user, "childrenIds": [],
@@ -2168,7 +2164,7 @@ def _chat_in_folder(token: str, title: str, folder_id: str) -> str:
         "title": title, "models": [capture.MODEL], "history": {"messages": msgs, "currentId": reply},
         "messages": list(msgs.values())}}, token)["id"]
     capture.api("POST", f"/api/v1/chats/{chat}/folder", {"folder_id": folder_id}, token)
-    return chat
+    return chat, user
 
 
 def _status_button_shown_for(chat_id) -> str:
@@ -2182,16 +2178,17 @@ def _status_button_shown_for(chat_id) -> str:
 
 
 def test_a_folder_tab_chat_shows_the_status_button_in_its_own_composer(page, token):
-    """ELI-576: Open WebUI 0.13.5 opens a folder's chats as tabs, every pane with its own composer
+    """ELI-576: Open WebUI's folder tabs view (0.13.4 and later) opens a folder's chats as tabs, every pane with its own composer
     under the same ids, the folder's own chat pane first in the page and hidden. The Status button
     went into that hidden composer (one button in the DOM, none on screen). It is on screen, in the
     open tab's composer, for each tab, and not at all on the folder's own chat tab."""
-    if _owui_version(token) < FOLDER_TABS_SINCE:
+    if _owui_version() < FOLDER_TABS_SINCE:
         pytest.skip("this Open WebUI has no folder chat tabs (0.13.5+)")
     folder = capture.api("POST", "/api/v1/folders/", {"name": f"E2E tabs {uuid.uuid4().hex[:6]}"}, token)["id"]
     chats = []
     try:
-        chats = [_chat_in_folder(token, name, folder) for name in ("Tab one", "Tab two")]
+        made = [_chat_in_folder(token, name, folder) for name in ("Tab one", "Tab two")]
+        chats, users = [c for c, _u in made], [u for _c, u in made]
         tabs = [{"id": "main-chat", "kind": "chat", "label": "Folder"}] + [
             {"id": f"chat:{uuid.uuid4()}", "kind": "chat", "label": name, "href": f"/c/{chat}", "chatId": chat}
             for name, chat in zip(("Tab one", "Tab two"), chats)]
@@ -2202,11 +2199,20 @@ def test_a_folder_tab_chat_shows_the_status_button_in_its_own_composer(page, tok
                 "activeGroupId": "default", "layout": {"type": "group", "groupId": "default"}}}}, token)
         page.goto(f"{capture.BASE}/folders/{folder}")
         _wait(page, _status_button_shown_for(chats[0]), "the Status button in the first tab's composer", 60_000)
-        for tab, chat in zip(tabs[1:], chats):
+        # Tab one -> two -> one -> two: going back to a pane that is still mounted changes only its
+        # class and the URL (no popstate, nothing added to the page).
+        for tab, chat in ((tabs[1], chats[0]), (tabs[2], chats[1]), (tabs[1], chats[0]), (tabs[2], chats[1])):
             page.locator(f'[data-panel-tab="{tab["id"]}"] [role=tab]').click()
             _wait(page, _status_button_shown_for(chat), f"the Status button in the composer of tab {tab['label']}", 60_000)
         page.locator('[role=tab][id="chat-panel-main-chat"]').click()
         _wait(page, _status_button_shown_for(None), "no Status button on the folder's own chat tab", 60_000)
+        # Status in a tab reads that tab's pane: its chat and its latest message, not another mounted pane's.
+        page.locator(f'[data-panel-tab="{tabs[1]["id"]}"] [role=tab]').click()
+        _wait(page, _status_button_shown_for(chats[0]), "the Status button back in the first tab", 60_000)
+        with page.expect_request(lambda r: "/api/chat/actions/" in r.url, timeout=30_000) as sent:
+            page.locator(STATUS_BUTTON).click()
+        body = sent.value.post_data_json
+        assert (body["chat_id"], body["id"]) == (chats[0], users[0]), body
     finally:
         for chat in chats:
             capture.api("DELETE", f"/api/v1/chats/{chat}", token=token)
