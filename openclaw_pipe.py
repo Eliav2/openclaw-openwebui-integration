@@ -16053,11 +16053,15 @@ async def _delete_session(conn, session_key: str) -> bool:
     try:
         lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
                                       timeout=15)
-        if not _lists_session(lst, session_key):
+        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+        if row is None:
             return True
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True}, timeout=15)
+        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+        # replacement); the id the list just gave is that session's.
+        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
         await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True}, timeout=15)
+                                                    "deleteTranscript": True, **named}, timeout=15)
         return True
     except Exception as ex:
         pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
