@@ -199,11 +199,13 @@ _TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
 _TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
 _TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
 # A label before the title: "Title:", "Hebrew title:", "French title -", "Suggested title:", "Title (Hebrew):",
-# "כותרת מוצעת:", "כותרת בעברית:". Only these words, so a real title such as "Best title: how to pick" is kept whole.
-_TITLE_LABEL_WORDS = ("suggested|proposed|new|final|short|hebrew|english|arabic|russian|french|spanish|german|"
-                      "italian|portuguese|chinese|japanese")
+# "Hebrew:", "English -", "כותרת מוצעת:", "כותרת בעברית:". A modifier or a language word counts only before "title"
+# (or, for Hebrew and English, as the whole label), so "New - ideas", "Final: the answer" and "Italian - recipes"
+# are kept whole, like "Best title: how to pick".
+_TITLE_LABEL_MODIFIERS = "suggested|proposed|new|final|short"
+_TITLE_LABEL_LANGUAGES = "hebrew|english|arabic|russian|french|spanish|german|italian|portuguese|chinese|japanese"
 _TITLE_LABEL_RE = re.compile(
-    rf"^(?:(?:(?:{_TITLE_LABEL_WORDS}) )?title(?: \([^)]*\))?|{_TITLE_LABEL_WORDS}|עברית|אנגלית|"
+    rf"^(?:(?:(?:{_TITLE_LABEL_MODIFIERS}|{_TITLE_LABEL_LANGUAGES}) )?title(?: \([^)]*\))?|hebrew|english|עברית|אנגלית|"
     r"כותרת(?: מוצעת)?(?: בעברית| באנגלית)?)\s*[:\-–—]\s+", re.I)
 _TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
 # "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.

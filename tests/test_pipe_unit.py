@@ -17722,6 +17722,15 @@ class CleanTitleTextTests(unittest.TestCase):
         "Compute a*b*c formula",
         # words that look like a refusal or a request and are titles
         "Title Generation",
+        # a modifier or a language word alone before ":" or "-" is the start of a title, not a label (only "Title:"
+        # forms and the bare Hebrew / English labels are cut)
+        "New - ideas for the garden",
+        "Final: the answer to everything",
+        "Short: a story about crabs",
+        "Suggested: reading for May",
+        "Proposed - changes to the plan",
+        "Italian - recipes for dinner",
+        "French: verbs to learn",
         "Best title: how to pick one",
         "Hebrew title ideas",
         "English title tracks of the 90s",
