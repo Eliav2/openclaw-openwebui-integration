@@ -190,6 +190,56 @@ class DeleteSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await ocp._delete_session(gw, key))
         self.assertEqual(gw.keys, set())
 
+    async def test_a_row_without_a_session_id_is_archived_and_deleted_with_the_old_params(self):
+        """An OpenClaw whose list rows carry no sessionId: the calls name no expectedSessionId."""
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+        gw = FakeGateway([key])
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        with mock.patch.object(ocp, "_run_request", run_request):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        lifecycle = [p for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")]
+        self.assertEqual(len(lifecycle), 2)
+        self.assertTrue(all("expectedSessionId" not in p for p in lifecycle), lifecycle)
+
+    async def test_a_session_that_changed_before_the_patch_is_listed_again_and_retried_at_once(self):
+        """OpenClaw 2026.10.10 answers 'Session ... changed before patch. Retry.' while a run's last writes
+        land (6 of 26 first deletes in CI); the retry is the point, not a 30 s wait."""
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+
+        class Racing(LifecycleGateway):
+            lists = 0
+
+            async def send_request(self, method, params, timeout=10):
+                if method == "sessions.list":
+                    Racing.lists += 1
+                if method == "sessions.patch" and Racing.lists < 3:   # the first two reads are stale
+                    self.calls.append((method, params))
+                    raise RuntimeError(f"Session {params['key']} changed before patch. Retry.")
+                return await super().send_request(method, params, timeout)
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        gw = Racing([key])
+        with mock.patch.object(ocp, "_run_request", run_request), mock.patch.object(ocp, "_SESSION_CHANGED_WAIT_S", 0):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        self.assertEqual((gw.keys, Racing.lists), (set(), 3))
+
+    async def test_a_session_that_keeps_changing_is_given_up_after_a_few_tries(self):
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+
+        class Busy(LifecycleGateway):
+            async def send_request(self, method, params, timeout=10):
+                if method == "sessions.patch":
+                    self.calls.append((method, params))
+                    raise RuntimeError("Session x changed before patch. Retry.")
+                return await super().send_request(method, params, timeout)
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        gw = Busy([key])
+        with mock.patch.object(ocp, "_run_request", run_request), mock.patch.object(ocp, "_SESSION_CHANGED_WAIT_S", 0):
+            self.assertFalse(await ocp._delete_session(gw, key))
+        self.assertEqual(len([1 for m, _ in gw.calls if m == "sessions.patch"]), ocp._SESSION_CHANGED_TRIES)
+
     async def test_a_session_the_list_does_not_have_is_already_gone(self):
         gw = LifecycleGateway([])
         self.assertTrue(await ocp._delete_session(gw, "agent:title-gen:title-gen-000000000000"))

@@ -534,25 +534,37 @@ def _temporary_sessions_update(state_dir: str, change) -> dict:
         return records
 
 
+# OpenClaw answers a lifecycle patch with "Session <key> changed before patch. Retry." while the session's
+# last writes land (a run that just ended): list it again and retry within a second or two.
+_SESSION_CHANGED = "changed before patch"
+_SESSION_CHANGED_TRIES = 4
+_SESSION_CHANGED_WAIT_S = 1.0
+
+
 async def _delete_session(conn, session_key: str) -> bool:
     """Gone afterwards. Archive, then delete: an operator.write connection may
     delete only an archived session (sessions.delete `archivedOnly`)."""
-    try:
-        lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                      timeout=15)
-        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
-        if row is None:
+    for attempt in range(_SESSION_CHANGED_TRIES):
+        try:
+            lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                          timeout=15)
+            row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+            if row is None:
+                return True
+            # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+            # replacement); the id the list just gave is that session's.
+            named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+            await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+            await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                        "deleteTranscript": True, **named}, timeout=15)
             return True
-        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
-        # replacement); the id the list just gave is that session's.
-        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
-        await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True, **named}, timeout=15)
-        return True
-    except Exception as ex:
-        pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
-        return False
+        except Exception as ex:
+            if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
+                await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
+                continue
+            pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+            return False
+    return False
 
 
 async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: str, chat_id: str,

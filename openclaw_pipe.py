@@ -16047,25 +16047,37 @@ def _temporary_sessions_update(state_dir: str, change) -> dict:
         return records
 
 
+# OpenClaw answers a lifecycle patch with "Session <key> changed before patch. Retry." while the session's
+# last writes land (a run that just ended): list it again and retry within a second or two.
+_SESSION_CHANGED = "changed before patch"
+_SESSION_CHANGED_TRIES = 4
+_SESSION_CHANGED_WAIT_S = 1.0
+
+
 async def _delete_session(conn, session_key: str) -> bool:
     """Gone afterwards. Archive, then delete: an operator.write connection may
     delete only an archived session (sessions.delete `archivedOnly`)."""
-    try:
-        lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                      timeout=15)
-        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
-        if row is None:
+    for attempt in range(_SESSION_CHANGED_TRIES):
+        try:
+            lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                          timeout=15)
+            row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+            if row is None:
+                return True
+            # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+            # replacement); the id the list just gave is that session's.
+            named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+            await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+            await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                        "deleteTranscript": True, **named}, timeout=15)
             return True
-        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
-        # replacement); the id the list just gave is that session's.
-        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
-        await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True, **named}, timeout=15)
-        return True
-    except Exception as ex:
-        pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
-        return False
+        except Exception as ex:
+            if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
+                await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
+                continue
+            pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+            return False
+    return False
 
 
 async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: str, chat_id: str,
@@ -17577,6 +17589,33 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
+# What a chat title looks like, in any language: a short single line (3-5 words asked, a few more allowed),
+# no quotes or tags around or inside it, no sentence after a sentence, no "here is your title" opener, no
+# mojibake. The words are counted, not matched, so Hebrew, English and emoji titles pass alike.
+_TITLE_MAX_CHARS = 50
+_TITLE_MAX_WORDS = 9      # an emoji counts as a word
+_TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f]")
+_TITLE_SENTENCES_RE = re.compile(r"[.!?]\s+\S")
+_TITLE_QUOTES_INSIDE_RE = re.compile(r"[\"“”«»]")
+_TITLE_EXPLAINS_RE = re.compile(
+    r"^(?:i\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did)\b|i['’]|sure\b[,!:.]|here\b|title\s*:|"
+    r"(?:hebrew|english) title\b|a title\b|let me\b|okay\b[,:]|כותרת\s*:|הנה\b|בטח\b|כמובן\b)", re.I)
+# A Hebrew title read as Windows-1252 ("×ª×•…", "ðŸ…") and similar.
+_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]|(?:×[^\s\d]).*×[^\s\d]")
+
+
+def _is_a_title(title: str) -> bool:
+    if not title or len(title) > _TITLE_MAX_CHARS or len(title.split()) > _TITLE_MAX_WORDS:
+        return False
+    if _TITLE_BAD_CHARS_RE.search(title) or _TITLE_SENTENCES_RE.search(title):
+        return False
+    # One ASCII quote between letters is a Hebrew acronym (חו"ל); a pair is a quoted phrase.
+    if len(_TITLE_QUOTES_INSIDE_RE.findall(title)) > 1 or re.search(r"[“”«»]", title):
+        return False
+    return not (_TITLE_EXPLAINS_RE.search(title) or _TITLE_MOJIBAKE_RE.search(title))
+
+
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
 
 
@@ -18170,13 +18209,10 @@ class Pipe:
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
-        """Clean up raw model output into a valid title."""
-        title = raw.strip('\"\' \n\r')
-        if "\n" in title:
-            title = title.split("\n")[0].strip()
-        if len(title) > 80:
-            title = title[:77] + "..."
-        return title if title else None
+        """The title in the model's answer, or None when the answer is not a title (ELI-577c): the
+        title-gen agent sometimes explains itself instead of titling, and that was saved as the title."""
+        title = _TITLE_WRAP_QUOTES_RE.sub("", (raw or "").strip())
+        return title if _is_a_title(title) else None
 
     async def pipe(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,

@@ -12912,6 +12912,13 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                     await openclaw_pipe._delete_title_session(self.conn, "k")
                 self.assertEqual(gone.await_count, calls)
 
+    async def test_a_rambling_answer_gives_no_title(self):
+        """The real cbecc221 junk, as the run's own text."""
+        self.put(self.ev("agent", stream="assistant", data={"delta": 'Hebrew title for elbow fracture question: "'}))
+        self.put(self.ev("agent", stream="assistant", data={"delta": '\U0001F9BE שבר מרפק וזרוע" — but I\'ll use something else'}))
+        self.put(self.ev("chat", state="final"))
+        self.assertIsNone(await asyncio.wait_for(self.task, 1))
+
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
         self.assertIsNone(await asyncio.wait_for(self.task, 1))
@@ -17296,6 +17303,61 @@ class CancelledWriteFinishesTests(unittest.IsolatedAsyncioTestCase):
         src = inspect.getsource(openclaw_pipe)
         calls = re.findall(r"Chats\.upsert_message_to_chat_by_id_and_message_id\(", src)
         self.assertEqual(len(calls), 1, "a message upsert outside _owui_upsert_message")
+
+
+class CleanTitleTextTests(unittest.TestCase):
+    """ELI-577c: a title-gen answer that is not a title is never saved. cbecc221 got the agent's rambling as its
+    title ('Hebrew title for elbow fracture question: "..." — but I'll use s...')."""
+
+    clean = staticmethod(Pipe._clean_title_text)
+
+    JUNK = [
+        # the real cbecc221 title, as saved (80 chars cut)
+        'Hebrew title for elbow fracture question: "\U0001F9BE שבר מרפק וזרוע" — but I\'ll use s...',
+        'Hebrew title for a session test check: "בדיקת תקינות" with an emoji.',
+        "The earlier attempt stopped at your monthly spend limit, so no research ran at all",
+        "I can't see your UI, so I can't tell whether the tool card rendered.",
+        '<invoke_tool name="Glob">',
+        "ðŸ”‹ ×ª×•×›× ×™×ª ×ž×™×¦×•×™ ×”×ª×•×§× ×™×",              # mojibake of a Hebrew title
+        "הפלט שהתקבל מהחיפוש נחתך אחרי השורה ולכן אני עדיין לא יכול לענות",
+        "Sure! Here is a title for you",
+        "כותרת קצרה לשיחה על הוספת Kimi 2.6 ל-OpenClaw ול-OpenWebUI",
+        "Crab greeting. Another sentence about something else",
+        "Short title\nAnd then an explanation of why",
+        "\U0001F980 " + "word " * 12,
+        "`code` title",
+    ]
+    VALID = [
+        "\U0001F9B4 שבר במרפק Mason סוג 1",
+        "⚖️ השוואת Qwen4-Max ל-Opus 5.5",
+        "ספורטאז' 2018 ביד2 ומחירון",
+        "Crab Greeting Wave \U0001F980",
+        "The Great Barrier Reef Facts",
+        "טיול בחו\"ל \U0001F30D",
+        "Q&A: מודלים מקומיים",
+        "\U0001F916 דגמי שואבי Dreame ומחירים",
+        "Home Assistant: scenes & rooms",
+        "בדיחות על סרטנים \U0001F980",
+        "5×5 grid design",
+    ]
+
+    def test_an_answer_that_is_not_a_title_is_rejected(self):
+        for raw in self.JUNK:
+            with self.subTest(raw[:50]):
+                self.assertIsNone(self.clean(raw))
+
+    def test_a_real_title_in_any_language_passes_unchanged(self):
+        for raw in self.VALID:
+            with self.subTest(raw):
+                self.assertEqual(self.clean(raw), raw)
+
+    def test_wrapping_quotes_around_a_real_title_are_still_stripped(self):
+        self.assertEqual(self.clean('  "\U0001F980 Crab Greeting Wave"\n'), "\U0001F980 Crab Greeting Wave")
+        self.assertEqual(self.clean("'בדיחות על סרטנים'"), "בדיחות על סרטנים")
+
+    def test_nothing_is_nothing(self):
+        for raw in ("", "   ", '""', None):
+            self.assertIsNone(self.clean(raw))
 
 
 class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
