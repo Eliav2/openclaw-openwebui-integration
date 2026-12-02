@@ -196,9 +196,17 @@ _TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
 # Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
 _TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
 _TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
-_TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
+# A label before the title: "Title:", "Hebrew title:", "French title -", "Suggested title:", "Title (Hebrew):",
+# "Hebrew:", "English -", "כותרת מוצעת:", "כותרת בעברית:". A modifier or a language word counts only before "title"
+# (or, for Hebrew and English, as the whole label), so "New - ideas", "Final: the answer" and "Italian - recipes"
+# are kept whole, like "Best title: how to pick".
+_TITLE_LABEL_MODIFIERS = "suggested|proposed|new|final|short"
+_TITLE_LABEL_LANGUAGES = "hebrew|english|arabic|russian|french|spanish|german|italian|portuguese|chinese|japanese"
 _TITLE_LABEL_RE = re.compile(
-    r"^(?:(?:suggested |proposed )?title|hebrew|english|עברית|אנגלית|כותרת(?: מוצעת)?)\s*[:\-–—]\s+", re.I)
+    rf"^(?:(?:(?:{_TITLE_LABEL_MODIFIERS}|{_TITLE_LABEL_LANGUAGES}) )?title(?: \([^)]*\))?|hebrew|english|עברית|אנגלית|"
+    r"כותרת(?: מוצעת)?(?: בעברית| באנגלית)?)\s*[:\-–—]\s+", re.I)
 _TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
 # "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
 _TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
@@ -209,9 +217,19 @@ _TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no ti
 # A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
 _TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
 _TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
-# A leftover " is a quoted phrase, unless it is a Hebrew acronym mark (between two letters) or an inch sign (after a digit).
-_TITLE_QUOTE_RE = re.compile(r"(?<![^\W_])\"|(?<=[^\W\d_])\"(?![^\W\d_])")
-_TITLE_FANCY_QUOTES_RE = re.compile(r"[“”«»]")
+# Quotes inside a title (ELI-577e): a balanced pair around 1-4 words is a name ("הבריחה", "The Matrix") and fine in
+# a title that has other words. A " between two letters is a Hebrew acronym mark (מע"מ) and one after a digit an
+# inch sign (12"): neither is a quote. Not fine: a quote that opens the title (an answer that goes on after a quoted
+# phrase), an unbalanced or empty pair, a phrase of more than _TITLE_QUOTED_MAX_WORDS words.
+_TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
+_TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
+# A single Hebrew prefix letter (in, the, and, like, to, from, that) at the start of a word before a " that has a partner
+# later opens a quote (ב"הבריחה", ל"שקשוקה"); with no partner it is an acronym mark (מ"מ).
+# It starts a word (after whitespace or at the start, not after an opening quote) and at least two letters follow it,
+# so מ"מ, ש"ח and an acronym right after “ are marks, not openers.
+_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<!\S)([בהוכלמש])\"(?=[^\W\d_]{2})")
+_TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
+_TITLE_QUOTED_MAX_WORDS = 4
 # Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
 _TITLE_EXPLAINS_RE = re.compile(
     r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
@@ -233,6 +251,68 @@ _TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u016
 _TITLE_MOJIBAKE_HEBREW_MIN = 3
 
 
+_STRAIGHT_QUOTE = '"'
+_CLOSING_QUOTES = "”»"
+
+
+def _is_closing_quote(title: str, at: int) -> bool:
+    """Whether the quote character at `at` can close a pair: a curly or guillemet closer, or a straight " that
+    follows a non-space and is not followed by a letter or digit (so neither a quote that opens a word nor an
+    acronym mark between two letters)."""
+    char = title[at]
+    if char in _CLOSING_QUOTES:
+        return True
+    if char != _STRAIGHT_QUOTE:
+        return False
+    before = title[at - 1] if at else " "
+    after = title[at + 1] if at + 1 < len(title) else " "
+    return not before.isspace() and not after.isalnum()
+
+
+def _without_acronym_marks(title: str) -> str:
+    """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
+    what is left are real quotes; a prefix letter before a quote whose next quote character closes it gets a space
+    after it (analysis only, the title is not changed), so the quote can open a pair. The next quote character
+    decides: acronym marks are skipped (ל"ארה"ב" keeps its closing quote), and a quote that opens a word is no closer."""
+    def prefix(m):
+        # An acronym mark is skipped; another prefix mark is not (it opens a name of its own).
+        nxt = next((q for q in _TITLE_QUOTE_CHARS_RE.finditer(title, m.end())
+                    if not _TITLE_ACRONYM_OR_INCH_RE.match(title, q.start())
+                    or _TITLE_PREFIX_QUOTE_RE.match(title, q.start() - 1)), None)
+        return m.group(1) + (' "' if nxt and _is_closing_quote(title, nxt.start()) else "")
+    return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
+
+
+def _unwrap_quotes(title: str) -> str:
+    """Quotes around the whole answer come off. Otherwise a pair inside the title stays; with no pair at all, quotes
+    at its edges are noise and come off too."""
+    title = title.strip()
+    for _ in range(3):
+        closer = _TITLE_WRAPPERS.get(title[:1])
+        if len(title) > 1 and closer and title[-1] == closer and not (
+                title[0] == closer and title[0] in title[1:-1]):
+            title = title[1:-1].strip()
+        else:
+            break
+    if not _TITLE_QUOTED_RE.search(_without_acronym_marks(title)):
+        title = _TITLE_EDGE_QUOTES_RE.sub("", title)
+    return title
+
+
+def _quotes_ok(title: str) -> bool:
+    plain = _without_acronym_marks(title)
+    spans = list(_TITLE_QUOTED_RE.finditer(plain))
+    rest = _TITLE_QUOTED_RE.sub(" ", plain)
+    if _TITLE_QUOTE_CHARS_RE.search(rest):
+        return False           # a quote with no partner
+    if not spans:
+        return True
+    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS
+           or _TITLE_QUOTE_CHARS_RE.search(m.group(0)[1:-1]) for m in spans):
+        return False           # a phrase that is too long, or has a quote inside it
+    return spans[0].start() > 0 and bool(_TITLE_LETTER_RE.search(rest))   # a quote may not open the title
+
+
 def _tidy_title(raw) -> str:
     """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
     title = (raw or "").strip()
@@ -241,7 +321,7 @@ def _tidy_title(raw) -> str:
         title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
         title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
         title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
-        title = _TITLE_WRAP_QUOTES_RE.sub("", title)
+        title = _unwrap_quotes(title)
         title = _TITLE_LABEL_RE.sub("", title)
         title = _TITLE_TAIL_RE.sub("", title)
         title = title.strip()
@@ -261,7 +341,7 @@ def _is_a_title(title: str) -> bool:
         return False
     if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
         return False
-    if _sentence_break(title) or _TITLE_FANCY_QUOTES_RE.search(title) or _TITLE_QUOTE_RE.search(title):
+    if _sentence_break(title) or not _quotes_ok(title):
         return False
     # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
     if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):

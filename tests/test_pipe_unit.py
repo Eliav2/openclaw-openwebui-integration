@@ -17595,9 +17595,20 @@ class CleanTitleTextTests(unittest.TestCase):
         "Could you please share the chat?",
         "Can you send the messages",
         "Title: \"One\" and \"Two\"",
-        'Crab "Greeting" Wave',
         '"Hello World" is the title',
         "מצטער, אין לי מספיק מידע",
+        # a quote that opens the answer and goes on, an unbalanced or empty pair, a long quoted phrase
+        '"Crab Greeting" and more words',
+        'Crab "Greeting Wave',
+        'Crab Greeting" Wave',
+        'Crab "" Wave',
+        'Say "one two three four five six" now',
+        'Nested "outer "inner" outer" quotes',
+        'דיון ב"אחד שני שלושה ארבעה מ"מ"',      # five words: the closing quote after the acronym still closes it
+        'Watch "The «Matrix»" tonight',
+        "Watch «The “Matrix”» tonight",
+        'Watch "The “Matrix" tonight',
+        'מנוי ש"ח "נטפליקס',                  # an acronym mark does not close, and the quote after it has no partner
     ]
     # an answer with a wrapper: (what the model said, the title that is saved)
     CLEANED = [
@@ -17620,6 +17631,15 @@ class CleanTitleTextTests(unittest.TestCase):
         ("Title: **Elbow fracture**", "Elbow fracture"),
         ("**Title:** Elbow fracture", "Elbow fracture"),
         ("English: 'Elbow fracture'", "Elbow fracture"),
+        # a language or "suggested" before "title", or the language in brackets after it
+        ('Hebrew title: "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ('Hebrew title: \U0001F9B4 שבר במרפק', "\U0001F9B4 שבר במרפק"),
+        ("English title: Elbow fracture", "Elbow fracture"),
+        ("French title: Fracture du coude", "Fracture du coude"),
+        ("Suggested title: Elbow fracture", "Elbow fracture"),
+        ("Title (Hebrew): \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ('Title (Hebrew): "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ("כותרת בעברית: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
         ('  "\U0001F980 Crab Greeting Wave"\n', "\U0001F980 Crab Greeting Wave"),
         ("'בדיחות על סרטנים'", "בדיחות על סרטנים"),
         ("“Elbow fracture”", "Elbow fracture"),
@@ -17640,6 +17660,41 @@ class CleanTitleTextTests(unittest.TestCase):
         "מע\"מ על הזמנות מחו\"ל",
         "צה\"ל וחו\"ל",
         "12\" pizza size guide",                     # an inch sign is not a quoted phrase
+        # a balanced pair of quotes around 1-4 words, in a title that has other words (the user's own wording)
+        "\U0001F4FA הורדת \"הבריחה\" לטיסה",
+        'Crab "Greeting" Wave',
+        'Review of "The Matrix" sequel \U0001F3AC',
+        'Download "Shogun" for the flight',
+        "Plan for “Dune” movie night",
+        "Plan for «Dune» movie night",
+        'What does "idempotent" mean?',
+        'Meaning of "carpe diem"',
+        'Only "quoted" words',
+        'Two "names" and "pairs" together',
+        # Hebrew prefix letters (ב ה ו כ ל מ ש) before a quote: it opens a quote, it is not an acronym mark
+        "\U0001F4FA צפייה ב\"הבריחה\" בטיסה",
+        "מתכון ל\"שקשוקה\" ביתית",
+        "ספר ו\"אנה קרנינה\" לקיץ",
+        "סרטים מ\"הבריחה\" ועד היום",
+        "מה זה ש\"הכל\" אומר",
+        # acronym marks still work next to them (two letters or a non-prefix letter before the mark)
+        "מ\"מ בחבילה",
+        "ת\"א ומע\"מ",
+        "בא\"ב של חו\"ל",
+        # another acronym mark is never the closing quote of a prefix mark (CodeRabbit and W8 on #450)
+        "השוואת מ\"מ וס\"מ",
+        "מנוי ש\"ח של \"נטפליקס\" החודש",
+        "מחיר ש\"ח ל\"נטפליקס\" ו\"דיסני\"",
+        # a prefixed quoted name that contains an acronym keeps its closing quote (W8 on #450)
+        "מידע ל\"ארה\"ב\" לקיץ",
+        "שירות ב\"צה\"ל\" ובמילואים",
+        "דיווח ב\"מע\"מ\" לעוסקים",
+        "ל\"ארה\"ב\" ו\"צה\"ל\" יחד",
+        # an acronym inside an enclosing pair (CodeRabbit on #450): a mark after an opening quote is not a prefix mark
+        "דיון “מ\"מ” היום",
+        "דיון ב\"אחד שניים מ\"מ\" היום",
+        'Watch "The Matrix" tonight',
+        "Crab 'Greeting Wave",         # single quotes are not checked: an apostrophe is not a quote
         # abbreviations
         "Dr. Smith appointment \U0001FA7A",
         "Mr. Robot season 4 recap",
@@ -17667,6 +17722,18 @@ class CleanTitleTextTests(unittest.TestCase):
         "Compute a*b*c formula",
         # words that look like a refusal or a request and are titles
         "Title Generation",
+        # a modifier or a language word alone before ":" or "-" is the start of a title, not a label (only "Title:"
+        # forms and the bare Hebrew / English labels are cut)
+        "New - ideas for the garden",
+        "Final: the answer to everything",
+        "Short: a story about crabs",
+        "Suggested: reading for May",
+        "Proposed - changes to the plan",
+        "Italian - recipes for dinner",
+        "French: verbs to learn",
+        "Best title: how to pick one",
+        "Hebrew title ideas",
+        "English title tracks of the 90s",
         "Please Please Me lyrics",
         "Unable to Sleep tips",
         "Cannot Stop the Feeling lyrics",
