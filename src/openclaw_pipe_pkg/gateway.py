@@ -2920,6 +2920,12 @@ class _GatewayConnection:
         parsed = parse_pipe_run_id(next(iter(runs))) if len(runs) == 1 else None
         return bool(parsed and parsed["kind"] == "reply" and parsed["chat"] == chat_id)
 
+    def has_open_consumer(self, session_key: str, run_id: str) -> bool:
+        """This connection listens to `run_id` and its run has not ended (or been steered away), started or
+        not: a run a restart or a hand-over left to another listener is not one to steer into from here."""
+        consumer = self._consumers.get(f"{session_key}:{run_id}")
+        return consumer is not None and not (consumer.ended or consumer.steered)
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.

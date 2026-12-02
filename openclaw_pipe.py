@@ -7911,6 +7911,12 @@ class _GatewayConnection:
         parsed = parse_pipe_run_id(next(iter(runs))) if len(runs) == 1 else None
         return bool(parsed and parsed["kind"] == "reply" and parsed["chat"] == chat_id)
 
+    def has_open_consumer(self, session_key: str, run_id: str) -> bool:
+        """This connection listens to `run_id` and its run has not ended (or been steered away), started or
+        not: a run a restart or a hand-over left to another listener is not one to steer into from here."""
+        consumer = self._consumers.get(f"{session_key}:{run_id}")
+        return consumer is not None and not (consumer.ended or consumer.steered)
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.
@@ -18660,6 +18666,7 @@ class _PipeTurn:
         self.session_thinking_ladder = None
         self.session_model_key = None
         self.session_runtime = None
+        self.gateway_active_run_ids = []
         # (model key, ladder) last filed: the queue wait probes every 1.5 s.
         self._ladder_recorded = None
 
@@ -19158,9 +19165,21 @@ class _PipeTurn:
         channel thread; only into this chat's own run at the same model and
         thinking level."""
         return (not self.turn.attachments and not self.channel_id
-                and self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                and (self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                     or self.gateway_lists_this_chats_reply_run())
                 and self.conn.sent_settings.get(self.session_key)
                 == (self.model_override, self.requested_thinking))
+
+    def gateway_lists_this_chats_reply_run(self) -> bool:
+        """The Gateway's own row names the session's one active run, it is this chat's reply run, and this
+        connection has an open consumer for exactly that run: a run the Pipe has not seen a first event of yet
+        (`live_runs` counts a consumer only once it started) is still the one the Gateway steers into (ELI-578:
+        no 'Queued: waiting' flash before the steer). Without such a consumer (a restart mid-run, a run handed
+        over to a turn writer, an ended one) the message queues as before."""
+        ids = self.gateway_active_run_ids
+        parsed = parse_pipe_run_id(ids[0]) if len(ids) == 1 else None
+        return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
+                    and self.conn.has_open_consumer(self.session_key, ids[0]))
 
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""
@@ -20353,6 +20372,7 @@ class _PipeTurn:
                 await self.save_end_snapshot()
 
     async def _session_run_active(self) -> bool:
+        self.gateway_active_run_ids = []   # set again by the describe below, when the row names them
         # describe.status flips to 'done' during a subagent-yield gap (ELI-56),
         # so a non-active status is confirmed with sessions.list's hasActiveRun.
         try:
@@ -20377,6 +20397,7 @@ class _PipeTurn:
                             state_dir=getattr(self.pipe.valves, "STATE_DIR", "")):
                         self._ladder_recorded = (self.session_model_key, ladder)
             # There is no `activeRunId`.
+            self.gateway_active_run_ids = [i for i in row.get("activeRunIds") or [] if isinstance(i, str)]
             if row.get("hasActiveRun") or row.get("activeRunIds") or status in _ACTIVE_RUN_STATES:
                 return True
         except Exception as ex:
