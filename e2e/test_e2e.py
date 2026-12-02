@@ -318,6 +318,10 @@ def test_a_single_exchange_titles_the_chat(token):
     (OWUI's own title task is skipped). A chat with one exchange used to stay on its first message."""
     chat_id, _ = _chat_turn(token, "E2E_ECHO: only exchange")
     _wait_for_e2e_title(token, chat_id)
+    # The title run was a session of its own (agent:title-gen:title-gen-<id>): it is deleted afterwards.
+    _until("the title run's session deleted",
+           lambda: not _gw("sessions.list", {"search": "title-gen-", "limit": 50}).get("sessions"),
+           timeout_s=TURN_TIMEOUT_S)
 
 
 def test_the_second_exchange_titles_the_chat(token):
