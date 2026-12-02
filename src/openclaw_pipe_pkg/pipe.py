@@ -1646,12 +1646,15 @@ class _PipeTurn:
                 == (self.model_override, self.requested_thinking))
 
     def gateway_lists_this_chats_reply_run(self) -> bool:
-        """The Gateway's own row names the session's one active run, and it is this chat's reply run: a run
-        the Pipe has not seen a first event of yet (`live_runs` counts a consumer only once it started) is
-        still the one the Gateway steers into (ELI-578: no 'Queued: waiting' flash before the steer)."""
+        """The Gateway's own row names the session's one active run, it is this chat's reply run, and this
+        connection has an open consumer for exactly that run: a run the Pipe has not seen a first event of yet
+        (`live_runs` counts a consumer only once it started) is still the one the Gateway steers into (ELI-578:
+        no 'Queued: waiting' flash before the steer). Without such a consumer (a restart mid-run, a run handed
+        over to a turn writer, an ended one) the message queues as before."""
         ids = self.gateway_active_run_ids
         parsed = parse_pipe_run_id(ids[0]) if len(ids) == 1 else None
-        return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id)
+        return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
+                    and self.conn.has_open_consumer(self.session_key, ids[0]))
 
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""

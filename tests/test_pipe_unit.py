@@ -18542,6 +18542,33 @@ class MidRunSteeringTests(_TurnCase):
         self.assertFalse(any("Queued: waiting" in str(e) for e in self.emitted), "no Queued flash")
         await self._end_both(a, b)
 
+    async def test_a_listed_run_this_connection_does_not_listen_to_is_still_queued_behind(self):
+        """W8 on #449: the Gateway lists the reply's run, but this connection has no open consumer for it
+        (it restarted mid-run, the run was handed over to a turn writer, or its consumer ended): the Pipe
+        cannot steer into what it does not follow, so the message queues as before."""
+        cases = {
+            "no consumer (restart mid-run)": lambda consumers, key: consumers.pop(key),
+            "an ended consumer": lambda consumers, key: setattr(consumers[key], "ended", True),
+            "a consumer steered away": lambda consumers, key: setattr(consumers[key], "steered", True),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                self.conn.gateway_version = "2026.10.10"
+                gen_a = self._reply("Do 4 rounds of sleep 12", "m1")
+                first_a = asyncio.ensure_future(gen_a.__anext__())
+                await self._until_registered(self.R1)
+                self.active = True
+                self.describe_extra = {"hasActiveRun": True, "activeRunIds": [self.R1]}
+                change(self.conn._consumers, f"{self.SK}:{self.R1}")
+                gen_b = self._reply("Stop and say banana", "m2")
+                first_b = asyncio.ensure_future(gen_b.__anext__())
+                await self._spin()
+                self.assertNotIn("Stop and say banana", self.sent, name)
+                self.assertTrue(any("Queued: waiting" in str(e) for e in self.emitted), name)
+                await self._end_both((gen_a, first_a), (gen_b, first_b))
+
     async def test_a_listed_run_that_is_not_this_chats_reply_run_is_still_queued_behind(self):
         for ids in ([self.R1.replace(self.CHAT, "c0ffee00-0000-4000-8000-0000000000ff")],
                     ["announce:run-9"], [self.R1, self._run_id(7)], []):
