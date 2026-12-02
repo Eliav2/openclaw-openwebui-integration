@@ -272,9 +272,9 @@ Always on.
 
 The chat names itself with a short title and an emoji. After a reply finishes, the Pipe titles the chat from its first exchange (your first message and the first reply), starting with the first reply. The new title shows at once in the open tab's header and sidebar, with no reload.
 
-A title you chose stays. The Pipe replaces only the title Open WebUI gave the chat by itself ("New Chat", or your first message). If you renamed the chat, before its first reply or while its title was being generated, or Open WebUI's own title model named it, the Pipe leaves it. A chat still on Open WebUI's title is tried again after each finished reply (one attempt at a time per chat, and after a failure it waits two minutes, then twice as long, up to an hour), so a missed title comes with the next reply.
+A title you chose stays. The Pipe replaces only the title Open WebUI gave the chat by itself ("New Chat", or your first message). If you renamed the chat, before its first reply or while its title was being generated, or Open WebUI's own title model named it, the Pipe leaves it. A chat still on Open WebUI's title is tried again after each finished reply (one attempt at a time per chat, and after a failure it waits two minutes, then twice as long, up to an hour), so a missed title comes with the next reply. A chat whose first message you edited is titled from the edited message, and a chat whose title came from an earlier version of it counts as untitled too.
 
-<img src="../img/chat-titles-light.png" alt="A chat titled by the Pipe after its first exchange, the title in the header" width="320">
+<img src="../img/chat-titles-light.png" alt="A chat titled by the Pipe, the title in the header" width="320">
 
 Generation runs on a separate agent, `title-gen` by default, as a background task, so it never queues behind your conversation or adds to its context, and a failure never shows. The model's output is trimmed of quotes, extra lines and anything past 80 characters before it becomes the title. If that agent does not exist on your Gateway, titles are skipped silently: define a `title-gen` agent (a fast model is enough) or point `TITLE_GEN_AGENT_ID` at one you have.
 

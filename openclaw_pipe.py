@@ -17568,7 +17568,9 @@ def _title_is_owui_default(title, chat: dict) -> bool:
 _TITLE_BACKOFF_BASE_S = 120.0
 _TITLE_BACKOFF_MAX_S = 3600.0
 _TITLE_STATE_LIMIT = 1000
-_TITLE_STATE = {"inflight": set(), "failed": {}}   # chat id -> (failures, retry not before)
+# inflight: chat ids; failed: chat id -> (failures, retry not before); chosen: chat id -> the chosen title
+# last seen (a turn of a chat whose title is unchanged since is not read again).
+_TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
 def _title_clock() -> float:
@@ -17583,6 +17585,14 @@ def _title_back_off(chat_id: str) -> None:
     if len(failed) > _TITLE_STATE_LIMIT:
         for old in sorted(failed, key=lambda k: failed[k][1])[:_TITLE_STATE_LIMIT // 2]:
             del failed[old]
+
+
+def _title_remember_chosen(chat_id: str, title) -> None:
+    chosen = _TITLE_STATE["chosen"]
+    chosen.pop(chat_id, None)
+    chosen[chat_id] = title
+    while len(chosen) > _TITLE_STATE_LIMIT:
+        del chosen[next(iter(chosen))]
 
 
 def _title_may_try(chat_id: str) -> bool:
@@ -18018,7 +18028,9 @@ class Pipe:
         assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
         if not user_msgs:
             return
-        user_text = _message_text(user_msgs[0].get("content"))[:400]
+        # Without Open WebUI's file context (`<details>`) and images: what the user typed.
+        user_text = (_owui_title_from_message(user_msgs[0].get("content")) or
+                     _message_text(user_msgs[0].get("content")))[:400]
         assistant_preview = (_message_text(assistant_msgs[0].get("content")) if assistant_msgs else "").strip()
         assistant_preview = (assistant_preview or visible_message_text)[:400]
 
@@ -18028,16 +18040,20 @@ class Pipe:
         _TITLE_STATE["inflight"].add(chat_id)
         try:
             from open_webui.models.chats import Chats
-            # Most turns find a chosen title: read the title alone, not the whole chat.
+            # Most turns find a chosen title that no one changed: read the title alone, not the whole chat.
+            # Whether a title is Open WebUI's own is decided only by the full check below, never by
+            # comparing it with the request's first message (an attached file or an edit changes that).
             read_title = getattr(Chats, "get_chat_title_by_id", None)
-            if read_title is not None:
-                title_now = await read_title(chat_id)
-                if (title_now not in (None, "", _OWUI_NEW_CHAT_TITLE)
-                        and title_now != _owui_title_from_message(user_msgs[0].get("content"))):
-                    return
+            title_now = await read_title(chat_id) if read_title is not None else None
+            if title_now is not None and _TITLE_STATE["chosen"].get(chat_id) == title_now:
+                return
             chat = await Chats.get_chat_by_id(chat_id)
             # No row yet (Open WebUI has not saved the chat): nothing to title; the next turn tries.
-            if chat is None or not _title_is_owui_default(chat.title, chat.chat):
+            if chat is None:
+                return
+            if not _title_is_owui_default(chat.title, chat.chat):
+                _title_remember_chosen(chat_id, chat.title)
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen; no title")
                 return
             pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
@@ -18115,6 +18131,16 @@ class Pipe:
                 if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
                     pipe_log(f"Auto-title: title run failed: {data.get('error')}")
                     return None
+                if payload.get("stream") == "lifecycle" and data.get("phase") == "end":
+                    # The run's end (a retired connection sends it too, and no event follows): what the
+                    # run wrote, else its transcript, else no title. Never wait for a final that may not come.
+                    if text.strip():
+                        return self._clean_title_text(text)
+                    try:
+                        found, whole = _history_text_for_run(await conn.session_history(title_session, limit=10), run_id)
+                    except Exception:
+                        return None
+                    return self._clean_title_text(whole) if found and whole else None
                 if payload.get("state") in ("error", "aborted"):
                     return None
                 if payload.get("state") == "final":

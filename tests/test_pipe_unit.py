@@ -12855,6 +12855,19 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                   "row": {"hasActiveRun": False, "status": "done", "lastRunId": self.run}})
         self.assertEqual(await asyncio.wait_for(self.task, 1), "Title Here")
 
+    async def test_a_run_end_with_no_final_ends_the_wait(self):
+        """A retired connection ends its replies with a lifecycle `end` and nothing after: the wait must
+        not outlive it (the chat would stay marked in flight)."""
+        self.put(self.ev("agent", stream="assistant", data={"delta": "Half a title"}))
+        self.put(self.ev("agent", stream="lifecycle", data={"phase": "end"}))
+        self.assertEqual(await asyncio.wait_for(self.task, 1), "Half a title")
+        self.assertFalse(self.conn._consumers)
+
+    async def test_a_run_end_with_no_text_reads_the_transcript_or_gives_no_title(self):
+        self.put(self.ev("agent", stream="lifecycle", data={"phase": "end"}))
+        self.assertIsNone(await asyncio.wait_for(self.task, 1))
+        self.assertFalse(self.conn._consumers)
+
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
         self.assertIsNone(await asyncio.wait_for(self.task, 1))
@@ -17289,6 +17302,7 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
         self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
         openclaw_pipe._TITLE_STATE["inflight"].clear()
         openclaw_pipe._TITLE_STATE["failed"].clear()
+        openclaw_pipe._TITLE_STATE["chosen"].clear()
 
     def rename(self, title):
         self.chat.title, self.chat.chat = title, {**self.chat.chat, "title": title}
@@ -17401,17 +17415,69 @@ class AutoTitleEveryTurnTests(AutoTitleTests):
         self.assertEqual(self.generated_for(), [])
         self.assertEqual(self.title_events(), [])
 
-    async def test_a_chosen_title_is_found_without_reading_the_whole_chat(self):
-        """Every finished turn asks: the title alone, not a chat that can be megabytes."""
+    async def test_a_chosen_title_is_read_once_then_by_its_title_alone(self):
+        """Every finished turn asks. A chat whose chosen title did not change since is not read again
+        (a chat can be megabytes); a rename is looked at again."""
+        self.rename("W3 · a worker chat")
         chats = sys.modules["open_webui.models.chats"].Chats
-        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(return_value="W3 · a worker chat"))
-        chats.get_chat_by_id = staticmethod(mock.AsyncMock(side_effect=AssertionError("read the whole chat")))
-        await self.turn([{"role": "user", "content": "hello there"}])
+        reads = []
+
+        async def whole(chat_id):
+            reads.append(chat_id)
+            return copy.deepcopy(self.chat)
+        chats.get_chat_by_id = staticmethod(whole)
+        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(side_effect=lambda _id: self.chat.title))
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)
+        await self.turn(one)
+        self.assertEqual(reads, [self.CHAT])
         self.assertEqual(self.generated_for(), [])
-        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(return_value="hello there"))   # the default
-        chats.get_chat_by_id = staticmethod(mock.AsyncMock(return_value=self.chat))
-        await self.turn([{"role": "user", "content": "hello there"}])
+        self.rename("W3 · renamed again")
+        await self.turn(one)
+        self.assertEqual(reads, [self.CHAT, self.CHAT])
+        self.assertEqual(self.generated_for(), [])
+
+    async def test_a_default_title_made_from_another_first_message_is_still_titled(self):
+        """The title is Open WebUI's own when it is some root message's (an edited first message): the
+        saved chat decides, not the request's first message."""
+        self.chat.chat["history"]["messages"]["q0"] = {
+            "id": "q0", "role": "user", "parentId": None, "childrenIds": [], "content": "the message before the edit"}
+        self.rename("the message before the edit")
+        await self.turn([{"role": "user", "content": "hello there"}], reply="Hi!")
         self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_first_message_with_an_attached_file_is_titled(self):
+        """The request's first message carries the file's text before what was typed; the saved title is
+        what was typed. The title is still Open WebUI's own, and the prompt has what was typed."""
+        context = '<details type="file"><summary>notes.txt</summary>long file text</details>'
+        await self.turn([{"role": "user", "content": context + "hello there"}], reply="Hi!")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi!")])
+
+    async def test_a_cancelled_attempt_is_released_and_not_counted_as_a_failure(self):
+        started = asyncio.Event()
+
+        async def hang(*_a, **_k):
+            started.set()
+            await asyncio.Event().wait()
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=hang)
+        task = asyncio.ensure_future(self.turn([{"role": "user", "content": "hello there"}]))
+        await asyncio.wait_for(started.wait(), 5)
+        self.assertEqual(openclaw_pipe._TITLE_STATE["inflight"], {self.CHAT})
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(openclaw_pipe._TITLE_STATE["inflight"], set())
+        self.assertEqual(openclaw_pipe._TITLE_STATE["failed"], {})
+
+    async def test_the_back_off_and_chosen_state_stay_bounded(self):
+        limit = openclaw_pipe._TITLE_STATE_LIMIT
+        for n in range(limit + 50):
+            openclaw_pipe._title_back_off(f"chat-{n}")
+            openclaw_pipe._title_remember_chosen(f"chat-{n}", "t")
+        self.assertLessEqual(len(openclaw_pipe._TITLE_STATE["failed"]), limit)
+        self.assertLessEqual(len(openclaw_pipe._TITLE_STATE["chosen"]), limit)
+        self.assertIn(f"chat-{limit + 49}", openclaw_pipe._TITLE_STATE["chosen"])   # the newest stays
 
     async def test_a_chat_open_webui_has_not_saved_yet_is_skipped_without_a_back_off(self):
         await self.turn([{"role": "user", "content": "hello there"}], chat_id="not-saved-yet")
