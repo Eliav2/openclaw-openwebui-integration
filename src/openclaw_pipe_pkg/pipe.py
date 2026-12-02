@@ -196,7 +196,8 @@ _TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
 # Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
 _TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
 _TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
-_TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
 _TITLE_LABEL_RE = re.compile(
     r"^(?:(?:suggested |proposed )?title|hebrew|english|עברית|אנגלית|כותרת(?: מוצעת)?)\s*[:\-–—]\s+", re.I)
 _TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
@@ -209,9 +210,14 @@ _TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no ti
 # A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
 _TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
 _TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
-# A leftover " is a quoted phrase, unless it is a Hebrew acronym mark (between two letters) or an inch sign (after a digit).
-_TITLE_QUOTE_RE = re.compile(r"(?<![^\W_])\"|(?<=[^\W\d_])\"(?![^\W\d_])")
-_TITLE_FANCY_QUOTES_RE = re.compile(r"[“”«»]")
+# Quotes inside a title (ELI-577e): a balanced pair around 1-4 words is a name ("הבריחה", "The Matrix") and fine in
+# a title that has other words. A " between two letters is a Hebrew acronym mark (מע"מ) and one after a digit an
+# inch sign (12"): neither is a quote. Not fine: a quote that opens the title (an answer that goes on after a quoted
+# phrase), an unbalanced or empty pair, a phrase of more than _TITLE_QUOTED_MAX_WORDS words.
+_TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
+_TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
+_TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
+_TITLE_QUOTED_MAX_WORDS = 4
 # Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
 _TITLE_EXPLAINS_RE = re.compile(
     r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
@@ -233,6 +239,35 @@ _TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u016
 _TITLE_MOJIBAKE_HEBREW_MIN = 3
 
 
+def _unwrap_quotes(title: str) -> str:
+    """Quotes around the whole answer come off. Otherwise a pair inside the title stays; with no pair at all, quotes
+    at its edges are noise and come off too."""
+    title = title.strip()
+    for _ in range(3):
+        closer = _TITLE_WRAPPERS.get(title[:1])
+        if len(title) > 1 and closer and title[-1] == closer and not (
+                title[0] == closer and title[0] in title[1:-1]):
+            title = title[1:-1].strip()
+        else:
+            break
+    if not _TITLE_QUOTED_RE.search(_TITLE_ACRONYM_OR_INCH_RE.sub("", title)):
+        title = _TITLE_EDGE_QUOTES_RE.sub("", title)
+    return title
+
+
+def _quotes_ok(title: str) -> bool:
+    plain = _TITLE_ACRONYM_OR_INCH_RE.sub("", title)
+    spans = list(_TITLE_QUOTED_RE.finditer(plain))
+    rest = _TITLE_QUOTED_RE.sub(" ", plain)
+    if _TITLE_QUOTE_CHARS_RE.search(rest):
+        return False           # a quote with no partner
+    if not spans:
+        return True
+    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS for m in spans):
+        return False
+    return spans[0].start() > 0 and bool(_TITLE_LETTER_RE.search(rest))   # a quote may not open the title
+
+
 def _tidy_title(raw) -> str:
     """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
     title = (raw or "").strip()
@@ -241,7 +276,7 @@ def _tidy_title(raw) -> str:
         title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
         title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
         title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
-        title = _TITLE_WRAP_QUOTES_RE.sub("", title)
+        title = _unwrap_quotes(title)
         title = _TITLE_LABEL_RE.sub("", title)
         title = _TITLE_TAIL_RE.sub("", title)
         title = title.strip()
@@ -261,7 +296,7 @@ def _is_a_title(title: str) -> bool:
         return False
     if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
         return False
-    if _sentence_break(title) or _TITLE_FANCY_QUOTES_RE.search(title) or _TITLE_QUOTE_RE.search(title):
+    if _sentence_break(title) or not _quotes_ok(title):
         return False
     # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
     if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):
