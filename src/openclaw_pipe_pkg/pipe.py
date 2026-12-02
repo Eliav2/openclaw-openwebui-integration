@@ -272,10 +272,11 @@ def _is_a_title(title: str) -> bool:
 
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
 
-# A title run's temp session is deleted only at a quiet moment (history._quiet_before_session_change): not while
-# the Gateway lists a pending approval, and not while one of this Pipe's turns is open (its turn holds the card
-# or question). A pending approval at the cap skips the delete and leaves the session: a leaked session is
-# cheap, a cancelled approval is not.
+# The Pipe changes sessions (a title run's temp session is created and later deleted) only at a quiet moment
+# (history._quiet_session_change): never while the Gateway lists a pending approval, never while one of its turns
+# is open (its turn holds the card or question), and a turn never starts in the middle of one of these changes.
+# A pending approval skips a title attempt (the next turn tries again) and, at the 10 minute cap, a delete (the
+# session stays): a leaked session is cheap, a cancelled approval is not.
 _TURNS_IN_FLIGHT = 0
 
 
@@ -283,21 +284,17 @@ def _turns_open() -> bool:
     return _TURNS_IN_FLIGHT > 0
 
 
-async def _wait_for_quiet_gateway(conn) -> None:
-    await _quiet_before_session_change(conn, _turns_open)
-
-
 async def _delete_title_session(conn, session_key: str) -> None:
     """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
     after a short wait, so a leak needs two failures in a row. An approval still pending after the
-    wait leaves the session (`_DeleteHeldBack`): no second try."""
-    quiet = functools.partial(_wait_for_quiet_gateway, conn)
+    wait leaves the session (`_ChangeHeldBack`): no second try."""
+    quiet = functools.partial(_quiet_session_change, conn, _turns_open)
     try:
-        if await _delete_session(conn, session_key, before_attempt=quiet):
+        if await _delete_session(conn, session_key, session_change=quiet):
             return
         await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
-        await _delete_session(conn, session_key, before_attempt=quiet)
-    except _DeleteHeldBack:
+        await _delete_session(conn, session_key, session_change=quiet)
+    except _ChangeHeldBack:
         pipe_log(f"[title] session {session_key[-24:]} left: an approval was still pending")
 
 
@@ -786,7 +783,11 @@ class Pipe:
             pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
             owner = await _sender_is_owner(conn, session_key)
-            title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            try:
+                title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            except _ChangeHeldBack:
+                pipe_log(f"Auto-title: chat {chat_id}: an approval is pending; the next turn tries again")
+                return
             if not title:
                 _title_back_off(chat_id)
                 return
@@ -823,13 +824,21 @@ class Pipe:
         run_id = f"title-{title_session}"
         # Listen before sending: a fast run can end before chat.send returns.
         queue = conn.register_consumer(title_session, run_id)
+        sent = False
         try:
             try:
-                resp = await _run_request(
-                    conn, RUN_SEND,
-                    dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
-                    timeout=15, owner=owner,
-                )
+                # Creating the session is a session change: not with an approval pending (_ChangeHeldBack
+                # ends the attempt without a back-off), and open turns do not hold it (the title is of a
+                # reply that just ended; the delete is what waits for them).
+                async with _quiet_session_change(conn, _turns_open, 0.0):
+                    sent = True
+                    resp = await _run_request(
+                        conn, RUN_SEND,
+                        dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
+                        timeout=15, owner=owner,
+                    )
+            except _ChangeHeldBack:
+                raise
             except Exception as e:
                 pipe_log(f"Auto-title: chat.send failed: {e}")
                 return None
@@ -878,7 +887,8 @@ class Pipe:
             conn.unregister_consumer(title_session, run_id)
             # The title run is a session of its own and nothing else would ever delete it. In the
             # background: the title is shown without waiting for the archive and the delete.
-            spawn_background(_delete_title_session(conn, title_session))
+            if sent:
+                spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
@@ -913,6 +923,7 @@ class Pipe:
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
             global _TURNS_IN_FLIGHT
+            await _wait_for_no_session_change()
             _TURNS_IN_FLIGHT += 1
             try:
                 async with contextlib.aclosing(self._pipe_impl(
