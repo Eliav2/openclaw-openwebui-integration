@@ -469,6 +469,46 @@ class RunTests(_Db):
         self.assertEqual(self.events[-1]["data"]["content"], "note answer")
         self.assertTrue(self.events[-1]["data"]["done"])
 
+    async def test_a_replayed_turn_counts_as_open_and_starts_outside_a_session_change(self):
+        """ELI-577d: a kept message run again is a turn like any other. It waits for a session change in
+        progress before it starts, and it counts as open while it runs (a session change never starts
+        inside it), also when it ends with an error."""
+        seen = []
+
+        async def fake_impl(self_, body, emitter, **kw):
+            seen.append((openclaw_pipe._SESSION_CHANGING, openclaw_pipe._TURNS_IN_FLIGHT))
+            yield "answer"
+            await openclaw_pipe._pending_delivered(CHAT, M1)
+
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        release = asyncio.Event()
+
+        async def change():
+            gw = types.SimpleNamespace(gateway_methods=())
+            async with openclaw_pipe._quiet_session_change(gw):
+                await release.wait()
+        changing = asyncio.ensure_future(change())
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertEqual(openclaw_pipe._SESSION_CHANGING, 1)
+        run = asyncio.ensure_future(self.run_with(fake_impl))
+        await asyncio.sleep(0.1)
+        self.assertEqual(seen, [], "the replayed turn started in the middle of a session change")
+        release.set()
+        await asyncio.wait_for(changing, 1)
+        self.assertTrue(await asyncio.wait_for(run, 5))
+        self.assertEqual(seen, [(0, before + 1)])
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before, "the replayed turn must release its count")
+
+    async def test_a_replayed_turn_that_fails_releases_its_count(self):
+        async def fake_impl(self_, body, emitter, **kw):
+            raise RuntimeError("boom")
+            yield
+
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        await self.run_with(fake_impl)
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before)
+
     async def test_the_tool_cards_of_the_run_are_kept(self):
         async def fake_impl(self_, body, emitter, **kw):
             yield "before "

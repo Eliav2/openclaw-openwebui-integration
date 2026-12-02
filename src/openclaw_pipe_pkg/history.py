@@ -624,10 +624,14 @@ async def _quiet_session_change(conn, turns_open=None, max_wait_s=None):
 
 async def _wait_for_no_session_change() -> None:
     """A turn starts only when none of the Pipe's own session changes is in progress (a few hundred
-    milliseconds at most; bounded)."""
+    milliseconds at most). Bounded on purpose: a user's turn is never held longer than the cap, and a log line
+    says when the cap was hit with a change still running (that turn may lose an approval it asks meanwhile)."""
     deadline = time.monotonic() + _TURN_START_WAIT_MAX_S
     while _SESSION_CHANGING > 0 and time.monotonic() < deadline:
         await asyncio.sleep(_TURN_START_POLL_S)
+    if _SESSION_CHANGING > 0:
+        pipe_log(f"[warning] a turn starts with a session change still running after {_TURN_START_WAIT_MAX_S:g} s "
+                 "(a slow Gateway): a plugin approval it asks in the next moments may be cancelled")
 
 
 async def _delete_session(conn, session_key: str, session_change=None) -> bool:
@@ -662,19 +666,20 @@ async def _delete_session(conn, session_key: str, session_change=None) -> bool:
     return False
 
 
-async def _delete_unless_approval_pending(conn, session_key: str) -> bool:
-    """The cleanup runs inside a turn, so only a pending approval holds it (the turn must not block
-    itself); one still pending after the wait leaves the session and its record for the next turn."""
+async def _delete_unless_approval_pending(conn, session_key: str, turns_open=None) -> bool:
+    """The cleanup starts inside a turn of its own, so that turn must not hold it: `turns_open` tells
+    whether ANOTHER turn is open (a pending approval always holds it). One still pending after the wait
+    leaves the session and its record for the next turn."""
     try:
         return await _delete_session(conn, session_key,
-                                     session_change=functools.partial(_quiet_session_change, conn))
+                                     session_change=functools.partial(_quiet_session_change, conn, turns_open))
     except _ChangeHeldBack:
         pipe_log(f"[history] session {session_key[-24:]} left: an approval was still pending")
         return False
 
 
 async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: str, chat_id: str,
-                                   user_id: str) -> None:
+                                   user_id: str, turns_open=None) -> None:
     """On each of the user's turns: record the session if its chat is temporary, then
     delete the user's sessions whose chats Open WebUI forgot. Any chat's turn, so a
     side chat's session goes even if the user never opens another one. The file
@@ -691,7 +696,7 @@ async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: s
     gone = [key for key, rec in records.items()
             if key != session_key and isinstance(rec, dict) and rec.get("user_id") == user_id
             and not await _temporary_chat_alive(request, rec.get("chat_id") or "")]
-    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key)]
+    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key, turns_open)]
     if deleted:
         await asyncio.to_thread(_temporary_sessions_update, state_dir,
                                 lambda r: [r.pop(key, None) for key in deleted])

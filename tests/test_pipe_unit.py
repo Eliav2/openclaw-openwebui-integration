@@ -13098,6 +13098,27 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("the call failed")
         self.assertEqual(openclaw_pipe._SESSION_CHANGING, 0)
 
+    async def test_a_turn_started_after_the_cap_with_a_change_still_running_logs_a_warning(self):
+        with mock.patch.object(openclaw_pipe, "_SESSION_CHANGING", 1), \
+                mock.patch.object(openclaw_pipe, "_TURN_START_WAIT_MAX_S", 0.03), \
+                mock.patch.object(openclaw_pipe, "pipe_log") as log:
+            await asyncio.wait_for(openclaw_pipe._wait_for_no_session_change(), 1)
+        self.assertTrue(any("[warning]" in str(c.args[0]) and "session change still running" in str(c.args[0])
+                            for c in log.call_args_list), log.call_args_list)
+        with mock.patch.object(openclaw_pipe, "pipe_log") as log:       # no change running: no warning
+            await openclaw_pipe._wait_for_no_session_change()
+        log.assert_not_called()
+
+    async def test_a_turn_spawned_task_tells_its_own_turn_from_others(self):
+        own, other = object(), object()
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", {own}), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            self.assertFalse(openclaw_pipe._other_turns_open(own))
+            self.assertTrue(openclaw_pipe._other_turns_open(other))
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", {own, other}), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 2):
+            self.assertTrue(openclaw_pipe._other_turns_open(own))
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", set()), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            self.assertTrue(openclaw_pipe._other_turns_open(own), "its own turn ended, another one is open")
+
     async def test_a_turn_does_not_wait_longer_than_the_limit_for_a_change(self):
         with mock.patch.object(openclaw_pipe, "_SESSION_CHANGING", 1), \
                 mock.patch.object(openclaw_pipe, "_TURN_START_WAIT_MAX_S", 0.05):

@@ -278,10 +278,36 @@ _TITLE_SESSION_DELETE_RETRY_S = 30.0
 # A pending approval skips a title attempt (the next turn tries again) and, at the 10 minute cap, a delete (the
 # session stays): a leaked session is cheap, a cancelled approval is not.
 _TURNS_IN_FLIGHT = 0
+_OPEN_TURNS: set = set()        # a token per open turn, so a task a turn spawned can tell its own turn from others
+_CURRENT_TURN: contextvars.ContextVar = contextvars.ContextVar("pipe_turn", default=None)
 
 
 def _turns_open() -> bool:
     return _TURNS_IN_FLIGHT > 0
+
+
+def _other_turns_open(own) -> bool:
+    """Whether a turn other than `own` is open (a task a turn spawned must not wait for that turn itself)."""
+    return _TURNS_IN_FLIGHT - (1 if own in _OPEN_TURNS else 0) > 0
+
+
+@contextlib.asynccontextmanager
+async def _turn_in_flight():
+    """Every turn that reaches the Gateway runs inside this: Open WebUI's request (`Pipe.pipe`) and a kept
+    message run again (`_pending_run`). It starts only when none of the Pipe's own session changes is
+    running, and counts as open until it ends: a session change never starts inside it."""
+    global _TURNS_IN_FLIGHT
+    await _wait_for_no_session_change()
+    # No await from here to the increment: a session change cannot start in between.
+    token = object()
+    _CURRENT_TURN.set(token)
+    _OPEN_TURNS.add(token)
+    _TURNS_IN_FLIGHT += 1
+    try:
+        yield
+    finally:
+        _TURNS_IN_FLIGHT -= 1
+        _OPEN_TURNS.discard(token)
 
 
 async def _delete_title_session(conn, session_key: str) -> None:
@@ -922,19 +948,13 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            global _TURNS_IN_FLIGHT
-            await _wait_for_no_session_change()
-            _TURNS_IN_FLIGHT += 1
-            try:
-                async with contextlib.aclosing(self._pipe_impl(
-                    body, __event_emitter__, __event_call__=__event_call__,
-                    __user__=__user__, __metadata__=__metadata__, __request__=__request__,
-                    __task__=__task__, __task_body__=__task_body__,
-                )) as turn_gen:
-                    async for item in turn_gen:
-                        yield item
-            finally:
-                _TURNS_IN_FLIGHT -= 1
+            async with _turn_in_flight(), contextlib.aclosing(self._pipe_impl(
+                body, __event_emitter__, __event_call__=__event_call__,
+                __user__=__user__, __metadata__=__metadata__, __request__=__request__,
+                __task__=__task__, __task_body__=__task_body__,
+            )) as turn_gen:
+                async for item in turn_gen:
+                    yield item
 
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
@@ -1283,9 +1303,10 @@ class _PipeTurn:
             self.system_note += pending_agent_note(self.pending_sent_at)
         if not self.channel_id and self.owui_origin_chat_id and self.owui_origin_user_id:
             # A temporary chat's session is the Pipe's to delete once Open WebUI forgets the chat.
+            own_turn = _CURRENT_TURN.get()
             spawn_background(_temporary_sessions_tend(
                 self.conn, self.__request__, state_dir, self.session_key, self.owui_origin_chat_id,
-                self.owui_origin_user_id))
+                self.owui_origin_user_id, turns_open=lambda: _other_turns_open(own_turn)))
         # The file context goes once per session; a command goes without it.
         file_context, file_context_record = "", None
         if self.file_context and not command and not self._send_texts and not self.channel_id:
