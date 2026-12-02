@@ -17508,6 +17508,26 @@ class AutoTitleEveryTurnTests(AutoTitleTests):
         self.assertEqual(self.pipe._generate_title_text.await_count, 1)
         self.assertEqual(self.chat.title, self.GENERATED)
 
+    async def test_one_message_to_two_models_gives_one_title_attempt(self):
+        """Both replies finish in the same chat (the same chat id): while the first title attempt runs the
+        second reply's is not started, and once the chat is titled the second finds a chosen title."""
+        one = [{"role": "user", "content": "hello there"}]
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_a, **_k):
+            started.set()
+            await release.wait()
+            return self.GENERATED
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=slow)
+        first = asyncio.ensure_future(self.turn(one, reply="model A"))
+        await asyncio.wait_for(started.wait(), 5)
+        await self.turn(one, reply="model B")          # while A's attempt runs
+        release.set()
+        await first
+        await self.turn(one, reply="model B, later")   # after A's title is saved
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
     async def test_a_failed_attempt_backs_off_then_tries_again(self):
         now = [1000.0]
         patcher = mock.patch.object(openclaw_pipe, "_title_clock", lambda: now[0])
