@@ -541,10 +541,14 @@ _SESSION_CHANGED_TRIES = 4
 _SESSION_CHANGED_WAIT_S = 1.0
 
 
-async def _delete_session(conn, session_key: str) -> bool:
+async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
     """Gone afterwards. Archive, then delete: an operator.write connection may
-    delete only an archived session (sessions.delete `archivedOnly`)."""
+    delete only an archived session (sessions.delete `archivedOnly`).
+    `before_attempt`, an async callable, is awaited before every attempt: the caller holds the
+    delete back while it must not touch sessions (ELI-577c, see `_wait_for_no_turn`)."""
     for attempt in range(_SESSION_CHANGED_TRIES):
+        if before_attempt is not None:
+            await before_attempt()
         try:
             lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
                                           timeout=15)

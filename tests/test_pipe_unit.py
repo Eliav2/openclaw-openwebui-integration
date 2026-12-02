@@ -12544,6 +12544,43 @@ class SupersededLoadTests(unittest.IsolatedAsyncioTestCase):
         out = await self.turn(pipe)
         self.assertTrue(out and "retired" in out[-1], out)  # its own path, here the retired conn
 
+    async def test_a_turn_counts_as_in_flight_until_its_generator_ends(self):
+        """ELI-577c: a title session is not deleted while a turn is open (an approval card is held by its turn)."""
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+        seen = []
+
+        async def impl(*a, **kw):
+            seen.append(openclaw_pipe._TURNS_IN_FLIGHT)
+            yield "x"
+            raise RuntimeError("the turn failed")
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            with self.assertRaises(RuntimeError):
+                await self.turn(pipe)
+        self.assertEqual(seen, [before + 1])
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before, "a failed turn must release its count")
+
+    async def test_a_turn_closed_early_releases_its_count(self):
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+
+        async def impl(*a, **kw):
+            yield "x"
+            yield "y"
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        body = {"model": "openclaw_gateway.m", "messages": [{"role": "user", "content": "hi"}]}
+        meta = {"chat_id": "c1", "message_id": "m1", "session_id": "s1"}
+
+        async def emit(_):
+            pass
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            gen = pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object())
+            await gen.__anext__()
+            self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before + 1)
+            await gen.aclose()
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before)
+
     async def test_a_failed_lookup_serves_the_turn_here(self):
         self.current = RuntimeError("db locked")
         out = await self.turn(openclaw_pipe.Pipe())
@@ -12894,7 +12931,7 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(self.task, 1)
                     for _ in range(5):
                         await asyncio.sleep(0)
-                    gone.assert_awaited_once_with(self.conn, self.sk)
+                    gone.assert_awaited_once_with(self.conn, self.sk, before_attempt=openclaw_pipe._wait_for_no_turn)
 
     async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
         """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
@@ -12903,6 +12940,33 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                                   mock.AsyncMock(side_effect=[False, True])) as gone:
             await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
         self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
+
+    async def test_the_delete_waits_while_a_turn_is_in_flight(self):
+        """CI on #447: a session change on the Gateway invalidates the plugin approval being asked
+        ("Approval requester authority changed"), so a title session is not deleted while a turn of
+        this Pipe is open (an approval card or a question is held open by its turn)."""
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_no_turn())
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the wait ended while a turn was in flight")
+            with mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 0):
+                await asyncio.wait_for(task, 1)
+
+    async def test_the_wait_for_no_turn_gives_up_after_the_limit(self):
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            await asyncio.wait_for(openclaw_pipe._wait_for_no_turn(), 1)
+
+    async def test_the_title_delete_is_held_back_before_every_attempt(self):
+        seen = []
+        async def delete(conn, key, before_attempt=None):
+            seen.append(before_attempt)
+            return len(seen) > 1
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            await openclaw_pipe._delete_title_session(self.conn, "k")
+        self.assertEqual(seen, [openclaw_pipe._wait_for_no_turn] * 2)
 
     async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
         with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):

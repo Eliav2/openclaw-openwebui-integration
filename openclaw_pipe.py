@@ -16054,10 +16054,14 @@ _SESSION_CHANGED_TRIES = 4
 _SESSION_CHANGED_WAIT_S = 1.0
 
 
-async def _delete_session(conn, session_key: str) -> bool:
+async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
     """Gone afterwards. Archive, then delete: an operator.write connection may
-    delete only an archived session (sessions.delete `archivedOnly`)."""
+    delete only an archived session (sessions.delete `archivedOnly`).
+    `before_attempt`, an async callable, is awaited before every attempt: the caller holds the
+    delete back while it must not touch sessions (ELI-577c, see `_wait_for_no_turn`)."""
     for attempt in range(_SESSION_CHANGED_TRIES):
+        if before_attempt is not None:
+            await before_attempt()
         try:
             lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
                                           timeout=15)
@@ -17672,14 +17676,28 @@ def _is_a_title(title: str) -> bool:
 
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
 
+# Every session change on the Gateway (an archive, a delete) invalidates the plugin approvals that are being
+# asked at that moment ("Approval requester authority changed": the tool call is blocked, and the card the
+# user clicks is moot). Deleting a title run's temp session is such a change, so it waits until none of this
+# Pipe's turns is in flight (a turn holds its approval card or question open), at most this long.
+_TURNS_IN_FLIGHT = 0
+_QUIET_POLL_S = 1.0
+_QUIET_MAX_WAIT_S = 600.0
+
+
+async def _wait_for_no_turn() -> None:
+    deadline = time.monotonic() + _QUIET_MAX_WAIT_S
+    while _TURNS_IN_FLIGHT > 0 and time.monotonic() < deadline:
+        await asyncio.sleep(_QUIET_POLL_S)
+
 
 async def _delete_title_session(conn, session_key: str) -> None:
     """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
     after a short wait, so a leak needs two failures in a row."""
-    if await _delete_session(conn, session_key):
+    if await _delete_session(conn, session_key, before_attempt=_wait_for_no_turn):
         return
     await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
-    await _delete_session(conn, session_key)
+    await _delete_session(conn, session_key, before_attempt=_wait_for_no_turn)
 
 
 def _title_clock() -> float:
@@ -18293,13 +18311,18 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            async with contextlib.aclosing(self._pipe_impl(
-                body, __event_emitter__, __event_call__=__event_call__,
-                __user__=__user__, __metadata__=__metadata__, __request__=__request__,
-                __task__=__task__, __task_body__=__task_body__,
-            )) as turn_gen:
-                async for item in turn_gen:
-                    yield item
+            global _TURNS_IN_FLIGHT
+            _TURNS_IN_FLIGHT += 1
+            try:
+                async with contextlib.aclosing(self._pipe_impl(
+                    body, __event_emitter__, __event_call__=__event_call__,
+                    __user__=__user__, __metadata__=__metadata__, __request__=__request__,
+                    __task__=__task__, __task_body__=__task_body__,
+                )) as turn_gen:
+                    async for item in turn_gen:
+                        yield item
+            finally:
+                _TURNS_IN_FLIGHT -= 1
 
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
