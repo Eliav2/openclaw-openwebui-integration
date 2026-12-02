@@ -12931,7 +12931,9 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(self.task, 1)
                     for _ in range(5):
                         await asyncio.sleep(0)
-                    gone.assert_awaited_once_with(self.conn, self.sk, before_attempt=openclaw_pipe._wait_for_no_turn)
+                    self.assertEqual(gone.await_count, 1)
+                    self.assertEqual(gone.await_args.args, (self.conn, self.sk))
+                    self.assertTrue(callable(gone.await_args.kwargs["before_attempt"]))
 
     async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
         """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
@@ -12941,32 +12943,90 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
             await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
         self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
 
-    async def test_the_delete_waits_while_a_turn_is_in_flight(self):
+    @staticmethod
+    def _gateway(pending):
+        """A Gateway whose approval lists answer from `pending` (a mutable list), like the real ones."""
+        listed = []
+
+        class Gw:
+            gateway_methods = ("plugin.approval.list", "exec.approval.list")
+
+            async def send_request(self, method, params, timeout=10):
+                listed.append(method)
+                return list(pending) if method == "plugin.approval.list" else []
+        return Gw(), listed
+
+    async def test_the_delete_waits_while_an_approval_is_pending_on_the_gateway(self):
         """CI on #447: a session change on the Gateway invalidates the plugin approval being asked
-        ("Approval requester authority changed"), so a title session is not deleted while a turn of
-        this Pipe is open (an approval card or a question is held open by its turn)."""
+        ("Approval requester authority changed": the tool call is blocked), so no title session is
+        deleted while the Gateway lists a pending approval, whoever asked it."""
+        pending = [{"id": "ap1"}]
+        gw, listed = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(gw))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the delete was let through with an approval pending")
+            self.assertIn("plugin.approval.list", listed)
+            pending.clear()                       # the user answered the card
+            await asyncio.wait_for(task, 1)
+
+    async def test_an_approval_in_flight_during_a_delete_is_not_touched_by_it(self):
+        """The whole path: the delete's session calls start only once the pending approval is answered."""
+        pending = [{"id": "ap1"}]
+        gw, _ = self._gateway(pending)
+        order = []
+
+        async def delete(conn, key, before_attempt=None):
+            await before_attempt()
+            order.append(("session change", bool(pending)))
+            return True
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            task = asyncio.ensure_future(openclaw_pipe._delete_title_session(gw, "k"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(order, [], "the session was changed while the approval was pending")
+            pending.clear()
+            await asyncio.wait_for(task, 1)
+        self.assertEqual(order, [("session change", False)])
+
+    async def test_the_delete_waits_while_a_turn_is_in_flight(self):
+        """A turn holds its approval card or question open, so while one is open nothing is deleted,
+        also when the Gateway cannot be asked."""
+        conn = types.SimpleNamespace(gateway_methods=())
         with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
-            task = asyncio.ensure_future(openclaw_pipe._wait_for_no_turn())
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(conn))
             await asyncio.sleep(0.1)
             self.assertFalse(task.done(), "the wait ended while a turn was in flight")
             with mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 0):
                 await asyncio.wait_for(task, 1)
 
-    async def test_the_wait_for_no_turn_gives_up_after_the_limit(self):
+    async def test_a_gateway_that_cannot_list_approvals_does_not_hold_the_delete(self):
+        class Broken:
+            gateway_methods = ("plugin.approval.list",)
+
+            async def send_request(self, *a, **kw):
+                raise RuntimeError("scope missing")
+        self.assertIsNone(await openclaw_pipe._approvals_pending(Broken()))
+        self.assertIsNone(await openclaw_pipe._approvals_pending(types.SimpleNamespace()))
+        await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(Broken()), 1)
+
+    async def test_the_wait_gives_up_after_the_limit(self):
+        gw, _ = self._gateway([{"id": "ap1"}])
         with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
-                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
-                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
-            await asyncio.wait_for(openclaw_pipe._wait_for_no_turn(), 1)
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05):
+            await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(gw), 1)
 
     async def test_the_title_delete_is_held_back_before_every_attempt(self):
         seen = []
+
         async def delete(conn, key, before_attempt=None):
             seen.append(before_attempt)
             return len(seen) > 1
         with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
                 mock.patch.object(openclaw_pipe, "_delete_session", delete):
             await openclaw_pipe._delete_title_session(self.conn, "k")
-        self.assertEqual(seen, [openclaw_pipe._wait_for_no_turn] * 2)
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(callable(f) for f in seen))
 
     async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
         with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):

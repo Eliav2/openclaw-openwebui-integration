@@ -266,28 +266,55 @@ def _is_a_title(title: str) -> bool:
 
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
 
-# Every session change on the Gateway (an archive, a delete) invalidates the plugin approvals that are being
-# asked at that moment ("Approval requester authority changed": the tool call is blocked, and the card the
-# user clicks is moot). Deleting a title run's temp session is such a change, so it waits until none of this
-# Pipe's turns is in flight (a turn holds its approval card or question open), at most this long.
+# Every session change on the Gateway (an archive, a delete, any client's) invalidates the plugin and exec
+# approvals that are pending at that moment: the Gateway checks "requester authority" against a global access
+# revision that each change bumps ("Approval requester authority changed": the tool call is blocked and the
+# card the user answers is moot; OpenClaw 2026.10.10 and 2026.11.7). Deleting a title run's temp session is such
+# a change, so before every attempt it waits until the Gateway lists no pending approval (asked of the Gateway,
+# so an approval of another client counts too) and none of this Pipe's turns is open (its turn holds the card);
+# when the Gateway cannot be asked, the open turns alone decide. It gives up waiting after _QUIET_MAX_WAIT_S.
 _TURNS_IN_FLIGHT = 0
 _QUIET_POLL_S = 1.0
 _QUIET_MAX_WAIT_S = 600.0
+_APPROVAL_LIST_METHODS = ("plugin.approval.list", "exec.approval.list")
+_APPROVAL_LIST_TIMEOUT_S = 10
 
 
-async def _wait_for_no_turn() -> None:
+async def _approvals_pending(conn) -> bool | None:
+    """Whether the Gateway lists a pending approval; None when it cannot be asked."""
+    offered = getattr(conn, "gateway_methods", None) or ()
+    asked = False
+    for method in _APPROVAL_LIST_METHODS:
+        if method not in offered:
+            continue
+        try:
+            rows = await conn.send_request(method, {}, timeout=_APPROVAL_LIST_TIMEOUT_S)
+        except Exception:
+            return None
+        asked = True
+        if isinstance(rows, dict):
+            rows = [v for v in rows.values() if isinstance(v, list)]
+        if rows and any(rows):
+            return True
+    return False if asked else None
+
+
+async def _wait_for_quiet_gateway(conn) -> None:
     deadline = time.monotonic() + _QUIET_MAX_WAIT_S
-    while _TURNS_IN_FLIGHT > 0 and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        if _TURNS_IN_FLIGHT <= 0 and await _approvals_pending(conn) is not True:
+            return
         await asyncio.sleep(_QUIET_POLL_S)
 
 
 async def _delete_title_session(conn, session_key: str) -> None:
     """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
     after a short wait, so a leak needs two failures in a row."""
-    if await _delete_session(conn, session_key, before_attempt=_wait_for_no_turn):
+    quiet = functools.partial(_wait_for_quiet_gateway, conn)
+    if await _delete_session(conn, session_key, before_attempt=quiet):
         return
     await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
-    await _delete_session(conn, session_key, before_attempt=_wait_for_no_turn)
+    await _delete_session(conn, session_key, before_attempt=quiet)
 
 
 def _title_clock() -> float:
