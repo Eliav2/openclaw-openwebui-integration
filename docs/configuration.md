@@ -106,7 +106,7 @@ Maximum number of models to show in the selector.
 
 Type: `bool`. Default: `True`.
 
-Auto-generate a chat title after the first exchange (like native OWUI). Uses a fast model; best-effort, non-blocking. Never replaces a title the user chose.
+Auto-generate a chat title from the first exchange after a finished reply, while the chat still has Open WebUI's own title (like native OWUI). Uses a fast model; best-effort, non-blocking. Never replaces a title the user chose.
 
 ### PUBLISH_CHAT_FINISHED
 

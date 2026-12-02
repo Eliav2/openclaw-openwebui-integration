@@ -17563,6 +17563,34 @@ def _title_is_owui_default(title, chat: dict) -> bool:
                for m in messages.values() if m.get("role") == "user" and not m.get("parentId"))
 
 
+# Auto-title (ELI-577): one attempt in flight per chat, and a chat whose attempt failed waits
+# BASE s, then twice that, up to MAX s, so a broken title-gen agent cannot cost a run on every message.
+_TITLE_BACKOFF_BASE_S = 120.0
+_TITLE_BACKOFF_MAX_S = 3600.0
+_TITLE_STATE_LIMIT = 1000
+_TITLE_STATE = {"inflight": set(), "failed": {}}   # chat id -> (failures, retry not before)
+
+
+def _title_clock() -> float:
+    return time.monotonic()
+
+
+def _title_back_off(chat_id: str) -> None:
+    failed = _TITLE_STATE["failed"]
+    count = failed.get(chat_id, (0, 0.0))[0] + 1
+    delay = min(_TITLE_BACKOFF_BASE_S * 2 ** (count - 1), _TITLE_BACKOFF_MAX_S)
+    failed[chat_id] = (count, _title_clock() + delay)
+    if len(failed) > _TITLE_STATE_LIMIT:
+        for old in sorted(failed, key=lambda k: failed[k][1])[:_TITLE_STATE_LIMIT // 2]:
+            del failed[old]
+
+
+def _title_may_try(chat_id: str) -> bool:
+    if chat_id in _TITLE_STATE["inflight"]:
+        return False
+    return _title_clock() >= _TITLE_STATE["failed"].get(chat_id, (0, 0.0))[1]
+
+
 async def _set_title_unless_chosen(chat_id: str, title: str) -> bool:
     """Title the chat under its row lock unless a title was chosen meanwhile
     (ELI-182). Never cut short by a cancel (ELI-205)."""
@@ -17748,7 +17776,8 @@ class Pipe:
         )
         AUTO_TITLE: bool = Field(
             default=True,
-            description="Auto-generate a chat title after the first exchange (like native OWUI). "
+            description="Auto-generate a chat title from the first exchange after a finished reply, "
+                "while the chat still has Open WebUI's own title (like native OWUI). "
                 "Uses a fast model; best-effort, non-blocking. Never replaces a title "
                 "the user chose."
         )
@@ -17970,46 +17999,65 @@ class Pipe:
 
     async def _auto_title(self, body, conn, visible_message_text, owui_origin_chat_id,
                           session_key="", user_id="", message_id=None):
-        """Title the chat after the first exchange, when the chat_id is stable,
-        unless a title was chosen. Best effort: failures are only logged.
+        """Title the chat after a finished turn, while its title is still Open WebUI's own and
+        unless one was chosen (ELI-577: from the first reply on, not on one moment only). The text
+        is the chat's first message and the reply to it, or this turn's reply when the request
+        holds none. One attempt in flight per chat; a failure backs off. Best effort: failures are
+        only logged.
         """
         if not self.valves.AUTO_TITLE:
             return
 
         messages = body.get("messages", [])
-        if not messages or not owui_origin_chat_id or not visible_message_text:
+        # A temporary chat (`local:`) is never saved: the id is stable once Open WebUI has saved it.
+        if (not messages or not owui_origin_chat_id or not visible_message_text
+                or str(owui_origin_chat_id).startswith("local:")):
             return
 
-        # On the second user message the chat_id is stable (OWUI replaces the temp ID).
         user_msgs = [m for m in messages if m.get("role") == "user"]
         assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
-        if len(user_msgs) != 2 or len(assistant_msgs) != 1:
+        if not user_msgs:
             return
-
         user_text = _message_text(user_msgs[0].get("content"))[:400]
-        assistant_preview = _message_text(assistant_msgs[0].get("content"))[:400]
+        assistant_preview = (_message_text(assistant_msgs[0].get("content")) if assistant_msgs else "").strip()
+        assistant_preview = (assistant_preview or visible_message_text)[:400]
 
+        chat_id = owui_origin_chat_id
+        if not _title_may_try(chat_id):
+            return
+        _TITLE_STATE["inflight"].add(chat_id)
         try:
             from open_webui.models.chats import Chats
-            chat = await Chats.get_chat_by_id(owui_origin_chat_id)
+            # Most turns find a chosen title: read the title alone, not the whole chat.
+            read_title = getattr(Chats, "get_chat_title_by_id", None)
+            if read_title is not None:
+                title_now = await read_title(chat_id)
+                if (title_now not in (None, "", _OWUI_NEW_CHAT_TITLE)
+                        and title_now != _owui_title_from_message(user_msgs[0].get("content"))):
+                    return
+            chat = await Chats.get_chat_by_id(chat_id)
             if chat is not None and not _title_is_owui_default(chat.title, chat.chat):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen; no title")
                 return
-            pipe_log(f"Auto-title: generating title for chat {owui_origin_chat_id}")
+            pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
             owner = await _sender_is_owner(conn, session_key)
             title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
             if not title:
+                _title_back_off(chat_id)
                 return
-            if not await _set_title_unless_chosen(owui_origin_chat_id, title):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen meanwhile; kept")
+            if not await _set_title_unless_chosen(chat_id, title):
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen meanwhile; kept")
                 return
-            pipe_log(f"Auto-title: chat {owui_origin_chat_id}: set to '{title}'")
+            _TITLE_STATE["failed"].pop(chat_id, None)
+            pipe_log(f"Auto-title: chat {chat_id}: set to '{title}'")
             # As Open WebUI does for its own titles: the tab and sidebar retitle.
-            await _relay_emit_event(user_id, owui_origin_chat_id, message_id,
+            await _relay_emit_event(user_id, chat_id, message_id,
                                     {"type": "chat:title", "data": title})
         except Exception as e:
+            _title_back_off(chat_id)
             pipe_log(f"Auto-title: failed (non-fatal): {e}")
+        finally:
+            _TITLE_STATE["inflight"].discard(chat_id)
 
     async def _generate_title_text(self, conn, user_msg: str,
                                     assistant_msg: str, owner: bool = True) -> str | None:

@@ -17287,6 +17287,8 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(p.stop)
         self.pipe = Pipe()
         self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
+        openclaw_pipe._TITLE_STATE["inflight"].clear()
+        openclaw_pipe._TITLE_STATE["failed"].clear()
 
     def rename(self, title):
         self.chat.title, self.chat.chat = title, {**self.chat.chat, "title": title}
@@ -17352,6 +17354,114 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
         self.rename("look  \nhere")
         await self.second_message()
         self.assertEqual(self.chat.title, self.GENERATED)
+
+
+class AutoTitleEveryTurnTests(AutoTitleTests):
+    """ELI-577: the title was tried on one moment only (exactly 2 user + 1 assistant messages in the
+    request), so a chat with one exchange never got one, and a longer chat that missed that moment never
+    retried. Now every finished turn tries while the title is still Open WebUI's own."""
+
+    async def turn(self, messages, reply="Hi!", chat_id=None):
+        await self.pipe._auto_title({"messages": messages}, None, reply, chat_id or self.CHAT,
+                                    session_key="agent:main:x", user_id=self.USER, message_id=self.MID)
+
+    def generated_for(self):
+        return [c.args[1:3] for c in self.pipe._generate_title_text.call_args_list]
+
+    async def test_a_single_exchange_gets_a_title_from_the_first_reply(self):
+        await self.turn([{"role": "user", "content": "hello there"}], reply="Hi! How can I help?")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi! How can I help?")])
+        self.assertEqual(self.title_events(), [(self.CHAT, {"type": "chat:title", "data": self.GENERATED},
+                                                f"user:{self.USER}")])
+
+    async def test_a_longer_chat_still_on_the_default_title_gets_one_on_its_next_turn(self):
+        await self.turn([{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "Hi!"},
+                         {"role": "user", "content": "and now?"}, {"role": "assistant", "content": "Now this."},
+                         {"role": "user", "content": "more"}], reply="More.")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi!")])
+
+    async def test_a_regenerated_first_reply_does_not_block_the_title(self):
+        """A regenerate sends the first user message alone again: no assistant message in the request."""
+        await self.turn([{"role": "user", "content": "hello there"}], reply="A second answer.")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "A second answer.")])
+
+    async def test_a_title_that_is_not_the_default_is_never_touched_on_any_turn(self):
+        self.rename("W3 · a worker chat")
+        for messages in ([{"role": "user", "content": "hello there"}],
+                         [{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "Hi!"},
+                          {"role": "user", "content": "and now?"}],
+                         [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+                          {"role": "user", "content": "c"}, {"role": "assistant", "content": "d"},
+                          {"role": "user", "content": "e"}]):
+            await self.turn(messages)
+        self.assertEqual((self.chat.title, self.chat.chat["title"]), ("W3 · a worker chat", "W3 · a worker chat"))
+        self.assertEqual(self.generated_for(), [])
+        self.assertEqual(self.title_events(), [])
+
+    async def test_a_chosen_title_is_found_without_reading_the_whole_chat(self):
+        """Every finished turn asks: the title alone, not a chat that can be megabytes."""
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(return_value="W3 · a worker chat"))
+        chats.get_chat_by_id = staticmethod(mock.AsyncMock(side_effect=AssertionError("read the whole chat")))
+        await self.turn([{"role": "user", "content": "hello there"}])
+        self.assertEqual(self.generated_for(), [])
+        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(return_value="hello there"))   # the default
+        chats.get_chat_by_id = staticmethod(mock.AsyncMock(return_value=self.chat))
+        await self.turn([{"role": "user", "content": "hello there"}])
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_temporary_chat_id_is_not_titled(self):
+        await self.turn([{"role": "user", "content": "hello there"}], chat_id="local:abc")
+        self.assertEqual(self.generated_for(), [])
+
+    async def test_one_title_attempt_is_in_flight_per_chat(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_a, **_k):
+            started.set()
+            await release.wait()
+            return self.GENERATED
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=slow)
+        first = asyncio.ensure_future(self.turn([{"role": "user", "content": "hello there"}]))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            await self.turn([{"role": "user", "content": "hello there"}])   # the next turn, while the first runs
+        finally:
+            release.set()
+        await first
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_failed_attempt_backs_off_then_tries_again(self):
+        now = [1000.0]
+        patcher = mock.patch.object(openclaw_pipe, "_title_clock", lambda: now[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pipe._generate_title_text = mock.AsyncMock(return_value=None)   # the title-gen agent failed
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)                                  # the next message: inside the back-off
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        now[0] += openclaw_pipe._TITLE_BACKOFF_BASE_S + 1
+        await self.turn(one)                                  # past it: tried again, fails again
+        self.assertEqual(self.pipe._generate_title_text.await_count, 2)
+        now[0] += openclaw_pipe._TITLE_BACKOFF_BASE_S + 1     # the back-off doubled: too early
+        await self.turn(one)
+        self.assertEqual(self.pipe._generate_title_text.await_count, 2)
+        self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
+        now[0] += 2 * openclaw_pipe._TITLE_BACKOFF_BASE_S
+        await self.turn(one)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_an_exception_counts_as_a_failure_for_the_back_off(self):
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=RuntimeError("gateway down"))
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
 
 
 class TranscriptRewritePushTests(unittest.IsolatedAsyncioTestCase):
