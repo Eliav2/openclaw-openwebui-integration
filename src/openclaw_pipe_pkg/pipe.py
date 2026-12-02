@@ -198,8 +198,13 @@ _TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+
 _TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
 _TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
 _TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
+# A label before the title: "Title:", "Hebrew title:", "French title -", "Suggested title:", "Title (Hebrew):",
+# "כותרת מוצעת:", "כותרת בעברית:". Only these words, so a real title such as "Best title: how to pick" is kept whole.
+_TITLE_LABEL_WORDS = ("suggested|proposed|new|final|short|hebrew|english|arabic|russian|french|spanish|german|"
+                      "italian|portuguese|chinese|japanese")
 _TITLE_LABEL_RE = re.compile(
-    r"^(?:(?:suggested |proposed )?title|hebrew|english|עברית|אנגלית|כותרת(?: מוצעת)?)\s*[:\-–—]\s+", re.I)
+    rf"^(?:(?:(?:{_TITLE_LABEL_WORDS}) )?title(?: \([^)]*\))?|{_TITLE_LABEL_WORDS}|עברית|אנגלית|"
+    r"כותרת(?: מוצעת)?(?: בעברית| באנגלית)?)\s*[:\-–—]\s+", re.I)
 _TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
 # "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
 _TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
@@ -216,6 +221,9 @@ _TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr"
 # phrase), an unbalanced or empty pair, a phrase of more than _TITLE_QUOTED_MAX_WORDS words.
 _TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
 _TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
+# A single Hebrew prefix letter (in, the, and, like, to, from, that) at the start of a word before a " that has a partner
+# later opens a quote (ב"הבריחה", ל"שקשוקה"); with no partner it is an acronym mark (מ"מ).
+_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<![^\W\d_])([בהוכלמש])\"(?=[^\W\d_])")
 _TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
 _TITLE_QUOTED_MAX_WORDS = 4
 # Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
@@ -239,6 +247,16 @@ _TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u016
 _TITLE_MOJIBAKE_HEBREW_MIN = 3
 
 
+def _without_acronym_marks(title: str) -> str:
+    """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
+    what is left are real quotes; a prefix letter before a quote that has a partner gets a space after it (analysis
+    only, the title is not changed), so the quote can open a pair."""
+    def prefix(m):
+        partner = _TITLE_QUOTE_CHARS_RE.search(title, m.end())
+        return m.group(1) + (' "' if partner else "")
+    return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
+
+
 def _unwrap_quotes(title: str) -> str:
     """Quotes around the whole answer come off. Otherwise a pair inside the title stays; with no pair at all, quotes
     at its edges are noise and come off too."""
@@ -250,13 +268,13 @@ def _unwrap_quotes(title: str) -> str:
             title = title[1:-1].strip()
         else:
             break
-    if not _TITLE_QUOTED_RE.search(_TITLE_ACRONYM_OR_INCH_RE.sub("", title)):
+    if not _TITLE_QUOTED_RE.search(_without_acronym_marks(title)):
         title = _TITLE_EDGE_QUOTES_RE.sub("", title)
     return title
 
 
 def _quotes_ok(title: str) -> bool:
-    plain = _TITLE_ACRONYM_OR_INCH_RE.sub("", title)
+    plain = _without_acronym_marks(title)
     spans = list(_TITLE_QUOTED_RE.finditer(plain))
     rest = _TITLE_QUOTED_RE.sub(" ", plain)
     if _TITLE_QUOTE_CHARS_RE.search(rest):

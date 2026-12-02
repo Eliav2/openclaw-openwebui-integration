@@ -17626,6 +17626,15 @@ class CleanTitleTextTests(unittest.TestCase):
         ("Title: **Elbow fracture**", "Elbow fracture"),
         ("**Title:** Elbow fracture", "Elbow fracture"),
         ("English: 'Elbow fracture'", "Elbow fracture"),
+        # a language or "suggested" before "title", or the language in brackets after it
+        ('Hebrew title: "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ('Hebrew title: \U0001F9B4 שבר במרפק', "\U0001F9B4 שבר במרפק"),
+        ("English title: Elbow fracture", "Elbow fracture"),
+        ("French title: Fracture du coude", "Fracture du coude"),
+        ("Suggested title: Elbow fracture", "Elbow fracture"),
+        ("Title (Hebrew): \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ('Title (Hebrew): "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ("כותרת בעברית: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
         ('  "\U0001F980 Crab Greeting Wave"\n', "\U0001F980 Crab Greeting Wave"),
         ("'בדיחות על סרטנים'", "בדיחות על סרטנים"),
         ("“Elbow fracture”", "Elbow fracture"),
@@ -17657,6 +17666,16 @@ class CleanTitleTextTests(unittest.TestCase):
         'Meaning of "carpe diem"',
         'Only "quoted" words',
         'Two "names" and "pairs" together',
+        # Hebrew prefix letters (ב ה ו כ ל מ ש) before a quote: it opens a quote, it is not an acronym mark
+        "\U0001F4FA צפייה ב\"הבריחה\" בטיסה",
+        "מתכון ל\"שקשוקה\" ביתית",
+        "ספר ו\"אנה קרנינה\" לקיץ",
+        "סרטים מ\"הבריחה\" ועד היום",
+        "מה זה ש\"הכל\" אומר",
+        # acronym marks still work next to them (two letters or a non-prefix letter before the mark)
+        "מ\"מ בחבילה",
+        "ת\"א ומע\"מ",
+        "בא\"ב של חו\"ל",
         # abbreviations
         "Dr. Smith appointment \U0001FA7A",
         "Mr. Robot season 4 recap",
@@ -17684,6 +17703,9 @@ class CleanTitleTextTests(unittest.TestCase):
         "Compute a*b*c formula",
         # words that look like a refusal or a request and are titles
         "Title Generation",
+        "Best title: how to pick one",
+        "Hebrew title ideas",
+        "English title tracks of the 90s",
         "Please Please Me lyrics",
         "Unable to Sleep tips",
         "Cannot Stop the Feeling lyrics",
