@@ -17573,6 +17573,18 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
+_TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+
+async def _delete_title_session(conn, session_key: str) -> None:
+    """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
+    after a short wait, so a leak needs two failures in a row."""
+    if await _delete_session(conn, session_key):
+        return
+    await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+    await _delete_session(conn, session_key)
+
+
 def _title_clock() -> float:
     return time.monotonic()
 
@@ -18150,7 +18162,7 @@ class Pipe:
             conn.unregister_consumer(title_session, run_id)
             # The title run is a session of its own and nothing else would ever delete it. In the
             # background: the title is shown without waiting for the archive and the delete.
-            spawn_background(_delete_session(conn, title_session))
+            spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:

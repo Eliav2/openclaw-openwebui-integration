@@ -12896,6 +12896,22 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(0)
                     gone.assert_awaited_once_with(self.conn, self.sk)
 
+    async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
+        """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session",
+                                  mock.AsyncMock(side_effect=[False, True])) as gone:
+            await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
+        self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
+
+    async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):
+            for results, calls in (([True], 1), ([False, False], 2)):
+                with mock.patch.object(openclaw_pipe, "_delete_session",
+                                       mock.AsyncMock(side_effect=results)) as gone:
+                    await openclaw_pipe._delete_title_session(self.conn, "k")
+                self.assertEqual(gone.await_count, calls)
+
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
         self.assertIsNone(await asyncio.wait_for(self.task, 1))
