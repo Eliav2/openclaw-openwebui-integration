@@ -2338,10 +2338,12 @@ def _auto_title_decision(chat_id: str, since: str) -> str:
 
 
 def test_the_generated_title_shows_in_the_open_tab(page, token, title_events):
-    """After the second exchange the Pipe titles the chat, and the open tab
-    shows the new title at once, in the sidebar and the browser tab, with no
-    reload (ELI-182: it showed only after a reload)."""
-    chat_id = _two_exchanges(page, "BROWSER_TITLE_ONE", "BROWSER_TITLE_TWO")
+    """After the first reply the Pipe titles the chat (ELI-577: a chat with one exchange was never
+    titled), and the open tab shows the new title at once, in the sidebar and the browser tab, with
+    no reload (ELI-182: it showed only after a reload)."""
+    capture.new_chat(page)
+    chat_id = capture.send(page, "E2E_ECHO: BROWSER_TITLE_ONE")
+    _wait(page, _turn_over("BROWSER_TITLE_ONE"), "the first reply")
     _wait_for_title(page, token, chat_id, E2E_TITLE, "the generated title in the open tab", TURN_MS, title_events)
 
 
@@ -2397,20 +2399,15 @@ def _rename_in_sidebar(page, chat_id: str, title: str) -> None:
     capture.wait_js(page, _sidebar_js(chat_id, title), "the chosen title in the sidebar", 30_000)
 
 
-def test_a_title_the_user_chose_stays(page, token, title_events):
-    """A chat renamed in the sidebar keeps its name after the next message:
-    the Pipe titles only a chat Open WebUI named by itself (ELI-182: the
-    rename was replaced by the generated title)."""
-    first, chosen = "BROWSER_RENAME_ONE", "BROWSER my own title"
+def test_a_title_the_user_chose_stays(page, token):
+    """A chat renamed in the sidebar keeps its name: the Pipe titles only a chat Open WebUI named by
+    itself (ELI-182: the rename was replaced by the generated title). The rename is made while the
+    first reply is still being written, so the Pipe's title attempt at that reply's end (ELI-577: it
+    now comes with the first reply) finds the chosen title; the next reply leaves it too."""
+    chosen = "BROWSER my own title"
     capture.new_chat(page)
-    chat_id = capture.send(page, f"E2E_ECHO: {first}")
-    _wait(page, _turn_over(first), "the first reply")
-    # Open WebUI's own first title (its first message), before renaming over it:
-    # the test is about a rename that outlives a later title, so the title it
-    # renames over must have been sent by Open WebUI, not assumed.
-    early = _wait_for_title_event(page, token, chat_id, first, "Open WebUI's first title", 60_000, title_events)
-    assert capture.chat_title(token, chat_id) == early[2], (
-        f"the chat:title event {early} does not match the saved title {capture.chat_title(token, chat_id)!r}")
+    chat_id = capture.send(page, "E2E_SLOW BROWSER_RENAME_ONE")
+    _wait(page, _reply_js(0, "r.text.includes('BROWSER_RENAME_ONE slow-1')"), "the first reply part way through")
     # The sidebar is where a user renames a chat; open it if it is closed.
     was_closed = page.locator('button[aria-label="Open Sidebar"]').first.is_visible()
     if was_closed:
@@ -2423,11 +2420,15 @@ def test_a_title_the_user_chose_stays(page, token, title_events):
     assert capture.chat_title(token, chat_id) == chosen
 
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    _type_and_send(page, "E2E_ECHO: BROWSER_RENAME_TWO")
-    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(-1, 'all.length === 2 && r.done')})()", "the second reply")
+    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(0, 'r.done')})()", "the first reply, done")
     decision = _auto_title_decision(chat_id, since)
     saved = capture.chat_title(token, chat_id)
     assert saved == chosen, f"the chosen title was replaced by {saved!r} (Pipe: {decision})"
+
+    _type_and_send(page, "E2E_ECHO: BROWSER_RENAME_TWO")
+    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(-1, 'all.length === 2 && r.done')})()", "the second reply")
+    saved = capture.chat_title(token, chat_id)
+    assert saved == chosen, f"the chosen title was replaced by {saved!r}"
     assert page.evaluate(_sidebar_js(chat_id, chosen)), f"the tab shows {_shown_titles(page, chat_id)}"
 
 

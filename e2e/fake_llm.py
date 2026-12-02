@@ -14,7 +14,7 @@ whole):
   installer's smoke test ("reply with exactly OK_CONFIG_TEST").
 * `E2E_COMPACT_FAIL` anywhere in a chat -> its compaction's summary request is
   refused (HTTP 400 `E2E_COMPACT_REFUSED`), so the compaction fails.* `Create a concise title`            -> `TITLE` below: the Pipe's own chat-title
-  run (the `title-gen` agent), after a chat's second exchange.
+  run (the `title-gen` agent), after a chat's first reply; logged to `<log>.titles`, not the model-request log.
 * `E2E_SPAWN_SILENT`                   -> spawns a sub-agent (task `E2E_SILENT_CHILD`,
                                           label `silent helper`) that answers
                                           `E2E_SILENT_RESULT done`; the parent answers that
@@ -416,7 +416,7 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
         return scripted
 
     if "Create a concise title" in user_text:
-        return {"text": TITLE}
+        return {"text": TITLE, "kind": "title"}
 
     asked = messages[last_assistant] if last_assistant >= 0 else {}
     if "needs input:" in _text_of(asked.get("content")):
@@ -788,7 +788,11 @@ class Handler(BaseHTTPRequestHandler):
         plan = plan_reply(body)
         cid = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         if LOG_PATH:
-            with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            # The Pipe's own title runs (ELI-577: after a chat's first reply, so in nearly every test) are not
+            # requests of the chat under test: they go to a log of their own, and tests that count what
+            # reached the model are not counting them.
+            path = LOG_PATH + ".titles" if plan.get("kind") == "title" else LOG_PATH
+            with open(path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"ts": time.time(), "id": cid, "path": self.path,
                                      "request": body, "reply": plan}) + "\n")
 
