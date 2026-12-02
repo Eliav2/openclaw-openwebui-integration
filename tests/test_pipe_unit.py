@@ -12544,6 +12544,43 @@ class SupersededLoadTests(unittest.IsolatedAsyncioTestCase):
         out = await self.turn(pipe)
         self.assertTrue(out and "retired" in out[-1], out)  # its own path, here the retired conn
 
+    async def test_a_turn_counts_as_in_flight_until_its_generator_ends(self):
+        """ELI-577c: a title session is not deleted while a turn is open (an approval card is held by its turn)."""
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+        seen = []
+
+        async def impl(*a, **kw):
+            seen.append(openclaw_pipe._TURNS_IN_FLIGHT)
+            yield "x"
+            raise RuntimeError("the turn failed")
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            with self.assertRaises(RuntimeError):
+                await self.turn(pipe)
+        self.assertEqual(seen, [before + 1])
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before, "a failed turn must release its count")
+
+    async def test_a_turn_closed_early_releases_its_count(self):
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+
+        async def impl(*a, **kw):
+            yield "x"
+            yield "y"
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        body = {"model": "openclaw_gateway.m", "messages": [{"role": "user", "content": "hi"}]}
+        meta = {"chat_id": "c1", "message_id": "m1", "session_id": "s1"}
+
+        async def emit(_):
+            pass
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            gen = pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object())
+            await gen.__anext__()
+            self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before + 1)
+            await gen.aclose()
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before)
+
     async def test_a_failed_lookup_serves_the_turn_here(self):
         self.current = RuntimeError("db locked")
         out = await self.turn(openclaw_pipe.Pipe())
@@ -12894,7 +12931,9 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(self.task, 1)
                     for _ in range(5):
                         await asyncio.sleep(0)
-                    gone.assert_awaited_once_with(self.conn, self.sk)
+                    self.assertEqual(gone.await_count, 1)
+                    self.assertEqual(gone.await_args.args, (self.conn, self.sk))
+                    self.assertTrue(callable(gone.await_args.kwargs["before_attempt"]))
 
     async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
         """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
@@ -12904,6 +12943,123 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
             await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
         self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
 
+    @staticmethod
+    def _gateway(pending):
+        """A Gateway whose approval lists answer from `pending` (a mutable list), like the real ones."""
+        listed = []
+
+        class Gw:
+            gateway_methods = ("plugin.approval.list", "exec.approval.list")
+
+            async def send_request(self, method, params, timeout=10):
+                listed.append(method)
+                return list(pending) if method == "plugin.approval.list" else []
+        return Gw(), listed
+
+    async def test_the_delete_waits_while_an_approval_is_pending_on_the_gateway(self):
+        """CI on #447: a session change on the Gateway invalidates the plugin approval being asked
+        ("Approval requester authority changed": the tool call is blocked), so no title session is
+        deleted while the Gateway lists a pending approval, whoever asked it."""
+        pending = [{"id": "ap1"}]
+        gw, listed = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(gw))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the delete was let through with an approval pending")
+            self.assertIn("plugin.approval.list", listed)
+            pending.clear()                       # the user answered the card
+            await asyncio.wait_for(task, 1)
+
+    async def test_an_approval_in_flight_during_a_delete_is_not_touched_by_it(self):
+        """The whole path: the delete's session calls start only once the pending approval is answered."""
+        pending = [{"id": "ap1"}]
+        gw, _ = self._gateway(pending)
+        order = []
+
+        async def delete(conn, key, before_attempt=None):
+            await before_attempt()
+            order.append(("session change", bool(pending)))
+            return True
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            task = asyncio.ensure_future(openclaw_pipe._delete_title_session(gw, "k"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(order, [], "the session was changed while the approval was pending")
+            pending.clear()
+            await asyncio.wait_for(task, 1)
+        self.assertEqual(order, [("session change", False)])
+
+    async def test_the_delete_waits_while_a_turn_is_in_flight(self):
+        """A turn holds its approval card or question open, so while one is open nothing is deleted,
+        also when the Gateway cannot be asked."""
+        conn = types.SimpleNamespace(gateway_methods=())
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(conn))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the wait ended while a turn was in flight")
+            with mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 0):
+                await asyncio.wait_for(task, 1)
+
+    async def test_a_gateway_that_cannot_list_approvals_does_not_hold_the_delete(self):
+        class Broken:
+            gateway_methods = ("plugin.approval.list",)
+
+            async def send_request(self, *a, **kw):
+                raise RuntimeError("scope missing")
+        self.assertIsNone(await openclaw_pipe._approvals_pending(Broken()))
+        self.assertIsNone(await openclaw_pipe._approvals_pending(types.SimpleNamespace()))
+        await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(Broken()), 1)
+
+    async def test_an_approval_still_pending_at_the_cap_skips_the_delete(self):
+        """A leaked session is cheap, a cancelled approval is not: at the cap with an approval still
+        pending nothing is deleted, and there is no second try."""
+        gw, _ = self._gateway([{"id": "ap1"}])
+        changed = []
+
+        async def delete(conn, key, before_attempt=None):
+            await before_attempt()
+            changed.append(key)
+            return True
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            with self.assertRaises(openclaw_pipe._DeleteHeldBack):
+                await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(gw), 1)
+            await asyncio.wait_for(openclaw_pipe._delete_title_session(gw, "k"), 1)
+        self.assertEqual(changed, [], "a session was changed with an approval pending")
+
+    async def test_only_open_turns_at_the_cap_let_the_delete_go_ahead(self):
+        gw, _ = self._gateway([])           # nothing pending on the Gateway
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(gw), 1)
+
+    async def test_an_approval_that_appears_while_turns_are_open_is_still_honoured_at_the_cap(self):
+        pending = []
+        gw, _ = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.1), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(gw))
+            await asyncio.sleep(0.03)
+            pending.append({"id": "late"})
+            with self.assertRaises(openclaw_pipe._DeleteHeldBack):
+                await asyncio.wait_for(task, 1)
+
+    async def test_the_title_delete_is_held_back_before_every_attempt(self):
+        seen = []
+
+        async def delete(conn, key, before_attempt=None):
+            seen.append(before_attempt)
+            return len(seen) > 1
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            await openclaw_pipe._delete_title_session(self.conn, "k")
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(callable(f) for f in seen))
+
     async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
         with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):
             for results, calls in (([True], 1), ([False, False], 2)):
@@ -12911,6 +13067,13 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                                        mock.AsyncMock(side_effect=results)) as gone:
                     await openclaw_pipe._delete_title_session(self.conn, "k")
                 self.assertEqual(gone.await_count, calls)
+
+    async def test_a_rambling_answer_gives_no_title(self):
+        """The real cbecc221 junk, as the run's own text."""
+        self.put(self.ev("agent", stream="assistant", data={"delta": 'Hebrew title for elbow fracture question: "'}))
+        self.put(self.ev("agent", stream="assistant", data={"delta": '\U0001F9BE שבר מרפק וזרוע" — but I\'ll use something else'}))
+        self.put(self.ev("chat", state="final"))
+        self.assertIsNone(await asyncio.wait_for(self.task, 1))
 
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
@@ -17296,6 +17459,161 @@ class CancelledWriteFinishesTests(unittest.IsolatedAsyncioTestCase):
         src = inspect.getsource(openclaw_pipe)
         calls = re.findall(r"Chats\.upsert_message_to_chat_by_id_and_message_id\(", src)
         self.assertEqual(len(calls), 1, "a message upsert outside _owui_upsert_message")
+
+
+class CleanTitleTextTests(unittest.TestCase):
+    """ELI-577c: a title-gen answer that is not a title is never saved. cbecc221 got the agent's rambling as its
+    title ('Hebrew title for elbow fracture question: "..." — but I'll use s...')."""
+
+    clean = staticmethod(Pipe._clean_title_text)
+
+    JUNK = [
+        # the real cbecc221 title, as saved (80 chars cut)
+        'Hebrew title for elbow fracture question: "\U0001F9BE שבר מרפק וזרוע" — but I\'ll use s...',
+        'Hebrew title for a session test check: "בדיקת תקינות" with an emoji.',
+        "The earlier attempt stopped at your monthly spend limit, so no research ran at all",
+        "I can't see your UI, so I can't tell whether the tool card rendered.",
+        '<invoke_tool name="Glob">',
+        "ðŸ”‹ ×ª×•×›× ×™×ª ×ž×™×¦×•×™ ×”×ª×•×§× ×™×",              # mojibake of a Hebrew title
+        "הפלט שהתקבל מהחיפוש נחתך אחרי השורה ולכן אני עדיין לא יכול לענות",
+        "Sure! Here is a title for you",
+        "כותרת קצרה לשיחה על הוספת Kimi 2.6 ל-OpenClaw ול-OpenWebUI",
+        "Crab greeting. Another sentence about something else",
+        "Tax Planning. Here is why",
+        "Short title\nAnd then an explanation of why",
+        "Short title\u2028And then an explanation of why",      # Unicode line and paragraph separators, NEL
+        "Short title\u2029And then an explanation of why",
+        "Short title\x85And then an explanation of why",
+        "\U0001F980 " + "word " * 12,
+        "`code` title",
+        # no letter at all, placeholders
+        "...", "N/A", "n/a", "Untitled", "no title", "No Title.", "ללא כותרת", "\U0001F642", "—", "123", "(untitled)",
+        # explanations, also after a title-like prefix, and short refusals
+        "Crab greeting: I can't tell which",
+        "Sorry, I cannot generate a title.",
+        "Sorry, I can't help with that",
+        "Unfortunately there is not enough context",
+        "I'm unable to title this",
+        "Here is a title: Crab Greeting",
+        "Here's your title",
+        "Elbow fracture (Hebrew title below)",
+        # refusals without a first-person prefix, requests for the conversation
+        "Cannot generate a title without more context",
+        "Can't generate a title for this",
+        "Unable to generate a title",
+        "Unable to determine a title",
+        "Need more context",
+        "Needs additional information",
+        "Not enough context to title this",
+        "No conversation was provided",
+        "Please provide the conversation first",
+        "Please share the conversation so I can title it",
+        "Could you please share the chat?",
+        "Can you send the messages",
+        "Title: \"One\" and \"Two\"",
+        'Crab "Greeting" Wave',
+        '"Hello World" is the title',
+        "מצטער, אין לי מספיק מידע",
+    ]
+    # an answer with a wrapper: (what the model said, the title that is saved)
+    CLEANED = [
+        ("**\U0001F9B4 שבר במרפק**", "\U0001F9B4 שבר במרפק"),
+        ("__Elbow fracture__", "Elbow fracture"),
+        ("**Crab Greeting**", "Crab Greeting"),
+        ("Crab *Greeting* Wave", "Crab Greeting Wave"),
+        ("***Crab Greeting***", "Crab Greeting"),
+        ("*Elbow fracture*", "Elbow fracture"),
+        ("# Elbow fracture", "Elbow fracture"),
+        ("## Elbow fracture", "Elbow fracture"),
+        ("- \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("* \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("> Elbow fracture", "Elbow fracture"),
+        ("\U0001F9B4 שבר במרפק — but I'll use English", "\U0001F9B4 שבר במרפק"),
+        ("Elbow fracture - but I will use something else", "Elbow fracture"),
+        ("כותרת מוצעת: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Hebrew: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Title - Elbow fracture", "Elbow fracture"),
+        ("Title: **Elbow fracture**", "Elbow fracture"),
+        ("**Title:** Elbow fracture", "Elbow fracture"),
+        ("English: 'Elbow fracture'", "Elbow fracture"),
+        ('  "\U0001F980 Crab Greeting Wave"\n', "\U0001F980 Crab Greeting Wave"),
+        ("'בדיחות על סרטנים'", "בדיחות על סרטנים"),
+        ("“Elbow fracture”", "Elbow fracture"),
+    ]
+    VALID = [
+        "\U0001F9B4 שבר במרפק Mason סוג 1",
+        "⚖️ השוואת Qwen4-Max ל-Opus 5.5",
+        "ספורטאז' 2018 ביד2 ומחירון",
+        "\U0001F916 מודלים מקומיים מול Claude",
+        "Crab Greeting Wave \U0001F980",
+        "The Great Barrier Reef Facts",
+        "טיול בחו\"ל \U0001F30D",
+        "Q&A: מודלים מקומיים",
+        "\U0001F916 דגמי שואבי Dreame ומחירים",
+        "Home Assistant: scenes & rooms",
+        "בדיחות על סרטנים \U0001F980",
+        # Hebrew acronyms: a " between two letters is not a quoted phrase
+        "מע\"מ על הזמנות מחו\"ל",
+        "צה\"ל וחו\"ל",
+        "12\" pizza size guide",                     # an inch sign is not a quoted phrase
+        # abbreviations
+        "Dr. Smith appointment \U0001FA7A",
+        "Mr. Robot season 4 recap",
+        "St. Louis weekend trip",
+        "U.S. visa renewal steps",
+        "U.S. Tax Planning \U0001F4B5",
+        "e.g. examples of loops",
+        "Mrs. Doubtfire movie night",
+        "i.e. the plan for May",
+        # ? and ! inside a title
+        "What is love? Song meaning",
+        "Wow! Best trip ever",
+        # openers that look like an explanation and are not
+        "I'm Feeling Lucky alternatives",
+        "Here Comes the Sun chords \U0001F3B8",
+        "A title deed question \U0001F3E0",
+        "Title deed transfer steps",
+        "Sorry Seems to Be the Hardest Word lyrics",
+        "Unfortunately Yours movie review",
+        "I Will Survive karaoke night",
+        # asterisks that are multiplication, not emphasis
+        "Calculate 2*3*4",
+        "2 * 3 and 4 * 5 table",
+        "5*5 grid design",
+        "Compute a*b*c formula",
+        # words that look like a refusal or a request and are titles
+        "Title Generation",
+        "Please Please Me lyrics",
+        "Unable to Sleep tips",
+        "Cannot Stop the Feeling lyrics",
+        "Need for Speed cheats",
+        "Need More Speed guide",
+        "No Conversation Needed podcast",
+        # multiplication is not mojibake
+        "5×5 grid design",
+        "2×3 matrix",
+        "Tile A×B and C×D",
+        "×2 speed and ×3 zoom settings",
+    ]
+
+    def test_an_answer_that_is_not_a_title_is_rejected(self):
+        for raw in self.JUNK:
+            with self.subTest(raw[:50]):
+                self.assertIsNone(self.clean(raw))
+
+    def test_a_wrapper_around_a_title_is_cleaned_off_not_rejected(self):
+        for raw, want in self.CLEANED:
+            with self.subTest(raw[:50]):
+                self.assertEqual(self.clean(raw), want)
+
+    def test_a_real_title_in_any_language_passes_unchanged(self):
+        for raw in self.VALID:
+            with self.subTest(raw):
+                self.assertEqual(self.clean(raw), raw)
+
+    def test_nothing_is_nothing(self):
+        for raw in ("", "   ", '""', None, "**", "# "):
+            self.assertIsNone(self.clean(raw))
 
 
 class AutoTitleTests(unittest.IsolatedAsyncioTestCase):

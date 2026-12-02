@@ -534,24 +534,103 @@ def _temporary_sessions_update(state_dir: str, change) -> dict:
         return records
 
 
-async def _delete_session(conn, session_key: str) -> bool:
-    """Gone afterwards. Archive, then delete: an operator.write connection may
-    delete only an archived session (sessions.delete `archivedOnly`)."""
-    try:
-        lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                      timeout=15)
-        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
-        if row is None:
+# OpenClaw answers a lifecycle patch with "Session <key> changed before patch. Retry." while the session's
+# last writes land (a run that just ended): list it again and retry within a second or two.
+_SESSION_CHANGED = "changed before patch"
+_SESSION_CHANGED_TRIES = 4
+_SESSION_CHANGED_WAIT_S = 1.0
+
+
+# Every session change on the Gateway (an archive, a delete, any client's) invalidates the plugin and exec
+# approvals pending at that moment: the Gateway checks "requester authority" against a global access revision
+# that each change bumps ("Approval requester authority changed": the tool call is blocked and the card the
+# user answers is moot; OpenClaw 2026.10.10 and 2026.11.7, upstream #170994, fixed in 2026.12.1). So the Pipe
+# deletes a session only when the Gateway lists no pending approval (asked of the Gateway, so another
+# client's approval counts too), after waiting up to _QUIET_MAX_WAIT_S for it to clear.
+_QUIET_POLL_S = 1.0
+_QUIET_MAX_WAIT_S = 600.0
+_APPROVAL_LIST_METHODS = ("plugin.approval.list", "exec.approval.list")
+_APPROVAL_LIST_TIMEOUT_S = 10
+
+
+class _DeleteHeldBack(Exception):
+    """An approval was still pending at the cap: the delete is skipped and the session left."""
+
+
+async def _approvals_pending(conn) -> bool | None:
+    """Whether the Gateway lists a pending approval; None when it cannot be asked."""
+    offered = getattr(conn, "gateway_methods", None) or ()
+    asked = False
+    for method in _APPROVAL_LIST_METHODS:
+        if method not in offered:
+            continue
+        try:
+            rows = await conn.send_request(method, {}, timeout=_APPROVAL_LIST_TIMEOUT_S)
+        except Exception:
+            return None
+        asked = True
+        if isinstance(rows, dict):
+            rows = [v for v in rows.values() if isinstance(v, list)]
+        if rows and any(rows):
             return True
-        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
-        # replacement); the id the list just gave is that session's.
-        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
-        await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True, **named}, timeout=15)
-        return True
-    except Exception as ex:
-        pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+    return False if asked else None
+
+
+async def _quiet_before_session_change(conn, turns_open=None) -> None:
+    """Returns when a session may be changed: no approval pending on the Gateway and, when `turns_open`
+    is given, none of the caller's turns open. At the cap it raises _DeleteHeldBack if an approval is
+    still pending, and goes ahead if open turns were the only reason to wait (or the Gateway
+    cannot be asked)."""
+    deadline = time.monotonic() + _QUIET_MAX_WAIT_S
+    while True:
+        pending = await _approvals_pending(conn) is True
+        if not pending and not (turns_open and turns_open()):
+            return
+        if time.monotonic() >= deadline:
+            if pending:
+                raise _DeleteHeldBack()
+            return
+        await asyncio.sleep(_QUIET_POLL_S)
+
+
+async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
+    """Gone afterwards. Archive, then delete: an operator.write connection may
+    delete only an archived session (sessions.delete `archivedOnly`).
+    `before_attempt`, an async callable, is awaited before every attempt: the caller holds the
+    delete back while it must not touch sessions (ELI-577c); it may raise _DeleteHeldBack to skip."""
+    for attempt in range(_SESSION_CHANGED_TRIES):
+        if before_attempt is not None:
+            await before_attempt()
+        try:
+            lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                          timeout=15)
+            row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+            if row is None:
+                return True
+            # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+            # replacement); the id the list just gave is that session's.
+            named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+            await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+            await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                        "deleteTranscript": True, **named}, timeout=15)
+            return True
+        except Exception as ex:
+            if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
+                await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
+                continue
+            pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+            return False
+    return False
+
+
+async def _delete_unless_approval_pending(conn, session_key: str) -> bool:
+    """The cleanup runs inside a turn, so only a pending approval holds it (the turn must not block
+    itself); one still pending after the wait leaves the session and its record for the next turn."""
+    try:
+        return await _delete_session(conn, session_key,
+                                     before_attempt=functools.partial(_quiet_before_session_change, conn))
+    except _DeleteHeldBack:
+        pipe_log(f"[history] session {session_key[-24:]} left: an approval was still pending")
         return False
 
 
@@ -573,7 +652,7 @@ async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: s
     gone = [key for key, rec in records.items()
             if key != session_key and isinstance(rec, dict) and rec.get("user_id") == user_id
             and not await _temporary_chat_alive(request, rec.get("chat_id") or "")]
-    deleted = [key for key in gone if await _delete_session(conn, key)]
+    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key)]
     if deleted:
         await asyncio.to_thread(_temporary_sessions_update, state_dir,
                                 lambda r: [r.pop(key, None) for key in deleted])

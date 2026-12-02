@@ -16047,24 +16047,103 @@ def _temporary_sessions_update(state_dir: str, change) -> dict:
         return records
 
 
-async def _delete_session(conn, session_key: str) -> bool:
-    """Gone afterwards. Archive, then delete: an operator.write connection may
-    delete only an archived session (sessions.delete `archivedOnly`)."""
-    try:
-        lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                      timeout=15)
-        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
-        if row is None:
+# OpenClaw answers a lifecycle patch with "Session <key> changed before patch. Retry." while the session's
+# last writes land (a run that just ended): list it again and retry within a second or two.
+_SESSION_CHANGED = "changed before patch"
+_SESSION_CHANGED_TRIES = 4
+_SESSION_CHANGED_WAIT_S = 1.0
+
+
+# Every session change on the Gateway (an archive, a delete, any client's) invalidates the plugin and exec
+# approvals pending at that moment: the Gateway checks "requester authority" against a global access revision
+# that each change bumps ("Approval requester authority changed": the tool call is blocked and the card the
+# user answers is moot; OpenClaw 2026.10.10 and 2026.11.7, upstream #170994, fixed in 2026.12.1). So the Pipe
+# deletes a session only when the Gateway lists no pending approval (asked of the Gateway, so another
+# client's approval counts too), after waiting up to _QUIET_MAX_WAIT_S for it to clear.
+_QUIET_POLL_S = 1.0
+_QUIET_MAX_WAIT_S = 600.0
+_APPROVAL_LIST_METHODS = ("plugin.approval.list", "exec.approval.list")
+_APPROVAL_LIST_TIMEOUT_S = 10
+
+
+class _DeleteHeldBack(Exception):
+    """An approval was still pending at the cap: the delete is skipped and the session left."""
+
+
+async def _approvals_pending(conn) -> bool | None:
+    """Whether the Gateway lists a pending approval; None when it cannot be asked."""
+    offered = getattr(conn, "gateway_methods", None) or ()
+    asked = False
+    for method in _APPROVAL_LIST_METHODS:
+        if method not in offered:
+            continue
+        try:
+            rows = await conn.send_request(method, {}, timeout=_APPROVAL_LIST_TIMEOUT_S)
+        except Exception:
+            return None
+        asked = True
+        if isinstance(rows, dict):
+            rows = [v for v in rows.values() if isinstance(v, list)]
+        if rows and any(rows):
             return True
-        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
-        # replacement); the id the list just gave is that session's.
-        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
-        await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True, **named}, timeout=15)
-        return True
-    except Exception as ex:
-        pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+    return False if asked else None
+
+
+async def _quiet_before_session_change(conn, turns_open=None) -> None:
+    """Returns when a session may be changed: no approval pending on the Gateway and, when `turns_open`
+    is given, none of the caller's turns open. At the cap it raises _DeleteHeldBack if an approval is
+    still pending, and goes ahead if open turns were the only reason to wait (or the Gateway
+    cannot be asked)."""
+    deadline = time.monotonic() + _QUIET_MAX_WAIT_S
+    while True:
+        pending = await _approvals_pending(conn) is True
+        if not pending and not (turns_open and turns_open()):
+            return
+        if time.monotonic() >= deadline:
+            if pending:
+                raise _DeleteHeldBack()
+            return
+        await asyncio.sleep(_QUIET_POLL_S)
+
+
+async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
+    """Gone afterwards. Archive, then delete: an operator.write connection may
+    delete only an archived session (sessions.delete `archivedOnly`).
+    `before_attempt`, an async callable, is awaited before every attempt: the caller holds the
+    delete back while it must not touch sessions (ELI-577c); it may raise _DeleteHeldBack to skip."""
+    for attempt in range(_SESSION_CHANGED_TRIES):
+        if before_attempt is not None:
+            await before_attempt()
+        try:
+            lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                          timeout=15)
+            row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+            if row is None:
+                return True
+            # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+            # replacement); the id the list just gave is that session's.
+            named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+            await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+            await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                        "deleteTranscript": True, **named}, timeout=15)
+            return True
+        except Exception as ex:
+            if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
+                await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
+                continue
+            pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+            return False
+    return False
+
+
+async def _delete_unless_approval_pending(conn, session_key: str) -> bool:
+    """The cleanup runs inside a turn, so only a pending approval holds it (the turn must not block
+    itself); one still pending after the wait leaves the session and its record for the next turn."""
+    try:
+        return await _delete_session(conn, session_key,
+                                     before_attempt=functools.partial(_quiet_before_session_change, conn))
+    except _DeleteHeldBack:
+        pipe_log(f"[history] session {session_key[-24:]} left: an approval was still pending")
         return False
 
 
@@ -16086,7 +16165,7 @@ async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: s
     gone = [key for key, rec in records.items()
             if key != session_key and isinstance(rec, dict) and rec.get("user_id") == user_id
             and not await _temporary_chat_alive(request, rec.get("chat_id") or "")]
-    deleted = [key for key in gone if await _delete_session(conn, key)]
+    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key)]
     if deleted:
         await asyncio.to_thread(_temporary_sessions_update, state_dir,
                                 lambda r: [r.pop(key, None) for key in deleted])
@@ -17577,16 +17656,122 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
+# What a chat title looks like, in any language, and how an answer becomes one (ELI-577c). Clean first,
+# reject last: a valid title wrongly rejected means the chat never gets one, a little noise costs less.
+# Cleaned: markdown (`**x**`, `# x`, `- x`), wrapping quotes, a label ("Title:", "Hebrew -", "כותרת מוצעת:"),
+# a tail that talks about the title ("— but I'll use ...", "(Hebrew title below)"). Then rejected: more than
+# one line, no letter or a placeholder, long (words are counted, not matched, so every language counts alike),
+# tags or control characters, a second sentence, a quoted phrase, an explanation or a refusal, mojibake.
+_TITLE_MAX_CHARS = 50
+_TITLE_MAX_WORDS = 9      # an emoji counts as a word
+_TITLE_LINES_RE = re.compile(r"[\n\r\x0b\x0c\x85\u2028\u2029]")
+_TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
+# Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
+_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
+_TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
+_TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_LABEL_RE = re.compile(
+    r"^(?:(?:suggested |proposed )?title|hebrew|english|עברית|אנגלית|כותרת(?: מוצעת)?)\s*[:\-–—]\s+", re.I)
+_TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
+# "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
+_TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
+_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_TITLE_LETTER_RE = re.compile(r"[^\W\d_]")
+_TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no title", "title", "new chat",
+                                 "ללא כותרת", "בלי כותרת", "כותרת"})
+# A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
+_TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
+_TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
+# A leftover " is a quoted phrase, unless it is a Hebrew acronym mark (between two letters) or an inch sign (after a digit).
+_TITLE_QUOTE_RE = re.compile(r"(?<![^\W_])\"|(?<=[^\W\d_])\"(?![^\W\d_])")
+_TITLE_FANCY_QUOTES_RE = re.compile(r"[“”«»]")
+# Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
+_TITLE_EXPLAINS_RE = re.compile(
+    r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
+    r"I['’](?:m (?:sorry|unable|not able|afraid)|ll (?:use|go|pick|suggest|choose|title)|ve (?:chosen|picked))\b|"
+    r"(?i:sorry\b[,.!]?\s+(?:i|but|can|we|no)\b|unfortunately(?:,|\s+(?:i|there|we|no|it|this|that)\b)|as an ai\b|"
+    r"sure\b[,!:.]|okay\b[,:]|let me\b|"
+    r"(?:cannot|can['’]?t|could not|couldn['’]t|won['’]t|unable|not able)\s+(?:to\s+)?(?:\w+\s+){0,2}?"
+    r"(?:generate|create|make|provide|write|come up|determine|tell|see|find|title)\b|"
+    r"need(?:s|ed)?\s+(?:more|some|additional)\s+(?:context|information|info|details)|"
+    r"(?:there is |there['’]s )?not enough (?:context|information|info)|no (?:conversation|context) (?:was |is )?(?:provided|given|available)|"
+    r"(?:please|(?:could|can|would) you(?: please)?)\s+(?:provide|share|send|paste|give|tell|clarify|specify|upload)\b|here(?:['’]s| is| are)\b.*\btitle\b|"
+    r"(?:hebrew|english) title\s+(?:for|of|is|would)\b|title\s*:)|"
+    r"מצטער|סליחה|לצערי|אין לי גישה|לא ראיתי|לא הצלחתי|אני לא יכול|הנה\s+(?:ה)?כותרת|כותרת\s*:)")
+_TITLE_SEGMENT_RE = re.compile(r"[:;]\s+|\s[—–-]\s")
+# A Hebrew title read as Windows-1252: "ðŸ…", "×ª×•…" (three or more × before a character a Hebrew letter becomes).
+_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]")
+_TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u02c6\u02dc\u2013\u2014"
+                                       r"\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]")
+_TITLE_MOJIBAKE_HEBREW_MIN = 3
+
+
+def _tidy_title(raw) -> str:
+    """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
+    title = (raw or "").strip()
+    for _ in range(3):
+        before = title
+        title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
+        title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
+        title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
+        title = _TITLE_WRAP_QUOTES_RE.sub("", title)
+        title = _TITLE_LABEL_RE.sub("", title)
+        title = _TITLE_TAIL_RE.sub("", title)
+        title = title.strip()
+        if title == before:
+            break
+    return title
+
+
+def _sentence_break(title: str) -> bool:
+    return any(m.group(0).split(".")[0].lower() not in _TITLE_ABBREVIATIONS for m in _TITLE_SENTENCE_RE.finditer(title))
+
+
+def _is_a_title(title: str) -> bool:
+    if not title or len(title) > _TITLE_MAX_CHARS or len(title.split()) > _TITLE_MAX_WORDS:
+        return False
+    if _TITLE_LINES_RE.search(title) or _TITLE_BAD_CHARS_RE.search(title) or _TITLE_NOTE_RE.search(title):
+        return False
+    if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
+        return False
+    if _sentence_break(title) or _TITLE_FANCY_QUOTES_RE.search(title) or _TITLE_QUOTE_RE.search(title):
+        return False
+    # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
+    if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):
+        return False
+    return not (_TITLE_MOJIBAKE_RE.search(title)
+                or len(_TITLE_MOJIBAKE_HEBREW_RE.findall(title)) >= _TITLE_MOJIBAKE_HEBREW_MIN)
+
+
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+# A title run's temp session is deleted only at a quiet moment (history._quiet_before_session_change): not while
+# the Gateway lists a pending approval, and not while one of this Pipe's turns is open (its turn holds the card
+# or question). A pending approval at the cap skips the delete and leaves the session: a leaked session is
+# cheap, a cancelled approval is not.
+_TURNS_IN_FLIGHT = 0
+
+
+def _turns_open() -> bool:
+    return _TURNS_IN_FLIGHT > 0
+
+
+async def _wait_for_quiet_gateway(conn) -> None:
+    await _quiet_before_session_change(conn, _turns_open)
 
 
 async def _delete_title_session(conn, session_key: str) -> None:
     """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
-    after a short wait, so a leak needs two failures in a row."""
-    if await _delete_session(conn, session_key):
-        return
-    await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
-    await _delete_session(conn, session_key)
+    after a short wait, so a leak needs two failures in a row. An approval still pending after the
+    wait leaves the session (`_DeleteHeldBack`): no second try."""
+    quiet = functools.partial(_wait_for_quiet_gateway, conn)
+    try:
+        if await _delete_session(conn, session_key, before_attempt=quiet):
+            return
+        await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+        await _delete_session(conn, session_key, before_attempt=quiet)
+    except _DeleteHeldBack:
+        pipe_log(f"[title] session {session_key[-24:]} left: an approval was still pending")
 
 
 def _title_clock() -> float:
@@ -18170,13 +18355,10 @@ class Pipe:
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
-        """Clean up raw model output into a valid title."""
-        title = raw.strip('\"\' \n\r')
-        if "\n" in title:
-            title = title.split("\n")[0].strip()
-        if len(title) > 80:
-            title = title[:77] + "..."
-        return title if title else None
+        """The title in the model's answer, or None when the answer is not a title (ELI-577c): the
+        title-gen agent sometimes explains itself instead of titling, and that was saved as the title."""
+        title = _tidy_title(raw)
+        return title if _is_a_title(title) else None
 
     async def pipe(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
@@ -18203,13 +18385,18 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            async with contextlib.aclosing(self._pipe_impl(
-                body, __event_emitter__, __event_call__=__event_call__,
-                __user__=__user__, __metadata__=__metadata__, __request__=__request__,
-                __task__=__task__, __task_body__=__task_body__,
-            )) as turn_gen:
-                async for item in turn_gen:
-                    yield item
+            global _TURNS_IN_FLIGHT
+            _TURNS_IN_FLIGHT += 1
+            try:
+                async with contextlib.aclosing(self._pipe_impl(
+                    body, __event_emitter__, __event_call__=__event_call__,
+                    __user__=__user__, __metadata__=__metadata__, __request__=__request__,
+                    __task__=__task__, __task_body__=__task_body__,
+                )) as turn_gen:
+                    async for item in turn_gen:
+                        yield item
+            finally:
+                _TURNS_IN_FLIGHT -= 1
 
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
