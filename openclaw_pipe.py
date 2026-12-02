@@ -18131,7 +18131,7 @@ class Pipe:
                 if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
                     pipe_log(f"Auto-title: title run failed: {data.get('error')}")
                     return None
-                if payload.get("stream") == "lifecycle" and data.get("phase") == "end":
+                if payload.get("stream") == _STREAM_LIFECYCLE and data.get("phase") == _PHASE_END:
                     # The run's end (a retired connection sends it too, and no event follows): what the
                     # run wrote, else its transcript, else no title. Never wait for a final that may not come.
                     if text.strip():
