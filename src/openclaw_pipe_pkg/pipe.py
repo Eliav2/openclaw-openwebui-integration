@@ -247,13 +247,32 @@ _TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u016
 _TITLE_MOJIBAKE_HEBREW_MIN = 3
 
 
+_STRAIGHT_QUOTE = '"'
+_CLOSING_QUOTES = "”»"
+
+
+def _is_closing_quote(title: str, at: int) -> bool:
+    """Whether the quote character at `at` can close a pair: a curly or guillemet closer, or a straight " that
+    follows a non-space and is not followed by a letter or digit (so neither a quote that opens a word nor an
+    acronym mark between two letters)."""
+    char = title[at]
+    if char in _CLOSING_QUOTES:
+        return True
+    if char != _STRAIGHT_QUOTE:
+        return False
+    before = title[at - 1] if at else " "
+    after = title[at + 1] if at + 1 < len(title) else " "
+    return not before.isspace() and not after.isalnum()
+
+
 def _without_acronym_marks(title: str) -> str:
     """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
-    what is left are real quotes; a prefix letter before a quote that has a partner gets a space after it (analysis
-    only, the title is not changed), so the quote can open a pair."""
+    what is left are real quotes; a prefix letter before a quote whose next quote character closes it gets a space
+    after it (analysis only, the title is not changed), so the quote can open a pair. The next quote character
+    decides: another acronym mark, or a quote that opens a word, is no closer."""
     def prefix(m):
-        partner = _TITLE_QUOTE_CHARS_RE.search(title, m.end())
-        return m.group(1) + (' "' if partner else "")
+        nxt = _TITLE_QUOTE_CHARS_RE.search(title, m.end())
+        return m.group(1) + (' "' if nxt and _is_closing_quote(title, nxt.start()) else "")
     return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
 
 
@@ -281,8 +300,9 @@ def _quotes_ok(title: str) -> bool:
         return False           # a quote with no partner
     if not spans:
         return True
-    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS for m in spans):
-        return False
+    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS
+           or _TITLE_QUOTE_CHARS_RE.search(m.group(0)[1:-1]) for m in spans):
+        return False           # a phrase that is too long, or has a quote inside it
     return spans[0].start() > 0 and bool(_TITLE_LETTER_RE.search(rest))   # a quote may not open the title
 
 

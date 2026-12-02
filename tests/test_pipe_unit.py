@@ -17604,6 +17604,10 @@ class CleanTitleTextTests(unittest.TestCase):
         'Crab "" Wave',
         'Say "one two three four five six" now',
         'Nested "outer "inner" outer" quotes',
+        'Watch "The «Matrix»" tonight',
+        "Watch «The “Matrix”» tonight",
+        'Watch "The “Matrix" tonight',
+        'מנוי ש"ח "נטפליקס',                  # an acronym mark does not close, and the quote after it has no partner
     ]
     # an answer with a wrapper: (what the model said, the title that is saved)
     CLEANED = [
@@ -17676,6 +17680,12 @@ class CleanTitleTextTests(unittest.TestCase):
         "מ\"מ בחבילה",
         "ת\"א ומע\"מ",
         "בא\"ב של חו\"ל",
+        # another acronym mark is never the closing quote of a prefix mark (CodeRabbit and W8 on #450)
+        "השוואת מ\"מ וס\"מ",
+        "מנוי ש\"ח של \"נטפליקס\" החודש",
+        "מחיר ש\"ח ל\"נטפליקס\" ו\"דיסני\"",
+        'Watch "The Matrix" tonight',
+        "Crab 'Greeting Wave",         # single quotes are not checked: an apostrophe is not a quote
         # abbreviations
         "Dr. Smith appointment \U0001FA7A",
         "Mr. Robot season 4 recap",
