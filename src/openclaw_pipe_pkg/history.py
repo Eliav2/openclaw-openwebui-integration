@@ -553,8 +553,9 @@ _APPROVAL_LIST_METHODS = ("plugin.approval.list", "exec.approval.list")
 _APPROVAL_LIST_TIMEOUT_S = 10
 
 
-class _DeleteHeldBack(Exception):
-    """An approval was still pending at the cap: the delete is skipped and the session left."""
+class _ChangeHeldBack(Exception):
+    """An approval was still pending at the cap: the session change is skipped (a delete leaves the session,
+    a title attempt waits for the next turn)."""
 
 
 async def _approvals_pending(conn) -> bool | None:
@@ -576,44 +577,86 @@ async def _approvals_pending(conn) -> bool | None:
     return False if asked else None
 
 
-async def _quiet_before_session_change(conn, turns_open=None) -> None:
+async def _quiet_before_session_change(conn, turns_open=None, max_wait_s=None) -> None:
     """Returns when a session may be changed: no approval pending on the Gateway and, when `turns_open`
-    is given, none of the caller's turns open. At the cap it raises _DeleteHeldBack if an approval is
-    still pending, and goes ahead if open turns were the only reason to wait (or the Gateway
-    cannot be asked)."""
-    deadline = time.monotonic() + _QUIET_MAX_WAIT_S
+    is given, none of the caller's turns open. At the cap (`max_wait_s`, default _QUIET_MAX_WAIT_S) it raises
+    _ChangeHeldBack if an approval is still pending, and goes ahead if open turns were the only reason to
+    wait (or the Gateway cannot be asked)."""
+    deadline = time.monotonic() + (_QUIET_MAX_WAIT_S if max_wait_s is None else max_wait_s)
     while True:
         pending = await _approvals_pending(conn) is True
         if not pending and not (turns_open and turns_open()):
             return
         if time.monotonic() >= deadline:
             if pending:
-                raise _DeleteHeldBack()
+                raise _ChangeHeldBack()
             return
         await asyncio.sleep(_QUIET_POLL_S)
 
 
-async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
+# The Pipe's own session changes (create, archive, delete of a title or temporary session) and its turns exclude
+# each other: a change starts only when no turn is open and ends before a new turn starts (the turn waits, at most
+# _TURN_START_WAIT_MAX_S), so a plugin approval a turn asks (always after its start) never overlaps one of them.
+# Checking "no turn open" and then changing would not do: a turn that starts right after the check asks its
+# approval while the change lands (pinned E2E 1: the next test starts as the last chat's title session is deleted).
+_SESSION_CHANGING = 0
+_TURN_START_WAIT_MAX_S = 3.0
+_TURN_START_POLL_S = 0.01
+
+
+@contextlib.asynccontextmanager
+async def _quiet_session_change(conn, turns_open=None, max_wait_s=None):
+    """`async with`: the body may change sessions. Raises _ChangeHeldBack (before the body) when an approval is
+    pending at the cap."""
+    global _SESSION_CHANGING
+    deadline = time.monotonic() + (_QUIET_MAX_WAIT_S if max_wait_s is None else max_wait_s)
+    while True:
+        await _quiet_before_session_change(conn, turns_open, max(0.0, deadline - time.monotonic()))
+        # No await between this check and the increment: a turn cannot start in between.
+        if not (turns_open and turns_open()) or time.monotonic() >= deadline:
+            break
+    _SESSION_CHANGING += 1
+    try:
+        yield
+    finally:
+        _SESSION_CHANGING -= 1
+
+
+async def _wait_for_no_session_change() -> None:
+    """A turn starts only when none of the Pipe's own session changes is in progress (a few hundred
+    milliseconds at most). Bounded on purpose: a user's turn is never held longer than the cap, and a log line
+    says when the cap was hit with a change still running (that turn may lose an approval it asks meanwhile)."""
+    deadline = time.monotonic() + _TURN_START_WAIT_MAX_S
+    while _SESSION_CHANGING > 0 and time.monotonic() < deadline:
+        await asyncio.sleep(_TURN_START_POLL_S)
+    if _SESSION_CHANGING > 0:
+        pipe_log(f"[warning] a turn starts with a session change still running after {_TURN_START_WAIT_MAX_S:g} s "
+                 "(a slow Gateway): a plugin approval it asks in the next moments may be cancelled")
+
+
+async def _delete_session(conn, session_key: str, session_change=None) -> bool:
     """Gone afterwards. Archive, then delete: an operator.write connection may
     delete only an archived session (sessions.delete `archivedOnly`).
-    `before_attempt`, an async callable, is awaited before every attempt: the caller holds the
-    delete back while it must not touch sessions (ELI-577c); it may raise _DeleteHeldBack to skip."""
+    `session_change`, a callable returning an async context manager (`_quiet_session_change`), wraps every
+    attempt's calls: the caller holds the delete back while it must not touch sessions (ELI-577c); the
+    manager may raise _ChangeHeldBack to skip it."""
     for attempt in range(_SESSION_CHANGED_TRIES):
-        if before_attempt is not None:
-            await before_attempt()
         try:
-            lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                          timeout=15)
-            row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
-            if row is None:
+            async with (session_change() if session_change is not None else contextlib.nullcontext()):
+                lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                              timeout=15)
+                row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+                if row is None:
+                    return True
+                # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+                # replacement); the id the list just gave is that session's.
+                named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+                await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+                await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                            "deleteTranscript": True, **named}, timeout=15)
                 return True
-            # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
-            # replacement); the id the list just gave is that session's.
-            named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
-            await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
-            await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                        "deleteTranscript": True, **named}, timeout=15)
-            return True
+        except _ChangeHeldBack:
+            raise
         except Exception as ex:
             if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
                 await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
@@ -623,19 +666,20 @@ async def _delete_session(conn, session_key: str, before_attempt=None) -> bool:
     return False
 
 
-async def _delete_unless_approval_pending(conn, session_key: str) -> bool:
-    """The cleanup runs inside a turn, so only a pending approval holds it (the turn must not block
-    itself); one still pending after the wait leaves the session and its record for the next turn."""
+async def _delete_unless_approval_pending(conn, session_key: str, turns_open=None) -> bool:
+    """The cleanup starts inside a turn of its own, so that turn must not hold it: `turns_open` tells
+    whether ANOTHER turn is open (a pending approval always holds it). One still pending after the wait
+    leaves the session and its record for the next turn."""
     try:
         return await _delete_session(conn, session_key,
-                                     before_attempt=functools.partial(_quiet_before_session_change, conn))
-    except _DeleteHeldBack:
+                                     session_change=functools.partial(_quiet_session_change, conn, turns_open))
+    except _ChangeHeldBack:
         pipe_log(f"[history] session {session_key[-24:]} left: an approval was still pending")
         return False
 
 
 async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: str, chat_id: str,
-                                   user_id: str) -> None:
+                                   user_id: str, turns_open=None) -> None:
     """On each of the user's turns: record the session if its chat is temporary, then
     delete the user's sessions whose chats Open WebUI forgot. Any chat's turn, so a
     side chat's session goes even if the user never opens another one. The file
@@ -652,7 +696,7 @@ async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: s
     gone = [key for key, rec in records.items()
             if key != session_key and isinstance(rec, dict) and rec.get("user_id") == user_id
             and not await _temporary_chat_alive(request, rec.get("chat_id") or "")]
-    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key)]
+    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key, turns_open)]
     if deleted:
         await asyncio.to_thread(_temporary_sessions_update, state_dir,
                                 lambda r: [r.pop(key, None) for key in deleted])

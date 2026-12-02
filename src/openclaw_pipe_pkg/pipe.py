@@ -272,32 +272,55 @@ def _is_a_title(title: str) -> bool:
 
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
 
-# A title run's temp session is deleted only at a quiet moment (history._quiet_before_session_change): not while
-# the Gateway lists a pending approval, and not while one of this Pipe's turns is open (its turn holds the card
-# or question). A pending approval at the cap skips the delete and leaves the session: a leaked session is
-# cheap, a cancelled approval is not.
+# The Pipe changes sessions (a title run's temp session is created and later deleted) only at a quiet moment
+# (history._quiet_session_change): never while the Gateway lists a pending approval, never while one of its turns
+# is open (its turn holds the card or question), and a turn never starts in the middle of one of these changes.
+# A pending approval skips a title attempt (the next turn tries again) and, at the 10 minute cap, a delete (the
+# session stays): a leaked session is cheap, a cancelled approval is not.
 _TURNS_IN_FLIGHT = 0
+_OPEN_TURNS: set = set()        # a token per open turn, so a task a turn spawned can tell its own turn from others
+_CURRENT_TURN: contextvars.ContextVar = contextvars.ContextVar("pipe_turn", default=None)
 
 
 def _turns_open() -> bool:
     return _TURNS_IN_FLIGHT > 0
 
 
-async def _wait_for_quiet_gateway(conn) -> None:
-    await _quiet_before_session_change(conn, _turns_open)
+def _other_turns_open(own) -> bool:
+    """Whether a turn other than `own` is open (a task a turn spawned must not wait for that turn itself)."""
+    return _TURNS_IN_FLIGHT - (1 if own in _OPEN_TURNS else 0) > 0
+
+
+@contextlib.asynccontextmanager
+async def _turn_in_flight():
+    """Every turn that reaches the Gateway runs inside this: Open WebUI's request (`Pipe.pipe`) and a kept
+    message run again (`_pending_run`). It starts only when none of the Pipe's own session changes is
+    running, and counts as open until it ends: a session change never starts inside it."""
+    global _TURNS_IN_FLIGHT
+    await _wait_for_no_session_change()
+    # No await from here to the increment: a session change cannot start in between.
+    token = object()
+    _CURRENT_TURN.set(token)
+    _OPEN_TURNS.add(token)
+    _TURNS_IN_FLIGHT += 1
+    try:
+        yield
+    finally:
+        _TURNS_IN_FLIGHT -= 1
+        _OPEN_TURNS.discard(token)
 
 
 async def _delete_title_session(conn, session_key: str) -> None:
     """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
     after a short wait, so a leak needs two failures in a row. An approval still pending after the
-    wait leaves the session (`_DeleteHeldBack`): no second try."""
-    quiet = functools.partial(_wait_for_quiet_gateway, conn)
+    wait leaves the session (`_ChangeHeldBack`): no second try."""
+    quiet = functools.partial(_quiet_session_change, conn, _turns_open)
     try:
-        if await _delete_session(conn, session_key, before_attempt=quiet):
+        if await _delete_session(conn, session_key, session_change=quiet):
             return
         await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
-        await _delete_session(conn, session_key, before_attempt=quiet)
-    except _DeleteHeldBack:
+        await _delete_session(conn, session_key, session_change=quiet)
+    except _ChangeHeldBack:
         pipe_log(f"[title] session {session_key[-24:]} left: an approval was still pending")
 
 
@@ -786,7 +809,11 @@ class Pipe:
             pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
             owner = await _sender_is_owner(conn, session_key)
-            title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            try:
+                title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            except _ChangeHeldBack:
+                pipe_log(f"Auto-title: chat {chat_id}: an approval is pending; the next turn tries again")
+                return
             if not title:
                 _title_back_off(chat_id)
                 return
@@ -823,13 +850,21 @@ class Pipe:
         run_id = f"title-{title_session}"
         # Listen before sending: a fast run can end before chat.send returns.
         queue = conn.register_consumer(title_session, run_id)
+        sent = False
         try:
             try:
-                resp = await _run_request(
-                    conn, RUN_SEND,
-                    dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
-                    timeout=15, owner=owner,
-                )
+                # Creating the session is a session change: not with an approval pending (_ChangeHeldBack
+                # ends the attempt without a back-off), and open turns do not hold it (the title is of a
+                # reply that just ended; the delete is what waits for them).
+                async with _quiet_session_change(conn, _turns_open, 0.0):
+                    sent = True
+                    resp = await _run_request(
+                        conn, RUN_SEND,
+                        dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
+                        timeout=15, owner=owner,
+                    )
+            except _ChangeHeldBack:
+                raise
             except Exception as e:
                 pipe_log(f"Auto-title: chat.send failed: {e}")
                 return None
@@ -878,7 +913,8 @@ class Pipe:
             conn.unregister_consumer(title_session, run_id)
             # The title run is a session of its own and nothing else would ever delete it. In the
             # background: the title is shown without waiting for the archive and the delete.
-            spawn_background(_delete_title_session(conn, title_session))
+            if sent:
+                spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
@@ -912,18 +948,13 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            global _TURNS_IN_FLIGHT
-            _TURNS_IN_FLIGHT += 1
-            try:
-                async with contextlib.aclosing(self._pipe_impl(
-                    body, __event_emitter__, __event_call__=__event_call__,
-                    __user__=__user__, __metadata__=__metadata__, __request__=__request__,
-                    __task__=__task__, __task_body__=__task_body__,
-                )) as turn_gen:
-                    async for item in turn_gen:
-                        yield item
-            finally:
-                _TURNS_IN_FLIGHT -= 1
+            async with _turn_in_flight(), contextlib.aclosing(self._pipe_impl(
+                body, __event_emitter__, __event_call__=__event_call__,
+                __user__=__user__, __metadata__=__metadata__, __request__=__request__,
+                __task__=__task__, __task_body__=__task_body__,
+            )) as turn_gen:
+                async for item in turn_gen:
+                    yield item
 
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
@@ -1272,9 +1303,10 @@ class _PipeTurn:
             self.system_note += pending_agent_note(self.pending_sent_at)
         if not self.channel_id and self.owui_origin_chat_id and self.owui_origin_user_id:
             # A temporary chat's session is the Pipe's to delete once Open WebUI forgets the chat.
+            own_turn = _CURRENT_TURN.get()
             spawn_background(_temporary_sessions_tend(
                 self.conn, self.__request__, state_dir, self.session_key, self.owui_origin_chat_id,
-                self.owui_origin_user_id))
+                self.owui_origin_user_id, turns_open=lambda: _other_turns_open(own_turn)))
         # The file context goes once per session; a command goes without it.
         file_context, file_context_record = "", None
         if self.file_context and not command and not self._send_texts and not self.channel_id:

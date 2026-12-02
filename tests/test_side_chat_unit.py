@@ -31,7 +31,7 @@ class SideChatTurnTests(MultiModelBase):
         await super().asyncSetUp()
         self.started = []
 
-        async def started(*args):
+        async def started(*args, **kw):
             self.started.append(args)
         patcher = mock.patch.object(ocp, "_temporary_sessions_tend", started)
         patcher.start()
@@ -311,6 +311,32 @@ class TemporarySessionCleanupTests(unittest.IsolatedAsyncioTestCase):
             await self.start(gw, 2)
         self.assertNotIn(self.key(1).lower(), gw.keys)
         self.assertNotIn(self.key(1), self.records())
+
+    async def test_another_open_turn_holds_the_cleanup_but_its_own_turn_does_not(self):
+        """The cleanup starts inside a turn of its own, which must not hold it; a different turn that is
+        open (it may ask a plugin approval) does, as it holds a title session's delete."""
+        gw = FakeGateway([self.key(1), self.key(2)])
+        await self.start(gw, 1)
+        own, other = object(), object()
+        with mock.patch.object(ocp, "_OPEN_TURNS", {own}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 1), \
+                mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            # only its own turn is open: not held
+            await ocp._temporary_sessions_tend(gw, None, self.state, self.key(2), _side(2), USER,
+                                               turns_open=lambda: ocp._other_turns_open(own))
+        self.assertNotIn(self.key(1).lower(), gw.keys)
+        gw = FakeGateway([self.key(1), self.key(2)])
+        await self.start(gw, 1)                   # forgotten again: its record is there once more
+        gw.calls.clear()
+        with mock.patch.object(ocp, "_OPEN_TURNS", {own, other}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 2), \
+                mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            task = asyncio.ensure_future(ocp._temporary_sessions_tend(
+                gw, None, self.state, self.key(2), _side(2), USER, turns_open=lambda: ocp._other_turns_open(own)))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the cleanup went ahead with another turn open")
+            self.assertEqual([m for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")], [])
+            with mock.patch.object(ocp, "_OPEN_TURNS", {own}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 1):
+                await asyncio.wait_for(task, 2)
+        self.assertNotIn(self.key(1).lower(), gw.keys)
 
     async def test_a_saved_chat_s_turn_deletes_them_and_records_nothing(self):
         gw = FakeGateway([self.key(1)])
