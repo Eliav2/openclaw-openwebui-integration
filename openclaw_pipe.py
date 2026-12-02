@@ -18036,7 +18036,8 @@ class Pipe:
                         and title_now != _owui_title_from_message(user_msgs[0].get("content"))):
                     return
             chat = await Chats.get_chat_by_id(chat_id)
-            if chat is not None and not _title_is_owui_default(chat.title, chat.chat):
+            # No row yet (Open WebUI has not saved the chat): nothing to title; the next turn tries.
+            if chat is None or not _title_is_owui_default(chat.title, chat.chat):
                 return
             pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.

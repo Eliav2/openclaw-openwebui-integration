@@ -17413,6 +17413,13 @@ class AutoTitleEveryTurnTests(AutoTitleTests):
         await self.turn([{"role": "user", "content": "hello there"}])
         self.assertEqual(self.chat.title, self.GENERATED)
 
+    async def test_a_chat_open_webui_has_not_saved_yet_is_skipped_without_a_back_off(self):
+        await self.turn([{"role": "user", "content": "hello there"}], chat_id="not-saved-yet")
+        self.assertEqual(self.generated_for(), [])
+        self.assertEqual(openclaw_pipe._TITLE_STATE["failed"], {})
+        await self.turn([{"role": "user", "content": "hello there"}])    # the saved chat is tried at once
+        self.assertEqual(self.chat.title, self.GENERATED)
+
     async def test_a_temporary_chat_id_is_not_titled(self):
         await self.turn([{"role": "user", "content": "hello there"}], chat_id="local:abc")
         self.assertEqual(self.generated_for(), [])
