@@ -12868,6 +12868,50 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await asyncio.wait_for(self.task, 1))
         self.assertFalse(self.conn._consumers)
 
+    async def test_the_prompt_asks_for_the_title_in_the_chats_language(self):
+        """ELI-577b: a Hebrew chat got an English title; the model follows the prompt's language otherwise."""
+        (prompt,) = [p["message"] for m, p in self.calls if m == "chat.send"]
+        self.assertIn("in the language of the user's message", prompt)
+        self.assertTrue(prompt.startswith("Create a concise title"))   # the scripted model's cue (e2e/fake_llm.py)
+
+    async def test_the_temporary_session_is_deleted_after_the_attempt_however_it_ends(self):
+        """Each title run is a session of its own and nothing ever deleted them (W8, ELI-577)."""
+        endings = {
+            "a title": [("agent", "assistant", {"delta": "T"}), ("chat", None, None)],
+            "an error": [("agent", "lifecycle", {"phase": "error", "error": "boom"})],
+            "a run end": [("agent", "lifecycle", {"phase": "end"})],
+        }
+        for name, events in endings.items():
+            with self.subTest(name):
+                await self.asyncTearDown()
+                with mock.patch.object(openclaw_pipe, "_delete_session", mock.AsyncMock(return_value=True)) as gone:
+                    await self.asyncSetUp()
+                    for event, stream, data in events:
+                        if stream is None:
+                            self.put(self.ev(event, state="final"))
+                        else:
+                            self.put(self.ev(event, stream=stream, data=data))
+                    await asyncio.wait_for(self.task, 1)
+                    for _ in range(5):
+                        await asyncio.sleep(0)
+                    gone.assert_awaited_once_with(self.conn, self.sk)
+
+    async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
+        """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session",
+                                  mock.AsyncMock(side_effect=[False, True])) as gone:
+            await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
+        self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
+
+    async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):
+            for results, calls in (([True], 1), ([False, False], 2)):
+                with mock.patch.object(openclaw_pipe, "_delete_session",
+                                       mock.AsyncMock(side_effect=results)) as gone:
+                    await openclaw_pipe._delete_title_session(self.conn, "k")
+                self.assertEqual(gone.await_count, calls)
+
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
         self.assertIsNone(await asyncio.wait_for(self.task, 1))

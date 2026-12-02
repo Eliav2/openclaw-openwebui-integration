@@ -16053,11 +16053,15 @@ async def _delete_session(conn, session_key: str) -> bool:
     try:
         lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
                                       timeout=15)
-        if not _lists_session(lst, session_key):
+        row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+        if row is None:
             return True
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True}, timeout=15)
+        # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+        # replacement); the id the list just gave is that session's.
+        named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
         await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True}, timeout=15)
+                                                    "deleteTranscript": True, **named}, timeout=15)
         return True
     except Exception as ex:
         pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
@@ -17573,6 +17577,18 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
+_TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+
+async def _delete_title_session(conn, session_key: str) -> None:
+    """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
+    after a short wait, so a leak needs two failures in a row."""
+    if await _delete_session(conn, session_key):
+        return
+    await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+    await _delete_session(conn, session_key)
+
+
 def _title_clock() -> float:
     return time.monotonic()
 
@@ -18084,8 +18100,8 @@ class Pipe:
         """
         prompt = (
             "Create a concise title (3-5 words) with a relevant emoji "
-            "for this conversation. Output ONLY the title, nothing else "
-            "-- no quotes, no explanation.\n\n"
+            "for this conversation. Write the title in the language of the user's message. "
+            "Output ONLY the title, nothing else -- no quotes, no explanation.\n\n"
             f"User message: {user_msg}\n\n"
             f"Assistant response: {assistant_msg}"
         )
@@ -18148,6 +18164,9 @@ class Pipe:
                     return self._clean_title_text(final or text)
         finally:
             conn.unregister_consumer(title_session, run_id)
+            # The title run is a session of its own and nothing else would ever delete it. In the
+            # background: the title is shown without waiting for the archive and the delete.
+            spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:

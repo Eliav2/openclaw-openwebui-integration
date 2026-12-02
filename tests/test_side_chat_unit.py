@@ -166,6 +166,36 @@ class FakeGateway:
         return {}
 
 
+class LifecycleGateway(FakeGateway):
+    """OpenClaw 2026.10.10: a lifecycle patch (archive) and a delete name the session by the `sessionId`
+    sessions.list returned, so a stale key cannot hit a replacement (ELI-577b: title runs were never deleted)."""
+
+    async def send_request(self, method, params, timeout=10):
+        if method == "sessions.list":
+            self.calls.append((method, params))
+            return {"sessions": [{"key": k, "sessionId": f"id-of-{k}"} for k in self.keys if params["search"].lower() in k]}
+        if method in ("sessions.patch", "sessions.delete") and params.get("expectedSessionId") != f"id-of-{params['key'].lower()}":
+            self.calls.append((method, params))
+            raise RuntimeError(f"expectedSessionId required for session lifecycle patch: {params['key']}")
+        return await super().send_request(method, params, timeout)
+
+
+class DeleteSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_session_is_archived_and_deleted_with_the_session_id_the_list_gave(self):
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+        gw = LifecycleGateway([key])
+        with mock.patch.object(ocp, "_run_request", run_request):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        self.assertEqual(gw.keys, set())
+
+    async def test_a_session_the_list_does_not_have_is_already_gone(self):
+        gw = LifecycleGateway([])
+        self.assertTrue(await ocp._delete_session(gw, "agent:title-gen:title-gen-000000000000"))
+        self.assertEqual([m for m, _ in gw.calls], ["sessions.list"])
+
+
 def _side(n):
     return f"temporary:SockEt{n}:00000000-0000-4000-8000-00000000000{n}"
 

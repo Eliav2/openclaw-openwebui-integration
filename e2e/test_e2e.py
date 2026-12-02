@@ -316,8 +316,14 @@ def _wait_for_e2e_title(token: str, chat_id: str) -> None:
 def test_a_single_exchange_titles_the_chat(token):
     """ELI-577: the Pipe titles a chat itself, through the title-gen agent, from its first reply
     (OWUI's own title task is skipped). A chat with one exchange used to stay on its first message."""
+    def title_sessions() -> set:
+        return {r.get("key") for r in _gw("sessions.list", {"search": "title-gen-", "limit": 50}).get("sessions") or []}
+    before = title_sessions()
     chat_id, _ = _chat_turn(token, "E2E_ECHO: only exchange")
     _wait_for_e2e_title(token, chat_id)
+    # The title run was a session of its own (agent:title-gen:title-gen-<id>): the ones this turn made are
+    # deleted afterwards (those already there before it are not this test's to judge).
+    _until("the title run's session deleted", lambda: not title_sessions() - before, timeout_s=TURN_TIMEOUT_S)
 
 
 def test_the_second_exchange_titles_the_chat(token):

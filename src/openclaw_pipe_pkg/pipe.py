@@ -183,6 +183,18 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
+_TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+
+async def _delete_title_session(conn, session_key: str) -> None:
+    """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
+    after a short wait, so a leak needs two failures in a row."""
+    if await _delete_session(conn, session_key):
+        return
+    await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+    await _delete_session(conn, session_key)
+
+
 def _title_clock() -> float:
     return time.monotonic()
 
@@ -694,8 +706,8 @@ class Pipe:
         """
         prompt = (
             "Create a concise title (3-5 words) with a relevant emoji "
-            "for this conversation. Output ONLY the title, nothing else "
-            "-- no quotes, no explanation.\n\n"
+            "for this conversation. Write the title in the language of the user's message. "
+            "Output ONLY the title, nothing else -- no quotes, no explanation.\n\n"
             f"User message: {user_msg}\n\n"
             f"Assistant response: {assistant_msg}"
         )
@@ -758,6 +770,9 @@ class Pipe:
                     return self._clean_title_text(final or text)
         finally:
             conn.unregister_consumer(title_session, run_id)
+            # The title run is a session of its own and nothing else would ever delete it. In the
+            # background: the title is shown without waiting for the archive and the delete.
+            spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
