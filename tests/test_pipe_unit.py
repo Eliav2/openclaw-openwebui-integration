@@ -18513,6 +18513,46 @@ class MidRunSteeringTests(_TurnCase):
             with contextlib.suppress(BaseException):
                 await gen.aclose()
 
+    async def _second_message_before_the_first_event(self, active_run_ids):
+        """The first reply's run is active on the Gateway, its consumer is registered, but the Pipe has not
+        seen the run's first event yet (the E2E test waits for `hasActiveRun`, then sends)."""
+        self.conn.gateway_version = "2026.10.10"
+        gen_a = self._reply("Do 4 rounds of sleep 12", "m1")
+        first_a = asyncio.ensure_future(gen_a.__anext__())
+        await self._until_registered(self.R1)
+        self.active = True
+        self.describe_extra = {"hasActiveRun": True, "activeRunIds": active_run_ids}
+        gen_b = self._reply("Stop and say banana", "m2")
+        first_b = asyncio.ensure_future(gen_b.__anext__())
+        await self._spin()
+        return (gen_a, first_a), (gen_b, first_b)
+
+    async def _end_both(self, *pairs):
+        for gen, task in pairs:
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await gen.aclose()
+
+    async def test_a_run_the_gateway_lists_is_steered_into_before_its_first_event(self):
+        """ELI-578: the Gateway lists the reply's run active (`activeRunIds` names it) while the Pipe has not
+        seen its first event. The message is steered at once, not shown as 'Queued: waiting' first
+        (pinned E2E 1 failed on main for it)."""
+        a, b = await self._second_message_before_the_first_event([self.R1])
+        self.assertEqual(self.sent[-1], "Stop and say banana", "sent into the run at once")
+        self.assertFalse(any("Queued: waiting" in str(e) for e in self.emitted), "no Queued flash")
+        await self._end_both(a, b)
+
+    async def test_a_listed_run_that_is_not_this_chats_reply_run_is_still_queued_behind(self):
+        for ids in ([self.R1.replace(self.CHAT, "c0ffee00-0000-4000-8000-0000000000ff")],
+                    ["announce:run-9"], [self.R1, self._run_id(7)], []):
+            with self.subTest(ids=ids):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                a, b = await self._second_message_before_the_first_event(ids)
+                self.assertNotIn("Stop and say banana", self.sent, "not sent into a run that is not the reply's")
+                self.assertTrue(any("Queued: waiting" in str(e) for e in self.emitted))
+                await self._end_both(a, b)
+
     async def test_a_mid_run_message_is_steered_and_answered_in_its_own_reply(self):
         self.conn.gateway_version = "2026.10.10"
         gen_a, first_a = await self._running_first_reply()
