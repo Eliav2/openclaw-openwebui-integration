@@ -13010,11 +13010,43 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await openclaw_pipe._approvals_pending(types.SimpleNamespace()))
         await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(Broken()), 1)
 
-    async def test_the_wait_gives_up_after_the_limit(self):
+    async def test_an_approval_still_pending_at_the_cap_skips_the_delete(self):
+        """A leaked session is cheap, a cancelled approval is not: at the cap with an approval still
+        pending nothing is deleted, and there is no second try."""
         gw, _ = self._gateway([{"id": "ap1"}])
+        changed = []
+
+        async def delete(conn, key, before_attempt=None):
+            await before_attempt()
+            changed.append(key)
+            return True
         with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
-                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05):
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            with self.assertRaises(openclaw_pipe._DeleteHeldBack):
+                await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(gw), 1)
+            await asyncio.wait_for(openclaw_pipe._delete_title_session(gw, "k"), 1)
+        self.assertEqual(changed, [], "a session was changed with an approval pending")
+
+    async def test_only_open_turns_at_the_cap_let_the_delete_go_ahead(self):
+        gw, _ = self._gateway([])           # nothing pending on the Gateway
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
             await asyncio.wait_for(openclaw_pipe._wait_for_quiet_gateway(gw), 1)
+
+    async def test_an_approval_that_appears_while_turns_are_open_is_still_honoured_at_the_cap(self):
+        pending = []
+        gw, _ = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.1), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(openclaw_pipe._wait_for_quiet_gateway(gw))
+            await asyncio.sleep(0.03)
+            pending.append({"id": "late"})
+            with self.assertRaises(openclaw_pipe._DeleteHeldBack):
+                await asyncio.wait_for(task, 1)
 
     async def test_the_title_delete_is_held_back_before_every_attempt(self):
         seen = []

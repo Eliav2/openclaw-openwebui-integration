@@ -285,6 +285,33 @@ class TemporarySessionCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(methods, ["sessions.patch", "sessions.delete"])
         self.assertEqual(list(self.records()), [self.key(2)])
 
+    async def test_a_pending_approval_holds_the_cleanup_and_leaves_the_session_and_its_record(self):
+        """The same hazard as the title sessions: a session change cancels a pending approval. The cleanup
+        runs inside a turn, so only an approval holds it; at the cap it skips and the record stays."""
+        pending = [{"id": "ap1"}]
+
+        class Gw(FakeGateway):
+            gateway_methods = ("plugin.approval.list", "exec.approval.list")
+
+            async def send_request(self, method, params, timeout=10):
+                if method == "plugin.approval.list":
+                    return list(pending)
+                if method == "exec.approval.list":
+                    return []
+                return await super().send_request(method, params, timeout)
+        gw = Gw([self.key(1), self.key(2)])
+        with mock.patch.object(ocp, "_QUIET_POLL_S", 0.01), mock.patch.object(ocp, "_QUIET_MAX_WAIT_S", 0.05):
+            await self.start(gw, 1)
+            await self.start(gw, 2)               # forgets 1: held, then skipped at the cap
+        self.assertIn(self.key(1).lower(), gw.keys, "the session was deleted with an approval pending")
+        self.assertEqual([m for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")], [])
+        self.assertIn(self.key(1), self.records())
+        pending.clear()                           # answered: the next turn's cleanup deletes it
+        with mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            await self.start(gw, 2)
+        self.assertNotIn(self.key(1).lower(), gw.keys)
+        self.assertNotIn(self.key(1), self.records())
+
     async def test_a_saved_chat_s_turn_deletes_them_and_records_nothing(self):
         gw = FakeGateway([self.key(1)])
         await self.start(gw, 1)
