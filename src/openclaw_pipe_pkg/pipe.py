@@ -183,31 +183,85 @@ _TITLE_STATE_LIMIT = 1000
 _TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
 
 
-# What a chat title looks like, in any language: a short single line (3-5 words asked, a few more allowed),
-# no quotes or tags around or inside it, no sentence after a sentence, no "here is your title" opener, no
-# mojibake. The words are counted, not matched, so Hebrew, English and emoji titles pass alike.
+# What a chat title looks like, in any language, and how an answer becomes one (ELI-577c). Clean first,
+# reject last: a valid title wrongly rejected means the chat never gets one, a little noise costs less.
+# Cleaned: markdown (`**x**`, `# x`, `- x`), wrapping quotes, a label ("Title:", "Hebrew -", "כותרת מוצעת:"),
+# a tail that talks about the title ("— but I'll use ...", "(Hebrew title below)"). Then rejected: more than
+# one line, no letter or a placeholder, long (words are counted, not matched, so every language counts alike),
+# tags or control characters, a second sentence, a quoted phrase, an explanation or a refusal, mojibake.
 _TITLE_MAX_CHARS = 50
 _TITLE_MAX_WORDS = 9      # an emoji counts as a word
+_TITLE_LINES_RE = re.compile(r"[\n\r\x0b\x0c\x85\u2028\u2029]")
+_TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
+_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(\*{1,3}|_{2,3})(?=\S)(.+?)(?<=\S)\1")
+_TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
 _TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
-_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f]")
-_TITLE_SENTENCES_RE = re.compile(r"[.!?]\s+\S")
-_TITLE_QUOTES_INSIDE_RE = re.compile(r"[\"“”«»]")
+_TITLE_LABEL_RE = re.compile(
+    r"^(?:(?:suggested |proposed )?title|hebrew|english|עברית|אנגלית|כותרת(?: מוצעת)?)\s*[:\-–—]\s+", re.I)
+_TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
+# "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
+_TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
+_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_TITLE_LETTER_RE = re.compile(r"[^\W\d_]")
+_TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no title", "title", "new chat",
+                                 "ללא כותרת", "בלי כותרת", "כותרת"})
+# A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
+_TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
+_TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
+# A leftover " is a quoted phrase, unless it is a Hebrew acronym mark (between two letters) or an inch sign (after a digit).
+_TITLE_QUOTE_RE = re.compile(r"(?<![^\W_])\"|(?<=[^\W\d_])\"(?![^\W\d_])")
+_TITLE_FANCY_QUOTES_RE = re.compile(r"[“”«»]")
+# Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
 _TITLE_EXPLAINS_RE = re.compile(
-    r"^(?:i\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did)\b|i['’]|sure\b[,!:.]|here\b|title\s*:|"
-    r"(?:hebrew|english) title\b|a title\b|let me\b|okay\b[,:]|כותרת\s*:|הנה\b|בטח\b|כמובן\b)", re.I)
-# A Hebrew title read as Windows-1252 ("×ª×•…", "ðŸ…") and similar.
-_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]|(?:×[^\s\d]).*×[^\s\d]")
+    r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
+    r"I['’](?:m (?:sorry|unable|not able|afraid)|ll (?:use|go|pick|suggest|choose|title)|ve (?:chosen|picked))\b|"
+    r"(?i:sorry\b[,.!]?\s+(?:i|but|can|we|no)\b|unfortunately(?:,|\s+(?:i|there|we|no|it|this|that)\b)|as an ai\b|"
+    r"sure\b[,!:.]|okay\b[,:]|let me\b|here(?:['’]s| is| are)\b.*\btitle\b|"
+    r"(?:hebrew|english) title\s+(?:for|of|is|would)\b|title\s*:)|"
+    r"מצטער|סליחה|לצערי|אין לי גישה|לא ראיתי|לא הצלחתי|אני לא יכול|הנה\s+(?:ה)?כותרת|כותרת\s*:)")
+_TITLE_SEGMENT_RE = re.compile(r"[:;]\s+|\s[—–-]\s")
+# A Hebrew title read as Windows-1252: "ðŸ…", "×ª×•…" (three or more × before a character a Hebrew letter becomes).
+_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]")
+_TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u02c6\u02dc\u2013\u2014"
+                                       r"\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]")
+_TITLE_MOJIBAKE_HEBREW_MIN = 3
+
+
+def _tidy_title(raw) -> str:
+    """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
+    title = (raw or "").strip()
+    for _ in range(3):
+        before = title
+        title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
+        title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
+        title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
+        title = _TITLE_WRAP_QUOTES_RE.sub("", title)
+        title = _TITLE_LABEL_RE.sub("", title)
+        title = _TITLE_TAIL_RE.sub("", title)
+        title = title.strip()
+        if title == before:
+            break
+    return title
+
+
+def _sentence_break(title: str) -> bool:
+    return any(m.group(0).split(".")[0].lower() not in _TITLE_ABBREVIATIONS for m in _TITLE_SENTENCE_RE.finditer(title))
 
 
 def _is_a_title(title: str) -> bool:
     if not title or len(title) > _TITLE_MAX_CHARS or len(title.split()) > _TITLE_MAX_WORDS:
         return False
-    if _TITLE_BAD_CHARS_RE.search(title) or _TITLE_SENTENCES_RE.search(title):
+    if _TITLE_LINES_RE.search(title) or _TITLE_BAD_CHARS_RE.search(title) or _TITLE_NOTE_RE.search(title):
         return False
-    # One ASCII quote between letters is a Hebrew acronym (חו"ל); a pair is a quoted phrase.
-    if len(_TITLE_QUOTES_INSIDE_RE.findall(title)) > 1 or re.search(r"[“”«»]", title):
+    if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
         return False
-    return not (_TITLE_EXPLAINS_RE.search(title) or _TITLE_MOJIBAKE_RE.search(title))
+    if _sentence_break(title) or _TITLE_FANCY_QUOTES_RE.search(title) or _TITLE_QUOTE_RE.search(title):
+        return False
+    # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
+    if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):
+        return False
+    return not (_TITLE_MOJIBAKE_RE.search(title)
+                or len(_TITLE_MOJIBAKE_HEBREW_RE.findall(title)) >= _TITLE_MOJIBAKE_HEBREW_MIN)
 
 
 _TITLE_SESSION_DELETE_RETRY_S = 30.0
@@ -805,7 +859,7 @@ class Pipe:
     def _clean_title_text(raw: str) -> str | None:
         """The title in the model's answer, or None when the answer is not a title (ELI-577c): the
         title-gen agent sometimes explains itself instead of titling, and that was saved as the title."""
-        title = _TITLE_WRAP_QUOTES_RE.sub("", (raw or "").strip())
+        title = _tidy_title(raw)
         return title if _is_a_title(title) else None
 
     async def pipe(self, body, __event_emitter__, __event_call__=None,

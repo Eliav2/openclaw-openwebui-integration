@@ -17323,14 +17323,56 @@ class CleanTitleTextTests(unittest.TestCase):
         "Sure! Here is a title for you",
         "כותרת קצרה לשיחה על הוספת Kimi 2.6 ל-OpenClaw ול-OpenWebUI",
         "Crab greeting. Another sentence about something else",
+        "Tax Planning. Here is why",
         "Short title\nAnd then an explanation of why",
+        "Short title\u2028And then an explanation of why",      # Unicode line and paragraph separators, NEL
+        "Short title\u2029And then an explanation of why",
+        "Short title\x85And then an explanation of why",
         "\U0001F980 " + "word " * 12,
         "`code` title",
+        # no letter at all, placeholders
+        "...", "N/A", "n/a", "Untitled", "no title", "No Title.", "ללא כותרת", "\U0001F642", "—", "123", "(untitled)",
+        # explanations, also after a title-like prefix, and short refusals
+        "Crab greeting: I can't tell which",
+        "Sorry, I cannot generate a title.",
+        "Sorry, I can't help with that",
+        "Unfortunately there is not enough context",
+        "I'm unable to title this",
+        "Here is a title: Crab Greeting",
+        "Here's your title",
+        "Elbow fracture (Hebrew title below)",
+        "Title: \"One\" and \"Two\"",
+        'Crab "Greeting" Wave',
+        '"Hello World" is the title',
+        "מצטער, אין לי מספיק מידע",
+    ]
+    # an answer with a wrapper: (what the model said, the title that is saved)
+    CLEANED = [
+        ("**\U0001F9B4 שבר במרפק**", "\U0001F9B4 שבר במרפק"),
+        ("__Elbow fracture__", "Elbow fracture"),
+        ("*Elbow fracture*", "Elbow fracture"),
+        ("# Elbow fracture", "Elbow fracture"),
+        ("## Elbow fracture", "Elbow fracture"),
+        ("- \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("* \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("> Elbow fracture", "Elbow fracture"),
+        ("\U0001F9B4 שבר במרפק — but I'll use English", "\U0001F9B4 שבר במרפק"),
+        ("Elbow fracture - but I will use something else", "Elbow fracture"),
+        ("כותרת מוצעת: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Hebrew: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Title - Elbow fracture", "Elbow fracture"),
+        ("Title: **Elbow fracture**", "Elbow fracture"),
+        ("**Title:** Elbow fracture", "Elbow fracture"),
+        ("English: 'Elbow fracture'", "Elbow fracture"),
+        ('  "\U0001F980 Crab Greeting Wave"\n', "\U0001F980 Crab Greeting Wave"),
+        ("'בדיחות על סרטנים'", "בדיחות על סרטנים"),
+        ("“Elbow fracture”", "Elbow fracture"),
     ]
     VALID = [
         "\U0001F9B4 שבר במרפק Mason סוג 1",
         "⚖️ השוואת Qwen4-Max ל-Opus 5.5",
         "ספורטאז' 2018 ביד2 ומחירון",
+        "\U0001F916 מודלים מקומיים מול Claude",
         "Crab Greeting Wave \U0001F980",
         "The Great Barrier Reef Facts",
         "טיול בחו\"ל \U0001F30D",
@@ -17338,7 +17380,35 @@ class CleanTitleTextTests(unittest.TestCase):
         "\U0001F916 דגמי שואבי Dreame ומחירים",
         "Home Assistant: scenes & rooms",
         "בדיחות על סרטנים \U0001F980",
+        # Hebrew acronyms: a " between two letters is not a quoted phrase
+        "מע\"מ על הזמנות מחו\"ל",
+        "צה\"ל וחו\"ל",
+        "12\" pizza size guide",                     # an inch sign is not a quoted phrase
+        # abbreviations
+        "Dr. Smith appointment \U0001FA7A",
+        "Mr. Robot season 4 recap",
+        "St. Louis weekend trip",
+        "U.S. visa renewal steps",
+        "U.S. Tax Planning \U0001F4B5",
+        "e.g. examples of loops",
+        "Mrs. Doubtfire movie night",
+        "i.e. the plan for May",
+        # ? and ! inside a title
+        "What is love? Song meaning",
+        "Wow! Best trip ever",
+        # openers that look like an explanation and are not
+        "I'm Feeling Lucky alternatives",
+        "Here Comes the Sun chords \U0001F3B8",
+        "A title deed question \U0001F3E0",
+        "Title deed transfer steps",
+        "Sorry Seems to Be the Hardest Word lyrics",
+        "Unfortunately Yours movie review",
+        "I Will Survive karaoke night",
+        # multiplication is not mojibake
         "5×5 grid design",
+        "2×3 matrix",
+        "Tile A×B and C×D",
+        "×2 speed and ×3 zoom settings",
     ]
 
     def test_an_answer_that_is_not_a_title_is_rejected(self):
@@ -17346,17 +17416,18 @@ class CleanTitleTextTests(unittest.TestCase):
             with self.subTest(raw[:50]):
                 self.assertIsNone(self.clean(raw))
 
+    def test_a_wrapper_around_a_title_is_cleaned_off_not_rejected(self):
+        for raw, want in self.CLEANED:
+            with self.subTest(raw[:50]):
+                self.assertEqual(self.clean(raw), want)
+
     def test_a_real_title_in_any_language_passes_unchanged(self):
         for raw in self.VALID:
             with self.subTest(raw):
                 self.assertEqual(self.clean(raw), raw)
 
-    def test_wrapping_quotes_around_a_real_title_are_still_stripped(self):
-        self.assertEqual(self.clean('  "\U0001F980 Crab Greeting Wave"\n'), "\U0001F980 Crab Greeting Wave")
-        self.assertEqual(self.clean("'בדיחות על סרטנים'"), "בדיחות על סרטנים")
-
     def test_nothing_is_nothing(self):
-        for raw in ("", "   ", '""', None):
+        for raw in ("", "   ", '""', None, "**", "# "):
             self.assertIsNone(self.clean(raw))
 
 
