@@ -17788,9 +17788,12 @@ def _without_acronym_marks(title: str) -> str:
     """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
     what is left are real quotes; a prefix letter before a quote whose next quote character closes it gets a space
     after it (analysis only, the title is not changed), so the quote can open a pair. The next quote character
-    decides: another acronym mark, or a quote that opens a word, is no closer."""
+    decides: acronym marks are skipped (ל"ארה"ב" keeps its closing quote), and a quote that opens a word is no closer."""
     def prefix(m):
-        nxt = _TITLE_QUOTE_CHARS_RE.search(title, m.end())
+        # An acronym mark is skipped; another prefix mark is not (it opens a name of its own).
+        nxt = next((q for q in _TITLE_QUOTE_CHARS_RE.finditer(title, m.end())
+                    if not _TITLE_ACRONYM_OR_INCH_RE.match(title, q.start())
+                    or _TITLE_PREFIX_QUOTE_RE.match(title, q.start() - 1)), None)
         return m.group(1) + (' "' if nxt and _is_closing_quote(title, nxt.start()) else "")
     return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
 

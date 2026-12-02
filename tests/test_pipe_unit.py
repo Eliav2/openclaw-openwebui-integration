@@ -17684,6 +17684,11 @@ class CleanTitleTextTests(unittest.TestCase):
         "השוואת מ\"מ וס\"מ",
         "מנוי ש\"ח של \"נטפליקס\" החודש",
         "מחיר ש\"ח ל\"נטפליקס\" ו\"דיסני\"",
+        # a prefixed quoted name that contains an acronym keeps its closing quote (W8 on #450)
+        "מידע ל\"ארה\"ב\" לקיץ",
+        "שירות ב\"צה\"ל\" ובמילואים",
+        "דיווח ב\"מע\"מ\" לעוסקים",
+        "ל\"ארה\"ב\" ו\"צה\"ל\" יחד",
         'Watch "The Matrix" tonight',
         "Crab 'Greeting Wave",         # single quotes are not checked: an apostrophe is not a quote
         # abbreviations
