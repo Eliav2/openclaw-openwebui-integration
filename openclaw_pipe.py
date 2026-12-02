@@ -17603,7 +17603,8 @@ _TITLE_MAX_CHARS = 50
 _TITLE_MAX_WORDS = 9      # an emoji counts as a word
 _TITLE_LINES_RE = re.compile(r"[\n\r\x0b\x0c\x85\u2028\u2029]")
 _TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
-_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(\*{1,3}|_{2,3})(?=\S)(.+?)(?<=\S)\1")
+# Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
+_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
 _TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
 _TITLE_WRAP_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
 _TITLE_LABEL_RE = re.compile(
@@ -17626,7 +17627,12 @@ _TITLE_EXPLAINS_RE = re.compile(
     r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
     r"I['’](?:m (?:sorry|unable|not able|afraid)|ll (?:use|go|pick|suggest|choose|title)|ve (?:chosen|picked))\b|"
     r"(?i:sorry\b[,.!]?\s+(?:i|but|can|we|no)\b|unfortunately(?:,|\s+(?:i|there|we|no|it|this|that)\b)|as an ai\b|"
-    r"sure\b[,!:.]|okay\b[,:]|let me\b|here(?:['’]s| is| are)\b.*\btitle\b|"
+    r"sure\b[,!:.]|okay\b[,:]|let me\b|"
+    r"(?:cannot|can['’]?t|could not|couldn['’]t|won['’]t|unable|not able)\s+(?:to\s+)?(?:\w+\s+){0,2}?"
+    r"(?:generate|create|make|provide|write|come up|determine|tell|see|find|title)\b|"
+    r"need(?:s|ed)?\s+(?:more|some|additional)\s+(?:context|information|info|details)|"
+    r"(?:there is |there['’]s )?not enough (?:context|information|info)|no (?:conversation|context) (?:was |is )?(?:provided|given|available)|"
+    r"(?:please|(?:could|can|would) you(?: please)?)\s+(?:provide|share|send|paste|give|tell|clarify|specify|upload)\b|here(?:['’]s| is| are)\b.*\btitle\b|"
     r"(?:hebrew|english) title\s+(?:for|of|is|would)\b|title\s*:)|"
     r"מצטער|סליחה|לצערי|אין לי גישה|לא ראיתי|לא הצלחתי|אני לא יכול|הנה\s+(?:ה)?כותרת|כותרת\s*:)")
 _TITLE_SEGMENT_RE = re.compile(r"[:;]\s+|\s[—–-]\s")
