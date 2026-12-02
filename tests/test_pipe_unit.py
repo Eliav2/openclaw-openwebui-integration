@@ -17604,6 +17604,7 @@ class CleanTitleTextTests(unittest.TestCase):
         'Crab "" Wave',
         'Say "one two three four five six" now',
         'Nested "outer "inner" outer" quotes',
+        'דיון ב"אחד שני שלושה ארבעה מ"מ"',      # five words: the closing quote after the acronym still closes it
         'Watch "The «Matrix»" tonight',
         "Watch «The “Matrix”» tonight",
         'Watch "The “Matrix" tonight',
@@ -17689,6 +17690,9 @@ class CleanTitleTextTests(unittest.TestCase):
         "שירות ב\"צה\"ל\" ובמילואים",
         "דיווח ב\"מע\"מ\" לעוסקים",
         "ל\"ארה\"ב\" ו\"צה\"ל\" יחד",
+        # an acronym inside an enclosing pair (CodeRabbit on #450): a mark after an opening quote is not a prefix mark
+        "דיון “מ\"מ” היום",
+        "דיון ב\"אחד שניים מ\"מ\" היום",
         'Watch "The Matrix" tonight',
         "Crab 'Greeting Wave",         # single quotes are not checked: an apostrophe is not a quote
         # abbreviations

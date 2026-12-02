@@ -223,7 +223,9 @@ _TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
 _TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
 # A single Hebrew prefix letter (in, the, and, like, to, from, that) at the start of a word before a " that has a partner
 # later opens a quote (ב"הבריחה", ל"שקשוקה"); with no partner it is an acronym mark (מ"מ).
-_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<![^\W\d_])([בהוכלמש])\"(?=[^\W\d_])")
+# It starts a word (after whitespace or at the start, not after an opening quote) and at least two letters follow it,
+# so מ"מ, ש"ח and an acronym right after “ are marks, not openers.
+_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<!\S)([בהוכלמש])\"(?=[^\W\d_]{2})")
 _TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
 _TITLE_QUOTED_MAX_WORDS = 4
 # Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
