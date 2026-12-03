@@ -129,5 +129,48 @@ class PrerequisiteScenes(unittest.TestCase):
         self.assertEqual(shooter.failures, [])
 
 
+class ReplyFinishedWait(unittest.TestCase):
+    """A shot of a "finished" reply was taken on its first token (review on #453: cursor,
+    Thinking, Stop on screen). The wait is for the end of the reply and a text that stopped."""
+
+    class Page:
+        def __init__(self, texts, finished):
+            self.texts, self.finished, self.waited = list(texts), finished, 0
+
+        def wait_for_function(self, js, **k):
+            pass
+
+        def wait_for_timeout(self, ms):
+            self.waited += ms
+
+        def evaluate(self, js):
+            if js == capture.LAST_REPLY_FINISHED:
+                return self.finished
+            return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]
+
+    def test_it_waits_until_the_text_stops_changing(self):
+        page = self.Page(["Hel", "Hello", "Hello wor", "Hello world", "Hello world"], True)
+        capture.wait_reply_finished(page, "the reply")
+        self.assertEqual(page.texts, ["Hello world"], "it read the text until two reads agreed")
+        self.assertGreaterEqual(page.waited, 3000)
+
+    def test_a_reply_that_never_stops_changing_is_a_failure(self):
+        class Streaming(self.Page):
+            n = 0
+
+            def evaluate(self, js):
+                if js == capture.LAST_REPLY_FINISHED:
+                    return True
+                Streaming.n += 1
+                return "x" * Streaming.n
+        with self.assertRaises(TimeoutError):
+            capture.wait_reply_finished(Streaming([], True), "the reply")
+
+    def test_the_predicate_needs_no_stop_button_and_the_copy_button(self):
+        js = capture.LAST_REPLY_FINISHED
+        self.assertIn('button[aria-label="Stop"]', js)
+        self.assertIn('button[aria-label="Copy"]', js)
+
+
 if __name__ == "__main__":
     unittest.main()

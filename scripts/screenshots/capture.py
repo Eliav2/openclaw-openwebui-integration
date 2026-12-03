@@ -553,6 +553,29 @@ def reply_done_js(reply: str) -> str:
             "return !!(m && m.querySelector('button[aria-label=\"Copy\"]')); }")
 
 
+# The last reply is over: no Stop button on the page, its message has the Copy button, and
+# neither a "Thinking" status nor a running tool card is left in it.
+LAST_REPLY_FINISHED = f"""() => {{
+  const a = {LAST_ASSISTANT}; const m = a && a.closest('[id^=message-]');
+  return !!(m && m.querySelector('button[aria-label="Copy"]')
+    && !document.querySelector('button[aria-label="Stop"]')
+    && !a.querySelector('.shimmer') && !/Thinking[.…]/.test(a.innerText));
+}}"""
+
+
+def wait_reply_finished(page: Page, what: str, timeout_ms: int = TURN_TIMEOUT_MS) -> None:
+    """Until the last reply is over and its text has stopped changing for a second.
+    A needle in the text is only a first token: a shot taken on it shows the reply
+    mid-stream (a cursor, Thinking..., Stop)."""
+    wait_js(page, LAST_REPLY_FINISHED, what, timeout_ms)
+    for _ in range(20):
+        before = page.evaluate(f"() => ({LAST_ASSISTANT}).innerText")
+        page.wait_for_timeout(1000)
+        if page.evaluate(LAST_REPLY_FINISHED) and page.evaluate(f"() => ({LAST_ASSISTANT}).innerText") == before:
+            return
+    raise TimeoutError(f"waiting for {what}: the reply kept changing")
+
+
 def last_text_has(*needles: str, lacks: str | None = None) -> str:
     """JS predicate: the last assistant message shows every needle (and not `lacks`)."""
     cond = " && ".join(f"t.includes({json.dumps(n)})" for n in needles)
@@ -1092,6 +1115,7 @@ class Scenes:
         # live, with no reload (agent turns, "open tabs update live").
         wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && a.innerText.includes('nothing needs you today'); }}",
                 "the cron reply arriving in the open tab")
+        wait_reply_finished(page, "the cron reply finished")
         self.s.shot(page, "agent-turn")
 
     def media_turn(self, page: Page) -> None:
@@ -1132,6 +1156,7 @@ class Scenes:
                  return a && a.innerText.includes('What should we start with')
                    && document.querySelectorAll('button[aria-label="Copy"]').length > 0; }}""",
                 "the finished first reply")
+        wait_reply_finished(page, "the first reply over")
         set_title(self.token, chat, "Hello")
         # Down to the reply's toolbar: the empty chat under it says nothing.
         clip = """() => {
@@ -1519,6 +1544,7 @@ class Scenes:
         wait_js(page, "() => /^\\/c\\/[0-9a-f-]+/.test(location.pathname)", "the new chat's URL", 60_000)
         chat = page.evaluate("() => location.pathname").split("/c/", 1)[1].strip("/")
         wait_js(page, last_text_has("wet commute home"), "the reply about the chart")
+        wait_reply_finished(page, "the reply about the chart over")
         set_title(self.token, chat, "Afternoon forecast")
         self.s.shot(page, "image-input")
 

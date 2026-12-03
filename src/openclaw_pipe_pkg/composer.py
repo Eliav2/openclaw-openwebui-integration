@@ -77,8 +77,9 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     observer: null,
     timer: null,
     // The page's path when ensure() last ran, and the poll that notices a later
-    // one (a folder tab switch changes a pane's class and the URL, no element is
-    // added or removed, so the MutationObserver stays quiet: ELI-582).
+    // one, or a button that is no longer on screen (a folder tab switch changes a
+    // pane's class and the URL, no element is added or removed, so the
+    // MutationObserver stays quiet: ELI-582).
     lastPath: null,
     poll: null,
     busy: false,
@@ -526,6 +527,14 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     checkFits(btn);
   }
 
+  // The placed button is not on screen: its pane was hidden after the check for the new
+  // path ran (the URL can change before the pane flips), so the button has to move.
+  function buttonHidden() {
+    const all = document.querySelectorAll('#' + BTN_ID);
+    const b = all.length ? all[0] : null;
+    return !!(b && typeof b.checkVisibility === 'function' && !b.checkVisibility());
+  }
+
   function schedule() {
     if (state.timer || state.dead) return;
     state.timer = setTimeout(function () {
@@ -573,7 +582,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', schedule);
     state.poll = setInterval(function () {
-      if (location.pathname !== state.lastPath) schedule();
+      if (location.pathname !== state.lastPath || buttonHidden()) schedule();
     }, PATH_POLL_MS);
     if (state.poll && state.poll.unref) state.poll.unref();
     window.addEventListener('resize', onResize);

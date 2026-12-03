@@ -915,7 +915,8 @@ let group = null;
 let form = null;
 let row = null;
 const groups = {};
-const folder = layout === 'folder-tab' || layout === 'folder-switch';
+const switching = layout === 'folder-switch' || layout === 'folder-switch-late';
+const folder = layout === 'folder-tab' || switching;
 if (folder) {
   groups[''] = pane('', true);
   groups['chat-2'] = pane('chat-2', true);   // another tab, mounted and hidden, with the newest message on the page
@@ -962,21 +963,24 @@ globalThis.document = {
   removeEventListener: function () {},
 };
 globalThis.fetch = function () {
-  if (layout !== 'folder-switch') return Promise.reject(new Error('no fetch expected'));
+  if (!switching) return Promise.reject(new Error('no fetch expected'));
   return Promise.resolve({ ok: true, json: () => Promise.resolve({ chat: { models: ['openclaw_gateway.x'], history: {} } }) });
 };
 const waitMs = (ms) => new Promise(function (r) { setTimeout(r, ms); });
 (async function () {
   await new Function('return (async () => { ' + code + ' })()')();
   window.__openclawComposerBtn.ensure();
-  if (layout === 'folder-switch') {
+  if (switching) {
     // Tab two opens: the pane's class and the URL change; no element is added or removed, so
     // no MutationObserver callback (this fake one never calls back) and no popstate.
     await waitMs(400);   // the install's own pending check has run: nothing is queued
     location.pathname = '/c/chat-2';
     const paneOf = (id) => root.children.find((c) => c.dataset.chatId === id);
+    // `-late`: the URL changes first and the pane flips a second later, after the check
+    // that the new path triggers has already run.
+    if (layout === 'folder-switch-late') await waitMs(1000);
     paneOf('chat-1').hidden = true; paneOf('chat-2').hidden = false;
-    await waitMs(1800);
+    await waitMs(layout === "folder-switch-late" ? 1500 : 1800);
     const m = byId(BTN);
     const where = !m ? 'none' : Object.keys(groups).find((k) => groups[k].contains(m));
     console.log(JSON.stringify({ placed: 'switched', body: null, moved: where }));
@@ -1072,6 +1076,17 @@ class SnippetUnderNodeTests(unittest.TestCase):
         snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
         harness = self._write(_NODE_ANCHOR_HARNESS, ".cjs")
         proc = subprocess.run(["node", harness, snippet, "folder-switch"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout.strip().splitlines()[-1])["moved"], "chat-2")
+
+    def test_the_button_follows_a_folder_tab_whose_pane_shows_after_the_url_changed(self):
+        """ELI-582, review: the URL changes and the check it triggers runs while the old pane
+        is still the one on screen; the pane flips later. The button, now in a hidden pane, is
+        moved when it is no longer visible, not only when the path changes."""
+        snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
+        harness = self._write(_NODE_ANCHOR_HARNESS, ".cjs")
+        proc = subprocess.run(["node", harness, snippet, "folder-switch-late"],
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stdout.strip().splitlines()[-1])["moved"], "chat-2")
