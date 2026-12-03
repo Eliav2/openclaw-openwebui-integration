@@ -2177,6 +2177,32 @@ def _status_button_shown_for(chat_id) -> str:
 }}"""
 
 
+FOLDER_DOM_JS = """() => {
+  const vis = (el) => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : null);
+  const snippet = window.__openclawComposerBtn;
+  return {
+    url: location.pathname,
+    snippet: snippet ? snippet.debug() : null,
+    buttons: [...document.querySelectorAll('button[aria-label="OpenClaw status"]')].map((b) => ({
+      visible: vis(b), pane: (b.closest('[data-chat-id]') || { dataset: {} }).dataset.chatId || null})),
+    panes: [...document.querySelectorAll('[data-chat-id]')].map((p) => ({
+      chat: p.dataset.chatId, visible: vis(p), cls: String(p.className).slice(0, 80),
+      composers: p.querySelectorAll('[id="input-menu-button"]').length})),
+    tabs: [...document.querySelectorAll('[data-panel-tab] [role=tab]')].map((t) => ({
+      id: t.id, selected: t.getAttribute('aria-selected')})),
+  };
+}"""
+
+
+def _folder_wait(page, js: str, what: str) -> None:
+    """_wait for the folder tabs test; on a timeout it says what the page held (snippet state,
+    every Status button, every pane and tab), so a failure shows where the button went."""
+    try:
+        capture.wait_js(page, js, what, 60_000)
+    except TimeoutError as ex:
+        raise AssertionError(f"{ex}; page: {json.dumps(page.evaluate(FOLDER_DOM_JS))}") from None
+
+
 def test_a_folder_tab_chat_shows_the_status_button_in_its_own_composer(page, token):
     """ELI-576: Open WebUI's folder tabs view (0.13.4 and later) opens a folder's chats as tabs, every pane with its own composer
     under the same ids, the folder's own chat pane first in the page and hidden. The Status button
@@ -2203,7 +2229,7 @@ def test_a_folder_tab_chat_shows_the_status_button_in_its_own_composer(page, tok
         # class and the URL (no popstate, nothing added to the page).
         for tab, chat in ((tabs[1], chats[0]), (tabs[2], chats[1]), (tabs[1], chats[0]), (tabs[2], chats[1])):
             page.locator(f'[data-panel-tab="{tab["id"]}"] [role=tab]').click()
-            _wait(page, _status_button_shown_for(chat), f"the Status button in the composer of tab {tab['label']}", 60_000)
+            _folder_wait(page, _status_button_shown_for(chat), f"the Status button in the composer of tab {tab['label']}")
         page.locator('[role=tab][id="chat-panel-main-chat"]').click()
         _wait(page, _status_button_shown_for(None), "no Status button on the folder's own chat tab", 60_000)
         # Status in a tab reads that tab's pane: its chat and its latest message, not another mounted pane's.
