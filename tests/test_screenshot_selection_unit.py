@@ -129,5 +129,67 @@ class PrerequisiteScenes(unittest.TestCase):
         self.assertEqual(shooter.failures, [])
 
 
+class ReplyFinishedWait(unittest.TestCase):
+    """A shot of a "finished" reply was taken on its first token (review on #453: cursor,
+    Thinking, Stop on screen). The wait is for the end of the reply and a text that stopped."""
+
+    class Page:
+        def __init__(self, texts, finished):
+            self.texts, self.finished, self.waited = list(texts), finished, 0
+
+        def wait_for_function(self, js, **k):
+            pass
+
+        def wait_for_timeout(self, ms):
+            self.waited += ms
+
+        def evaluate(self, js):
+            if js == capture.LAST_REPLY_FINISHED:
+                return self.finished
+            return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]
+
+    def test_it_waits_until_the_text_stops_changing(self):
+        page = self.Page(["Hel", "Hello", "Hello wor", "Hello world", "Hello world"], True)
+        capture.wait_reply_finished(page, "the reply")
+        self.assertEqual(page.texts, ["Hello world"], "it read the text until two reads agreed")
+        self.assertGreaterEqual(page.waited, 3000)
+
+    def test_a_reply_that_never_stops_changing_is_a_failure(self):
+        class Streaming(self.Page):
+            n = 0
+
+            def evaluate(self, js):
+                if js == capture.LAST_REPLY_FINISHED:
+                    return True
+                Streaming.n += 1
+                return "x" * Streaming.n
+        with self.assertRaises(TimeoutError):
+            capture.wait_reply_finished(Streaming([], True), "the reply")
+
+    def test_the_predicate_needs_no_stop_button_and_the_copy_button(self):
+        js = capture.LAST_REPLY_FINISHED
+        self.assertIn('button[aria-label="Stop"]', js)
+        self.assertIn('button[aria-label="Copy"]', js)
+
+    def test_a_note_without_a_copy_button_can_be_waited_for(self):
+        self.assertIn('button[aria-label="Copy"]', capture.reply_finished_js(True))
+        self.assertNotIn("Copy", capture.reply_finished_js(False))
+        self.assertIn('button[aria-label="Stop"]', capture.reply_finished_js(False))
+
+    def test_every_shot_of_a_finished_reply_waits_for_its_end(self):
+        """Review on #453: three shots of a "finished" reply were taken mid-stream, on a needle
+        in the text. A scene that shows a finished reply calls wait_reply_finished before its shot;
+        a scene that shows a run still going on purpose is listed here."""
+        import re
+        src = open(os.path.join(ROOT, "scripts", "screenshots", "capture.py"), encoding="utf-8").read()
+        waits_for_end = ("agent-turn", "first-reply", "image-input", "media-turn", "compaction-note",
+                         "subagent-result", "error-message", "limit-note", "chat-titles", "tool-card-expanded",
+                         "spawn-card", "composer-status", "toolbar-button")
+        for name in waits_for_end:
+            shot = src.index(f'self.s.shot(page, "{name}"')
+            scene = src.rindex("\n    def ", 0, shot)
+            self.assertIn("wait_reply_finished(", src[scene:shot], f"the {name} shot waits for the reply's end")
+
+
 if __name__ == "__main__":
     unittest.main()

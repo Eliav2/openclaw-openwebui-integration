@@ -553,6 +553,36 @@ def reply_done_js(reply: str) -> str:
             "return !!(m && m.querySelector('button[aria-label=\"Copy\"]')); }")
 
 
+def reply_finished_js(copy: bool = True) -> str:
+    """JS predicate: the last reply is over: no Stop button on the page, neither a "Thinking"
+    status nor a running tool card left in it, and (`copy`) its message has the Copy button.
+    A note (an error, a usage limit) has no Copy button: `copy=False`."""
+    has_copy = "m.querySelector('button[aria-label=\"Copy\"]')" if copy else "true"
+    return f"""() => {{
+  const a = {LAST_ASSISTANT}; const m = a && a.closest('[id^=message-]');
+  return !!(a && m && {has_copy}
+    && !document.querySelector('button[aria-label="Stop"]')
+    && !a.querySelector('.shimmer') && !/Thinking[.…]/.test(a.innerText));
+}}"""
+
+
+LAST_REPLY_FINISHED = reply_finished_js()
+
+
+def wait_reply_finished(page: Page, what: str, timeout_ms: int = TURN_TIMEOUT_MS, copy: bool = True) -> None:
+    """Until the last reply is over and its text has stopped changing for a second.
+    A needle in the text is only a first token: a shot taken on it shows the reply
+    mid-stream (a cursor, Thinking..., Stop). Every shot of a finished reply waits here."""
+    finished = reply_finished_js(copy)
+    wait_js(page, finished, what, timeout_ms)
+    for _ in range(20):
+        before = page.evaluate(f"() => ({LAST_ASSISTANT}).innerText")
+        page.wait_for_timeout(1000)
+        if page.evaluate(finished) and page.evaluate(f"() => ({LAST_ASSISTANT}).innerText") == before:
+            return
+    raise TimeoutError(f"waiting for {what}: the reply kept changing")
+
+
 def last_text_has(*needles: str, lacks: str | None = None) -> str:
     """JS predicate: the last assistant message shows every needle (and not `lacks`)."""
     cond = " && ".join(f"t.includes({json.dumps(n)})" for n in needles)
@@ -704,6 +734,7 @@ class Scenes:
     def expanded(self, page: Page) -> None:
         page.goto(f"{BASE}/c/{self.hero_chat}")
         wait_js(page, f"() => {{ const s = ({CARDS_STATE})(); return s && s.done >= 3; }}", "three finished cards")
+        wait_reply_finished(page, "the saved reply", copy=False)
         page.locator(".chat-assistant").last.locator("[role=button]").first.click()
         wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && /output/i.test(a.innerText) && a.innerText.includes('git log'); }}",
                 "the opened card's input and output")
@@ -714,6 +745,7 @@ class Scenes:
         page.goto(f"{BASE}/c/{self.hero_chat}")
         btn = page.locator('button[aria-label="OpenClaw status"]')
         btn.wait_for(timeout=60_000)
+        wait_reply_finished(page, "the saved reply", copy=False)
         clip = """() => {
           const b = document.querySelector('button[aria-label="OpenClaw status"]');
           const f = b.closest('form') || b.parentElement.parentElement;
@@ -1092,6 +1124,7 @@ class Scenes:
         # live, with no reload (agent turns, "open tabs update live").
         wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && a.innerText.includes('nothing needs you today'); }}",
                 "the cron reply arriving in the open tab")
+        wait_reply_finished(page, "the cron reply finished")
         self.s.shot(page, "agent-turn")
 
     def media_turn(self, page: Page) -> None:
@@ -1111,6 +1144,7 @@ class Scenes:
                  return a && a.innerText.includes('bike out this morning')
                    && [...a.querySelectorAll('img')].some(i => i.complete && i.naturalWidth > 0); }}""",
                 "the cron reply with its chart loaded")
+        wait_reply_finished(page, "the saved cron reply", copy=False)
         self.s.shot(page, "media-turn")
         # The saved markdown, as the message editor shows it: where the text
         # after the directive ended up is easier to see here than rendered.
@@ -1132,6 +1166,7 @@ class Scenes:
                  return a && a.innerText.includes('What should we start with')
                    && document.querySelectorAll('button[aria-label="Copy"]').length > 0; }}""",
                 "the finished first reply")
+        wait_reply_finished(page, "the first reply over")
         set_title(self.token, chat, "Hello")
         # Down to the reply's toolbar: the empty chat under it says nothing.
         clip = """() => {
@@ -1229,6 +1264,7 @@ class Scenes:
         new_chat(page)
         chat = send(page, "Go through this week's build logs and tell me how the builds went.")
         wait_js(page, last_text_has("Context compacted", "5m55s", "🧠"), "the finished reply after the compaction")
+        wait_reply_finished(page, "the reply over")
         park_mouse(page)
         set_title(self.token, chat, "Build week review")
         self.s.shot(page, "compaction-note", selector=".chat-assistant >> nth=-1")
@@ -1255,6 +1291,7 @@ class Scenes:
         wait_js(page, last_text_has("in the background"), "the parent's first reply")
         set_title(self.token, chat, "Forecast cache history")
         wait_js(page, last_text_has("helper is back", "starts it cold"), "the parent's reply to the result")
+        wait_reply_finished(page, "the parent's reply over")
         clip = """() => {
           const box = document.getElementById('message-input-container');
           const bottom = box ? box.getBoundingClientRect().top - 8 : innerHeight;
@@ -1269,6 +1306,7 @@ class Scenes:
         page.goto(f"{BASE}/c/{self.spawn_chat}")
         wait_js(page, f"() => {{ const a = {FIRST_ASSISTANT}; return a && a.querySelector('[role=button] .text-emerald-500'); }}",
                 "the finished spawn card")
+        wait_reply_finished(page, "the saved parent reply", copy=False)
         page.locator(".chat-assistant").first.locator("[role=button]").first.click()
         wait_js(page, f"() => {{ const a = {FIRST_ASSISTANT}; return a && /output/i.test(a.innerText) && a.innerText.includes('git log'); }}",
                 "the opened card's input and output")
@@ -1283,6 +1321,7 @@ class Scenes:
             new_chat(page)
             chat = send(page, "Can you check the staging logs?")
             wait_js(page, last_text_has("couldn't be sent", "Technical details"), "the error reply")
+            wait_reply_finished(page, "the error reply over", copy=False)
             set_title(self.token, chat, "Staging logs")
             self.s.shot(page, "error-message")
         finally:
@@ -1295,6 +1334,7 @@ class Scenes:
         new_chat(page)
         chat = send(page, "Summarise this week's support tickets.")
         wait_js(page, last_text_has("continue on my own"), "the limit note")
+        wait_reply_finished(page, "the limit note over", copy=False)
         set_title(self.token, chat, "Support tickets")
         self.s.shot(page, "limit-note")
 
@@ -1320,6 +1360,7 @@ class Scenes:
             api("POST", "/api/v1/tasks/config/update", tasks, self.token)
         page.goto(f"{BASE}/c/{chat}")
         wait_js(page, "() => document.body.innerText.includes('Hourly view release plan')", "the title on screen", 30_000)
+        wait_reply_finished(page, "the saved reply", copy=False)
         self.s.shot(page, "chat-titles")
 
     def stop(self, page: Page) -> None:
@@ -1519,6 +1560,7 @@ class Scenes:
         wait_js(page, "() => /^\\/c\\/[0-9a-f-]+/.test(location.pathname)", "the new chat's URL", 60_000)
         chat = page.evaluate("() => location.pathname").split("/c/", 1)[1].strip("/")
         wait_js(page, last_text_has("wet commute home"), "the reply about the chart")
+        wait_reply_finished(page, "the reply about the chart over")
         set_title(self.token, chat, "Afternoon forecast")
         self.s.shot(page, "image-input")
 
@@ -1601,6 +1643,7 @@ class Scenes:
         page.goto(f"{BASE}/c/{self.hero_chat}")
         last = page.locator(".chat-assistant").last
         last.wait_for(timeout=60_000)
+        wait_reply_finished(page, "the saved reply", copy=False)
         last.hover()
         page.locator('button[aria-label="OpenClaw Status"]').last.wait_for(timeout=30_000)
         # The toolbar fades and slides in on hover: measure once the Status

@@ -914,16 +914,19 @@ const pane = (chatId, hidden) => {
 let group = null;
 let form = null;
 let row = null;
-if (layout === 'folder-tab') {
-  pane('', true);
-  pane('chat-2', true);   // another tab, mounted and hidden, with the newest message on the page
-  group = pane('chat-1', false);
-  pane('chat-3', true);
+const groups = {};
+const switching = layout === 'folder-switch' || layout === 'folder-switch-late';
+const folder = layout === 'folder-tab' || switching;
+if (folder) {
+  groups[''] = pane('', true);
+  groups['chat-2'] = pane('chat-2', true);   // another tab, mounted and hidden, with the newest message on the page
+  group = groups['chat-1'] = pane('chat-1', false);
+  groups['chat-3'] = pane('chat-3', true);
 } else {
   form = new El('form', '', root);
   row = new El('div', 'flex justify-between', form);
 }
-if (layout === 'folder-tab') {
+if (folder) {
 } else if (layout === 'channel') {
   const left = new El('div', 'flex items-center flex-1 min-w-0', row);
   new El('button', '', left).id = 'input-menu-button';
@@ -959,10 +962,30 @@ globalThis.document = {
   addEventListener: function () {},
   removeEventListener: function () {},
 };
-globalThis.fetch = function () { return Promise.reject(new Error('no fetch expected')); };
+globalThis.fetch = function () {
+  if (!switching) return Promise.reject(new Error('no fetch expected'));
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ chat: { models: ['openclaw_gateway.x'], history: {} } }) });
+};
+const waitMs = (ms) => new Promise(function (r) { setTimeout(r, ms); });
 (async function () {
   await new Function('return (async () => { ' + code + ' })()')();
   window.__openclawComposerBtn.ensure();
+  if (switching) {
+    // Tab two opens: the pane's class and the URL change; no element is added or removed, so
+    // no MutationObserver callback (this fake one never calls back) and no popstate.
+    await waitMs(400);   // the install's own pending check has run: nothing is queued
+    location.pathname = '/c/chat-2';
+    const paneOf = (id) => root.children.find((c) => c.dataset.chatId === id);
+    // `-late`: the URL changes first and the pane flips a second later, after the check
+    // that the new path triggers has already run.
+    if (layout === 'folder-switch-late') await waitMs(1000);
+    paneOf('chat-1').hidden = true; paneOf('chat-2').hidden = false;
+    await waitMs(layout === "folder-switch-late" ? 1500 : 1800);
+    const m = byId(BTN);
+    const where = !m ? 'none' : Object.keys(groups).find((k) => groups[k].contains(m));
+    console.log(JSON.stringify({ placed: 'switched', body: null, moved: where }));
+    process.exit(0);
+  }
   const b = byId(BTN);
   let body = null;
   if (b && layout === 'folder-tab') {
@@ -1044,6 +1067,29 @@ class SnippetUnderNodeTests(unittest.TestCase):
         folder's main chat pane is first in the page and hidden. The first id match is not the one
         on screen."""
         self.assertEqual(self._placed("folder-tab"), "chips")
+
+    def test_the_button_follows_a_folder_tab_switch_that_adds_and_removes_no_element(self):
+        """ELI-582: opening another folder tab changes only its pane's class and the URL, so
+        nothing the page reports (no added or removed element, no popstate) tells the script;
+        it moved the button only if some other change came along (the compat watch's
+        intermittent failure). The script notices the path change itself."""
+        snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
+        harness = self._write(_NODE_ANCHOR_HARNESS, ".cjs")
+        proc = subprocess.run(["node", harness, snippet, "folder-switch"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout.strip().splitlines()[-1])["moved"], "chat-2")
+
+    def test_the_button_follows_a_folder_tab_whose_pane_shows_after_the_url_changed(self):
+        """ELI-582, review: the URL changes and the check it triggers runs while the old pane
+        is still the one on screen; the pane flips later. The button, now in a hidden pane, is
+        moved when it is no longer visible, not only when the path changes."""
+        snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
+        harness = self._write(_NODE_ANCHOR_HARNESS, ".cjs")
+        proc = subprocess.run(["node", harness, snippet, "folder-switch-late"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(proc.stdout.strip().splitlines()[-1])["moved"], "chat-2")
 
     def test_status_in_a_folder_tab_posts_that_tabs_message_and_model(self):
         """The folder's own pane (`messages-container`, hidden) and other mounted tabs hold messages too.
