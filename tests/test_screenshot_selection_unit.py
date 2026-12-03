@@ -171,6 +171,25 @@ class ReplyFinishedWait(unittest.TestCase):
         self.assertIn('button[aria-label="Stop"]', js)
         self.assertIn('button[aria-label="Copy"]', js)
 
+    def test_a_note_without_a_copy_button_can_be_waited_for(self):
+        self.assertIn('button[aria-label="Copy"]', capture.reply_finished_js(True))
+        self.assertNotIn("Copy", capture.reply_finished_js(False))
+        self.assertIn('button[aria-label="Stop"]', capture.reply_finished_js(False))
+
+    def test_every_shot_of_a_finished_reply_waits_for_its_end(self):
+        """Review on #453: three shots of a "finished" reply were taken mid-stream, on a needle
+        in the text. A scene that shows a finished reply calls wait_reply_finished before its shot;
+        a scene that shows a run still going on purpose is listed here."""
+        import re
+        src = open(os.path.join(ROOT, "scripts", "screenshots", "capture.py"), encoding="utf-8").read()
+        waits_for_end = ("agent-turn", "first-reply", "image-input", "media-turn", "compaction-note",
+                         "subagent-result", "error-message", "limit-note", "chat-titles", "tool-card-expanded",
+                         "spawn-card", "composer-status", "toolbar-button")
+        for name in waits_for_end:
+            shot = src.index(f'self.s.shot(page, "{name}"')
+            scene = src.rindex("\n    def ", 0, shot)
+            self.assertIn("wait_reply_finished(", src[scene:shot], f"the {name} shot waits for the reply's end")
+
 
 if __name__ == "__main__":
     unittest.main()
