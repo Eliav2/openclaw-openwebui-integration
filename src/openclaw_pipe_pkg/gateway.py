@@ -694,6 +694,7 @@ _ROW_MARKER_TYPE = "_pipe_row"
 # A later message was steered into this run (2026.10.10+): `{"type", "into"}`.
 # The reply ends there; the rest goes to the steered message's reply.
 _STEERED_MARKER_TYPE = "_pipe_steered"
+_STEERED_MESSAGES_KEPT = 2000  # steered messages remembered per connection
 # Turn pump queue items (`writer._turn_pump_loop`).
 _PUMP_EVENT = "event"
 _PUMP_STEERED_IN = "steered_in"
@@ -1874,6 +1875,9 @@ class _GatewayConnection:
 
         # Keyed by f"{session_key}:{run_id}".
         self._consumers: dict[str, _Consumer] = {}
+        # "session:run" of every message whose steer was applied, so the same
+        # commit arriving again (2026.12.1 orders them freely) steers nothing twice.
+        self._steered_messages: dict[str, None] = {}
 
         # `session_send_lock` (ELI-56).
         self._session_send_locks: dict[str, asyncio.Lock] = {}
@@ -3069,6 +3073,8 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        if f"{session_key}:{run_id}" in self._steered_messages:
+            return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
         if consumer is not None and consumer.steered:
             return
@@ -3155,6 +3161,10 @@ class _GatewayConnection:
         else:
             return False
         consumer.steered, consumer.steered_into = True, run_id
+        self._steered_messages[f"{sess}:{consumer.run_id}"] = None
+        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
+            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
+                self._steered_messages.pop(stale, None)
         if earlier and _feeds_writer(consumer):
             # The next steer into this run carries the replies before it.
             chain = dict(earlier)

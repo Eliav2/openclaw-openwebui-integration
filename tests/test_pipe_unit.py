@@ -19049,6 +19049,37 @@ class MidRunSteeringTests(_TurnCase):
         self.assertEqual(host.queue.get_nowait(), ("settled", None))
         self.assertEqual(tomato.queue.get_nowait(), ("settled", None))
 
+    async def test_a_steer_committed_again_after_the_next_steer_is_not_applied_twice(self):
+        """OpenClaw 2026.12.1 publishes a steered message's target commit with no order to later
+        messages' commits: tomato's commit can come again after blue's. It must not steer the run
+        back into tomato's reply and end blue's (compat watch #451)."""
+        self.conn.gateway_version = "2026.10.10"
+        conn = self.conn
+        conn._valves = lambda: types.SimpleNamespace(AGENT_ID="main")
+        self.SK = sk = f"agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-{self.CHAT}"
+        host = openclaw_pipe._RunPump()
+        host.writer = mock.Mock(chat_id=self.CHAT, message_id="w1", renderer=openclaw_pipe._TurnRenderer())
+        host.started = True
+        conn._turn_pumps[(sk, self.R1)] = host
+        tomato = openclaw_pipe._RunPump()
+        tomato.handover = {"message_id": "w2", "steer_pending": True,
+                           "renderer": types.SimpleNamespace(received="", output=None)}
+        conn._turn_pumps[(sk, self.R2)] = tomato
+        q3 = conn.register_consumer(sk, self.R3)
+        commit_tomato = self._commit(self.R2, "say tomato", into=self.R1)["payload"]
+
+        conn._on_session_message(commit_tomato)
+        conn._on_session_message(self._commit(self.R3, "say blue", into=self.R1)["payload"])
+        self.assertEqual(q3.get_nowait()["_steered"]["run"], self.R1)
+        while not tomato.queue.empty():
+            tomato.queue.get_nowait()
+        conn._on_session_message(commit_tomato)  # the second commit, after blue's
+
+        self.assertTrue(q3.empty(), "blue's reply keeps the run: nothing ends it")
+        self.assertTrue(tomato.queue.empty(), "and tomato's reply does not get the run back")
+        await conn._dispatch_run_event(self._delta(self.R1, "blue"))
+        self.assertEqual(q3.get_nowait()["payload"]["runId"], self.R1, "the run's events go to blue")
+
     async def test_a_turn_writer_whose_message_was_steered_in_shows_the_rest_as_working(self):
         """Tomato's writer starts after the first reply's baselines and reads as working."""
         conn, sk = self.conn, self.SK
