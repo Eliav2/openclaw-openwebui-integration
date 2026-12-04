@@ -137,6 +137,27 @@ class RowTests(unittest.TestCase):
                          [("sleep 25", "failed", "exit 2 · Error: no such file"), ("make", "cancelled", "SIGTERM"),
                           ("ls /nope", "failed", "exit 1"), ("Shell command", "completed", None)])
 
+    def test_a_command_killed_by_a_signal_number_says_which(self):
+        """The Gateway can report `exitSignal` as the signal's number (15), not its name: the preview names
+        it, and the section still loads (it failed 5 times on 2026-12-04 with a str.join over the int)."""
+        killed = action._process_task({"processId": "k", "name": "make", "status": "killed",
+                                       "startedAt": NOW - 9000, "endedAt": NOW, "exitSignal": 15}, KEY)
+        odd = action._process_task({"processId": "o", "name": "make all", "status": "killed",
+                                    "startedAt": NOW - 9100, "endedAt": NOW, "exitSignal": 999}, KEY)
+        with_text = action._process_task({"processId": "t", "name": "make it", "status": "killed",
+                                          "startedAt": NOW - 9200, "endedAt": NOW, "exitSignal": 9,
+                                          "tail": "Killed"}, KEY)
+        data = self.rows([killed, odd, with_text])
+        self.assertEqual({r["title"]: r["preview"] for r in data["rows"] if r["kind"] == "Command"},
+                         {"make": "SIGTERM", "make all": "signal 999", "make it": "SIGKILL · Killed"})
+
+    def test_a_card_with_a_number_for_its_text_still_reads(self):
+        self.assertEqual(action._card_text({"output": [{"text": 7}, {"text": " ok"}]}), "7 ok")
+
+    def test_a_non_text_error_or_summary_does_not_break_the_row(self):
+        row = action._command_row({"id": "e", "status": "failed", "error": 12, "title": "x"}, {}, False)
+        self.assertEqual(row["preview"], "12")
+
     def test_kinds_this_section_lists_and_the_ones_it_leaves_to_others(self):
         data = self.rows([
             _task("exec", "completed", sourceId="x", endedAt=NOW),
