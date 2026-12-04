@@ -42,6 +42,24 @@ class OwnerUsersValveTests(unittest.TestCase):
         self.assertFalse(openclaw_pipe._is_owner_user(owners, "u-9", "guest@example.org"))
         self.assertFalse(openclaw_pipe._is_owner_user(owners, None, None))
 
+    def test_a_padded_account_email_is_not_the_listed_owner(self):
+        """ELI-591: Open WebUI stores an email lowercased only, so ` owner@x.com` is another account. Only the
+        config entries are trimmed; the stored email and the user id are compared as they are."""
+        owners = openclaw_pipe._parse_owner_users("owner@example.org, u-1")
+        for email in (" owner@example.org", "owner@example.org ", "\towner@example.org", "owner@example.org\t",
+                      "\u00a0owner@example.org", "owner@example.org\u00a0", "\nowner@example.org\n"):
+            with self.subTest(email=email):
+                self.assertFalse(openclaw_pipe._is_owner_user(owners, "u-9", email))
+        for user_id in (" u-1", "u-1 ", "\u00a0u-1"):
+            with self.subTest(user_id=user_id):
+                self.assertFalse(openclaw_pipe._is_owner_user(owners, user_id, None))
+
+    def test_the_real_account_still_matches_with_a_padded_config_entry(self):
+        owners = openclaw_pipe._parse_owner_users("  \u00a0Owner@Example.org\t , U-1 ")
+        self.assertTrue(openclaw_pipe._is_owner_user(owners, "u-9", "owner@example.org"))
+        self.assertTrue(openclaw_pipe._is_owner_user(owners, "u-9", "OWNER@EXAMPLE.ORG"))
+        self.assertTrue(openclaw_pipe._is_owner_user(owners, "u-1", None))
+
 
 class SignedScopesTests(unittest.TestCase):
     """A connection signs exactly the scopes it requests."""
