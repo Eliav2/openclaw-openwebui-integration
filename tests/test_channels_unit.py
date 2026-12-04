@@ -610,6 +610,8 @@ class OwnerCommandTests(ChannelCase):
             "/debug set", "/restart", "/update", "/allowlist add z", "/approve abc allow-once", "/login",
             "/send on", "/reasoning on", "/verbose full", "/trace on", "/steer do it", "/followup go",
             "/loop 5m x", "/btw hi", "/skill x", "/learn", "/goal start", "/dashboard", "/diagnostics",
+            # /help and /stop take no arguments at the Gateway: with one it is a message for the agent
+            "/help xyz", "/help me", "/HELP xyz", "/stop now", "/stop  all",
             # not the plain form
             "/think:high", "/help:me", "/", "/ think", "think", "/unknown"]
         for text in allowed:

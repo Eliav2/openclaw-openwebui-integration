@@ -65,6 +65,7 @@ _CHANNEL_COMMAND_WORD_CHARS = 32
 _CHANNEL_BYPASS_COMMANDS = frozenset({"help", "think", "thinking", "t", "compact", "stop", "model"})
 # /model may name a model, say `default`, or stand alone, with `-s`/`--session` for this session only: `status` and
 # `list` print auth candidates and provider URLs, -a/--agent and -g/--global write the configured defaults.
+_CHANNEL_BARE_COMMANDS = frozenset({"help", "stop"})
 _CHANNEL_MODEL_FLAGS = frozenset({"-s", "--session"})
 _CHANNEL_MODEL_SUBCOMMANDS = frozenset({"status", "list"})
 _CHANNEL_LINE_BREAKS = ("\n", "\r")
@@ -407,6 +408,9 @@ def _channel_bypass_command(text: str) -> bool:
     m = _CHANNEL_COMMAND_RE.match(text.lower())
     if not m or m.group(1) not in _CHANNEL_BYPASS_COMMANDS:
         return False
+    if m.group(1) in _CHANNEL_BARE_COMMANDS:
+        # The Gateway matches these only with no arguments: `/help xyz` is a message for the agent.
+        return len(text.split()) == 1
     if m.group(1) != _CHANNEL_MODEL_COMMAND:
         return True
     args = text.lower().split()[1:]
