@@ -173,6 +173,265 @@ def _title_is_owui_default(title, chat: dict) -> bool:
                for m in messages.values() if m.get("role") == "user" and not m.get("parentId"))
 
 
+# Auto-title (ELI-577): one attempt in flight per chat, and a chat whose attempt failed waits
+# BASE s, then twice that, up to MAX s, so a broken title-gen agent cannot cost a run on every message.
+_TITLE_BACKOFF_BASE_S = 120.0
+_TITLE_BACKOFF_MAX_S = 3600.0
+_TITLE_STATE_LIMIT = 1000
+# inflight: chat ids; failed: chat id -> (failures, retry not before); chosen: chat id -> the chosen title
+# last seen (a turn of a chat whose title is unchanged since is not read again).
+_TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
+
+
+# What a chat title looks like, in any language, and how an answer becomes one (ELI-577c). Clean first,
+# reject last: a valid title wrongly rejected means the chat never gets one, a little noise costs less.
+# Cleaned: markdown (`**x**`, `# x`, `- x`), wrapping quotes, a label ("Title:", "Hebrew -", "כותרת מוצעת:"),
+# a tail that talks about the title ("— but I'll use ...", "(Hebrew title below)"). Then rejected: more than
+# one line, no letter or a placeholder, long (words are counted, not matched, so every language counts alike),
+# tags or control characters, a second sentence, a quoted phrase, an explanation or a refusal, mojibake.
+_TITLE_MAX_CHARS = 50
+_TITLE_MAX_WORDS = 9      # an emoji counts as a word
+_TITLE_LINES_RE = re.compile(r"[\n\r\x0b\x0c\x85\u2028\u2029]")
+_TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
+# Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
+_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
+_TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
+_TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
+# A label before the title: "Title:", "Hebrew title:", "French title -", "Suggested title:", "Title (Hebrew):",
+# "Hebrew:", "English -", "כותרת מוצעת:", "כותרת בעברית:". A modifier or a language word counts only before "title"
+# (or, for Hebrew and English, as the whole label), so "New - ideas", "Final: the answer" and "Italian - recipes"
+# are kept whole, like "Best title: how to pick".
+_TITLE_LABEL_MODIFIERS = "suggested|proposed|new|final|short"
+_TITLE_LABEL_LANGUAGES = "hebrew|english|arabic|russian|french|spanish|german|italian|portuguese|chinese|japanese"
+_TITLE_LABEL_RE = re.compile(
+    rf"^(?:(?:(?:{_TITLE_LABEL_MODIFIERS}|{_TITLE_LABEL_LANGUAGES}) )?title(?: \([^)]*\))?|hebrew|english|עברית|אנגלית|"
+    r"כותרת(?: מוצעת)?(?: בעברית| באנגלית)?)\s*[:\-–—]\s+", re.I)
+_TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
+# "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
+_TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
+_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_TITLE_LETTER_RE = re.compile(r"[^\W\d_]")
+_TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no title", "title", "new chat",
+                                 "ללא כותרת", "בלי כותרת", "כותרת"})
+# A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
+_TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
+_TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
+# Quotes inside a title (ELI-577e): a balanced pair around 1-4 words is a name ("הבריחה", "The Matrix") and fine in
+# a title that has other words. A " between two letters is a Hebrew acronym mark (מע"מ) and one after a digit an
+# inch sign (12"): neither is a quote. Not fine: a quote that opens the title (an answer that goes on after a quoted
+# phrase), an unbalanced or empty pair, a phrase of more than _TITLE_QUOTED_MAX_WORDS words.
+_TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
+_TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
+# A single Hebrew prefix letter (in, the, and, like, to, from, that) at the start of a word before a " that has a partner
+# later opens a quote (ב"הבריחה", ל"שקשוקה"); with no partner it is an acronym mark (מ"מ).
+# It starts a word (after whitespace or at the start, not after an opening quote) and at least two letters follow it,
+# so מ"מ, ש"ח and an acronym right after “ are marks, not openers.
+_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<!\S)([בהוכלמש])\"(?=[^\W\d_]{2})")
+_TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
+_TITLE_QUOTED_MAX_WORDS = 4
+# Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
+_TITLE_EXPLAINS_RE = re.compile(
+    r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
+    r"I['’](?:m (?:sorry|unable|not able|afraid)|ll (?:use|go|pick|suggest|choose|title)|ve (?:chosen|picked))\b|"
+    r"(?i:sorry\b[,.!]?\s+(?:i|but|can|we|no)\b|unfortunately(?:,|\s+(?:i|there|we|no|it|this|that)\b)|as an ai\b|"
+    r"sure\b[,!:.]|okay\b[,:]|let me\b|"
+    r"(?:cannot|can['’]?t|could not|couldn['’]t|won['’]t|unable|not able)\s+(?:to\s+)?(?:\w+\s+){0,2}?"
+    r"(?:generate|create|make|provide|write|come up|determine|tell|see|find|title)\b|"
+    r"need(?:s|ed)?\s+(?:more|some|additional)\s+(?:context|information|info|details)|"
+    r"(?:there is |there['’]s )?not enough (?:context|information|info)|no (?:conversation|context) (?:was |is )?(?:provided|given|available)|"
+    r"(?:please|(?:could|can|would) you(?: please)?)\s+(?:provide|share|send|paste|give|tell|clarify|specify|upload)\b|here(?:['’]s| is| are)\b.*\btitle\b|"
+    r"(?:hebrew|english) title\s+(?:for|of|is|would)\b|title\s*:)|"
+    r"מצטער|סליחה|לצערי|אין לי גישה|לא ראיתי|לא הצלחתי|אני לא יכול|הנה\s+(?:ה)?כותרת|כותרת\s*:)")
+_TITLE_SEGMENT_RE = re.compile(r"[:;]\s+|\s[—–-]\s")
+# A Hebrew title read as Windows-1252: "ðŸ…", "×ª×•…" (three or more × before a character a Hebrew letter becomes).
+_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]")
+_TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u02c6\u02dc\u2013\u2014"
+                                       r"\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]")
+_TITLE_MOJIBAKE_HEBREW_MIN = 3
+
+
+_STRAIGHT_QUOTE = '"'
+_CLOSING_QUOTES = "”»"
+
+
+def _is_closing_quote(title: str, at: int) -> bool:
+    """Whether the quote character at `at` can close a pair: a curly or guillemet closer, or a straight " that
+    follows a non-space and is not followed by a letter or digit (so neither a quote that opens a word nor an
+    acronym mark between two letters)."""
+    char = title[at]
+    if char in _CLOSING_QUOTES:
+        return True
+    if char != _STRAIGHT_QUOTE:
+        return False
+    before = title[at - 1] if at else " "
+    after = title[at + 1] if at + 1 < len(title) else " "
+    return not before.isspace() and not after.isalnum()
+
+
+def _without_acronym_marks(title: str) -> str:
+    """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
+    what is left are real quotes; a prefix letter before a quote whose next quote character closes it gets a space
+    after it (analysis only, the title is not changed), so the quote can open a pair. The next quote character
+    decides: acronym marks are skipped (ל"ארה"ב" keeps its closing quote), and a quote that opens a word is no closer."""
+    def prefix(m):
+        # An acronym mark is skipped; another prefix mark is not (it opens a name of its own).
+        nxt = next((q for q in _TITLE_QUOTE_CHARS_RE.finditer(title, m.end())
+                    if not _TITLE_ACRONYM_OR_INCH_RE.match(title, q.start())
+                    or _TITLE_PREFIX_QUOTE_RE.match(title, q.start() - 1)), None)
+        return m.group(1) + (' "' if nxt and _is_closing_quote(title, nxt.start()) else "")
+    return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
+
+
+def _unwrap_quotes(title: str) -> str:
+    """Quotes around the whole answer come off. Otherwise a pair inside the title stays; with no pair at all, quotes
+    at its edges are noise and come off too."""
+    title = title.strip()
+    for _ in range(3):
+        closer = _TITLE_WRAPPERS.get(title[:1])
+        if len(title) > 1 and closer and title[-1] == closer and not (
+                title[0] == closer and title[0] in title[1:-1]):
+            title = title[1:-1].strip()
+        else:
+            break
+    if not _TITLE_QUOTED_RE.search(_without_acronym_marks(title)):
+        title = _TITLE_EDGE_QUOTES_RE.sub("", title)
+    return title
+
+
+def _quotes_ok(title: str) -> bool:
+    plain = _without_acronym_marks(title)
+    spans = list(_TITLE_QUOTED_RE.finditer(plain))
+    rest = _TITLE_QUOTED_RE.sub(" ", plain)
+    if _TITLE_QUOTE_CHARS_RE.search(rest):
+        return False           # a quote with no partner
+    if not spans:
+        return True
+    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS
+           or _TITLE_QUOTE_CHARS_RE.search(m.group(0)[1:-1]) for m in spans):
+        return False           # a phrase that is too long, or has a quote inside it
+    return spans[0].start() > 0 and bool(_TITLE_LETTER_RE.search(rest))   # a quote may not open the title
+
+
+def _tidy_title(raw) -> str:
+    """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
+    title = (raw or "").strip()
+    for _ in range(3):
+        before = title
+        title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
+        title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
+        title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
+        title = _unwrap_quotes(title)
+        title = _TITLE_LABEL_RE.sub("", title)
+        title = _TITLE_TAIL_RE.sub("", title)
+        title = title.strip()
+        if title == before:
+            break
+    return title
+
+
+def _sentence_break(title: str) -> bool:
+    return any(m.group(0).split(".")[0].lower() not in _TITLE_ABBREVIATIONS for m in _TITLE_SENTENCE_RE.finditer(title))
+
+
+def _is_a_title(title: str) -> bool:
+    if not title or len(title) > _TITLE_MAX_CHARS or len(title.split()) > _TITLE_MAX_WORDS:
+        return False
+    if _TITLE_LINES_RE.search(title) or _TITLE_BAD_CHARS_RE.search(title) or _TITLE_NOTE_RE.search(title):
+        return False
+    if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
+        return False
+    if _sentence_break(title) or not _quotes_ok(title):
+        return False
+    # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
+    if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):
+        return False
+    return not (_TITLE_MOJIBAKE_RE.search(title)
+                or len(_TITLE_MOJIBAKE_HEBREW_RE.findall(title)) >= _TITLE_MOJIBAKE_HEBREW_MIN)
+
+
+_TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+# The Pipe changes sessions (a title run's temp session is created and later deleted) only at a quiet moment
+# (history._quiet_session_change): never while the Gateway lists a pending approval, never while one of its turns
+# is open (its turn holds the card or question), and a turn never starts in the middle of one of these changes.
+# A pending approval skips a title attempt (the next turn tries again) and, at the 10 minute cap, a delete (the
+# session stays): a leaked session is cheap, a cancelled approval is not.
+_TURNS_IN_FLIGHT = 0
+_OPEN_TURNS: set = set()        # a token per open turn, so a task a turn spawned can tell its own turn from others
+_CURRENT_TURN: contextvars.ContextVar = contextvars.ContextVar("pipe_turn", default=None)
+
+
+def _turns_open() -> bool:
+    return _TURNS_IN_FLIGHT > 0
+
+
+def _other_turns_open(own) -> bool:
+    """Whether a turn other than `own` is open (a task a turn spawned must not wait for that turn itself)."""
+    return _TURNS_IN_FLIGHT - (1 if own in _OPEN_TURNS else 0) > 0
+
+
+@contextlib.asynccontextmanager
+async def _turn_in_flight():
+    """Every turn that reaches the Gateway runs inside this: Open WebUI's request (`Pipe.pipe`) and a kept
+    message run again (`_pending_run`). It starts only when none of the Pipe's own session changes is
+    running, and counts as open until it ends: a session change never starts inside it."""
+    global _TURNS_IN_FLIGHT
+    await _wait_for_no_session_change()
+    # No await from here to the increment: a session change cannot start in between.
+    token = object()
+    _CURRENT_TURN.set(token)
+    _OPEN_TURNS.add(token)
+    _TURNS_IN_FLIGHT += 1
+    try:
+        yield
+    finally:
+        _TURNS_IN_FLIGHT -= 1
+        _OPEN_TURNS.discard(token)
+
+
+async def _delete_title_session(conn, session_key: str) -> None:
+    """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
+    after a short wait, so a leak needs two failures in a row. An approval still pending after the
+    wait leaves the session (`_ChangeHeldBack`): no second try."""
+    quiet = functools.partial(_quiet_session_change, conn, _turns_open)
+    try:
+        if await _delete_session(conn, session_key, session_change=quiet):
+            return
+        await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+        await _delete_session(conn, session_key, session_change=quiet)
+    except _ChangeHeldBack:
+        pipe_log(f"[title] session {session_key[-24:]} left: an approval was still pending")
+
+
+def _title_clock() -> float:
+    return time.monotonic()
+
+
+def _title_back_off(chat_id: str) -> None:
+    failed = _TITLE_STATE["failed"]
+    count = failed.get(chat_id, (0, 0.0))[0] + 1
+    delay = min(_TITLE_BACKOFF_BASE_S * 2 ** (count - 1), _TITLE_BACKOFF_MAX_S)
+    failed[chat_id] = (count, _title_clock() + delay)
+    if len(failed) > _TITLE_STATE_LIMIT:
+        for old in sorted(failed, key=lambda k: failed[k][1])[:_TITLE_STATE_LIMIT // 2]:
+            del failed[old]
+
+
+def _title_remember_chosen(chat_id: str, title) -> None:
+    chosen = _TITLE_STATE["chosen"]
+    chosen.pop(chat_id, None)
+    chosen[chat_id] = title
+    while len(chosen) > _TITLE_STATE_LIMIT:
+        del chosen[next(iter(chosen))]
+
+
+def _title_may_try(chat_id: str) -> bool:
+    if chat_id in _TITLE_STATE["inflight"]:
+        return False
+    return _title_clock() >= _TITLE_STATE["failed"].get(chat_id, (0, 0.0))[1]
+
+
 async def _set_title_unless_chosen(chat_id: str, title: str) -> bool:
     """Title the chat under its row lock unless a title was chosen meanwhile
     (ELI-182). Never cut short by a cancel (ELI-205)."""
@@ -273,6 +532,14 @@ class Pipe:
                 "include running commands and reading files. Use it whenever "
                 "someone other than the Gateway's owner can sign in to Open WebUI."
         )
+        SHOW_THINKING: bool = Field(
+            default=True,
+            description="Show the model's thinking in a reply as Open WebUI's own collapsible \"Thought for N "
+                "seconds\" block: \"Thinking...\" while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your "
+                "memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for "
+                "everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, "
+                "else Claude Code sends no thinking text and nothing shows."
+        )
         AGENT_ID: str = Field(
             default="main",
             description="Which OpenClaw agent handles these chats. Leave as "
@@ -358,7 +625,8 @@ class Pipe:
         )
         AUTO_TITLE: bool = Field(
             default=True,
-            description="Auto-generate a chat title after the first exchange (like native OWUI). "
+            description="Auto-generate a chat title from the first exchange after a finished reply, "
+                "while the chat still has Open WebUI's own title (like native OWUI). "
                 "Uses a fast model; best-effort, non-blocking. Never replaces a title "
                 "the user chose."
         )
@@ -580,46 +848,76 @@ class Pipe:
 
     async def _auto_title(self, body, conn, visible_message_text, owui_origin_chat_id,
                           session_key="", user_id="", message_id=None):
-        """Title the chat after the first exchange, when the chat_id is stable,
-        unless a title was chosen. Best effort: failures are only logged.
+        """Title the chat after a finished turn, while its title is still Open WebUI's own and
+        unless one was chosen (ELI-577: from the first reply on, not on one moment only). The text
+        is the chat's first message and the reply to it, or this turn's reply when the request
+        holds none. One attempt in flight per chat; a failure backs off. Best effort: failures are
+        only logged.
         """
         if not self.valves.AUTO_TITLE:
             return
 
         messages = body.get("messages", [])
-        if not messages or not owui_origin_chat_id or not visible_message_text:
+        # A temporary chat (`local:`) is never saved: the id is stable once Open WebUI has saved it.
+        if (not messages or not owui_origin_chat_id or not visible_message_text
+                or str(owui_origin_chat_id).startswith("local:")):
             return
 
-        # On the second user message the chat_id is stable (OWUI replaces the temp ID).
         user_msgs = [m for m in messages if m.get("role") == "user"]
         assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
-        if len(user_msgs) != 2 or len(assistant_msgs) != 1:
+        if not user_msgs:
             return
+        # Without Open WebUI's file context (`<details>`) and images: what the user typed.
+        user_text = (_owui_title_from_message(user_msgs[0].get("content")) or
+                     _message_text(user_msgs[0].get("content")))[:400]
+        assistant_preview = (_message_text(assistant_msgs[0].get("content")) if assistant_msgs else "").strip()
+        assistant_preview = (assistant_preview or visible_message_text)[:400]
 
-        user_text = _message_text(user_msgs[0].get("content"))[:400]
-        assistant_preview = _message_text(assistant_msgs[0].get("content"))[:400]
-
+        chat_id = owui_origin_chat_id
+        if not _title_may_try(chat_id):
+            return
+        _TITLE_STATE["inflight"].add(chat_id)
         try:
             from open_webui.models.chats import Chats
-            chat = await Chats.get_chat_by_id(owui_origin_chat_id)
-            if chat is not None and not _title_is_owui_default(chat.title, chat.chat):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen; no title")
+            # Most turns find a chosen title that no one changed: read the title alone, not the whole chat.
+            # Whether a title is Open WebUI's own is decided only by the full check below, never by
+            # comparing it with the request's first message (an attached file or an edit changes that).
+            read_title = getattr(Chats, "get_chat_title_by_id", None)
+            title_now = await read_title(chat_id) if read_title is not None else None
+            if title_now is not None and _TITLE_STATE["chosen"].get(chat_id) == title_now:
                 return
-            pipe_log(f"Auto-title: generating title for chat {owui_origin_chat_id}")
+            chat = await Chats.get_chat_by_id(chat_id)
+            # No row yet (Open WebUI has not saved the chat): nothing to title; the next turn tries.
+            if chat is None:
+                return
+            if not _title_is_owui_default(chat.title, chat.chat):
+                _title_remember_chosen(chat_id, chat.title)
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen; no title")
+                return
+            pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
             owner = await _sender_is_owner(conn, session_key)
-            title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            try:
+                title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            except _ChangeHeldBack:
+                pipe_log(f"Auto-title: chat {chat_id}: an approval is pending; the next turn tries again")
+                return
             if not title:
+                _title_back_off(chat_id)
                 return
-            if not await _set_title_unless_chosen(owui_origin_chat_id, title):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen meanwhile; kept")
+            if not await _set_title_unless_chosen(chat_id, title):
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen meanwhile; kept")
                 return
-            pipe_log(f"Auto-title: chat {owui_origin_chat_id}: set to '{title}'")
+            _TITLE_STATE["failed"].pop(chat_id, None)
+            pipe_log(f"Auto-title: chat {chat_id}: set to '{title}'")
             # As Open WebUI does for its own titles: the tab and sidebar retitle.
-            await _relay_emit_event(user_id, owui_origin_chat_id, message_id,
+            await _relay_emit_event(user_id, chat_id, message_id,
                                     {"type": "chat:title", "data": title})
         except Exception as e:
+            _title_back_off(chat_id)
             pipe_log(f"Auto-title: failed (non-fatal): {e}")
+        finally:
+            _TITLE_STATE["inflight"].discard(chat_id)
 
     async def _generate_title_text(self, conn, user_msg: str,
                                     assistant_msg: str, owner: bool = True) -> str | None:
@@ -629,8 +927,8 @@ class Pipe:
         """
         prompt = (
             "Create a concise title (3-5 words) with a relevant emoji "
-            "for this conversation. Output ONLY the title, nothing else "
-            "-- no quotes, no explanation.\n\n"
+            "for this conversation. Write the title in the language of the user's message. "
+            "Output ONLY the title, nothing else -- no quotes, no explanation.\n\n"
             f"User message: {user_msg}\n\n"
             f"Assistant response: {assistant_msg}"
         )
@@ -640,13 +938,21 @@ class Pipe:
         run_id = f"title-{title_session}"
         # Listen before sending: a fast run can end before chat.send returns.
         queue = conn.register_consumer(title_session, run_id)
+        sent = False
         try:
             try:
-                resp = await _run_request(
-                    conn, RUN_SEND,
-                    dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
-                    timeout=15, owner=owner,
-                )
+                # Creating the session is a session change: not with an approval pending (_ChangeHeldBack
+                # ends the attempt without a back-off), and open turns do not hold it (the title is of a
+                # reply that just ended; the delete is what waits for them).
+                async with _quiet_session_change(conn, _turns_open, 0.0):
+                    sent = True
+                    resp = await _run_request(
+                        conn, RUN_SEND,
+                        dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
+                        timeout=15, owner=owner,
+                    )
+            except _ChangeHeldBack:
+                raise
             except Exception as e:
                 pipe_log(f"Auto-title: chat.send failed: {e}")
                 return None
@@ -676,6 +982,16 @@ class Pipe:
                 if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
                     pipe_log(f"Auto-title: title run failed: {data.get('error')}")
                     return None
+                if payload.get("stream") == _STREAM_LIFECYCLE and data.get("phase") == _PHASE_END:
+                    # The run's end (a retired connection sends it too, and no event follows): what the
+                    # run wrote, else its transcript, else no title. Never wait for a final that may not come.
+                    if text.strip():
+                        return self._clean_title_text(text)
+                    try:
+                        found, whole = _history_text_for_run(await conn.session_history(title_session, limit=10), run_id)
+                    except Exception:
+                        return None
+                    return self._clean_title_text(whole) if found and whole else None
                 if payload.get("state") in ("error", "aborted"):
                     return None
                 if payload.get("state") == "final":
@@ -683,16 +999,17 @@ class Pipe:
                     return self._clean_title_text(final or text)
         finally:
             conn.unregister_consumer(title_session, run_id)
+            # The title run is a session of its own and nothing else would ever delete it. In the
+            # background: the title is shown without waiting for the archive and the delete.
+            if sent:
+                spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
-        """Clean up raw model output into a valid title."""
-        title = raw.strip('\"\' \n\r')
-        if "\n" in title:
-            title = title.split("\n")[0].strip()
-        if len(title) > 80:
-            title = title[:77] + "..."
-        return title if title else None
+        """The title in the model's answer, or None when the answer is not a title (ELI-577c): the
+        title-gen agent sometimes explains itself instead of titling, and that was saved as the title."""
+        title = _tidy_title(raw)
+        return title if _is_a_title(title) else None
 
     async def pipe(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
@@ -719,7 +1036,7 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            async with contextlib.aclosing(self._pipe_impl(
+            async with _turn_in_flight(), contextlib.aclosing(self._pipe_impl(
                 body, __event_emitter__, __event_call__=__event_call__,
                 __user__=__user__, __metadata__=__metadata__, __request__=__request__,
                 __task__=__task__, __task_body__=__task_body__,
@@ -912,6 +1229,7 @@ class _PipeTurn:
         self.session_thinking_ladder = None
         self.session_model_key = None
         self.session_runtime = None
+        self.gateway_active_run_ids = []
         # (model key, ladder) last filed: the queue wait probes every 1.5 s.
         self._ladder_recorded = None
 
@@ -1074,9 +1392,10 @@ class _PipeTurn:
             self.system_note += pending_agent_note(self.pending_sent_at)
         if not self.channel_id and self.owui_origin_chat_id and self.owui_origin_user_id:
             # A temporary chat's session is the Pipe's to delete once Open WebUI forgets the chat.
+            own_turn = _CURRENT_TURN.get()
             spawn_background(_temporary_sessions_tend(
                 self.conn, self.__request__, state_dir, self.session_key, self.owui_origin_chat_id,
-                self.owui_origin_user_id))
+                self.owui_origin_user_id, turns_open=lambda: _other_turns_open(own_turn)))
         # The file context goes once per session; a command goes without it.
         file_context, file_context_record = "", None
         if self.file_context and not command and not self._send_texts and not self.channel_id:
@@ -1319,6 +1638,7 @@ class _PipeTurn:
                     self.conn.drop_send_waiter(self.session_key, self)
             if self.ended:
                 return
+        self.show_thinking = await _thinking_visible(self.conn, self.session_key, self.pipe.valves)
         self.register_target()
 
     async def queued_behind_pending(self) -> bool:
@@ -1409,9 +1729,21 @@ class _PipeTurn:
         channel thread; only into this chat's own run at the same model and
         thinking level."""
         return (not self.turn.attachments and not self.channel_id
-                and self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                and (self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                     or self.gateway_lists_this_chats_reply_run())
                 and self.conn.sent_settings.get(self.session_key)
                 == (self.model_override, self.requested_thinking))
+
+    def gateway_lists_this_chats_reply_run(self) -> bool:
+        """The Gateway's own row names the session's one active run, it is this chat's reply run, and this
+        connection has an open consumer for exactly that run: a run the Pipe has not seen a first event of yet
+        (`live_runs` counts a consumer only once it started) is still the one the Gateway steers into (ELI-578:
+        no 'Queued: waiting' flash before the steer). Without such a consumer (a restart mid-run, a run handed
+        over to a turn writer, an ended one) the message queues as before."""
+        ids = self.gateway_active_run_ids
+        parsed = parse_pipe_run_id(ids[0]) if len(ids) == 1 else None
+        return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
+                    and self.conn.has_open_consumer(self.session_key, ids[0]))
 
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""
@@ -1587,6 +1919,7 @@ class _PipeTurn:
             thinking=self.resolved_thinking,
             request_task_id=(self.__metadata__ or {}).get("task_id"),
             steer_pending=bool(getattr(self, "to_be_steered", False)),
+            show_thinking=self.show_thinking,
         )
         # An idle row read after admission means the run is over; one read
         # before may show the previous run's settle.
@@ -1628,6 +1961,9 @@ class _PipeTurn:
         # The renderer a turn writer uses too (ELI-147). Its `received` text is
         # the baseline cumulative events are diffed against (ELI-80).
         self.renderer = _TurnRenderer(self.lang)
+        # Whether this turn shows the model's thinking, decided once the run is sent (`_thinking_visible`).
+        self.show_thinking = getattr(self, "show_thinking", False)
+        self.renderer.show_thinking = self.show_thinking
         # Listed by the Status Action while this reply runs (ELI-186).
         live_key = (self.owui_origin_chat_id, getattr(self, "owui_message_id", None))
         if all(live_key):
@@ -1750,8 +2086,11 @@ class _PipeTurn:
                             self.images_made += 1
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
-                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self.renderer.feed(payload)
+                            # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
+                            for event in (a for a in added if _is_reasoning_event(a)):
+                                yield event
                             for text in (a for a in added if isinstance(a, str)):
                                 async for chunk in self.show_text(text):
                                     yield chunk
@@ -1768,7 +2107,7 @@ class _PipeTurn:
                         # Tool cards are Responses items OWUI folds into its
                         # output list, never part of the message text (ELI-147).
                         if stream == "tool":
-                            events = [a for a in added if isinstance(a, dict)]
+                            events = [a for a in added if isinstance(a, dict) and not _is_reasoning_event(a)]
                             if phase == "start":
                                 pipe_log(f"  Tool start: {name}")
                                 await self.maybe_show_live_view(name, data.get("args"))
@@ -1903,7 +2242,7 @@ class _PipeTurn:
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
             thinking=self.resolved_thinking, request_task_id=(self.__metadata__ or {}).get("task_id"),
-            span_run=self.steered_span_run, before=self.steered_replies_before())
+            span_run=self.steered_span_run, before=self.steered_replies_before(), show_thinking=self.show_thinking)
         self.conn.seed_run_renderer(self.session_key, self.our_run_id, self.queue, run_text)
         self.renderer.seed(run_text)
         self.assistant_stream_text = run_text.get("stream", "")
@@ -2604,6 +2943,7 @@ class _PipeTurn:
                 await self.save_end_snapshot()
 
     async def _session_run_active(self) -> bool:
+        self.gateway_active_run_ids = []   # set again by the describe below, when the row names them
         # describe.status flips to 'done' during a subagent-yield gap (ELI-56),
         # so a non-active status is confirmed with sessions.list's hasActiveRun.
         try:
@@ -2628,6 +2968,7 @@ class _PipeTurn:
                             state_dir=getattr(self.pipe.valves, "STATE_DIR", "")):
                         self._ladder_recorded = (self.session_model_key, ladder)
             # There is no `activeRunId`.
+            self.gateway_active_run_ids = [i for i in row.get("activeRunIds") or [] if isinstance(i, str)]
             if row.get("hasActiveRun") or row.get("activeRunIds") or status in _ACTIVE_RUN_STATES:
                 return True
         except Exception as ex:

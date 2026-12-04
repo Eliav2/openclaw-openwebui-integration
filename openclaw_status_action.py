@@ -2201,6 +2201,7 @@ _ROW_MARKER_TYPE = "_pipe_row"
 # A later message was steered into this run (2026.10.10+): `{"type", "into"}`.
 # The reply ends there; the rest goes to the steered message's reply.
 _STEERED_MARKER_TYPE = "_pipe_steered"
+_STEERED_MESSAGES_KEPT = 2000  # steered messages remembered per connection
 # Turn pump queue items (`writer._turn_pump_loop`).
 _PUMP_EVENT = "event"
 _PUMP_STEERED_IN = "steered_in"
@@ -2436,6 +2437,18 @@ def _tool_call_started_event(name: str, tool_call_id: str, args_str: str,
 # stream so the live reply and a turn writer render it alike. Its id is
 # stable per note, so the same note again replaces it.
 PIPE_NOTE_STREAM = "pipe_note"
+
+# The Gateway's event for the model's thinking. With `--thinking-display summarized` on the claude process it
+# carries the growing text (`isReasoningSnapshot`), else only `progressTokens` (ELI-588).
+THINKING_STREAM = "thinking"
+# Open WebUI draws a Responses `reasoning` item as its own collapsible "Thought for N seconds" block.
+REASONING_ITEM = "reasoning"
+REASONING_ID_PREFIX = "rs_"
+
+
+def _is_reasoning_event(event) -> bool:
+    """A live event that is the thinking block (`_TurnRenderer._thinking_events`)."""
+    return isinstance(event, dict) and (event.get("item") or {}).get("type") == REASONING_ITEM
 _NOTE_ITEM_PREFIX = "msg_note_"
 # A tool result's takeover link (CONTROL_LINK_PATTERN), as a note (ELI-318).
 CONTROL_LINK_NOTE = ("**[Take control ↗]({link})**: the agent is waiting for you to do a step in "
@@ -2855,6 +2868,11 @@ class _TurnRenderer:
         self._compactions = 0
         self._compaction_note_id: str | None = None
         self._compaction_before = None
+        # Whether this turn shows the model's thinking (owner's chat, SHOW_THINKING: `_thinking_visible`), the open
+        # `reasoning` item and when its thinking began.
+        self.show_thinking = False
+        self._thinking_item: dict | None = None
+        self._thinking_began = 0.0
 
     @property
     def received(self) -> str:
@@ -3042,8 +3060,52 @@ class _TurnRenderer:
             self.output.append(copy.deepcopy(event["item"]))
         return events
 
+    def _thinking_events(self, data: dict) -> list:
+        """The `reasoning` item for a thinking event: one item per block of thinking, replaced by id as its text
+        grows. Events with no text (progress ticks) show nothing. The text starts over when a new message of the
+        run begins thinking (after a tool call), which is a new block."""
+        if not self.show_thinking:
+            return []
+        text = data.get("text") if isinstance(data.get("text"), str) else ""
+        if not data.get("isReasoningSnapshot"):
+            delta = data.get("delta") if isinstance(data.get("delta"), str) else ""
+            text = (self._thinking_text() + delta) if (delta and self._thinking_item is not None) else (text or delta)
+        if not text:
+            return []
+        events: list = []
+        item = self._thinking_item
+        if item is not None and not text.startswith(self._thinking_text()):
+            events += self._close_thinking()
+            item = None
+        if item is None:
+            item = {"type": REASONING_ITEM, "id": f"{REASONING_ID_PREFIX}{uuid.uuid4().hex[:24]}",
+                    "status": "in_progress", "summary": [{"type": "summary_text", "text": text}]}
+            self._thinking_item = item
+            self._thinking_began = time.monotonic()
+            self.output.append(item)
+        else:
+            item["summary"][0]["text"] = text
+        events.append({"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                       "item": copy.deepcopy(item)})
+        return events
+
+    def _thinking_text(self) -> str:
+        item = self._thinking_item
+        return item["summary"][0]["text"] if item is not None else ""
+
+    def _close_thinking(self) -> list:
+        """End the open block: completed, with how long it thought (whole seconds, as Open WebUI shows them)."""
+        item, self._thinking_item = self._thinking_item, None
+        if item is None:
+            return []
+        item["status"] = "completed"
+        item["duration"] = int(time.monotonic() - self._thinking_began)
+        return [{"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                 "item": copy.deepcopy(item)}]
+
     def finished_output(self) -> list[dict]:
         """`output` as stored after the run: open calls closed, items completed."""
+        self._close_thinking()
         out = copy.deepcopy(self.output)
         out += [e["item"] for e in self._unanswered(TOOL_NO_RESULT_NOTE)]
         for item in out:
@@ -3059,6 +3121,10 @@ class _TurnRenderer:
         stream = payload.get("stream")
         name = data.get("name", "")
         phase = data.get("phase", "")
+        if stream == THINKING_STREAM:
+            return self._thinking_events(data)
+        if self._thinking_item is not None and stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+            events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
             if raw_delta:
@@ -3381,6 +3447,9 @@ class _GatewayConnection:
 
         # Keyed by f"{session_key}:{run_id}".
         self._consumers: dict[str, _Consumer] = {}
+        # "session:run" of every message whose steer was applied, so the same
+        # commit arriving again (2026.12.1 orders them freely) steers nothing twice.
+        self._steered_messages: dict[str, None] = {}
 
         # `session_send_lock` (ELI-56).
         self._session_send_locks: dict[str, asyncio.Lock] = {}
@@ -4041,7 +4110,8 @@ class _GatewayConnection:
                             request_task_id: str | None = None,
                             span_run: str | None = None,
                             steer_pending: bool = False,
-                            before: list | None = None) -> None:
+                            before: list | None = None,
+                            show_thinking: bool = False) -> None:
         """Record that this run streams into an OWUI message and start its
         shadow `_TurnRenderer`. `request_task_id`: OWUI's request task, which
         a handover write waits for. `span_run`, `steer_pending` and `before`
@@ -4055,6 +4125,7 @@ class _GatewayConnection:
                                   "before": list(before or [])}
         self._run_renderers[key] = _TurnRenderer(
             ui_lang_of((self.parse_owui_session_key(session_key) or (None, None))[0]))
+        self._run_renderers[key].show_thinking = show_thinking
         # Bound memory for runs that never end.
         if len(self._run_targets) > 100:
             for stale in list(self._run_targets)[:50]:
@@ -4427,6 +4498,12 @@ class _GatewayConnection:
         parsed = parse_pipe_run_id(next(iter(runs))) if len(runs) == 1 else None
         return bool(parsed and parsed["kind"] == "reply" and parsed["chat"] == chat_id)
 
+    def has_open_consumer(self, session_key: str, run_id: str) -> bool:
+        """This connection listens to `run_id` and its run has not ended (or been steered away), started or
+        not: a run a restart or a hand-over left to another listener is not one to steer into from here."""
+        consumer = self._consumers.get(f"{session_key}:{run_id}")
+        return consumer is not None and not (consumer.ended or consumer.steered)
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.
@@ -4570,6 +4647,8 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        if f"{session_key}:{run_id}" in self._steered_messages:
+            return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
         if consumer is not None and consumer.steered:
             return
@@ -4656,6 +4735,10 @@ class _GatewayConnection:
         else:
             return False
         consumer.steered, consumer.steered_into = True, run_id
+        self._steered_messages[f"{sess}:{consumer.run_id}"] = None
+        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
+            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
+                self._steered_messages.pop(stale, None)
         if earlier and _feeds_writer(consumer):
             # The next steer into this run carries the replies before it.
             chain = dict(earlier)
@@ -5538,6 +5621,35 @@ def _history_latest_prompt_tokens(history: dict) -> int | None:
     return None
 
 
+def _carry_reasoning(streamed: list, rebuilt: list) -> list:
+    """`rebuilt` (a reply rebuilt from the Gateway's transcript) with the thinking blocks that
+    streamed into `streamed`. The transcript is not where those came from, and the rebuild never
+    shows thinking, so the end of a turn would drop them. Each goes in front of the tool call that
+    followed it, when the rebuild has that call, else in front of the first answer after the last
+    call it passed, else at the end. Carried blocks are closed."""
+    merged = list(rebuilt)
+    seen = {item.get("id") for item in rebuilt}
+    last_call = -1   # index in `merged` of the latest streamed call met so far
+    for pos, item in enumerate(streamed):
+        if item.get("type") == _TOOL_CALL_ITEM and item.get("id") in seen:
+            last_call = next(i for i, m in enumerate(merged) if m.get("id") == item.get("id"))
+            continue
+        if item.get("type") != REASONING_ITEM:
+            continue
+        block = copy.deepcopy(item)
+        block["status"] = "completed"
+        anchor = next((a.get("id") for a in streamed[pos + 1:]
+                       if a.get("type") == _TOOL_CALL_ITEM and a.get("id") in seen), None)
+        if anchor is not None:
+            at = next(i for i, m in enumerate(merged) if m.get("id") == anchor)
+        else:
+            at = next((i for i in range(last_call + 1, len(merged)) if merged[i].get("type") == OUTPUT_MESSAGE_ITEM),
+                      len(merged))
+        merged.insert(at, block)
+        last_call = max(last_call, at) if anchor is None else last_call
+    return merged
+
+
 def _history_renderer(messages: list, lang: str = UI_LANG_DEFAULT) -> "_TurnRenderer":
     """A `_TurnRenderer` fed from `chat.history` instead of live events (ELI-88/90/92), its
     notes and card labels in `lang`."""
@@ -6056,6 +6168,11 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     owners = _parse_owner_users(raw)
     if not owners:
         return True
+    return await _listed_owner(owners, session_key)
+
+
+async def _listed_owner(owners: frozenset, session_key: str) -> bool:
+    """Whether `session_key`'s sender is one of the non-empty `owners` (read by the caller, once)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         # Shared thread: always restricted, so its tool list stays stable.
         return False
@@ -6066,6 +6183,22 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     if user_id.lower() in owners:
         return True
     return _is_owner_user(owners, user_id, await _user_email(user_id))
+
+
+async def _thinking_visible(conn, session_key: str, valves) -> bool:
+    """Whether this chat's turns show the model's thinking: the SHOW_THINKING valve is on and the sender is
+    one of OWNER_USERS. An empty OWNER_USERS is no owner here (it makes every user the owner for tool rights,
+    which must not put the model's thinking, which can quote memory and system context, in front of everyone).
+    A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
+    if not getattr(valves, "SHOW_THINKING", False):
+        return False
+    if _CHANNEL_KEY_RE.match(session_key or ""):
+        return False
+    raw = await _owner_users_setting(conn)
+    owners = _parse_owner_users(raw) if raw is not None else frozenset()
+    if not owners:
+        return False
+    return await _listed_owner(owners, session_key)
 
 
 # The Gateway reads a message as a command ("/stop", "/model x") when its trimmed
@@ -6696,7 +6829,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "11"
+_COMPOSER_BUTTON_VERSION = "13"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -6733,6 +6866,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // removing it (a layout this snippet does not understand): give up.
   const LOOP_LIMIT = 20;
   const LOOP_WINDOW_MS = 10000;
+  // How often the page's path is compared with the one the button was last placed for.
+  const PATH_POLL_MS = 500;
   // A crab claw (ELI-231): an open pincer with a tooth on each finger and a
   // wrist, in Heroicons' outline style (24x24, round caps), for "Claw".
   const CLAW_PATH = 'M6.3 14.6C4.6 11.7 5.7 7.1 8.7 4.6C10.8 2.8 13.4 2.3 15.6 3.1C14.3 3.7 13.4 4.4 13 5.3L13.9 6.5L12 6.9C11.6 7.5 11.3 8.1 11.2 8.7C11.1 11 12.7 12.9 15.1 12.7C16.4 12.5 17.3 11.9 17.8 11.1L17.1 10L18.6 9.7C18.6 9.2 18.6 8.7 18.5 8.2C20.5 10.2 20.6 13.4 18.9 15.8C17.1 18.3 14.2 18.8 11.6 17.8C9.5 17 7.5 16.1 6.3 14.6ZM7.8 16L5.4 19.6L9.1 21.1L11 17.6';
@@ -6747,6 +6882,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     inflight: {},
     observer: null,
     timer: null,
+    // The page's path when ensure() last ran, and the poll that notices a later
+    // one, or a button that is no longer on screen (a folder tab switch changes a
+    // pane's class and the URL, no element is added or removed, so the
+    // MutationObserver stays quiet: ELI-582).
+    lastPath: null,
+    poll: null,
     busy: false,
     inserts: [],
     // The window width at which the button last did not fit in the chip row;
@@ -6831,8 +6972,17 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   // The chat's own messages on screen. A side chat's panel (Open WebUI 0.13.2)
-  // renders its messages after them, in its own container.
+  // renders its messages after them, in its own container. In a folder's tab
+  // view each chat is a pane (`[data-chat-id]`) around its own composer, and
+  // `messages-container` is the folder's own chat pane, hidden while a chat tab
+  // is open: read the pane the button sits in (ELI-576).
   function chatMessages(sel) {
+    const c = composerRow();
+    const pane = c ? c.form.closest('[data-chat-id]') : null;
+    if (pane) {
+      return (pane.querySelector('[id="messages-container"]') || pane.querySelector('[id^="note-messages-"]') || pane)
+        .querySelectorAll(sel);
+    }
     return (document.getElementById('messages-container') || document).querySelectorAll(sel);
   }
 
@@ -7025,9 +7175,28 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // Integrations into the + menu, so the row is found from the + button and
   // known by its shape. A channel's composer keeps its + inside the row's
   // flex-1 group: that is not a chat composer.
+  // The element with this id that is on screen. OWUI's folder tabs view (0.13.4 and later) mounts
+  // one composer per pane with the same ids, and the folder's own chat pane comes first in the page and is hidden
+  // while a chat tab is open, so getElementById would hand back that hidden composer (ELI-576).
+  // With several on screen (split panes) the one in the open chat's pane wins. Nothing on screen:
+  // none. A page with a single one (every other layout) is answered by getElementById, as before.
+  function composerEl(id) {
+    const all = document.querySelectorAll('[id="' + id + '"]');
+    if (all.length < 2) return document.getElementById(id);
+    const chatId = currentChatId();
+    let shown = null;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      const pane = el.closest('[data-chat-id]');
+      if (pane && chatId && pane.dataset.chatId === chatId) return el;
+      shown = shown || el;
+    }
+    return shown;
+  }
+
   function composerRow() {
-    const integ = document.getElementById('input-menu-button')
-      || document.getElementById('integration-menu-button');
+    const integ = composerEl('input-menu-button') || composerEl('integration-menu-button');
     const form = integ ? integ.closest('form') : null;
     const row = integ ? integ.closest('div.justify-between') : null;
     if (!form || !row || !form.contains(row)) return null;
@@ -7122,6 +7291,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   function ensure() {
     if (state.dead) return;
+    state.lastPath = location.pathname;
     const chatId = currentChatId();
     let show = false;
     if (chatId) {
@@ -7163,6 +7333,14 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     checkFits(btn);
   }
 
+  // The placed button is not on screen: its pane was hidden after the check for the new
+  // path ran (the URL can change before the pane flips), so the button has to move.
+  function buttonHidden() {
+    const all = document.querySelectorAll('#' + BTN_ID);
+    const b = all.length ? all[0] : null;
+    return !!(b && typeof b.checkVisibility === 'function' && !b.checkVisibility());
+  }
+
   function schedule() {
     if (state.timer || state.dead) return;
     state.timer = setTimeout(function () {
@@ -7176,6 +7354,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = null;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
+    if (state.poll) clearInterval(state.poll);
+    state.poll = null;
     window.removeEventListener('popstate', schedule);
     window.removeEventListener('resize', onResize);
     if (state.resizeObserver) state.resizeObserver.disconnect();
@@ -7207,6 +7387,10 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = new MutationObserver(schedule);
     state.observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', schedule);
+    state.poll = setInterval(function () {
+      if (location.pathname !== state.lastPath || buttonHidden()) schedule();
+    }, PATH_POLL_MS);
+    if (state.poll && state.poll.unref) state.poll.unref();
     window.addEventListener('resize', onResize);
     document.addEventListener('click', onToolbarClick, true);
     configure(CFG);
@@ -9350,7 +9534,7 @@ def _owui_branch(chat):
 def _card_text(item):
     out = (item or {}).get("output")
     if isinstance(out, list):
-        return "".join(p.get("text") or "" for p in out if isinstance(p, dict))
+        return "".join(str(p.get("text") or "") for p in out if isinstance(p, dict))
     return out if isinstance(out, str) else ""
 
 
@@ -9902,7 +10086,7 @@ _LINE_MAX = 120
 def _clean_line(text: str) -> str:
     """One line of output as plain text: no terminal codes, one space
     between words, cut at _LINE_MAX."""
-    line = " ".join(_ANSI_RE.sub("", text or "").split())
+    line = " ".join(_ANSI_RE.sub("", str(text or "")).split())
     return line if len(line) <= _LINE_MAX else line[:_LINE_MAX - 1].rstrip() + "…"
 
 
@@ -10020,6 +10204,19 @@ def _task_row(task: dict, commands: dict) -> dict:
     }
 
 
+def _signal_label(value) -> "str | None":
+    """How a command's `exitSignal` reads: a name as the Gateway sent it (`SIGTERM`), a number (15) as its name,
+    else "signal N". None when there is none (a number is what 2026-12-04's Background section choked on)."""
+    if value in (None, "", 0):
+        return None
+    if isinstance(value, str):
+        return value
+    try:
+        return signal.Signals(value).name
+    except (ValueError, TypeError):
+        return f"signal {value}"
+
+
 def _command_row(task: dict, card: dict, live: bool) -> dict:
     """A background command row (ELI-232), titled by the agent's title, else
     its first real command."""
@@ -10029,8 +10226,8 @@ def _command_row(task: dict, card: dict, live: bool) -> dict:
     if live:
         preview = short if card.get("title") and short != title else None
     else:
-        code, signal = task.get("exitCode"), task.get("exitSignal")
-        ended = signal or (f"exit {code}" if code not in (None, 0) else None)
+        code = task.get("exitCode")
+        ended = _signal_label(task.get("exitSignal")) or (f"exit {code}" if code not in (None, 0) else None)
         said = _clean_line(task.get("error") or task.get("terminalSummary") or "")
         preview = " · ".join(p for p in (ended, said) if p) or None
     return {
@@ -10255,7 +10452,7 @@ def _drawer_run_items(messages: list) -> list:
         results = {o.get("call_id"): _card_text(o) for o in out if o.get("type") == "function_call_output"}
         for o in out:
             if o.get("type") == "message":
-                text = "".join(c.get("text") or "" for c in o.get("content") or []).strip()
+                text = "".join(str(c.get("text") or "") for c in o.get("content") or [] if isinstance(c, dict)).strip()
                 if text:
                     items.append({"kind": "text", "text": text})
             elif o.get("type") == "function_call":

@@ -305,17 +305,34 @@ def test_the_model_folder_and_user_prompts_reach_the_agent_in_open_webui_s_order
         _request("POST", "/api/v1/models/model/delete", {"id": model_id}, token)
 
 
-def test_the_second_exchange_titles_the_chat(token):
-    """The Pipe titles a chat itself, through the title-gen agent, once the
-    second exchange is done (OWUI's own title task is skipped)."""
-    chat_id, _ = _chat_turn(token, "E2E_ECHO: first exchange")
-    _chat_turn(token, "E2E_ECHO: second exchange", chat_id=chat_id)
-
+def _wait_for_e2e_title(token: str, chat_id: str) -> None:
     def title():
         status, got = _request("GET", f"/api/v1/chats/{chat_id}", token=token)
         assert status == 200, got
         return got["chat"].get("title") == E2E_TITLE
     _until("the chat title", title, timeout_s=TURN_TIMEOUT_S)
+
+
+def test_a_single_exchange_titles_the_chat(token):
+    """ELI-577: the Pipe titles a chat itself, through the title-gen agent, from its first reply
+    (OWUI's own title task is skipped). A chat with one exchange used to stay on its first message."""
+    def title_sessions() -> set:
+        return {r.get("key") for r in _gw("sessions.list", {"search": "title-gen-", "limit": 50}).get("sessions") or []}
+    before = title_sessions()
+    chat_id, _ = _chat_turn(token, "E2E_ECHO: only exchange")
+    _wait_for_e2e_title(token, chat_id)
+    # The title run was a session of its own (agent:title-gen:title-gen-<id>): the ones this turn made are
+    # deleted afterwards (those already there before it are not this test's to judge).
+    _until("the title run's session deleted", lambda: not title_sessions() - before, timeout_s=TURN_TIMEOUT_S)
+
+
+def test_the_second_exchange_titles_the_chat(token):
+    """A chat whose first reply missed the title (the title-gen agent failed) is titled with a later
+    one; here the second exchange of a chat the first reply already titled keeps the title
+    (OWUI's own title task is skipped)."""
+    chat_id, _ = _chat_turn(token, "E2E_ECHO: first exchange")
+    _chat_turn(token, "E2E_ECHO: second exchange", chat_id=chat_id)
+    _wait_for_e2e_title(token, chat_id)
 
 
 def test_persisted_chat_keeps_the_reply(token):

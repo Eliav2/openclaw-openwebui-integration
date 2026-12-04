@@ -51,6 +51,14 @@ class SteeredScenes(unittest.TestCase):
         self.assertEqual((plan["text"], plan.get("tool")), ("b done", None))
 
 
+class TitleRuns(unittest.TestCase):
+    def test_the_pipes_title_run_is_marked_so_it_is_not_logged_as_a_chat_request(self):
+        """ELI-577: it comes after every first reply; tests count what reached the model for the chat."""
+        plan = fake_llm.plan_reply({"messages": [user("Create a concise title (3-5 words) with a relevant emoji "
+                                                      "for this conversation.\n\nUser message: hi")], "tools": []})
+        self.assertEqual((plan["text"], plan["kind"]), (fake_llm.TITLE, "title"))
+
+
 class EchoOfSteeredMessages(unittest.TestCase):
     """Messages sent while a run works reach the model in one call: as separate user messages
     (OpenClaw 2026.10.10, 2026.11.5) or merged into one user message that holds each message

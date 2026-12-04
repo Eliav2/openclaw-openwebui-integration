@@ -31,7 +31,7 @@ class SideChatTurnTests(MultiModelBase):
         await super().asyncSetUp()
         self.started = []
 
-        async def started(*args):
+        async def started(*args, **kw):
             self.started.append(args)
         patcher = mock.patch.object(ocp, "_temporary_sessions_tend", started)
         patcher.start()
@@ -166,6 +166,86 @@ class FakeGateway:
         return {}
 
 
+class LifecycleGateway(FakeGateway):
+    """OpenClaw 2026.10.10: a lifecycle patch (archive) and a delete name the session by the `sessionId`
+    sessions.list returned, so a stale key cannot hit a replacement (ELI-577b: title runs were never deleted)."""
+
+    async def send_request(self, method, params, timeout=10):
+        if method == "sessions.list":
+            self.calls.append((method, params))
+            return {"sessions": [{"key": k, "sessionId": f"id-of-{k}"} for k in self.keys if params["search"].lower() in k]}
+        if method in ("sessions.patch", "sessions.delete") and params.get("expectedSessionId") != f"id-of-{params['key'].lower()}":
+            self.calls.append((method, params))
+            raise RuntimeError(f"expectedSessionId required for session lifecycle patch: {params['key']}")
+        return await super().send_request(method, params, timeout)
+
+
+class DeleteSessionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_session_is_archived_and_deleted_with_the_session_id_the_list_gave(self):
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+        gw = LifecycleGateway([key])
+        with mock.patch.object(ocp, "_run_request", run_request):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        self.assertEqual(gw.keys, set())
+
+    async def test_a_row_without_a_session_id_is_archived_and_deleted_with_the_old_params(self):
+        """An OpenClaw whose list rows carry no sessionId: the calls name no expectedSessionId."""
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+        gw = FakeGateway([key])
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        with mock.patch.object(ocp, "_run_request", run_request):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        lifecycle = [p for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")]
+        self.assertEqual(len(lifecycle), 2)
+        self.assertTrue(all("expectedSessionId" not in p for p in lifecycle), lifecycle)
+
+    async def test_a_session_that_changed_before_the_patch_is_listed_again_and_retried_at_once(self):
+        """OpenClaw 2026.10.10 answers 'Session ... changed before patch. Retry.' while a run's last writes
+        land (6 of 26 first deletes in CI); the retry is the point, not a 30 s wait."""
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+
+        class Racing(LifecycleGateway):
+            lists = 0
+
+            async def send_request(self, method, params, timeout=10):
+                if method == "sessions.list":
+                    Racing.lists += 1
+                if method == "sessions.patch" and Racing.lists < 3:   # the first two reads are stale
+                    self.calls.append((method, params))
+                    raise RuntimeError(f"Session {params['key']} changed before patch. Retry.")
+                return await super().send_request(method, params, timeout)
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        gw = Racing([key])
+        with mock.patch.object(ocp, "_run_request", run_request), mock.patch.object(ocp, "_SESSION_CHANGED_WAIT_S", 0):
+            self.assertTrue(await ocp._delete_session(gw, key))
+        self.assertEqual((gw.keys, Racing.lists), (set(), 3))
+
+    async def test_a_session_that_keeps_changing_is_given_up_after_a_few_tries(self):
+        key = "agent:title-gen:title-gen-ab12cd34ef56"
+
+        class Busy(LifecycleGateway):
+            async def send_request(self, method, params, timeout=10):
+                if method == "sessions.patch":
+                    self.calls.append((method, params))
+                    raise RuntimeError("Session x changed before patch. Retry.")
+                return await super().send_request(method, params, timeout)
+        async def run_request(conn, method, params, **kw):
+            return await conn.send_request(method, params)
+        gw = Busy([key])
+        with mock.patch.object(ocp, "_run_request", run_request), mock.patch.object(ocp, "_SESSION_CHANGED_WAIT_S", 0):
+            self.assertFalse(await ocp._delete_session(gw, key))
+        self.assertEqual(len([1 for m, _ in gw.calls if m == "sessions.patch"]), ocp._SESSION_CHANGED_TRIES)
+
+    async def test_a_session_the_list_does_not_have_is_already_gone(self):
+        gw = LifecycleGateway([])
+        self.assertTrue(await ocp._delete_session(gw, "agent:title-gen:title-gen-000000000000"))
+        self.assertEqual([m for m, _ in gw.calls], ["sessions.list"])
+
+
 def _side(n):
     return f"temporary:SockEt{n}:00000000-0000-4000-8000-00000000000{n}"
 
@@ -204,6 +284,59 @@ class TemporarySessionCleanupTests(unittest.IsolatedAsyncioTestCase):
         methods = [m for m, p in gw.calls if p.get("key") == self.key(1)]
         self.assertEqual(methods, ["sessions.patch", "sessions.delete"])
         self.assertEqual(list(self.records()), [self.key(2)])
+
+    async def test_a_pending_approval_holds_the_cleanup_and_leaves_the_session_and_its_record(self):
+        """The same hazard as the title sessions: a session change cancels a pending approval. The cleanup
+        runs inside a turn, so only an approval holds it; at the cap it skips and the record stays."""
+        pending = [{"id": "ap1"}]
+
+        class Gw(FakeGateway):
+            gateway_methods = ("plugin.approval.list", "exec.approval.list")
+
+            async def send_request(self, method, params, timeout=10):
+                if method == "plugin.approval.list":
+                    return list(pending)
+                if method == "exec.approval.list":
+                    return []
+                return await super().send_request(method, params, timeout)
+        gw = Gw([self.key(1), self.key(2)])
+        with mock.patch.object(ocp, "_QUIET_POLL_S", 0.01), mock.patch.object(ocp, "_QUIET_MAX_WAIT_S", 0.05):
+            await self.start(gw, 1)
+            await self.start(gw, 2)               # forgets 1: held, then skipped at the cap
+        self.assertIn(self.key(1).lower(), gw.keys, "the session was deleted with an approval pending")
+        self.assertEqual([m for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")], [])
+        self.assertIn(self.key(1), self.records())
+        pending.clear()                           # answered: the next turn's cleanup deletes it
+        with mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            await self.start(gw, 2)
+        self.assertNotIn(self.key(1).lower(), gw.keys)
+        self.assertNotIn(self.key(1), self.records())
+
+    async def test_another_open_turn_holds_the_cleanup_but_its_own_turn_does_not(self):
+        """The cleanup starts inside a turn of its own, which must not hold it; a different turn that is
+        open (it may ask a plugin approval) does, as it holds a title session's delete."""
+        gw = FakeGateway([self.key(1), self.key(2)])
+        await self.start(gw, 1)
+        own, other = object(), object()
+        with mock.patch.object(ocp, "_OPEN_TURNS", {own}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 1), \
+                mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            # only its own turn is open: not held
+            await ocp._temporary_sessions_tend(gw, None, self.state, self.key(2), _side(2), USER,
+                                               turns_open=lambda: ocp._other_turns_open(own))
+        self.assertNotIn(self.key(1).lower(), gw.keys)
+        gw = FakeGateway([self.key(1), self.key(2)])
+        await self.start(gw, 1)                   # forgotten again: its record is there once more
+        gw.calls.clear()
+        with mock.patch.object(ocp, "_OPEN_TURNS", {own, other}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 2), \
+                mock.patch.object(ocp, "_QUIET_POLL_S", 0.01):
+            task = asyncio.ensure_future(ocp._temporary_sessions_tend(
+                gw, None, self.state, self.key(2), _side(2), USER, turns_open=lambda: ocp._other_turns_open(own)))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the cleanup went ahead with another turn open")
+            self.assertEqual([m for m, p in gw.calls if m in ("sessions.patch", "sessions.delete")], [])
+            with mock.patch.object(ocp, "_OPEN_TURNS", {own}), mock.patch.object(ocp, "_TURNS_IN_FLIGHT", 1):
+                await asyncio.wait_for(task, 2)
+        self.assertNotIn(self.key(1).lower(), gw.keys)
 
     async def test_a_saved_chat_s_turn_deletes_them_and_records_nothing(self):
         gw = FakeGateway([self.key(1)])

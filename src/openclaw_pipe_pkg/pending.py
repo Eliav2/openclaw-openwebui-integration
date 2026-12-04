@@ -386,7 +386,9 @@ async def _pending_run(pipe, claim: dict) -> bool:
     turn = _TurnState()
     text, output, sent_output = "", [], []
     try:
-        async with contextlib.aclosing(pipe._pipe_impl(
+        # A replayed message is a turn like any other: it starts outside a running session change and
+        # counts as open (a plugin approval it asks must not meet one).
+        async with _turn_in_flight(), contextlib.aclosing(pipe._pipe_impl(
             payload.get("body") or {}, emit, __event_call__=None, __user__=payload.get("user") or {},
             __metadata__=metadata, __request__=None, __task__=None, _turn=turn,
         )) as turn_gen:

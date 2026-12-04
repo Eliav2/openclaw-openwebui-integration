@@ -42,6 +42,12 @@ Type: `str`. Default: empty.
 
 Open WebUI user ids or emails, comma-separated, whose chats act with full owner rights on the Gateway. Leave empty and every user acts as the owner (the old behaviour). When set, everyone else talks to the Gateway over a separate connection with read and write access only, so their turns lose the owner-only tools (such as automations and messages on your other channels). This is not a sandbox: they keep every tool your OpenClaw tool policy allows non-owner turns, which can include running commands and reading files. Use it whenever someone other than the Gateway's owner can sign in to Open WebUI.
 
+### SHOW_THINKING
+
+Type: `bool`. Default: `True`.
+
+Show the model's thinking in a reply as Open WebUI's own collapsible "Thought for N seconds" block: "Thinking..." while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, else Claude Code sends no thinking text and nothing shows.
+
 ### AGENT_ID
 
 Type: `str`. Default: `main`.
@@ -106,7 +112,7 @@ Maximum number of models to show in the selector.
 
 Type: `bool`. Default: `True`.
 
-Auto-generate a chat title after the first exchange (like native OWUI). Uses a fast model; best-effort, non-blocking. Never replaces a title the user chose.
+Auto-generate a chat title from the first exchange after a finished reply, while the chat still has Open WebUI's own title (like native OWUI). Uses a fast model; best-effort, non-blocking. Never replaces a title the user chose.
 
 ### PUBLISH_CHAT_FINISHED
 

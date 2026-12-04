@@ -19,6 +19,9 @@
           {
             "id": "claude-sonnet-5-5",
             "name": "Claude Sonnet 5.5",
+            "agentRuntime": {
+              "id": "claude-cli"
+            },
             "input": [
               "text",
               "image"

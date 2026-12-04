@@ -677,6 +677,62 @@ def _new_user_token(token: str) -> str:
     return capture.api("POST", "/api/v1/auths/signin", {"email": email, "password": password})["token"]
 
 
+THINKING_DONE = "Thought for"   # Open WebUI's header of a finished reasoning block
+THINKING_RUNNING = "Thinking..."
+
+
+def test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_guests_does_not(
+        page, token, owner_is_the_admin):
+    """ELI-588: the Gateway's thinking text (Claude Code `--thinking-display summarized`) is Open
+    WebUI's own reasoning block in an owner user's chat: "Thinking..." while the model thinks,
+    "Thought for N seconds" collapsed when it answers, the text one click away, saved as a
+    reasoning item and never in the reply's text. A user not in OWNER_USERS gets none of it."""
+    hold_token = f"think{os.getpid()}_{len(_fake_llm_requests())}"
+    hold_dir = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
+    gate = os.path.join(hold_dir, f"hold-{hold_token}")
+    answer = f"E2E_THOUGHT_ANSWER {hold_token}"
+    capture.new_chat(page, capture.CLI_MODEL)
+    try:
+        capture.send(page, f"E2E_CLI_THINK {hold_token}")
+        # The fake model has thought and waits: the block is the reply's body, the answer not yet.
+        _wait(page, _body_text_js(-1, THINKING_RUNNING), "the reasoning block while the model thinks")
+        assert not page.evaluate(_body_text_js(-1, "E2E_THOUGHT_ANSWER")), "the answer came before the hold ended"
+    finally:
+        open(gate, "w").close()
+    _wait(page, _body_text_js(-1, answer), "the answer")
+    _wait(page, _body_text_js(-1, THINKING_DONE), "the finished block's header")
+    body = page.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at(-1).querySelector({json.dumps(REPLY_BODY)}).innerText")
+    assert "E2E_THOUGHT_PART" not in body, f"the block is not collapsed: {body!r}"
+    page.get_by_text(THINKING_DONE).last.click()
+    _wait(page, _body_text_js(-1, "E2E_THOUGHT_PART_2"), "the thinking text after opening the block", 30_000)
+    saved = _saved_assistant(page, token)
+    assert saved.get("content") == answer, f"the thinking is in the reply's text: {saved.get('content')!r}"
+    reasoning = [item for item in saved.get("output") or [] if item.get("type") == "reasoning"]
+    assert len(reasoning) == 1 and reasoning[0].get("status") == "completed", saved.get("output")
+    assert "E2E_THOUGHT_PART_2" in json.dumps(reasoning[0]), reasoning
+    _reload(page)
+    _wait(page, _body_text_js(-1, THINKING_DONE), "the block after a reload", 60_000)
+
+    guest_token = _new_user_token(token)
+    guest = capture.signed_in_page(page.context.browser, guest_token, capture.PHONE)
+    try:
+        open(gate, "w").close()
+        capture.new_chat(guest, capture.CLI_MODEL)
+        capture.send(guest, f"E2E_CLI_THINK {hold_token}")
+        _wait(guest, _body_text_js(-1, answer), "the guest's answer")
+        shown = guest.evaluate(f"() => {_message_text_js(-1)}")
+        assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, f"the guest sees the thinking: {shown!r}"
+        # The reply's body is the answer and nothing else: no reasoning header, running or finished.
+        body = guest.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at(-1)"
+                              f".querySelector({json.dumps(REPLY_BODY)}).innerText")
+        assert body.strip() == answer, f"the guest's reply body holds more than the answer: {body!r}"
+        guest_saved = _saved_assistant(guest, guest_token)
+        assert not any(item.get("type") == "reasoning" for item in guest_saved.get("output") or []), guest_saved.get("output")
+        assert "E2E_THOUGHT_PART" not in json.dumps(guest_saved), "the guest's saved message holds the thinking"
+    finally:
+        guest.context.close()
+
+
 def test_only_an_owner_user_sees_the_context_line(page, token, owner_is_the_admin):
     """ELI-512: the context and rate-limit line under a reply is the owner's. A user not in
     OWNER_USERS (Ortal, a guest) gets the reply without it, on a phone, live and after a reload."""
@@ -2150,6 +2206,101 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
         phone.context.close()
 
 
+FOLDER_TABS_SINCE = (0, 13, 5)   # the release with the folder view API this test sets its tabs up with
+STATUS_BUTTON = 'button[aria-label="OpenClaw status"]'
+
+
+def _chat_in_folder(token: str, title: str, folder_id: str) -> tuple:
+    """A saved OpenClaw chat (one exchange) in the folder: (chat id, its user message's id)."""
+    user, reply = str(uuid.uuid4()), str(uuid.uuid4())
+    msgs = {user: {"id": user, "role": "user", "content": "hi", "parentId": None, "childrenIds": [reply]},
+            reply: {"id": reply, "role": "assistant", "content": "hello", "parentId": user, "childrenIds": [],
+                    "model": capture.MODEL, "done": True}}
+    chat = capture.api("POST", "/api/v1/chats/new", {"chat": {
+        "title": title, "models": [capture.MODEL], "history": {"messages": msgs, "currentId": reply},
+        "messages": list(msgs.values())}}, token)["id"]
+    capture.api("POST", f"/api/v1/chats/{chat}/folder", {"folder_id": folder_id}, token)
+    return chat, user
+
+
+def _status_button_shown_for(chat_id) -> str:
+    """The Status button is on screen, once, in the composer of `chat_id`'s pane (None: nowhere on screen)."""
+    return f"""() => {{
+  const shown = [...document.querySelectorAll({json.dumps(STATUS_BUTTON)})].filter((b) => b.checkVisibility());
+  const want = {json.dumps(chat_id)};
+  if (want === null) return shown.length === 0;
+  return shown.length === 1 && (shown[0].closest('[data-chat-id]') || {{ dataset: {{}} }}).dataset.chatId === want;
+}}"""
+
+
+FOLDER_DOM_JS = """() => {
+  const vis = (el) => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : null);
+  const snippet = window.__openclawComposerBtn;
+  return {
+    url: location.pathname,
+    snippet: snippet ? snippet.debug() : null,
+    buttons: [...document.querySelectorAll('button[aria-label="OpenClaw status"]')].map((b) => ({
+      visible: vis(b), pane: (b.closest('[data-chat-id]') || { dataset: {} }).dataset.chatId || null})),
+    panes: [...document.querySelectorAll('[data-chat-id]')].map((p) => ({
+      chat: p.dataset.chatId, visible: vis(p), cls: String(p.className).slice(0, 80),
+      composers: p.querySelectorAll('[id="input-menu-button"]').length})),
+    tabs: [...document.querySelectorAll('[data-panel-tab] [role=tab]')].map((t) => ({
+      id: t.id, selected: t.getAttribute('aria-selected')})),
+  };
+}"""
+
+
+def _folder_wait(page, js: str, what: str) -> None:
+    """_wait for the folder tabs test; on a timeout it says what the page held (snippet state,
+    every Status button, every pane and tab), so a failure shows where the button went."""
+    try:
+        capture.wait_js(page, js, what, 60_000)
+    except TimeoutError as ex:
+        raise AssertionError(f"{ex}; page: {json.dumps(page.evaluate(FOLDER_DOM_JS))}") from None
+
+
+def test_a_folder_tab_chat_shows_the_status_button_in_its_own_composer(page, token):
+    """ELI-576: Open WebUI's folder tabs view (0.13.4 and later) opens a folder's chats as tabs, every pane with its own composer
+    under the same ids, the folder's own chat pane first in the page and hidden. The Status button
+    went into that hidden composer (one button in the DOM, none on screen). It is on screen, in the
+    open tab's composer, for each tab, and not at all on the folder's own chat tab."""
+    if _owui_version() < FOLDER_TABS_SINCE:
+        pytest.skip("this Open WebUI has no folder chat tabs (0.13.5+)")
+    folder = capture.api("POST", "/api/v1/folders/", {"name": f"E2E tabs {uuid.uuid4().hex[:6]}"}, token)["id"]
+    chats = []
+    try:
+        made = [_chat_in_folder(token, name, folder) for name in ("Tab one", "Tab two")]
+        chats, users = [c for c, _u in made], [u for _c, u in made]
+        tabs = [{"id": "main-chat", "kind": "chat", "label": "Folder"}] + [
+            {"id": f"chat:{uuid.uuid4()}", "kind": "chat", "label": name, "href": f"/c/{chat}", "chatId": chat}
+            for name, chat in zip(("Tab one", "Tab two"), chats)]
+        capture.api("POST", f"/api/v1/folders/{folder}/view", {"revision": 0, "state": {
+            "schemaVersion": 1, "selectedMachineId": None, "panels": {
+                "tabs": tabs, "activeId": tabs[1]["id"], "history": ["main-chat"],
+                "groups": [{"id": "default", "tabIds": [t["id"] for t in tabs], "activeId": tabs[1]["id"]}],
+                "activeGroupId": "default", "layout": {"type": "group", "groupId": "default"}}}}, token)
+        page.goto(f"{capture.BASE}/folders/{folder}")
+        _wait(page, _status_button_shown_for(chats[0]), "the Status button in the first tab's composer", 60_000)
+        # Tab one -> two -> one -> two: going back to a pane that is still mounted changes only its
+        # class and the URL (no popstate, nothing added to the page).
+        for tab, chat in ((tabs[1], chats[0]), (tabs[2], chats[1]), (tabs[1], chats[0]), (tabs[2], chats[1])):
+            page.locator(f'[data-panel-tab="{tab["id"]}"] [role=tab]').click()
+            _folder_wait(page, _status_button_shown_for(chat), f"the Status button in the composer of tab {tab['label']}")
+        page.locator('[role=tab][id="chat-panel-main-chat"]').click()
+        _wait(page, _status_button_shown_for(None), "no Status button on the folder's own chat tab", 60_000)
+        # Status in a tab reads that tab's pane: its chat and its latest message, not another mounted pane's.
+        page.locator(f'[data-panel-tab="{tabs[1]["id"]}"] [role=tab]').click()
+        _wait(page, _status_button_shown_for(chats[0]), "the Status button back in the first tab", 60_000)
+        with page.expect_request(lambda r: "/api/chat/actions/" in r.url, timeout=30_000) as sent:
+            page.locator(STATUS_BUTTON).click()
+        body = sent.value.post_data_json
+        assert (body["chat_id"], body["id"]) == (chats[0], users[0]), body
+    finally:
+        for chat in chats:
+            capture.api("DELETE", f"/api/v1/chats/{chat}", token=token)
+        capture.api("DELETE", f"/api/v1/folders/{folder}", token=token)
+
+
 E2E_TITLE = "🧪 E2E chat title"   # e2e/fake_llm.py TITLE
 
 
@@ -2269,10 +2420,12 @@ def _auto_title_decision(chat_id: str, since: str) -> str:
 
 
 def test_the_generated_title_shows_in_the_open_tab(page, token, title_events):
-    """After the second exchange the Pipe titles the chat, and the open tab
-    shows the new title at once, in the sidebar and the browser tab, with no
-    reload (ELI-182: it showed only after a reload)."""
-    chat_id = _two_exchanges(page, "BROWSER_TITLE_ONE", "BROWSER_TITLE_TWO")
+    """After the first reply the Pipe titles the chat (ELI-577: a chat with one exchange was never
+    titled), and the open tab shows the new title at once, in the sidebar and the browser tab, with
+    no reload (ELI-182: it showed only after a reload)."""
+    capture.new_chat(page)
+    chat_id = capture.send(page, "E2E_ECHO: BROWSER_TITLE_ONE")
+    _wait(page, _turn_over("BROWSER_TITLE_ONE"), "the first reply")
     _wait_for_title(page, token, chat_id, E2E_TITLE, "the generated title in the open tab", TURN_MS, title_events)
 
 
@@ -2328,20 +2481,15 @@ def _rename_in_sidebar(page, chat_id: str, title: str) -> None:
     capture.wait_js(page, _sidebar_js(chat_id, title), "the chosen title in the sidebar", 30_000)
 
 
-def test_a_title_the_user_chose_stays(page, token, title_events):
-    """A chat renamed in the sidebar keeps its name after the next message:
-    the Pipe titles only a chat Open WebUI named by itself (ELI-182: the
-    rename was replaced by the generated title)."""
-    first, chosen = "BROWSER_RENAME_ONE", "BROWSER my own title"
+def test_a_title_the_user_chose_stays(page, token):
+    """A chat renamed in the sidebar keeps its name: the Pipe titles only a chat Open WebUI named by
+    itself (ELI-182: the rename was replaced by the generated title). The rename is made while the
+    first reply is still being written, so the Pipe's title attempt at that reply's end (ELI-577: it
+    now comes with the first reply) finds the chosen title; the next reply leaves it too."""
+    chosen = "BROWSER my own title"
     capture.new_chat(page)
-    chat_id = capture.send(page, f"E2E_ECHO: {first}")
-    _wait(page, _turn_over(first), "the first reply")
-    # Open WebUI's own first title (its first message), before renaming over it:
-    # the test is about a rename that outlives a later title, so the title it
-    # renames over must have been sent by Open WebUI, not assumed.
-    early = _wait_for_title_event(page, token, chat_id, first, "Open WebUI's first title", 60_000, title_events)
-    assert capture.chat_title(token, chat_id) == early[2], (
-        f"the chat:title event {early} does not match the saved title {capture.chat_title(token, chat_id)!r}")
+    chat_id = capture.send(page, "E2E_SLOW BROWSER_RENAME_ONE")
+    _wait(page, _reply_js(0, "r.text.includes('BROWSER_RENAME_ONE slow-1')"), "the first reply part way through")
     # The sidebar is where a user renames a chat; open it if it is closed.
     was_closed = page.locator('button[aria-label="Open Sidebar"]').first.is_visible()
     if was_closed:
@@ -2354,11 +2502,15 @@ def test_a_title_the_user_chose_stays(page, token, title_events):
     assert capture.chat_title(token, chat_id) == chosen
 
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    _type_and_send(page, "E2E_ECHO: BROWSER_RENAME_TWO")
-    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(-1, 'all.length === 2 && r.done')})()", "the second reply")
+    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(0, 'r.done')})()", "the first reply, done")
     decision = _auto_title_decision(chat_id, since)
     saved = capture.chat_title(token, chat_id)
     assert saved == chosen, f"the chosen title was replaced by {saved!r} (Pipe: {decision})"
+
+    _type_and_send(page, "E2E_ECHO: BROWSER_RENAME_TWO")
+    _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(-1, 'all.length === 2 && r.done')})()", "the second reply")
+    saved = capture.chat_title(token, chat_id)
+    assert saved == chosen, f"the chosen title was replaced by {saved!r}"
     assert page.evaluate(_sidebar_js(chat_id, chosen)), f"the tab shows {_shown_titles(page, chat_id)}"
 
 

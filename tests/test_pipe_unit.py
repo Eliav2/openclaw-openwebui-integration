@@ -2479,6 +2479,42 @@ class NoDroppedMessagesTests(_TurnCase):
                  and (c.get("item") or {}).get("type") == "function_call"]
         self.assertEqual(len(cards), 1, "the card stays")
 
+    def _thought(self, run_id, text):
+        return {"type": "event", "event": "agent", "payload": {
+            "sessionKey": self.SK, "runId": run_id, "stream": "thinking",
+            "data": {"text": text, "delta": text, "isReasoningSnapshot": True}}}
+
+    async def _thinking_chunks(self, visible):
+        """The chunks of a reply whose run thinks, then answers; `visible`: what `_thinking_visible` decides (ELI-588)."""
+        with mock.patch.object(openclaw_pipe, "_thinking_visible", mock.AsyncMock(return_value=visible)):
+            gen = self._reply("what is 6 times 7", "m1")
+            first = asyncio.ensure_future(gen.__anext__())
+            await self._until_registered("run-1")
+            for ev in [self._thought("run-1", "Six times"), self._thought("run-1", "Six times seven is 42"),
+                       self._delta("run-1", "42"), self._final("run-1")]:
+                self._queue("run-1").put_nowait(ev)
+            chunks = [await asyncio.wait_for(first, 2)]
+            chunks += [c async for c in gen]
+        return chunks
+
+    async def test_the_owners_reply_streams_the_thinking_as_a_reasoning_block_before_the_answer(self):
+        chunks = await self._thinking_chunks(True)
+        blocks = [c for c in chunks if isinstance(c, dict) and (c.get("item") or {}).get("type") == "reasoning"]
+        self.assertGreaterEqual(len(blocks), 2, "it grows while the model thinks")
+        self.assertEqual({b["item"]["id"] for b in blocks}, {blocks[0]["item"]["id"]}, "one block, replaced in place")
+        self.assertEqual(blocks[-1]["item"]["status"], "completed", "the answer closes it")
+        self.assertIn("Six times seven is 42", blocks[-1]["item"]["summary"][0]["text"])
+        text = "".join(c for c in chunks if isinstance(c, str))
+        self.assertIn("42", text)
+        self.assertNotIn("Six times", text, "the thinking is not part of the reply text")
+        self.assertLess(chunks.index(blocks[0]), next(i for i, c in enumerate(chunks) if isinstance(c, str) and "42" in c))
+
+    async def test_a_reply_that_may_not_show_thinking_streams_none(self):
+        chunks = await self._thinking_chunks(False)
+        self.assertFalse([c for c in chunks if isinstance(c, dict) and (c.get("item") or {}).get("type") == "reasoning"])
+        text = "".join(c for c in chunks if isinstance(c, str))
+        self.assertNotIn("Six times", text)
+
     def _yield_events(self, run_id, result, is_error=False):
         """A spawn, then a `sessions_yield` with `result` (claude-cli's MCP names, 2026.11.5)."""
         def tool(tcid, name, phase, **data):
@@ -12544,6 +12580,43 @@ class SupersededLoadTests(unittest.IsolatedAsyncioTestCase):
         out = await self.turn(pipe)
         self.assertTrue(out and "retired" in out[-1], out)  # its own path, here the retired conn
 
+    async def test_a_turn_counts_as_in_flight_until_its_generator_ends(self):
+        """ELI-577c: a title session is not deleted while a turn is open (an approval card is held by its turn)."""
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+        seen = []
+
+        async def impl(*a, **kw):
+            seen.append(openclaw_pipe._TURNS_IN_FLIGHT)
+            yield "x"
+            raise RuntimeError("the turn failed")
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            with self.assertRaises(RuntimeError):
+                await self.turn(pipe)
+        self.assertEqual(seen, [before + 1])
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before, "a failed turn must release its count")
+
+    async def test_a_turn_closed_early_releases_its_count(self):
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+
+        async def impl(*a, **kw):
+            yield "x"
+            yield "y"
+        before = openclaw_pipe._TURNS_IN_FLIGHT
+        body = {"model": "openclaw_gateway.m", "messages": [{"role": "user", "content": "hi"}]}
+        meta = {"chat_id": "c1", "message_id": "m1", "session_id": "s1"}
+
+        async def emit(_):
+            pass
+        with mock.patch.object(pipe, "_pipe_impl", impl):
+            gen = pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object())
+            await gen.__anext__()
+            self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before + 1)
+            await gen.aclose()
+        self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before)
+
     async def test_a_failed_lookup_serves_the_turn_here(self):
         self.current = RuntimeError("db locked")
         out = await self.turn(openclaw_pipe.Pipe())
@@ -12854,6 +12927,273 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
         self.put({"type": openclaw_pipe._ROW_MARKER_TYPE, "resync": False,
                   "row": {"hasActiveRun": False, "status": "done", "lastRunId": self.run}})
         self.assertEqual(await asyncio.wait_for(self.task, 1), "Title Here")
+
+    async def test_a_run_end_with_no_final_ends_the_wait(self):
+        """A retired connection ends its replies with a lifecycle `end` and nothing after: the wait must
+        not outlive it (the chat would stay marked in flight)."""
+        self.put(self.ev("agent", stream="assistant", data={"delta": "Half a title"}))
+        self.put(self.ev("agent", stream="lifecycle", data={"phase": "end"}))
+        self.assertEqual(await asyncio.wait_for(self.task, 1), "Half a title")
+        self.assertFalse(self.conn._consumers)
+
+    async def test_a_run_end_with_no_text_reads_the_transcript_or_gives_no_title(self):
+        self.put(self.ev("agent", stream="lifecycle", data={"phase": "end"}))
+        self.assertIsNone(await asyncio.wait_for(self.task, 1))
+        self.assertFalse(self.conn._consumers)
+
+    async def test_the_prompt_asks_for_the_title_in_the_chats_language(self):
+        """ELI-577b: a Hebrew chat got an English title; the model follows the prompt's language otherwise."""
+        (prompt,) = [p["message"] for m, p in self.calls if m == "chat.send"]
+        self.assertIn("in the language of the user's message", prompt)
+        self.assertTrue(prompt.startswith("Create a concise title"))   # the scripted model's cue (e2e/fake_llm.py)
+
+    async def test_the_temporary_session_is_deleted_after_the_attempt_however_it_ends(self):
+        """Each title run is a session of its own and nothing ever deleted them (W8, ELI-577)."""
+        endings = {
+            "a title": [("agent", "assistant", {"delta": "T"}), ("chat", None, None)],
+            "an error": [("agent", "lifecycle", {"phase": "error", "error": "boom"})],
+            "a run end": [("agent", "lifecycle", {"phase": "end"})],
+        }
+        for name, events in endings.items():
+            with self.subTest(name):
+                await self.asyncTearDown()
+                with mock.patch.object(openclaw_pipe, "_delete_session", mock.AsyncMock(return_value=True)) as gone:
+                    await self.asyncSetUp()
+                    for event, stream, data in events:
+                        if stream is None:
+                            self.put(self.ev(event, state="final"))
+                        else:
+                            self.put(self.ev(event, stream=stream, data=data))
+                    await asyncio.wait_for(self.task, 1)
+                    for _ in range(5):
+                        await asyncio.sleep(0)
+                    self.assertEqual(gone.await_count, 1)
+                    self.assertEqual(gone.await_args.args, (self.conn, self.sk))
+                    self.assertTrue(callable(gone.await_args.kwargs["session_change"]))
+
+    async def test_a_failed_delete_of_the_title_session_is_tried_once_more(self):
+        """CodeRabbit on #446: a delete that fails (a Gateway hiccup) must not leak the session for good."""
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session",
+                                  mock.AsyncMock(side_effect=[False, True])) as gone:
+            await openclaw_pipe._delete_title_session(self.conn, "agent:title-gen:title-gen-x")
+        self.assertEqual([c.args[1] for c in gone.await_args_list], ["agent:title-gen:title-gen-x"] * 2)
+
+    @staticmethod
+    def _gateway(pending):
+        """A Gateway whose approval lists answer from `pending` (a mutable list), like the real ones."""
+        listed = []
+
+        class Gw:
+            gateway_methods = ("plugin.approval.list", "exec.approval.list")
+
+            async def send_request(self, method, params, timeout=10):
+                listed.append(method)
+                return list(pending) if method == "plugin.approval.list" else []
+        return Gw(), listed
+
+    async def _enter(self, gw, turns_open=None, max_wait_s=None):
+        """Runs the body of a session change; returns True when the body ran."""
+        async with openclaw_pipe._quiet_session_change(gw, turns_open, max_wait_s):
+            return True
+
+    async def test_a_session_change_waits_while_an_approval_is_pending_on_the_gateway(self):
+        """CI on #447: a session change on the Gateway invalidates the plugin approval being asked
+        ("Approval requester authority changed": the tool call is blocked), so no session is
+        changed while the Gateway lists a pending approval, whoever asked it."""
+        pending = [{"id": "ap1"}]
+        gw, listed = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01):
+            task = asyncio.ensure_future(self._enter(gw))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the change was let through with an approval pending")
+            self.assertIn("plugin.approval.list", listed)
+            pending.clear()                       # the user answered the card
+            self.assertTrue(await asyncio.wait_for(task, 1))
+
+    async def test_an_approval_in_flight_during_a_delete_is_not_touched_by_it(self):
+        """The whole path: the delete's session calls start only once the pending approval is answered."""
+        pending = [{"id": "ap1"}]
+        gw, _ = self._gateway(pending)
+        order = []
+
+        async def delete(conn, key, session_change=None):
+            async with session_change():
+                order.append(("session change", bool(pending)))
+            return True
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            task = asyncio.ensure_future(openclaw_pipe._delete_title_session(gw, "k"))
+            await asyncio.sleep(0.1)
+            self.assertEqual(order, [], "the session was changed while the approval was pending")
+            pending.clear()
+            await asyncio.wait_for(task, 1)
+        self.assertEqual(order, [("session change", False)])
+
+    async def test_the_delete_waits_while_a_turn_is_in_flight(self):
+        """A turn holds its approval card or question open, so while one is open nothing is deleted,
+        also when the Gateway cannot be asked."""
+        conn = types.SimpleNamespace(gateway_methods=())
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(self._enter(conn, openclaw_pipe._turns_open))
+            await asyncio.sleep(0.1)
+            self.assertFalse(task.done(), "the change went ahead while a turn was in flight")
+            with mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 0):
+                self.assertTrue(await asyncio.wait_for(task, 1))
+
+    async def test_a_gateway_that_cannot_list_approvals_does_not_hold_the_change(self):
+        class Broken:
+            gateway_methods = ("plugin.approval.list",)
+
+            async def send_request(self, *a, **kw):
+                raise RuntimeError("scope missing")
+        self.assertIsNone(await openclaw_pipe._approvals_pending(Broken()))
+        self.assertIsNone(await openclaw_pipe._approvals_pending(types.SimpleNamespace()))
+        self.assertTrue(await asyncio.wait_for(self._enter(Broken()), 1))
+
+    async def test_an_approval_still_pending_at_the_cap_skips_the_delete(self):
+        """A leaked session is cheap, a cancelled approval is not: at the cap with an approval still
+        pending nothing is deleted, and there is no second try."""
+        gw, _ = self._gateway([{"id": "ap1"}])
+        changed = []
+
+        async def delete(conn, key, session_change=None):
+            async with session_change():
+                changed.append(key)
+            return True
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            with self.assertRaises(openclaw_pipe._ChangeHeldBack):
+                await asyncio.wait_for(self._enter(gw, openclaw_pipe._turns_open), 1)
+            await asyncio.wait_for(openclaw_pipe._delete_title_session(gw, "k"), 1)
+        self.assertEqual(changed, [], "a session was changed with an approval pending")
+
+    async def test_only_open_turns_at_the_cap_let_the_delete_go_ahead(self):
+        gw, _ = self._gateway([])           # nothing pending on the Gateway
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            self.assertTrue(await asyncio.wait_for(self._enter(gw, openclaw_pipe._turns_open), 1))
+
+    async def test_an_approval_that_appears_while_turns_are_open_is_still_honoured_at_the_cap(self):
+        pending = []
+        gw, _ = self._gateway(pending)
+        with mock.patch.object(openclaw_pipe, "_QUIET_POLL_S", 0.01), \
+                mock.patch.object(openclaw_pipe, "_QUIET_MAX_WAIT_S", 0.1), \
+                mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            task = asyncio.ensure_future(self._enter(gw, openclaw_pipe._turns_open))
+            await asyncio.sleep(0.03)
+            pending.append({"id": "late"})
+            with self.assertRaises(openclaw_pipe._ChangeHeldBack):
+                await asyncio.wait_for(task, 1)
+
+    async def test_the_title_delete_is_held_back_before_every_attempt(self):
+        seen = []
+
+        async def delete(conn, key, session_change=None):
+            seen.append(session_change)
+            return len(seen) > 1
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_delete_session", delete):
+            await openclaw_pipe._delete_title_session(self.conn, "k")
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(callable(f) for f in seen))
+
+    async def test_a_turn_starts_only_after_a_session_change_in_progress_ends(self):
+        """The check "no turn open" followed by the change is not enough: a turn that starts right after
+        the check asks its approval while the change lands (pinned E2E 1). The change and a turn start exclude
+        each other: the turn waits for the change that is running, a change never starts inside a turn."""
+        gw, _ = self._gateway([])
+        inside, release, started = asyncio.Event(), asyncio.Event(), []
+
+        async def change():
+            async with openclaw_pipe._quiet_session_change(gw, openclaw_pipe._turns_open):
+                inside.set()
+                await release.wait()
+
+        async def turn_start():
+            await openclaw_pipe._wait_for_no_session_change()
+            started.append(openclaw_pipe._SESSION_CHANGING)
+        c = asyncio.ensure_future(change())
+        await asyncio.wait_for(inside.wait(), 1)
+        self.assertEqual(openclaw_pipe._SESSION_CHANGING, 1)
+        t = asyncio.ensure_future(turn_start())
+        await asyncio.sleep(0.1)
+        self.assertEqual(started, [], "a turn started in the middle of a session change")
+        release.set()
+        await asyncio.wait_for(asyncio.gather(c, t), 1)
+        self.assertEqual(started, [0])
+        self.assertEqual(openclaw_pipe._SESSION_CHANGING, 0, "the change must release its hold")
+
+    async def test_a_session_change_that_fails_releases_its_hold(self):
+        gw, _ = self._gateway([])
+        with self.assertRaises(RuntimeError):
+            async with openclaw_pipe._quiet_session_change(gw):
+                raise RuntimeError("the call failed")
+        self.assertEqual(openclaw_pipe._SESSION_CHANGING, 0)
+
+    async def test_a_turn_started_after_the_cap_with_a_change_still_running_logs_a_warning(self):
+        with mock.patch.object(openclaw_pipe, "_SESSION_CHANGING", 1), \
+                mock.patch.object(openclaw_pipe, "_TURN_START_WAIT_MAX_S", 0.03), \
+                mock.patch.object(openclaw_pipe, "pipe_log") as log:
+            await asyncio.wait_for(openclaw_pipe._wait_for_no_session_change(), 1)
+        self.assertTrue(any("[warning]" in str(c.args[0]) and "session change still running" in str(c.args[0])
+                            for c in log.call_args_list), log.call_args_list)
+        with mock.patch.object(openclaw_pipe, "pipe_log") as log:       # no change running: no warning
+            await openclaw_pipe._wait_for_no_session_change()
+        log.assert_not_called()
+
+    async def test_a_turn_spawned_task_tells_its_own_turn_from_others(self):
+        own, other = object(), object()
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", {own}), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            self.assertFalse(openclaw_pipe._other_turns_open(own))
+            self.assertTrue(openclaw_pipe._other_turns_open(other))
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", {own, other}), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 2):
+            self.assertTrue(openclaw_pipe._other_turns_open(own))
+        with mock.patch.object(openclaw_pipe, "_OPEN_TURNS", set()), mock.patch.object(openclaw_pipe, "_TURNS_IN_FLIGHT", 1):
+            self.assertTrue(openclaw_pipe._other_turns_open(own), "its own turn ended, another one is open")
+
+    async def test_a_turn_does_not_wait_longer_than_the_limit_for_a_change(self):
+        with mock.patch.object(openclaw_pipe, "_SESSION_CHANGING", 1), \
+                mock.patch.object(openclaw_pipe, "_TURN_START_WAIT_MAX_S", 0.05):
+            await asyncio.wait_for(openclaw_pipe._wait_for_no_session_change(), 1)
+
+    async def test_a_title_attempt_with_an_approval_pending_creates_no_session_and_is_not_backed_off(self):
+        """ELI-577c: creating the title session is a session change too. With an approval pending the
+        attempt is skipped (no chat.send, no delete of a session that never existed) and the chat is
+        tried again after its next reply: no back-off."""
+        await self.asyncTearDown()
+        self.task = asyncio.ensure_future(asyncio.sleep(0))      # asyncTearDown cancels it again
+        gw, _ = self._gateway([{"id": "ap1"}])
+        sent, deleted = [], []
+        gw.register_consumer = self.conn.register_consumer
+        gw.unregister_consumer = self.conn.unregister_consumer
+        async def run_request(conn, method, params, **kw):
+            sent.append(method)
+            return {}
+        with mock.patch.object(openclaw_pipe, "_run_request", run_request), \
+                mock.patch.object(openclaw_pipe, "_delete_title_session", lambda *a: deleted.append(a)):
+            with self.assertRaises(openclaw_pipe._ChangeHeldBack):
+                await asyncio.wait_for(self.pipe._generate_title_text(gw, "hi", "hello"), 1)
+        self.assertEqual(sent, [], "a session was created with an approval pending")
+        self.assertEqual(deleted, [])
+
+    async def test_the_delete_is_tried_once_when_it_works_and_twice_at_most(self):
+        with mock.patch.object(openclaw_pipe, "_TITLE_SESSION_DELETE_RETRY_S", 0):
+            for results, calls in (([True], 1), ([False, False], 2)):
+                with mock.patch.object(openclaw_pipe, "_delete_session",
+                                       mock.AsyncMock(side_effect=results)) as gone:
+                    await openclaw_pipe._delete_title_session(self.conn, "k")
+                self.assertEqual(gone.await_count, calls)
+
+    async def test_a_rambling_answer_gives_no_title(self):
+        """The real cbecc221 junk, as the run's own text."""
+        self.put(self.ev("agent", stream="assistant", data={"delta": 'Hebrew title for elbow fracture question: "'}))
+        self.put(self.ev("agent", stream="assistant", data={"delta": '\U0001F9BE שבר מרפק וזרוע" — but I\'ll use something else'}))
+        self.put(self.ev("chat", state="final"))
+        self.assertIsNone(await asyncio.wait_for(self.task, 1))
 
     async def test_a_failed_title_run_gives_no_title(self):
         self.put(self.ev("agent", stream="lifecycle", data={"phase": "error", "error": "boom"}))
@@ -17241,6 +17581,228 @@ class CancelledWriteFinishesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 1, "a message upsert outside _owui_upsert_message")
 
 
+class CleanTitleTextTests(unittest.TestCase):
+    """ELI-577c: a title-gen answer that is not a title is never saved. cbecc221 got the agent's rambling as its
+    title ('Hebrew title for elbow fracture question: "..." — but I'll use s...')."""
+
+    clean = staticmethod(Pipe._clean_title_text)
+
+    JUNK = [
+        # the real cbecc221 title, as saved (80 chars cut)
+        'Hebrew title for elbow fracture question: "\U0001F9BE שבר מרפק וזרוע" — but I\'ll use s...',
+        'Hebrew title for a session test check: "בדיקת תקינות" with an emoji.',
+        "The earlier attempt stopped at your monthly spend limit, so no research ran at all",
+        "I can't see your UI, so I can't tell whether the tool card rendered.",
+        '<invoke_tool name="Glob">',
+        "ðŸ”‹ ×ª×•×›× ×™×ª ×ž×™×¦×•×™ ×”×ª×•×§× ×™×",              # mojibake of a Hebrew title
+        "הפלט שהתקבל מהחיפוש נחתך אחרי השורה ולכן אני עדיין לא יכול לענות",
+        "Sure! Here is a title for you",
+        "כותרת קצרה לשיחה על הוספת Kimi 2.6 ל-OpenClaw ול-OpenWebUI",
+        "Crab greeting. Another sentence about something else",
+        "Tax Planning. Here is why",
+        "Short title\nAnd then an explanation of why",
+        "Short title\u2028And then an explanation of why",      # Unicode line and paragraph separators, NEL
+        "Short title\u2029And then an explanation of why",
+        "Short title\x85And then an explanation of why",
+        "\U0001F980 " + "word " * 12,
+        "`code` title",
+        # no letter at all, placeholders
+        "...", "N/A", "n/a", "Untitled", "no title", "No Title.", "ללא כותרת", "\U0001F642", "—", "123", "(untitled)",
+        # explanations, also after a title-like prefix, and short refusals
+        "Crab greeting: I can't tell which",
+        "Sorry, I cannot generate a title.",
+        "Sorry, I can't help with that",
+        "Unfortunately there is not enough context",
+        "I'm unable to title this",
+        "Here is a title: Crab Greeting",
+        "Here's your title",
+        "Elbow fracture (Hebrew title below)",
+        # refusals without a first-person prefix, requests for the conversation
+        "Cannot generate a title without more context",
+        "Can't generate a title for this",
+        "Unable to generate a title",
+        "Unable to determine a title",
+        "Need more context",
+        "Needs additional information",
+        "Not enough context to title this",
+        "No conversation was provided",
+        "Please provide the conversation first",
+        "Please share the conversation so I can title it",
+        "Could you please share the chat?",
+        "Can you send the messages",
+        "Title: \"One\" and \"Two\"",
+        '"Hello World" is the title',
+        "מצטער, אין לי מספיק מידע",
+        # a quote that opens the answer and goes on, an unbalanced or empty pair, a long quoted phrase
+        '"Crab Greeting" and more words',
+        'Crab "Greeting Wave',
+        'Crab Greeting" Wave',
+        'Crab "" Wave',
+        'Say "one two three four five six" now',
+        'Nested "outer "inner" outer" quotes',
+        'דיון ב"אחד שני שלושה ארבעה מ"מ"',      # five words: the closing quote after the acronym still closes it
+        'Watch "The «Matrix»" tonight',
+        "Watch «The “Matrix”» tonight",
+        'Watch "The “Matrix" tonight',
+        'מנוי ש"ח "נטפליקס',                  # an acronym mark does not close, and the quote after it has no partner
+    ]
+    # an answer with a wrapper: (what the model said, the title that is saved)
+    CLEANED = [
+        ("**\U0001F9B4 שבר במרפק**", "\U0001F9B4 שבר במרפק"),
+        ("__Elbow fracture__", "Elbow fracture"),
+        ("**Crab Greeting**", "Crab Greeting"),
+        ("Crab *Greeting* Wave", "Crab Greeting Wave"),
+        ("***Crab Greeting***", "Crab Greeting"),
+        ("*Elbow fracture*", "Elbow fracture"),
+        ("# Elbow fracture", "Elbow fracture"),
+        ("## Elbow fracture", "Elbow fracture"),
+        ("- \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("* \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("> Elbow fracture", "Elbow fracture"),
+        ("\U0001F9B4 שבר במרפק — but I'll use English", "\U0001F9B4 שבר במרפק"),
+        ("Elbow fracture - but I will use something else", "Elbow fracture"),
+        ("כותרת מוצעת: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Hebrew: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ("Title - Elbow fracture", "Elbow fracture"),
+        ("Title: **Elbow fracture**", "Elbow fracture"),
+        ("**Title:** Elbow fracture", "Elbow fracture"),
+        ("English: 'Elbow fracture'", "Elbow fracture"),
+        # a language or "suggested" before "title", or the language in brackets after it
+        ('Hebrew title: "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ('Hebrew title: \U0001F9B4 שבר במרפק', "\U0001F9B4 שבר במרפק"),
+        ("English title: Elbow fracture", "Elbow fracture"),
+        ("French title: Fracture du coude", "Fracture du coude"),
+        ("Suggested title: Elbow fracture", "Elbow fracture"),
+        ("Title (Hebrew): \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ('Title (Hebrew): "\U0001F9B4 שבר במרפק" — but I\'ll use English', "\U0001F9B4 שבר במרפק"),
+        ("כותרת בעברית: \U0001F9B4 שבר במרפק", "\U0001F9B4 שבר במרפק"),
+        ('  "\U0001F980 Crab Greeting Wave"\n', "\U0001F980 Crab Greeting Wave"),
+        ("'בדיחות על סרטנים'", "בדיחות על סרטנים"),
+        ("“Elbow fracture”", "Elbow fracture"),
+    ]
+    VALID = [
+        "\U0001F9B4 שבר במרפק Mason סוג 1",
+        "⚖️ השוואת Qwen4-Max ל-Opus 5.5",
+        "ספורטאז' 2018 ביד2 ומחירון",
+        "\U0001F916 מודלים מקומיים מול Claude",
+        "Crab Greeting Wave \U0001F980",
+        "The Great Barrier Reef Facts",
+        "טיול בחו\"ל \U0001F30D",
+        "Q&A: מודלים מקומיים",
+        "\U0001F916 דגמי שואבי Dreame ומחירים",
+        "Home Assistant: scenes & rooms",
+        "בדיחות על סרטנים \U0001F980",
+        # Hebrew acronyms: a " between two letters is not a quoted phrase
+        "מע\"מ על הזמנות מחו\"ל",
+        "צה\"ל וחו\"ל",
+        "12\" pizza size guide",                     # an inch sign is not a quoted phrase
+        # a balanced pair of quotes around 1-4 words, in a title that has other words (the user's own wording)
+        "\U0001F4FA הורדת \"הבריחה\" לטיסה",
+        'Crab "Greeting" Wave',
+        'Review of "The Matrix" sequel \U0001F3AC',
+        'Download "Shogun" for the flight',
+        "Plan for “Dune” movie night",
+        "Plan for «Dune» movie night",
+        'What does "idempotent" mean?',
+        'Meaning of "carpe diem"',
+        'Only "quoted" words',
+        'Two "names" and "pairs" together',
+        # Hebrew prefix letters (ב ה ו כ ל מ ש) before a quote: it opens a quote, it is not an acronym mark
+        "\U0001F4FA צפייה ב\"הבריחה\" בטיסה",
+        "מתכון ל\"שקשוקה\" ביתית",
+        "ספר ו\"אנה קרנינה\" לקיץ",
+        "סרטים מ\"הבריחה\" ועד היום",
+        "מה זה ש\"הכל\" אומר",
+        # acronym marks still work next to them (two letters or a non-prefix letter before the mark)
+        "מ\"מ בחבילה",
+        "ת\"א ומע\"מ",
+        "בא\"ב של חו\"ל",
+        # another acronym mark is never the closing quote of a prefix mark (CodeRabbit and W8 on #450)
+        "השוואת מ\"מ וס\"מ",
+        "מנוי ש\"ח של \"נטפליקס\" החודש",
+        "מחיר ש\"ח ל\"נטפליקס\" ו\"דיסני\"",
+        # a prefixed quoted name that contains an acronym keeps its closing quote (W8 on #450)
+        "מידע ל\"ארה\"ב\" לקיץ",
+        "שירות ב\"צה\"ל\" ובמילואים",
+        "דיווח ב\"מע\"מ\" לעוסקים",
+        "ל\"ארה\"ב\" ו\"צה\"ל\" יחד",
+        # an acronym inside an enclosing pair (CodeRabbit on #450): a mark after an opening quote is not a prefix mark
+        "דיון “מ\"מ” היום",
+        "דיון ב\"אחד שניים מ\"מ\" היום",
+        'Watch "The Matrix" tonight',
+        "Crab 'Greeting Wave",         # single quotes are not checked: an apostrophe is not a quote
+        # abbreviations
+        "Dr. Smith appointment \U0001FA7A",
+        "Mr. Robot season 4 recap",
+        "St. Louis weekend trip",
+        "U.S. visa renewal steps",
+        "U.S. Tax Planning \U0001F4B5",
+        "e.g. examples of loops",
+        "Mrs. Doubtfire movie night",
+        "i.e. the plan for May",
+        # ? and ! inside a title
+        "What is love? Song meaning",
+        "Wow! Best trip ever",
+        # openers that look like an explanation and are not
+        "I'm Feeling Lucky alternatives",
+        "Here Comes the Sun chords \U0001F3B8",
+        "A title deed question \U0001F3E0",
+        "Title deed transfer steps",
+        "Sorry Seems to Be the Hardest Word lyrics",
+        "Unfortunately Yours movie review",
+        "I Will Survive karaoke night",
+        # asterisks that are multiplication, not emphasis
+        "Calculate 2*3*4",
+        "2 * 3 and 4 * 5 table",
+        "5*5 grid design",
+        "Compute a*b*c formula",
+        # words that look like a refusal or a request and are titles
+        "Title Generation",
+        # a modifier or a language word alone before ":" or "-" is the start of a title, not a label (only "Title:"
+        # forms and the bare Hebrew / English labels are cut)
+        "New - ideas for the garden",
+        "Final: the answer to everything",
+        "Short: a story about crabs",
+        "Suggested: reading for May",
+        "Proposed - changes to the plan",
+        "Italian - recipes for dinner",
+        "French: verbs to learn",
+        "Best title: how to pick one",
+        "Hebrew title ideas",
+        "English title tracks of the 90s",
+        "Please Please Me lyrics",
+        "Unable to Sleep tips",
+        "Cannot Stop the Feeling lyrics",
+        "Need for Speed cheats",
+        "Need More Speed guide",
+        "No Conversation Needed podcast",
+        # multiplication is not mojibake
+        "5×5 grid design",
+        "2×3 matrix",
+        "Tile A×B and C×D",
+        "×2 speed and ×3 zoom settings",
+    ]
+
+    def test_an_answer_that_is_not_a_title_is_rejected(self):
+        for raw in self.JUNK:
+            with self.subTest(raw[:50]):
+                self.assertIsNone(self.clean(raw))
+
+    def test_a_wrapper_around_a_title_is_cleaned_off_not_rejected(self):
+        for raw, want in self.CLEANED:
+            with self.subTest(raw[:50]):
+                self.assertEqual(self.clean(raw), want)
+
+    def test_a_real_title_in_any_language_passes_unchanged(self):
+        for raw in self.VALID:
+            with self.subTest(raw):
+                self.assertEqual(self.clean(raw), raw)
+
+    def test_nothing_is_nothing(self):
+        for raw in ("", "   ", '""', None, "**", "# "):
+            self.assertIsNone(self.clean(raw))
+
+
 class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
     """ELI-182: the Pipe's title replaces only Open WebUI's own ('New Chat' or the first message,
     main.py run_initial_title_generation) and shows at once."""
@@ -17287,6 +17849,9 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(p.stop)
         self.pipe = Pipe()
         self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
+        openclaw_pipe._TITLE_STATE["inflight"].clear()
+        openclaw_pipe._TITLE_STATE["failed"].clear()
+        openclaw_pipe._TITLE_STATE["chosen"].clear()
 
     def rename(self, title):
         self.chat.title, self.chat.chat = title, {**self.chat.chat, "title": title}
@@ -17301,6 +17866,18 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
     def title_events(self):
         return [(d["chat_id"], d["data"], room) for ev, d, room in self.emits
                 if ev == "events" and d["data"].get("type") == "chat:title"]
+
+    async def test_a_title_attempt_skipped_for_a_pending_approval_is_not_backed_off(self):
+        async def held(*_a, **_k):
+            raise openclaw_pipe._ChangeHeldBack()
+        self.pipe._generate_title_text = held
+        await self.second_message()
+        self.assertEqual(openclaw_pipe._TITLE_STATE["failed"], {}, "a skipped attempt must not back off")
+        self.assertEqual(openclaw_pipe._TITLE_STATE["inflight"], set())
+        self.assertEqual(self.chat.title, "hello there")
+        self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
+        await self.second_message()               # the next reply tries again at once
+        self.assertEqual(self.chat.title, self.GENERATED)
 
     async def test_a_title_the_user_chose_is_kept(self):
         self.rename("[QA] My renamed chat")
@@ -17352,6 +17929,193 @@ class AutoTitleTests(unittest.IsolatedAsyncioTestCase):
         self.rename("look  \nhere")
         await self.second_message()
         self.assertEqual(self.chat.title, self.GENERATED)
+
+
+class AutoTitleEveryTurnTests(AutoTitleTests):
+    """ELI-577: the title was tried on one moment only (exactly 2 user + 1 assistant messages in the
+    request), so a chat with one exchange never got one, and a longer chat that missed that moment never
+    retried. Now every finished turn tries while the title is still Open WebUI's own."""
+
+    async def turn(self, messages, reply="Hi!", chat_id=None):
+        await self.pipe._auto_title({"messages": messages}, None, reply, chat_id or self.CHAT,
+                                    session_key="agent:main:x", user_id=self.USER, message_id=self.MID)
+
+    def generated_for(self):
+        return [c.args[1:3] for c in self.pipe._generate_title_text.call_args_list]
+
+    async def test_a_single_exchange_gets_a_title_from_the_first_reply(self):
+        await self.turn([{"role": "user", "content": "hello there"}], reply="Hi! How can I help?")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi! How can I help?")])
+        self.assertEqual(self.title_events(), [(self.CHAT, {"type": "chat:title", "data": self.GENERATED},
+                                                f"user:{self.USER}")])
+
+    async def test_a_longer_chat_still_on_the_default_title_gets_one_on_its_next_turn(self):
+        await self.turn([{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "Hi!"},
+                         {"role": "user", "content": "and now?"}, {"role": "assistant", "content": "Now this."},
+                         {"role": "user", "content": "more"}], reply="More.")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi!")])
+
+    async def test_a_regenerated_first_reply_does_not_block_the_title(self):
+        """A regenerate sends the first user message alone again: no assistant message in the request."""
+        await self.turn([{"role": "user", "content": "hello there"}], reply="A second answer.")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "A second answer.")])
+
+    async def test_a_title_that_is_not_the_default_is_never_touched_on_any_turn(self):
+        self.rename("W3 · a worker chat")
+        for messages in ([{"role": "user", "content": "hello there"}],
+                         [{"role": "user", "content": "hello there"}, {"role": "assistant", "content": "Hi!"},
+                          {"role": "user", "content": "and now?"}],
+                         [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+                          {"role": "user", "content": "c"}, {"role": "assistant", "content": "d"},
+                          {"role": "user", "content": "e"}]):
+            await self.turn(messages)
+        self.assertEqual((self.chat.title, self.chat.chat["title"]), ("W3 · a worker chat", "W3 · a worker chat"))
+        self.assertEqual(self.generated_for(), [])
+        self.assertEqual(self.title_events(), [])
+
+    async def test_a_chosen_title_is_read_once_then_by_its_title_alone(self):
+        """Every finished turn asks. A chat whose chosen title did not change since is not read again
+        (a chat can be megabytes); a rename is looked at again."""
+        self.rename("W3 · a worker chat")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        reads = []
+
+        async def whole(chat_id):
+            reads.append(chat_id)
+            return copy.deepcopy(self.chat)
+        chats.get_chat_by_id = staticmethod(whole)
+        chats.get_chat_title_by_id = staticmethod(mock.AsyncMock(side_effect=lambda _id: self.chat.title))
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)
+        await self.turn(one)
+        self.assertEqual(reads, [self.CHAT])
+        self.assertEqual(self.generated_for(), [])
+        self.rename("W3 · renamed again")
+        await self.turn(one)
+        self.assertEqual(reads, [self.CHAT, self.CHAT])
+        self.assertEqual(self.generated_for(), [])
+
+    async def test_a_default_title_made_from_another_first_message_is_still_titled(self):
+        """The title is Open WebUI's own when it is some root message's (an edited first message): the
+        saved chat decides, not the request's first message."""
+        self.chat.chat["history"]["messages"]["q0"] = {
+            "id": "q0", "role": "user", "parentId": None, "childrenIds": [], "content": "the message before the edit"}
+        self.rename("the message before the edit")
+        await self.turn([{"role": "user", "content": "hello there"}], reply="Hi!")
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_first_message_with_an_attached_file_is_titled(self):
+        """The request's first message carries the file's text before what was typed; the saved title is
+        what was typed. The title is still Open WebUI's own, and the prompt has what was typed."""
+        context = '<details type="file"><summary>notes.txt</summary>long file text</details>'
+        await self.turn([{"role": "user", "content": context + "hello there"}], reply="Hi!")
+        self.assertEqual(self.chat.title, self.GENERATED)
+        self.assertEqual(self.generated_for(), [("hello there", "Hi!")])
+
+    async def test_a_cancelled_attempt_is_released_and_not_counted_as_a_failure(self):
+        started = asyncio.Event()
+
+        async def hang(*_a, **_k):
+            started.set()
+            await asyncio.Event().wait()
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=hang)
+        task = asyncio.ensure_future(self.turn([{"role": "user", "content": "hello there"}]))
+        await asyncio.wait_for(started.wait(), 5)
+        self.assertEqual(openclaw_pipe._TITLE_STATE["inflight"], {self.CHAT})
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(openclaw_pipe._TITLE_STATE["inflight"], set())
+        self.assertEqual(openclaw_pipe._TITLE_STATE["failed"], {})
+
+    async def test_the_back_off_and_chosen_state_stay_bounded(self):
+        limit = openclaw_pipe._TITLE_STATE_LIMIT
+        for n in range(limit + 50):
+            openclaw_pipe._title_back_off(f"chat-{n}")
+            openclaw_pipe._title_remember_chosen(f"chat-{n}", "t")
+        self.assertLessEqual(len(openclaw_pipe._TITLE_STATE["failed"]), limit)
+        self.assertLessEqual(len(openclaw_pipe._TITLE_STATE["chosen"]), limit)
+        self.assertIn(f"chat-{limit + 49}", openclaw_pipe._TITLE_STATE["chosen"])   # the newest stays
+
+    async def test_a_chat_open_webui_has_not_saved_yet_is_skipped_without_a_back_off(self):
+        await self.turn([{"role": "user", "content": "hello there"}], chat_id="not-saved-yet")
+        self.assertEqual(self.generated_for(), [])
+        self.assertEqual(openclaw_pipe._TITLE_STATE["failed"], {})
+        await self.turn([{"role": "user", "content": "hello there"}])    # the saved chat is tried at once
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_temporary_chat_id_is_not_titled(self):
+        await self.turn([{"role": "user", "content": "hello there"}], chat_id="local:abc")
+        self.assertEqual(self.generated_for(), [])
+
+    async def test_one_title_attempt_is_in_flight_per_chat(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_a, **_k):
+            started.set()
+            await release.wait()
+            return self.GENERATED
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=slow)
+        first = asyncio.ensure_future(self.turn([{"role": "user", "content": "hello there"}]))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            await self.turn([{"role": "user", "content": "hello there"}])   # the next turn, while the first runs
+        finally:
+            release.set()
+        await first
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_one_message_to_two_models_gives_one_title_attempt(self):
+        """Both replies finish in the same chat (the same chat id): while the first title attempt runs the
+        second reply's is not started, and once the chat is titled the second finds a chosen title."""
+        one = [{"role": "user", "content": "hello there"}]
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(*_a, **_k):
+            started.set()
+            await release.wait()
+            return self.GENERATED
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=slow)
+        first = asyncio.ensure_future(self.turn(one, reply="model A"))
+        await asyncio.wait_for(started.wait(), 5)
+        await self.turn(one, reply="model B")          # while A's attempt runs
+        release.set()
+        await first
+        await self.turn(one, reply="model B, later")   # after A's title is saved
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_a_failed_attempt_backs_off_then_tries_again(self):
+        now = [1000.0]
+        patcher = mock.patch.object(openclaw_pipe, "_title_clock", lambda: now[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.pipe._generate_title_text = mock.AsyncMock(return_value=None)   # the title-gen agent failed
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)                                  # the next message: inside the back-off
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
+        now[0] += openclaw_pipe._TITLE_BACKOFF_BASE_S + 1
+        await self.turn(one)                                  # past it: tried again, fails again
+        self.assertEqual(self.pipe._generate_title_text.await_count, 2)
+        now[0] += openclaw_pipe._TITLE_BACKOFF_BASE_S + 1     # the back-off doubled: too early
+        await self.turn(one)
+        self.assertEqual(self.pipe._generate_title_text.await_count, 2)
+        self.pipe._generate_title_text = mock.AsyncMock(return_value=self.GENERATED)
+        now[0] += 2 * openclaw_pipe._TITLE_BACKOFF_BASE_S
+        await self.turn(one)
+        self.assertEqual(self.chat.title, self.GENERATED)
+
+    async def test_an_exception_counts_as_a_failure_for_the_back_off(self):
+        self.pipe._generate_title_text = mock.AsyncMock(side_effect=RuntimeError("gateway down"))
+        one = [{"role": "user", "content": "hello there"}]
+        await self.turn(one)
+        await self.turn(one)
+        self.assertEqual(self.pipe._generate_title_text.await_count, 1)
 
 
 class TranscriptRewritePushTests(unittest.IsolatedAsyncioTestCase):
@@ -17852,6 +18616,73 @@ class MidRunSteeringTests(_TurnCase):
             with contextlib.suppress(BaseException):
                 await gen.aclose()
 
+    async def _second_message_before_the_first_event(self, active_run_ids):
+        """The first reply's run is active on the Gateway, its consumer is registered, but the Pipe has not
+        seen the run's first event yet (the E2E test waits for `hasActiveRun`, then sends)."""
+        self.conn.gateway_version = "2026.10.10"
+        gen_a = self._reply("Do 4 rounds of sleep 12", "m1")
+        first_a = asyncio.ensure_future(gen_a.__anext__())
+        await self._until_registered(self.R1)
+        self.active = True
+        self.describe_extra = {"hasActiveRun": True, "activeRunIds": active_run_ids}
+        gen_b = self._reply("Stop and say banana", "m2")
+        first_b = asyncio.ensure_future(gen_b.__anext__())
+        await self._spin()
+        return (gen_a, first_a), (gen_b, first_b)
+
+    async def _end_both(self, *pairs):
+        for gen, task in pairs:
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await gen.aclose()
+
+    async def test_a_run_the_gateway_lists_is_steered_into_before_its_first_event(self):
+        """ELI-578: the Gateway lists the reply's run active (`activeRunIds` names it) while the Pipe has not
+        seen its first event. The message is steered at once, not shown as 'Queued: waiting' first
+        (pinned E2E 1 failed on main for it)."""
+        a, b = await self._second_message_before_the_first_event([self.R1])
+        self.assertEqual(self.sent[-1], "Stop and say banana", "sent into the run at once")
+        self.assertFalse(any("Queued: waiting" in str(e) for e in self.emitted), "no Queued flash")
+        await self._end_both(a, b)
+
+    async def test_a_listed_run_this_connection_does_not_listen_to_is_still_queued_behind(self):
+        """W8 on #449: the Gateway lists the reply's run, but this connection has no open consumer for it
+        (it restarted mid-run, the run was handed over to a turn writer, or its consumer ended): the Pipe
+        cannot steer into what it does not follow, so the message queues as before."""
+        cases = {
+            "no consumer (restart mid-run)": lambda consumers, key: consumers.pop(key),
+            "an ended consumer": lambda consumers, key: setattr(consumers[key], "ended", True),
+            "a consumer steered away": lambda consumers, key: setattr(consumers[key], "steered", True),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                self.conn.gateway_version = "2026.10.10"
+                gen_a = self._reply("Do 4 rounds of sleep 12", "m1")
+                first_a = asyncio.ensure_future(gen_a.__anext__())
+                await self._until_registered(self.R1)
+                self.active = True
+                self.describe_extra = {"hasActiveRun": True, "activeRunIds": [self.R1]}
+                change(self.conn._consumers, f"{self.SK}:{self.R1}")
+                gen_b = self._reply("Stop and say banana", "m2")
+                first_b = asyncio.ensure_future(gen_b.__anext__())
+                await self._spin()
+                self.assertNotIn("Stop and say banana", self.sent, name)
+                self.assertTrue(any("Queued: waiting" in str(e) for e in self.emitted), name)
+                await self._end_both((gen_a, first_a), (gen_b, first_b))
+
+    async def test_a_listed_run_that_is_not_this_chats_reply_run_is_still_queued_behind(self):
+        for ids in ([self.R1.replace(self.CHAT, "c0ffee00-0000-4000-8000-0000000000ff")],
+                    ["announce:run-9"], [self.R1, self._run_id(7)], []):
+            with self.subTest(ids=ids):
+                await self.asyncTearDown()
+                await self.asyncSetUp()
+                a, b = await self._second_message_before_the_first_event(ids)
+                self.assertNotIn("Stop and say banana", self.sent, "not sent into a run that is not the reply's")
+                self.assertTrue(any("Queued: waiting" in str(e) for e in self.emitted))
+                await self._end_both(a, b)
+
     async def test_a_mid_run_message_is_steered_and_answered_in_its_own_reply(self):
         self.conn.gateway_version = "2026.10.10"
         gen_a, first_a = await self._running_first_reply()
@@ -18253,6 +19084,37 @@ class MidRunSteeringTests(_TurnCase):
         await conn._dispatch_run_event(self._lifecycle(self._run_id(4), "model"))
         self.assertEqual(host.queue.get_nowait(), ("settled", None))
         self.assertEqual(tomato.queue.get_nowait(), ("settled", None))
+
+    async def test_a_steer_committed_again_after_the_next_steer_is_not_applied_twice(self):
+        """OpenClaw 2026.12.1 publishes a steered message's target commit with no order to later
+        messages' commits: tomato's commit can come again after blue's. It must not steer the run
+        back into tomato's reply and end blue's (compat watch #451)."""
+        self.conn.gateway_version = "2026.10.10"
+        conn = self.conn
+        conn._valves = lambda: types.SimpleNamespace(AGENT_ID="main")
+        self.SK = sk = f"agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-{self.CHAT}"
+        host = openclaw_pipe._RunPump()
+        host.writer = mock.Mock(chat_id=self.CHAT, message_id="w1", renderer=openclaw_pipe._TurnRenderer())
+        host.started = True
+        conn._turn_pumps[(sk, self.R1)] = host
+        tomato = openclaw_pipe._RunPump()
+        tomato.handover = {"message_id": "w2", "steer_pending": True,
+                           "renderer": types.SimpleNamespace(received="", output=None)}
+        conn._turn_pumps[(sk, self.R2)] = tomato
+        q3 = conn.register_consumer(sk, self.R3)
+        commit_tomato = self._commit(self.R2, "say tomato", into=self.R1)["payload"]
+
+        conn._on_session_message(commit_tomato)
+        conn._on_session_message(self._commit(self.R3, "say blue", into=self.R1)["payload"])
+        self.assertEqual(q3.get_nowait()["_steered"]["run"], self.R1)
+        while not tomato.queue.empty():
+            tomato.queue.get_nowait()
+        conn._on_session_message(commit_tomato)  # the second commit, after blue's
+
+        self.assertTrue(q3.empty(), "blue's reply keeps the run: nothing ends it")
+        self.assertTrue(tomato.queue.empty(), "and tomato's reply does not get the run back")
+        await conn._dispatch_run_event(self._delta(self.R1, "blue"))
+        self.assertEqual(q3.get_nowait()["payload"]["runId"], self.R1, "the run's events go to blue")
 
     async def test_a_turn_writer_whose_message_was_steered_in_shows_the_rest_as_working(self):
         """Tomato's writer starts after the first reply's baselines and reads as working."""

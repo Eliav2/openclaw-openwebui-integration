@@ -23,7 +23,7 @@
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "11"
+_COMPOSER_BUTTON_VERSION = "13"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -60,6 +60,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // removing it (a layout this snippet does not understand): give up.
   const LOOP_LIMIT = 20;
   const LOOP_WINDOW_MS = 10000;
+  // How often the page's path is compared with the one the button was last placed for.
+  const PATH_POLL_MS = 500;
   // A crab claw (ELI-231): an open pincer with a tooth on each finger and a
   // wrist, in Heroicons' outline style (24x24, round caps), for "Claw".
   const CLAW_PATH = 'M6.3 14.6C4.6 11.7 5.7 7.1 8.7 4.6C10.8 2.8 13.4 2.3 15.6 3.1C14.3 3.7 13.4 4.4 13 5.3L13.9 6.5L12 6.9C11.6 7.5 11.3 8.1 11.2 8.7C11.1 11 12.7 12.9 15.1 12.7C16.4 12.5 17.3 11.9 17.8 11.1L17.1 10L18.6 9.7C18.6 9.2 18.6 8.7 18.5 8.2C20.5 10.2 20.6 13.4 18.9 15.8C17.1 18.3 14.2 18.8 11.6 17.8C9.5 17 7.5 16.1 6.3 14.6ZM7.8 16L5.4 19.6L9.1 21.1L11 17.6';
@@ -74,6 +76,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     inflight: {},
     observer: null,
     timer: null,
+    // The page's path when ensure() last ran, and the poll that notices a later
+    // one, or a button that is no longer on screen (a folder tab switch changes a
+    // pane's class and the URL, no element is added or removed, so the
+    // MutationObserver stays quiet: ELI-582).
+    lastPath: null,
+    poll: null,
     busy: false,
     inserts: [],
     // The window width at which the button last did not fit in the chip row;
@@ -158,8 +166,17 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   // The chat's own messages on screen. A side chat's panel (Open WebUI 0.13.2)
-  // renders its messages after them, in its own container.
+  // renders its messages after them, in its own container. In a folder's tab
+  // view each chat is a pane (`[data-chat-id]`) around its own composer, and
+  // `messages-container` is the folder's own chat pane, hidden while a chat tab
+  // is open: read the pane the button sits in (ELI-576).
   function chatMessages(sel) {
+    const c = composerRow();
+    const pane = c ? c.form.closest('[data-chat-id]') : null;
+    if (pane) {
+      return (pane.querySelector('[id="messages-container"]') || pane.querySelector('[id^="note-messages-"]') || pane)
+        .querySelectorAll(sel);
+    }
     return (document.getElementById('messages-container') || document).querySelectorAll(sel);
   }
 
@@ -352,9 +369,28 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // Integrations into the + menu, so the row is found from the + button and
   // known by its shape. A channel's composer keeps its + inside the row's
   // flex-1 group: that is not a chat composer.
+  // The element with this id that is on screen. OWUI's folder tabs view (0.13.4 and later) mounts
+  // one composer per pane with the same ids, and the folder's own chat pane comes first in the page and is hidden
+  // while a chat tab is open, so getElementById would hand back that hidden composer (ELI-576).
+  // With several on screen (split panes) the one in the open chat's pane wins. Nothing on screen:
+  // none. A page with a single one (every other layout) is answered by getElementById, as before.
+  function composerEl(id) {
+    const all = document.querySelectorAll('[id="' + id + '"]');
+    if (all.length < 2) return document.getElementById(id);
+    const chatId = currentChatId();
+    let shown = null;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      const pane = el.closest('[data-chat-id]');
+      if (pane && chatId && pane.dataset.chatId === chatId) return el;
+      shown = shown || el;
+    }
+    return shown;
+  }
+
   function composerRow() {
-    const integ = document.getElementById('input-menu-button')
-      || document.getElementById('integration-menu-button');
+    const integ = composerEl('input-menu-button') || composerEl('integration-menu-button');
     const form = integ ? integ.closest('form') : null;
     const row = integ ? integ.closest('div.justify-between') : null;
     if (!form || !row || !form.contains(row)) return null;
@@ -449,6 +485,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   function ensure() {
     if (state.dead) return;
+    state.lastPath = location.pathname;
     const chatId = currentChatId();
     let show = false;
     if (chatId) {
@@ -490,6 +527,14 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     checkFits(btn);
   }
 
+  // The placed button is not on screen: its pane was hidden after the check for the new
+  // path ran (the URL can change before the pane flips), so the button has to move.
+  function buttonHidden() {
+    const all = document.querySelectorAll('#' + BTN_ID);
+    const b = all.length ? all[0] : null;
+    return !!(b && typeof b.checkVisibility === 'function' && !b.checkVisibility());
+  }
+
   function schedule() {
     if (state.timer || state.dead) return;
     state.timer = setTimeout(function () {
@@ -503,6 +548,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = null;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
+    if (state.poll) clearInterval(state.poll);
+    state.poll = null;
     window.removeEventListener('popstate', schedule);
     window.removeEventListener('resize', onResize);
     if (state.resizeObserver) state.resizeObserver.disconnect();
@@ -534,6 +581,10 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = new MutationObserver(schedule);
     state.observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', schedule);
+    state.poll = setInterval(function () {
+      if (location.pathname !== state.lastPath || buttonHidden()) schedule();
+    }, PATH_POLL_MS);
+    if (state.poll && state.poll.unref) state.poll.unref();
     window.addEventListener('resize', onResize);
     document.addEventListener('click', onToolbarClick, true);
     configure(CFG);

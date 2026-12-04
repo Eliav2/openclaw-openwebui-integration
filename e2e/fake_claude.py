@@ -35,6 +35,11 @@ Replies:
   Gateway's settle announce, in a `--resume` process) is recorded as live Claude Code records it:
   first its `<synthetic>` "No response requested." for the yielded turn, then the prompt as a
   meta message. It is answered `E2E_YIELD_ANSWER TOKEN`.
+* `E2E_CLI_THINK TOKEN` -> a thinking block with its text (`--thinking-display summarized`, ELI-588),
+  `E2E_THOUGHT_PART_1` then `E2E_THOUGHT_PART_2` as two `thinking_delta`s, then waits for the file
+  `$E2E_FAKE_CLAUDE_DIR/hold-TOKEN` and answers `E2E_THOUGHT_ANSWER TOKEN`. A message with the
+  phrase `which route is faster` thinks the same way without waiting and answers for the README
+  screenshot (`ROUTE_THOUGHT`, `ROUTE_ANSWER`).
 * the installer's route smoke ("... answer with only the exact model line") -> the model's
   ref, `anthropic/<--model>`, as session_status would give it.
 * a message saying `No reply needed` -> a bare `NO_REPLY`, the agent's silence (ELI-336). The
@@ -72,6 +77,14 @@ ABORT_TOOL = re.compile(r"E2E_CLI_ABORT_TOOL\s+([A-Za-z0-9_]{3,})")
 LATE_STEER = re.compile(r"E2E_CLI_LATE_STEER\s+([A-Za-z0-9_]{3,})")
 SPAWN_YIELD = re.compile(r"E2E_CLI_SPAWN_YIELD\s+([A-Za-z0-9_]{3,})")
 LIMIT = re.compile(r"E2E_CLI_LIMIT\s+([A-Za-z0-9_]{3,})")
+THINK = re.compile(r"E2E_CLI_THINK\s+([A-Za-z0-9_]{3,})")
+THOUGHT_PARTS = ("E2E_THOUGHT_PART_1 ", "E2E_THOUGHT_PART_2")
+ROUTE_PHRASE = "which route is faster"
+ROUTE_THOUGHT = ("The ferry leaves at 9:00 and takes 40 minutes, so it lands at 9:40. ",
+                 "The bus is a direct line but stops 14 times, about 70 minutes. ",
+                 "The ferry is faster, and the bus is the fallback if the sea is rough.")
+ROUTE_THINK_S = 3   # the pause after the thinking, so the block reads "Thought for 3 seconds"
+ROUTE_ANSWER = "The ferry: 40 minutes against about 70 by bus. Take the bus only if the sea is rough."
 LIMIT_AHEAD_S = 30   # the reset the error names is the next whole minute at least this far ahead
 # What Claude Code records for a turn it never answered (one a yield ended), at the next input.
 SYNTHETIC_MODEL = "<synthetic>"
@@ -174,6 +187,41 @@ def say(text, stop="end_turn"):
                          "cache_read_input_tokens": 0}}
     emit({"type": "assistant", "message": message, "session_id": sid, "parent_tool_use_id": None})
     record("assistant", message["content"], model=model, stop_reason=stop, usage=message["usage"])
+
+
+def stream_events(events):
+    for event in events:
+        emit({"type": "stream_event", "event": event, "uuid": str(uuid.uuid4()), "session_id": sid,
+              "parent_tool_use_id": None})
+
+
+def think_say(thoughts, text, between=None):
+    """One assistant message with a thinking block that carries text, as Claude Code does with
+    `--thinking-display summarized`, then the answer. `between` runs after the thinking, before
+    the answer (a test holds the turn there)."""
+    mid = "msg_" + uuid.uuid4().hex[:20]
+    stream_events([{"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant",
+                                                         "model": model, "content": []}},
+                   {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+                   *({"type": "content_block_delta", "index": 0,
+                      "delta": {"type": "thinking_delta", "thinking": part}} for part in thoughts),
+                   {"type": "content_block_delta", "index": 0,
+                    "delta": {"type": "signature_delta", "signature": "e2e-signature"}},
+                   {"type": "content_block_stop", "index": 0}])
+    if between:
+        between()
+    stream_events([{"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+                   {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": text}},
+                   {"type": "content_block_stop", "index": 1},
+                   {"type": "message_stop"}])
+    content = [{"type": "thinking", "thinking": "".join(thoughts), "signature": "e2e-signature"},
+               {"type": "text", "text": text}]
+    message = {"id": mid, "type": "message", "role": "assistant", "model": model, "content": content,
+               "stop_reason": "end_turn", "stop_sequence": None,
+               "usage": {"input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 0,
+                         "cache_read_input_tokens": 0}}
+    emit({"type": "assistant", "message": message, "session_id": sid, "parent_tool_use_id": None})
+    record("assistant", content, model=model, stop_reason="end_turn", usage=message["usage"])
 
 
 def result(text):
@@ -391,6 +439,23 @@ while True:
                     continue
         lifecycle("completed", msg.get("uuid"))
         result(answer)
+        continue
+    think = THINK.search(text_of(msg))
+    if think or ROUTE_PHRASE in text_of(msg):
+        if think:
+            token = think.group(1)
+            reply = f"E2E_THOUGHT_ANSWER {token}"
+
+            def hold():
+                note(f"thinking {token}")  # the test waits for this line, the block open
+                while not os.path.exists(os.path.join(DIR, f"hold-{token}")):
+                    time.sleep(0.2)
+            think_say(THOUGHT_PARTS, reply, between=hold)
+        else:
+            reply = ROUTE_ANSWER
+            think_say(ROUTE_THOUGHT, reply, between=lambda: time.sleep(ROUTE_THINK_S))
+        lifecycle("completed", msg.get("uuid"))
+        result(reply)
         continue
     limit = LIMIT.search(text_of(msg))
     if limit:

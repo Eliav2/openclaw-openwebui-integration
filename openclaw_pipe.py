@@ -2676,7 +2676,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "11"
+_COMPOSER_BUTTON_VERSION = "13"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -2713,6 +2713,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // removing it (a layout this snippet does not understand): give up.
   const LOOP_LIMIT = 20;
   const LOOP_WINDOW_MS = 10000;
+  // How often the page's path is compared with the one the button was last placed for.
+  const PATH_POLL_MS = 500;
   // A crab claw (ELI-231): an open pincer with a tooth on each finger and a
   // wrist, in Heroicons' outline style (24x24, round caps), for "Claw".
   const CLAW_PATH = 'M6.3 14.6C4.6 11.7 5.7 7.1 8.7 4.6C10.8 2.8 13.4 2.3 15.6 3.1C14.3 3.7 13.4 4.4 13 5.3L13.9 6.5L12 6.9C11.6 7.5 11.3 8.1 11.2 8.7C11.1 11 12.7 12.9 15.1 12.7C16.4 12.5 17.3 11.9 17.8 11.1L17.1 10L18.6 9.7C18.6 9.2 18.6 8.7 18.5 8.2C20.5 10.2 20.6 13.4 18.9 15.8C17.1 18.3 14.2 18.8 11.6 17.8C9.5 17 7.5 16.1 6.3 14.6ZM7.8 16L5.4 19.6L9.1 21.1L11 17.6';
@@ -2727,6 +2729,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     inflight: {},
     observer: null,
     timer: null,
+    // The page's path when ensure() last ran, and the poll that notices a later
+    // one, or a button that is no longer on screen (a folder tab switch changes a
+    // pane's class and the URL, no element is added or removed, so the
+    // MutationObserver stays quiet: ELI-582).
+    lastPath: null,
+    poll: null,
     busy: false,
     inserts: [],
     // The window width at which the button last did not fit in the chip row;
@@ -2811,8 +2819,17 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   // The chat's own messages on screen. A side chat's panel (Open WebUI 0.13.2)
-  // renders its messages after them, in its own container.
+  // renders its messages after them, in its own container. In a folder's tab
+  // view each chat is a pane (`[data-chat-id]`) around its own composer, and
+  // `messages-container` is the folder's own chat pane, hidden while a chat tab
+  // is open: read the pane the button sits in (ELI-576).
   function chatMessages(sel) {
+    const c = composerRow();
+    const pane = c ? c.form.closest('[data-chat-id]') : null;
+    if (pane) {
+      return (pane.querySelector('[id="messages-container"]') || pane.querySelector('[id^="note-messages-"]') || pane)
+        .querySelectorAll(sel);
+    }
     return (document.getElementById('messages-container') || document).querySelectorAll(sel);
   }
 
@@ -3005,9 +3022,28 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // Integrations into the + menu, so the row is found from the + button and
   // known by its shape. A channel's composer keeps its + inside the row's
   // flex-1 group: that is not a chat composer.
+  // The element with this id that is on screen. OWUI's folder tabs view (0.13.4 and later) mounts
+  // one composer per pane with the same ids, and the folder's own chat pane comes first in the page and is hidden
+  // while a chat tab is open, so getElementById would hand back that hidden composer (ELI-576).
+  // With several on screen (split panes) the one in the open chat's pane wins. Nothing on screen:
+  // none. A page with a single one (every other layout) is answered by getElementById, as before.
+  function composerEl(id) {
+    const all = document.querySelectorAll('[id="' + id + '"]');
+    if (all.length < 2) return document.getElementById(id);
+    const chatId = currentChatId();
+    let shown = null;
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      const pane = el.closest('[data-chat-id]');
+      if (pane && chatId && pane.dataset.chatId === chatId) return el;
+      shown = shown || el;
+    }
+    return shown;
+  }
+
   function composerRow() {
-    const integ = document.getElementById('input-menu-button')
-      || document.getElementById('integration-menu-button');
+    const integ = composerEl('input-menu-button') || composerEl('integration-menu-button');
     const form = integ ? integ.closest('form') : null;
     const row = integ ? integ.closest('div.justify-between') : null;
     if (!form || !row || !form.contains(row)) return null;
@@ -3102,6 +3138,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   function ensure() {
     if (state.dead) return;
+    state.lastPath = location.pathname;
     const chatId = currentChatId();
     let show = false;
     if (chatId) {
@@ -3143,6 +3180,14 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     checkFits(btn);
   }
 
+  // The placed button is not on screen: its pane was hidden after the check for the new
+  // path ran (the URL can change before the pane flips), so the button has to move.
+  function buttonHidden() {
+    const all = document.querySelectorAll('#' + BTN_ID);
+    const b = all.length ? all[0] : null;
+    return !!(b && typeof b.checkVisibility === 'function' && !b.checkVisibility());
+  }
+
   function schedule() {
     if (state.timer || state.dead) return;
     state.timer = setTimeout(function () {
@@ -3156,6 +3201,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = null;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
+    if (state.poll) clearInterval(state.poll);
+    state.poll = null;
     window.removeEventListener('popstate', schedule);
     window.removeEventListener('resize', onResize);
     if (state.resizeObserver) state.resizeObserver.disconnect();
@@ -3187,6 +3234,10 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.observer = new MutationObserver(schedule);
     state.observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', schedule);
+    state.poll = setInterval(function () {
+      if (location.pathname !== state.lastPath || buttonHidden()) schedule();
+    }, PATH_POLL_MS);
+    if (state.poll && state.poll.unref) state.poll.unref();
     window.addEventListener('resize', onResize);
     document.addEventListener('click', onToolbarClick, true);
     configure(CFG);
@@ -5657,6 +5708,7 @@ _ROW_MARKER_TYPE = "_pipe_row"
 # A later message was steered into this run (2026.10.10+): `{"type", "into"}`.
 # The reply ends there; the rest goes to the steered message's reply.
 _STEERED_MARKER_TYPE = "_pipe_steered"
+_STEERED_MESSAGES_KEPT = 2000  # steered messages remembered per connection
 # Turn pump queue items (`writer._turn_pump_loop`).
 _PUMP_EVENT = "event"
 _PUMP_STEERED_IN = "steered_in"
@@ -5892,6 +5944,18 @@ def _tool_call_started_event(name: str, tool_call_id: str, args_str: str,
 # stream so the live reply and a turn writer render it alike. Its id is
 # stable per note, so the same note again replaces it.
 PIPE_NOTE_STREAM = "pipe_note"
+
+# The Gateway's event for the model's thinking. With `--thinking-display summarized` on the claude process it
+# carries the growing text (`isReasoningSnapshot`), else only `progressTokens` (ELI-588).
+THINKING_STREAM = "thinking"
+# Open WebUI draws a Responses `reasoning` item as its own collapsible "Thought for N seconds" block.
+REASONING_ITEM = "reasoning"
+REASONING_ID_PREFIX = "rs_"
+
+
+def _is_reasoning_event(event) -> bool:
+    """A live event that is the thinking block (`_TurnRenderer._thinking_events`)."""
+    return isinstance(event, dict) and (event.get("item") or {}).get("type") == REASONING_ITEM
 _NOTE_ITEM_PREFIX = "msg_note_"
 # A tool result's takeover link (CONTROL_LINK_PATTERN), as a note (ELI-318).
 CONTROL_LINK_NOTE = ("**[Take control ↗]({link})**: the agent is waiting for you to do a step in "
@@ -6311,6 +6375,11 @@ class _TurnRenderer:
         self._compactions = 0
         self._compaction_note_id: str | None = None
         self._compaction_before = None
+        # Whether this turn shows the model's thinking (owner's chat, SHOW_THINKING: `_thinking_visible`), the open
+        # `reasoning` item and when its thinking began.
+        self.show_thinking = False
+        self._thinking_item: dict | None = None
+        self._thinking_began = 0.0
 
     @property
     def received(self) -> str:
@@ -6498,8 +6567,52 @@ class _TurnRenderer:
             self.output.append(copy.deepcopy(event["item"]))
         return events
 
+    def _thinking_events(self, data: dict) -> list:
+        """The `reasoning` item for a thinking event: one item per block of thinking, replaced by id as its text
+        grows. Events with no text (progress ticks) show nothing. The text starts over when a new message of the
+        run begins thinking (after a tool call), which is a new block."""
+        if not self.show_thinking:
+            return []
+        text = data.get("text") if isinstance(data.get("text"), str) else ""
+        if not data.get("isReasoningSnapshot"):
+            delta = data.get("delta") if isinstance(data.get("delta"), str) else ""
+            text = (self._thinking_text() + delta) if (delta and self._thinking_item is not None) else (text or delta)
+        if not text:
+            return []
+        events: list = []
+        item = self._thinking_item
+        if item is not None and not text.startswith(self._thinking_text()):
+            events += self._close_thinking()
+            item = None
+        if item is None:
+            item = {"type": REASONING_ITEM, "id": f"{REASONING_ID_PREFIX}{uuid.uuid4().hex[:24]}",
+                    "status": "in_progress", "summary": [{"type": "summary_text", "text": text}]}
+            self._thinking_item = item
+            self._thinking_began = time.monotonic()
+            self.output.append(item)
+        else:
+            item["summary"][0]["text"] = text
+        events.append({"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                       "item": copy.deepcopy(item)})
+        return events
+
+    def _thinking_text(self) -> str:
+        item = self._thinking_item
+        return item["summary"][0]["text"] if item is not None else ""
+
+    def _close_thinking(self) -> list:
+        """End the open block: completed, with how long it thought (whole seconds, as Open WebUI shows them)."""
+        item, self._thinking_item = self._thinking_item, None
+        if item is None:
+            return []
+        item["status"] = "completed"
+        item["duration"] = int(time.monotonic() - self._thinking_began)
+        return [{"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                 "item": copy.deepcopy(item)}]
+
     def finished_output(self) -> list[dict]:
         """`output` as stored after the run: open calls closed, items completed."""
+        self._close_thinking()
         out = copy.deepcopy(self.output)
         out += [e["item"] for e in self._unanswered(TOOL_NO_RESULT_NOTE)]
         for item in out:
@@ -6515,6 +6628,10 @@ class _TurnRenderer:
         stream = payload.get("stream")
         name = data.get("name", "")
         phase = data.get("phase", "")
+        if stream == THINKING_STREAM:
+            return self._thinking_events(data)
+        if self._thinking_item is not None and stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+            events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
             if raw_delta:
@@ -6837,6 +6954,9 @@ class _GatewayConnection:
 
         # Keyed by f"{session_key}:{run_id}".
         self._consumers: dict[str, _Consumer] = {}
+        # "session:run" of every message whose steer was applied, so the same
+        # commit arriving again (2026.12.1 orders them freely) steers nothing twice.
+        self._steered_messages: dict[str, None] = {}
 
         # `session_send_lock` (ELI-56).
         self._session_send_locks: dict[str, asyncio.Lock] = {}
@@ -7497,7 +7617,8 @@ class _GatewayConnection:
                             request_task_id: str | None = None,
                             span_run: str | None = None,
                             steer_pending: bool = False,
-                            before: list | None = None) -> None:
+                            before: list | None = None,
+                            show_thinking: bool = False) -> None:
         """Record that this run streams into an OWUI message and start its
         shadow `_TurnRenderer`. `request_task_id`: OWUI's request task, which
         a handover write waits for. `span_run`, `steer_pending` and `before`
@@ -7511,6 +7632,7 @@ class _GatewayConnection:
                                   "before": list(before or [])}
         self._run_renderers[key] = _TurnRenderer(
             ui_lang_of((self.parse_owui_session_key(session_key) or (None, None))[0]))
+        self._run_renderers[key].show_thinking = show_thinking
         # Bound memory for runs that never end.
         if len(self._run_targets) > 100:
             for stale in list(self._run_targets)[:50]:
@@ -7883,6 +8005,12 @@ class _GatewayConnection:
         parsed = parse_pipe_run_id(next(iter(runs))) if len(runs) == 1 else None
         return bool(parsed and parsed["kind"] == "reply" and parsed["chat"] == chat_id)
 
+    def has_open_consumer(self, session_key: str, run_id: str) -> bool:
+        """This connection listens to `run_id` and its run has not ended (or been steered away), started or
+        not: a run a restart or a hand-over left to another listener is not one to steer into from here."""
+        consumer = self._consumers.get(f"{session_key}:{run_id}")
+        return consumer is not None and not (consumer.ended or consumer.steered)
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.
@@ -8026,6 +8154,8 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        if f"{session_key}:{run_id}" in self._steered_messages:
+            return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
         if consumer is not None and consumer.steered:
             return
@@ -8112,6 +8242,10 @@ class _GatewayConnection:
         else:
             return False
         consumer.steered, consumer.steered_into = True, run_id
+        self._steered_messages[f"{sess}:{consumer.run_id}"] = None
+        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
+            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
+                self._steered_messages.pop(stale, None)
         if earlier and _feeds_writer(consumer):
             # The next steer into this run carries the replies before it.
             chain = dict(earlier)
@@ -8994,6 +9128,35 @@ def _history_latest_prompt_tokens(history: dict) -> int | None:
     return None
 
 
+def _carry_reasoning(streamed: list, rebuilt: list) -> list:
+    """`rebuilt` (a reply rebuilt from the Gateway's transcript) with the thinking blocks that
+    streamed into `streamed`. The transcript is not where those came from, and the rebuild never
+    shows thinking, so the end of a turn would drop them. Each goes in front of the tool call that
+    followed it, when the rebuild has that call, else in front of the first answer after the last
+    call it passed, else at the end. Carried blocks are closed."""
+    merged = list(rebuilt)
+    seen = {item.get("id") for item in rebuilt}
+    last_call = -1   # index in `merged` of the latest streamed call met so far
+    for pos, item in enumerate(streamed):
+        if item.get("type") == _TOOL_CALL_ITEM and item.get("id") in seen:
+            last_call = next(i for i, m in enumerate(merged) if m.get("id") == item.get("id"))
+            continue
+        if item.get("type") != REASONING_ITEM:
+            continue
+        block = copy.deepcopy(item)
+        block["status"] = "completed"
+        anchor = next((a.get("id") for a in streamed[pos + 1:]
+                       if a.get("type") == _TOOL_CALL_ITEM and a.get("id") in seen), None)
+        if anchor is not None:
+            at = next(i for i, m in enumerate(merged) if m.get("id") == anchor)
+        else:
+            at = next((i for i in range(last_call + 1, len(merged)) if merged[i].get("type") == OUTPUT_MESSAGE_ITEM),
+                      len(merged))
+        merged.insert(at, block)
+        last_call = max(last_call, at) if anchor is None else last_call
+    return merged
+
+
 def _history_renderer(messages: list, lang: str = UI_LANG_DEFAULT) -> "_TurnRenderer":
     """A `_TurnRenderer` fed from `chat.history` instead of live events (ELI-88/90/92), its
     notes and card labels in `lang`."""
@@ -9512,6 +9675,11 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     owners = _parse_owner_users(raw)
     if not owners:
         return True
+    return await _listed_owner(owners, session_key)
+
+
+async def _listed_owner(owners: frozenset, session_key: str) -> bool:
+    """Whether `session_key`'s sender is one of the non-empty `owners` (read by the caller, once)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         # Shared thread: always restricted, so its tool list stays stable.
         return False
@@ -9522,6 +9690,22 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     if user_id.lower() in owners:
         return True
     return _is_owner_user(owners, user_id, await _user_email(user_id))
+
+
+async def _thinking_visible(conn, session_key: str, valves) -> bool:
+    """Whether this chat's turns show the model's thinking: the SHOW_THINKING valve is on and the sender is
+    one of OWNER_USERS. An empty OWNER_USERS is no owner here (it makes every user the owner for tool rights,
+    which must not put the model's thinking, which can quote memory and system context, in front of everyone).
+    A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
+    if not getattr(valves, "SHOW_THINKING", False):
+        return False
+    if _CHANNEL_KEY_RE.match(session_key or ""):
+        return False
+    raw = await _owner_users_setting(conn)
+    owners = _parse_owner_users(raw) if raw is not None else frozenset()
+    if not owners:
+        return False
+    return await _listed_owner(owners, session_key)
 
 
 # The Gateway reads a message as a command ("/stop", "/model x") when its trimmed
@@ -10474,6 +10658,9 @@ def _close_stopped_cards(output: list, lang: str) -> bool:
         parts = item.get("output") if isinstance(item, dict) and item.get("type") == _CALL_OUTPUT_ITEM else None
         if isinstance(parts, list) and [p.get("text") for p in parts if isinstance(p, dict)] == [TOOL_NO_RESULT_NOTE]:
             item["output"], changed = [{"type": OUTPUT_TEXT_PART, "text": stopped}], True
+    for item in output:   # a thinking block cut by the Stop (ELI-588), closed as its card siblings are
+        if isinstance(item, dict) and item.get("type") == REASONING_ITEM and item.get("status") in STOPPED_CARD_STATUSES:
+            item["status"], changed = "completed", True
     for at in range(len(output) - 1, -1, -1):
         item = output[at]
         if not isinstance(item, dict) or item.get("type") != _CALL_ITEM \
@@ -12146,6 +12333,8 @@ class _TurnWriter:
         if not rest.output:
             return None
         cut = min((starts[r] for r in self.runs[k:] if r in starts), default=(len(out), len(text)))
+        # The transcript has no thinking blocks: the ones that streamed (ELI-588) go back in.
+        rest.output[:] = _carry_reasoning(out[cut[0]:], rest.output)
         if k == 0 or cut == (0, 0):
             return rest
         prefix_out, prefix_text = copy.deepcopy(out[:cut[0]]), text[:cut[1]]
@@ -15113,7 +15302,9 @@ async def _pending_run(pipe, claim: dict) -> bool:
     turn = _TurnState()
     text, output, sent_output = "", [], []
     try:
-        async with contextlib.aclosing(pipe._pipe_impl(
+        # A replayed message is a turn like any other: it starts outside a running session change and
+        # counts as open (a plugin approval it asks must not meet one).
+        async with _turn_in_flight(), contextlib.aclosing(pipe._pipe_impl(
             payload.get("body") or {}, emit, __event_call__=None, __user__=payload.get("user") or {},
             __metadata__=metadata, __request__=None, __task__=None, _turn=turn,
         )) as turn_gen:
@@ -16019,25 +16210,152 @@ def _temporary_sessions_update(state_dir: str, change) -> dict:
         return records
 
 
-async def _delete_session(conn, session_key: str) -> bool:
-    """Gone afterwards. Archive, then delete: an operator.write connection may
-    delete only an archived session (sessions.delete `archivedOnly`)."""
-    try:
-        lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
-                                      timeout=15)
-        if not _lists_session(lst, session_key):
+# OpenClaw answers a lifecycle patch with "Session <key> changed before patch. Retry." while the session's
+# last writes land (a run that just ended): list it again and retry within a second or two.
+_SESSION_CHANGED = "changed before patch"
+_SESSION_CHANGED_TRIES = 4
+_SESSION_CHANGED_WAIT_S = 1.0
+
+
+# Every session change on the Gateway (an archive, a delete, any client's) invalidates the plugin and exec
+# approvals pending at that moment: the Gateway checks "requester authority" against a global access revision
+# that each change bumps ("Approval requester authority changed": the tool call is blocked and the card the
+# user answers is moot; OpenClaw 2026.10.10 and 2026.11.7, upstream #170994, fixed in 2026.12.1). So the Pipe
+# deletes a session only when the Gateway lists no pending approval (asked of the Gateway, so another
+# client's approval counts too), after waiting up to _QUIET_MAX_WAIT_S for it to clear.
+_QUIET_POLL_S = 1.0
+_QUIET_MAX_WAIT_S = 600.0
+_APPROVAL_LIST_METHODS = ("plugin.approval.list", "exec.approval.list")
+_APPROVAL_LIST_TIMEOUT_S = 10
+
+
+class _ChangeHeldBack(Exception):
+    """An approval was still pending at the cap: the session change is skipped (a delete leaves the session,
+    a title attempt waits for the next turn)."""
+
+
+async def _approvals_pending(conn) -> bool | None:
+    """Whether the Gateway lists a pending approval; None when it cannot be asked."""
+    offered = getattr(conn, "gateway_methods", None) or ()
+    asked = False
+    for method in _APPROVAL_LIST_METHODS:
+        if method not in offered:
+            continue
+        try:
+            rows = await conn.send_request(method, {}, timeout=_APPROVAL_LIST_TIMEOUT_S)
+        except Exception:
+            return None
+        asked = True
+        if isinstance(rows, dict):
+            rows = [v for v in rows.values() if isinstance(v, list)]
+        if rows and any(rows):
             return True
-        await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True}, timeout=15)
-        await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
-                                                    "deleteTranscript": True}, timeout=15)
-        return True
-    except Exception as ex:
-        pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+    return False if asked else None
+
+
+async def _quiet_before_session_change(conn, turns_open=None, max_wait_s=None) -> None:
+    """Returns when a session may be changed: no approval pending on the Gateway and, when `turns_open`
+    is given, none of the caller's turns open. At the cap (`max_wait_s`, default _QUIET_MAX_WAIT_S) it raises
+    _ChangeHeldBack if an approval is still pending, and goes ahead if open turns were the only reason to
+    wait (or the Gateway cannot be asked)."""
+    deadline = time.monotonic() + (_QUIET_MAX_WAIT_S if max_wait_s is None else max_wait_s)
+    while True:
+        pending = await _approvals_pending(conn) is True
+        if not pending and not (turns_open and turns_open()):
+            return
+        if time.monotonic() >= deadline:
+            if pending:
+                raise _ChangeHeldBack()
+            return
+        await asyncio.sleep(_QUIET_POLL_S)
+
+
+# The Pipe's own session changes (create, archive, delete of a title or temporary session) and its turns exclude
+# each other: a change starts only when no turn is open and ends before a new turn starts (the turn waits, at most
+# _TURN_START_WAIT_MAX_S), so a plugin approval a turn asks (always after its start) never overlaps one of them.
+# Checking "no turn open" and then changing would not do: a turn that starts right after the check asks its
+# approval while the change lands (pinned E2E 1: the next test starts as the last chat's title session is deleted).
+_SESSION_CHANGING = 0
+_TURN_START_WAIT_MAX_S = 3.0
+_TURN_START_POLL_S = 0.01
+
+
+@contextlib.asynccontextmanager
+async def _quiet_session_change(conn, turns_open=None, max_wait_s=None):
+    """`async with`: the body may change sessions. Raises _ChangeHeldBack (before the body) when an approval is
+    pending at the cap."""
+    global _SESSION_CHANGING
+    deadline = time.monotonic() + (_QUIET_MAX_WAIT_S if max_wait_s is None else max_wait_s)
+    while True:
+        await _quiet_before_session_change(conn, turns_open, max(0.0, deadline - time.monotonic()))
+        # No await between this check and the increment: a turn cannot start in between.
+        if not (turns_open and turns_open()) or time.monotonic() >= deadline:
+            break
+    _SESSION_CHANGING += 1
+    try:
+        yield
+    finally:
+        _SESSION_CHANGING -= 1
+
+
+async def _wait_for_no_session_change() -> None:
+    """A turn starts only when none of the Pipe's own session changes is in progress (a few hundred
+    milliseconds at most). Bounded on purpose: a user's turn is never held longer than the cap, and a log line
+    says when the cap was hit with a change still running (that turn may lose an approval it asks meanwhile)."""
+    deadline = time.monotonic() + _TURN_START_WAIT_MAX_S
+    while _SESSION_CHANGING > 0 and time.monotonic() < deadline:
+        await asyncio.sleep(_TURN_START_POLL_S)
+    if _SESSION_CHANGING > 0:
+        pipe_log(f"[warning] a turn starts with a session change still running after {_TURN_START_WAIT_MAX_S:g} s "
+                 "(a slow Gateway): a plugin approval it asks in the next moments may be cancelled")
+
+
+async def _delete_session(conn, session_key: str, session_change=None) -> bool:
+    """Gone afterwards. Archive, then delete: an operator.write connection may
+    delete only an archived session (sessions.delete `archivedOnly`).
+    `session_change`, a callable returning an async context manager (`_quiet_session_change`), wraps every
+    attempt's calls: the caller holds the delete back while it must not touch sessions (ELI-577c); the
+    manager may raise _ChangeHeldBack to skip it."""
+    for attempt in range(_SESSION_CHANGED_TRIES):
+        try:
+            async with (session_change() if session_change is not None else contextlib.nullcontext()):
+                lst = await conn.send_request("sessions.list", {"search": session_key[-36:], "limit": 10},
+                                              timeout=15)
+                row = next((r for r in lst.get("sessions") or [] if r.get("key") == session_key), None)
+                if row is None:
+                    return True
+                # OpenClaw 2026.10.10 refuses an archive without the session's id (a stale key must not hit a
+                # replacement); the id the list just gave is that session's.
+                named = {"expectedSessionId": row["sessionId"]} if row.get("sessionId") else {}
+                await _run_request(conn, RUN_PATCH, {"key": session_key, "archived": True, **named}, timeout=15)
+                await conn.send_request("sessions.delete", {"key": session_key, "archivedOnly": True,
+                                                            "deleteTranscript": True, **named}, timeout=15)
+                return True
+        except _ChangeHeldBack:
+            raise
+        except Exception as ex:
+            if _SESSION_CHANGED in str(ex) and attempt + 1 < _SESSION_CHANGED_TRIES:
+                await asyncio.sleep(_SESSION_CHANGED_WAIT_S)
+                continue
+            pipe_log(f"[history] session {session_key[-24:]} not deleted: {ex!r}")
+            return False
+    return False
+
+
+async def _delete_unless_approval_pending(conn, session_key: str, turns_open=None) -> bool:
+    """The cleanup starts inside a turn of its own, so that turn must not hold it: `turns_open` tells
+    whether ANOTHER turn is open (a pending approval always holds it). One still pending after the wait
+    leaves the session and its record for the next turn."""
+    try:
+        return await _delete_session(conn, session_key,
+                                     session_change=functools.partial(_quiet_session_change, conn, turns_open))
+    except _ChangeHeldBack:
+        pipe_log(f"[history] session {session_key[-24:]} left: an approval was still pending")
         return False
 
 
 async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: str, chat_id: str,
-                                   user_id: str) -> None:
+                                   user_id: str, turns_open=None) -> None:
     """On each of the user's turns: record the session if its chat is temporary, then
     delete the user's sessions whose chats Open WebUI forgot. Any chat's turn, so a
     side chat's session goes even if the user never opens another one. The file
@@ -16054,7 +16372,7 @@ async def _temporary_sessions_tend(conn, request, state_dir: str, session_key: s
     gone = [key for key, rec in records.items()
             if key != session_key and isinstance(rec, dict) and rec.get("user_id") == user_id
             and not await _temporary_chat_alive(request, rec.get("chat_id") or "")]
-    deleted = [key for key in gone if await _delete_session(conn, key)]
+    deleted = [key for key in gone if await _delete_unless_approval_pending(conn, key, turns_open)]
     if deleted:
         await asyncio.to_thread(_temporary_sessions_update, state_dir,
                                 lambda r: [r.pop(key, None) for key in deleted])
@@ -17585,6 +17903,265 @@ def _title_is_owui_default(title, chat: dict) -> bool:
                for m in messages.values() if m.get("role") == "user" and not m.get("parentId"))
 
 
+# Auto-title (ELI-577): one attempt in flight per chat, and a chat whose attempt failed waits
+# BASE s, then twice that, up to MAX s, so a broken title-gen agent cannot cost a run on every message.
+_TITLE_BACKOFF_BASE_S = 120.0
+_TITLE_BACKOFF_MAX_S = 3600.0
+_TITLE_STATE_LIMIT = 1000
+# inflight: chat ids; failed: chat id -> (failures, retry not before); chosen: chat id -> the chosen title
+# last seen (a turn of a chat whose title is unchanged since is not read again).
+_TITLE_STATE = {"inflight": set(), "failed": {}, "chosen": {}}
+
+
+# What a chat title looks like, in any language, and how an answer becomes one (ELI-577c). Clean first,
+# reject last: a valid title wrongly rejected means the chat never gets one, a little noise costs less.
+# Cleaned: markdown (`**x**`, `# x`, `- x`), wrapping quotes, a label ("Title:", "Hebrew -", "כותרת מוצעת:"),
+# a tail that talks about the title ("— but I'll use ...", "(Hebrew title below)"). Then rejected: more than
+# one line, no letter or a placeholder, long (words are counted, not matched, so every language counts alike),
+# tags or control characters, a second sentence, a quoted phrase, an explanation or a refusal, mojibake.
+_TITLE_MAX_CHARS = 50
+_TITLE_MAX_WORDS = 9      # an emoji counts as a word
+_TITLE_LINES_RE = re.compile(r"[\n\r\x0b\x0c\x85\u2028\u2029]")
+_TITLE_MARKDOWN_LEAD_RE = re.compile(r"^\s*(?:#{1,6}|[-*•>])\s+")
+# Emphasis needs boundaries: `**Crab**` is bold, `2*3*4` and `2 * 3` are multiplication.
+_TITLE_MARKDOWN_PAIR_RE = re.compile(r"(?<![\w*_])(\*{1,3}|_{2,3})(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![\w*_])")
+_TITLE_MARKDOWN_EDGE_RE = re.compile(r"^[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}$")
+_TITLE_EDGE_QUOTES_RE = re.compile(r"^[\s\"'“”‘’«»]+|[\s\"'“”‘’«»]+$")
+_TITLE_WRAPPERS = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»"}
+# A label before the title: "Title:", "Hebrew title:", "French title -", "Suggested title:", "Title (Hebrew):",
+# "Hebrew:", "English -", "כותרת מוצעת:", "כותרת בעברית:". A modifier or a language word counts only before "title"
+# (or, for Hebrew and English, as the whole label), so "New - ideas", "Final: the answer" and "Italian - recipes"
+# are kept whole, like "Best title: how to pick".
+_TITLE_LABEL_MODIFIERS = "suggested|proposed|new|final|short"
+_TITLE_LABEL_LANGUAGES = "hebrew|english|arabic|russian|french|spanish|german|italian|portuguese|chinese|japanese"
+_TITLE_LABEL_RE = re.compile(
+    rf"^(?:(?:(?:{_TITLE_LABEL_MODIFIERS}|{_TITLE_LABEL_LANGUAGES}) )?title(?: \([^)]*\))?|hebrew|english|עברית|אנגלית|"
+    r"כותרת(?: מוצעת)?(?: בעברית| באנגלית)?)\s*[:\-–—]\s+", re.I)
+_TITLE_TAIL_RE = re.compile(r"\s+[—–-]\s+(?:but|though|however|note|i['’]ll|i will|i can)\b.*$", re.I)
+# "(Hebrew title below)": the title is not in this answer, so there is nothing to clean it to.
+_TITLE_NOTE_RE = re.compile(r"\([^)]*\b(?:title|translation|below|above)\b[^)]*\)|\([^)]*(?:כותרת|עברית|אנגלית|למטה)[^)]*\)", re.I)
+_TITLE_BAD_CHARS_RE = re.compile(r"[`<>\ufffd\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_TITLE_LETTER_RE = re.compile(r"[^\W\d_]")
+_TITLE_PLACEHOLDERS = frozenset({"untitled", "n a", "na", "none", "null", "no title", "title", "new chat",
+                                 "ללא כותרת", "בלי כותרת", "כותרת"})
+# A sentence ends at a word of 3+ letters before a period; "Dr.", "U.S.", "e.g." and a mid-title "?" or "!" do not.
+_TITLE_SENTENCE_RE = re.compile(r"[^\W\d_]{3,}\.\s+[^\W\d_]")
+_TITLE_ABBREVIATIONS = frozenset({"mrs", "prof", "inc", "ltd", "etc", "vs", "jr", "sr"})
+# Quotes inside a title (ELI-577e): a balanced pair around 1-4 words is a name ("הבריחה", "The Matrix") and fine in
+# a title that has other words. A " between two letters is a Hebrew acronym mark (מע"מ) and one after a digit an
+# inch sign (12"): neither is a quote. Not fine: a quote that opens the title (an answer that goes on after a quoted
+# phrase), an unbalanced or empty pair, a phrase of more than _TITLE_QUOTED_MAX_WORDS words.
+_TITLE_QUOTE_CHARS_RE = re.compile(r"[\"“”«»]")
+_TITLE_ACRONYM_OR_INCH_RE = re.compile(r"(?<=[^\W\d_])\"(?=[^\W\d_])|(?<=\d)\"")
+# A single Hebrew prefix letter (in, the, and, like, to, from, that) at the start of a word before a " that has a partner
+# later opens a quote (ב"הבריחה", ל"שקשוקה"); with no partner it is an acronym mark (מ"מ).
+# It starts a word (after whitespace or at the start, not after an opening quote) and at least two letters follow it,
+# so מ"מ, ש"ח and an acronym right after “ are marks, not openers.
+_TITLE_PREFIX_QUOTE_RE = re.compile(r"(?<!\S)([בהוכלמש])\"(?=[^\W\d_]{2})")
+_TITLE_QUOTED_RE = re.compile(r"(?<![^\W_])\"(?=[^\s\"])([^\"]*?[^\s\"])\"(?![^\W_])|“([^”]+)”|«([^»]+)»")
+_TITLE_QUOTED_MAX_WORDS = 4
+# Case matters for "I": "I can't see your UI" explains, "I Will Survive" is a song.
+_TITLE_EXPLAINS_RE = re.compile(
+    r"^(?:I\s+(?:can|cannot|will|would|don|am|see|think|need|have|do|did|won)\b|"
+    r"I['’](?:m (?:sorry|unable|not able|afraid)|ll (?:use|go|pick|suggest|choose|title)|ve (?:chosen|picked))\b|"
+    r"(?i:sorry\b[,.!]?\s+(?:i|but|can|we|no)\b|unfortunately(?:,|\s+(?:i|there|we|no|it|this|that)\b)|as an ai\b|"
+    r"sure\b[,!:.]|okay\b[,:]|let me\b|"
+    r"(?:cannot|can['’]?t|could not|couldn['’]t|won['’]t|unable|not able)\s+(?:to\s+)?(?:\w+\s+){0,2}?"
+    r"(?:generate|create|make|provide|write|come up|determine|tell|see|find|title)\b|"
+    r"need(?:s|ed)?\s+(?:more|some|additional)\s+(?:context|information|info|details)|"
+    r"(?:there is |there['’]s )?not enough (?:context|information|info)|no (?:conversation|context) (?:was |is )?(?:provided|given|available)|"
+    r"(?:please|(?:could|can|would) you(?: please)?)\s+(?:provide|share|send|paste|give|tell|clarify|specify|upload)\b|here(?:['’]s| is| are)\b.*\btitle\b|"
+    r"(?:hebrew|english) title\s+(?:for|of|is|would)\b|title\s*:)|"
+    r"מצטער|סליחה|לצערי|אין לי גישה|לא ראיתי|לא הצלחתי|אני לא יכול|הנה\s+(?:ה)?כותרת|כותרת\s*:)")
+_TITLE_SEGMENT_RE = re.compile(r"[:;]\s+|\s[—–-]\s")
+# A Hebrew title read as Windows-1252: "ðŸ…", "×ª×•…" (three or more × before a character a Hebrew letter becomes).
+_TITLE_MOJIBAKE_RE = re.compile(r"ðŸ|â€|Ã[\u0080-\u00bf]")
+_TITLE_MOJIBAKE_HEBREW_RE = re.compile(r"×[\u0080-\u00aa\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u02c6\u02dc\u2013\u2014"
+                                       r"\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122]")
+_TITLE_MOJIBAKE_HEBREW_MIN = 3
+
+
+_STRAIGHT_QUOTE = '"'
+_CLOSING_QUOTES = "”»"
+
+
+def _is_closing_quote(title: str, at: int) -> bool:
+    """Whether the quote character at `at` can close a pair: a curly or guillemet closer, or a straight " that
+    follows a non-space and is not followed by a letter or digit (so neither a quote that opens a word nor an
+    acronym mark between two letters)."""
+    char = title[at]
+    if char in _CLOSING_QUOTES:
+        return True
+    if char != _STRAIGHT_QUOTE:
+        return False
+    before = title[at - 1] if at else " "
+    after = title[at + 1] if at + 1 < len(title) else " "
+    return not before.isspace() and not after.isalnum()
+
+
+def _without_acronym_marks(title: str) -> str:
+    """The title with the " of acronyms (מע"מ), inch signs (12") and unpaired prefix marks (מ"מ) taken out, so
+    what is left are real quotes; a prefix letter before a quote whose next quote character closes it gets a space
+    after it (analysis only, the title is not changed), so the quote can open a pair. The next quote character
+    decides: acronym marks are skipped (ל"ארה"ב" keeps its closing quote), and a quote that opens a word is no closer."""
+    def prefix(m):
+        # An acronym mark is skipped; another prefix mark is not (it opens a name of its own).
+        nxt = next((q for q in _TITLE_QUOTE_CHARS_RE.finditer(title, m.end())
+                    if not _TITLE_ACRONYM_OR_INCH_RE.match(title, q.start())
+                    or _TITLE_PREFIX_QUOTE_RE.match(title, q.start() - 1)), None)
+        return m.group(1) + (' "' if nxt and _is_closing_quote(title, nxt.start()) else "")
+    return _TITLE_ACRONYM_OR_INCH_RE.sub("", _TITLE_PREFIX_QUOTE_RE.sub(prefix, title))
+
+
+def _unwrap_quotes(title: str) -> str:
+    """Quotes around the whole answer come off. Otherwise a pair inside the title stays; with no pair at all, quotes
+    at its edges are noise and come off too."""
+    title = title.strip()
+    for _ in range(3):
+        closer = _TITLE_WRAPPERS.get(title[:1])
+        if len(title) > 1 and closer and title[-1] == closer and not (
+                title[0] == closer and title[0] in title[1:-1]):
+            title = title[1:-1].strip()
+        else:
+            break
+    if not _TITLE_QUOTED_RE.search(_without_acronym_marks(title)):
+        title = _TITLE_EDGE_QUOTES_RE.sub("", title)
+    return title
+
+
+def _quotes_ok(title: str) -> bool:
+    plain = _without_acronym_marks(title)
+    spans = list(_TITLE_QUOTED_RE.finditer(plain))
+    rest = _TITLE_QUOTED_RE.sub(" ", plain)
+    if _TITLE_QUOTE_CHARS_RE.search(rest):
+        return False           # a quote with no partner
+    if not spans:
+        return True
+    if any(not 1 <= len(m.group(0)[1:-1].split()) <= _TITLE_QUOTED_MAX_WORDS
+           or _TITLE_QUOTE_CHARS_RE.search(m.group(0)[1:-1]) for m in spans):
+        return False           # a phrase that is too long, or has a quote inside it
+    return spans[0].start() > 0 and bool(_TITLE_LETTER_RE.search(rest))   # a quote may not open the title
+
+
+def _tidy_title(raw) -> str:
+    """The answer with its wrappers taken off: markdown, quotes, a label, a note about the title."""
+    title = (raw or "").strip()
+    for _ in range(3):
+        before = title
+        title = _TITLE_MARKDOWN_LEAD_RE.sub("", title)
+        title = _TITLE_MARKDOWN_PAIR_RE.sub(lambda m: m.group(2), title)
+        title = _TITLE_MARKDOWN_EDGE_RE.sub("", title)
+        title = _unwrap_quotes(title)
+        title = _TITLE_LABEL_RE.sub("", title)
+        title = _TITLE_TAIL_RE.sub("", title)
+        title = title.strip()
+        if title == before:
+            break
+    return title
+
+
+def _sentence_break(title: str) -> bool:
+    return any(m.group(0).split(".")[0].lower() not in _TITLE_ABBREVIATIONS for m in _TITLE_SENTENCE_RE.finditer(title))
+
+
+def _is_a_title(title: str) -> bool:
+    if not title or len(title) > _TITLE_MAX_CHARS or len(title.split()) > _TITLE_MAX_WORDS:
+        return False
+    if _TITLE_LINES_RE.search(title) or _TITLE_BAD_CHARS_RE.search(title) or _TITLE_NOTE_RE.search(title):
+        return False
+    if not _TITLE_LETTER_RE.search(title) or re.sub(r"[\W_]+", " ", title).strip().lower() in _TITLE_PLACEHOLDERS:
+        return False
+    if _sentence_break(title) or not _quotes_ok(title):
+        return False
+    # An explanation can open the answer or follow a title-like prefix ("Crab greeting: I can't tell which").
+    if any(_TITLE_EXPLAINS_RE.search(part) for part in _TITLE_SEGMENT_RE.split(title)):
+        return False
+    return not (_TITLE_MOJIBAKE_RE.search(title)
+                or len(_TITLE_MOJIBAKE_HEBREW_RE.findall(title)) >= _TITLE_MOJIBAKE_HEBREW_MIN)
+
+
+_TITLE_SESSION_DELETE_RETRY_S = 30.0
+
+# The Pipe changes sessions (a title run's temp session is created and later deleted) only at a quiet moment
+# (history._quiet_session_change): never while the Gateway lists a pending approval, never while one of its turns
+# is open (its turn holds the card or question), and a turn never starts in the middle of one of these changes.
+# A pending approval skips a title attempt (the next turn tries again) and, at the 10 minute cap, a delete (the
+# session stays): a leaked session is cheap, a cancelled approval is not.
+_TURNS_IN_FLIGHT = 0
+_OPEN_TURNS: set = set()        # a token per open turn, so a task a turn spawned can tell its own turn from others
+_CURRENT_TURN: contextvars.ContextVar = contextvars.ContextVar("pipe_turn", default=None)
+
+
+def _turns_open() -> bool:
+    return _TURNS_IN_FLIGHT > 0
+
+
+def _other_turns_open(own) -> bool:
+    """Whether a turn other than `own` is open (a task a turn spawned must not wait for that turn itself)."""
+    return _TURNS_IN_FLIGHT - (1 if own in _OPEN_TURNS else 0) > 0
+
+
+@contextlib.asynccontextmanager
+async def _turn_in_flight():
+    """Every turn that reaches the Gateway runs inside this: Open WebUI's request (`Pipe.pipe`) and a kept
+    message run again (`_pending_run`). It starts only when none of the Pipe's own session changes is
+    running, and counts as open until it ends: a session change never starts inside it."""
+    global _TURNS_IN_FLIGHT
+    await _wait_for_no_session_change()
+    # No await from here to the increment: a session change cannot start in between.
+    token = object()
+    _CURRENT_TURN.set(token)
+    _OPEN_TURNS.add(token)
+    _TURNS_IN_FLIGHT += 1
+    try:
+        yield
+    finally:
+        _TURNS_IN_FLIGHT -= 1
+        _OPEN_TURNS.discard(token)
+
+
+async def _delete_title_session(conn, session_key: str) -> None:
+    """Delete a title run's temp session; a delete that failed (a Gateway hiccup) is tried once more
+    after a short wait, so a leak needs two failures in a row. An approval still pending after the
+    wait leaves the session (`_ChangeHeldBack`): no second try."""
+    quiet = functools.partial(_quiet_session_change, conn, _turns_open)
+    try:
+        if await _delete_session(conn, session_key, session_change=quiet):
+            return
+        await asyncio.sleep(_TITLE_SESSION_DELETE_RETRY_S)
+        await _delete_session(conn, session_key, session_change=quiet)
+    except _ChangeHeldBack:
+        pipe_log(f"[title] session {session_key[-24:]} left: an approval was still pending")
+
+
+def _title_clock() -> float:
+    return time.monotonic()
+
+
+def _title_back_off(chat_id: str) -> None:
+    failed = _TITLE_STATE["failed"]
+    count = failed.get(chat_id, (0, 0.0))[0] + 1
+    delay = min(_TITLE_BACKOFF_BASE_S * 2 ** (count - 1), _TITLE_BACKOFF_MAX_S)
+    failed[chat_id] = (count, _title_clock() + delay)
+    if len(failed) > _TITLE_STATE_LIMIT:
+        for old in sorted(failed, key=lambda k: failed[k][1])[:_TITLE_STATE_LIMIT // 2]:
+            del failed[old]
+
+
+def _title_remember_chosen(chat_id: str, title) -> None:
+    chosen = _TITLE_STATE["chosen"]
+    chosen.pop(chat_id, None)
+    chosen[chat_id] = title
+    while len(chosen) > _TITLE_STATE_LIMIT:
+        del chosen[next(iter(chosen))]
+
+
+def _title_may_try(chat_id: str) -> bool:
+    if chat_id in _TITLE_STATE["inflight"]:
+        return False
+    return _title_clock() >= _TITLE_STATE["failed"].get(chat_id, (0, 0.0))[1]
+
+
 async def _set_title_unless_chosen(chat_id: str, title: str) -> bool:
     """Title the chat under its row lock unless a title was chosen meanwhile
     (ELI-182). Never cut short by a cancel (ELI-205)."""
@@ -17685,6 +18262,14 @@ class Pipe:
                 "include running commands and reading files. Use it whenever "
                 "someone other than the Gateway's owner can sign in to Open WebUI."
         )
+        SHOW_THINKING: bool = Field(
+            default=True,
+            description="Show the model's thinking in a reply as Open WebUI's own collapsible \"Thought for N "
+                "seconds\" block: \"Thinking...\" while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your "
+                "memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for "
+                "everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, "
+                "else Claude Code sends no thinking text and nothing shows."
+        )
         AGENT_ID: str = Field(
             default="main",
             description="Which OpenClaw agent handles these chats. Leave as "
@@ -17770,7 +18355,8 @@ class Pipe:
         )
         AUTO_TITLE: bool = Field(
             default=True,
-            description="Auto-generate a chat title after the first exchange (like native OWUI). "
+            description="Auto-generate a chat title from the first exchange after a finished reply, "
+                "while the chat still has Open WebUI's own title (like native OWUI). "
                 "Uses a fast model; best-effort, non-blocking. Never replaces a title "
                 "the user chose."
         )
@@ -17992,46 +18578,76 @@ class Pipe:
 
     async def _auto_title(self, body, conn, visible_message_text, owui_origin_chat_id,
                           session_key="", user_id="", message_id=None):
-        """Title the chat after the first exchange, when the chat_id is stable,
-        unless a title was chosen. Best effort: failures are only logged.
+        """Title the chat after a finished turn, while its title is still Open WebUI's own and
+        unless one was chosen (ELI-577: from the first reply on, not on one moment only). The text
+        is the chat's first message and the reply to it, or this turn's reply when the request
+        holds none. One attempt in flight per chat; a failure backs off. Best effort: failures are
+        only logged.
         """
         if not self.valves.AUTO_TITLE:
             return
 
         messages = body.get("messages", [])
-        if not messages or not owui_origin_chat_id or not visible_message_text:
+        # A temporary chat (`local:`) is never saved: the id is stable once Open WebUI has saved it.
+        if (not messages or not owui_origin_chat_id or not visible_message_text
+                or str(owui_origin_chat_id).startswith("local:")):
             return
 
-        # On the second user message the chat_id is stable (OWUI replaces the temp ID).
         user_msgs = [m for m in messages if m.get("role") == "user"]
         assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
-        if len(user_msgs) != 2 or len(assistant_msgs) != 1:
+        if not user_msgs:
             return
+        # Without Open WebUI's file context (`<details>`) and images: what the user typed.
+        user_text = (_owui_title_from_message(user_msgs[0].get("content")) or
+                     _message_text(user_msgs[0].get("content")))[:400]
+        assistant_preview = (_message_text(assistant_msgs[0].get("content")) if assistant_msgs else "").strip()
+        assistant_preview = (assistant_preview or visible_message_text)[:400]
 
-        user_text = _message_text(user_msgs[0].get("content"))[:400]
-        assistant_preview = _message_text(assistant_msgs[0].get("content"))[:400]
-
+        chat_id = owui_origin_chat_id
+        if not _title_may_try(chat_id):
+            return
+        _TITLE_STATE["inflight"].add(chat_id)
         try:
             from open_webui.models.chats import Chats
-            chat = await Chats.get_chat_by_id(owui_origin_chat_id)
-            if chat is not None and not _title_is_owui_default(chat.title, chat.chat):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen; no title")
+            # Most turns find a chosen title that no one changed: read the title alone, not the whole chat.
+            # Whether a title is Open WebUI's own is decided only by the full check below, never by
+            # comparing it with the request's first message (an attached file or an edit changes that).
+            read_title = getattr(Chats, "get_chat_title_by_id", None)
+            title_now = await read_title(chat_id) if read_title is not None else None
+            if title_now is not None and _TITLE_STATE["chosen"].get(chat_id) == title_now:
                 return
-            pipe_log(f"Auto-title: generating title for chat {owui_origin_chat_id}")
+            chat = await Chats.get_chat_by_id(chat_id)
+            # No row yet (Open WebUI has not saved the chat): nothing to title; the next turn tries.
+            if chat is None:
+                return
+            if not _title_is_owui_default(chat.title, chat.chat):
+                _title_remember_chosen(chat_id, chat.title)
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen; no title")
+                return
+            pipe_log(f"Auto-title: generating title for chat {chat_id}")
             # The title run carries this chat's text, so it uses the chat's owner status.
             owner = await _sender_is_owner(conn, session_key)
-            title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            try:
+                title = await self._generate_title_text(conn, user_text, assistant_preview, owner=owner)
+            except _ChangeHeldBack:
+                pipe_log(f"Auto-title: chat {chat_id}: an approval is pending; the next turn tries again")
+                return
             if not title:
+                _title_back_off(chat_id)
                 return
-            if not await _set_title_unless_chosen(owui_origin_chat_id, title):
-                pipe_log(f"Auto-title: chat {owui_origin_chat_id}: its title was chosen meanwhile; kept")
+            if not await _set_title_unless_chosen(chat_id, title):
+                pipe_log(f"Auto-title: chat {chat_id}: its title was chosen meanwhile; kept")
                 return
-            pipe_log(f"Auto-title: chat {owui_origin_chat_id}: set to '{title}'")
+            _TITLE_STATE["failed"].pop(chat_id, None)
+            pipe_log(f"Auto-title: chat {chat_id}: set to '{title}'")
             # As Open WebUI does for its own titles: the tab and sidebar retitle.
-            await _relay_emit_event(user_id, owui_origin_chat_id, message_id,
+            await _relay_emit_event(user_id, chat_id, message_id,
                                     {"type": "chat:title", "data": title})
         except Exception as e:
+            _title_back_off(chat_id)
             pipe_log(f"Auto-title: failed (non-fatal): {e}")
+        finally:
+            _TITLE_STATE["inflight"].discard(chat_id)
 
     async def _generate_title_text(self, conn, user_msg: str,
                                     assistant_msg: str, owner: bool = True) -> str | None:
@@ -18041,8 +18657,8 @@ class Pipe:
         """
         prompt = (
             "Create a concise title (3-5 words) with a relevant emoji "
-            "for this conversation. Output ONLY the title, nothing else "
-            "-- no quotes, no explanation.\n\n"
+            "for this conversation. Write the title in the language of the user's message. "
+            "Output ONLY the title, nothing else -- no quotes, no explanation.\n\n"
             f"User message: {user_msg}\n\n"
             f"Assistant response: {assistant_msg}"
         )
@@ -18052,13 +18668,21 @@ class Pipe:
         run_id = f"title-{title_session}"
         # Listen before sending: a fast run can end before chat.send returns.
         queue = conn.register_consumer(title_session, run_id)
+        sent = False
         try:
             try:
-                resp = await _run_request(
-                    conn, RUN_SEND,
-                    dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
-                    timeout=15, owner=owner,
-                )
+                # Creating the session is a session change: not with an approval pending (_ChangeHeldBack
+                # ends the attempt without a back-off), and open turns do not hold it (the title is of a
+                # reply that just ended; the delete is what waits for them).
+                async with _quiet_session_change(conn, _turns_open, 0.0):
+                    sent = True
+                    resp = await _run_request(
+                        conn, RUN_SEND,
+                        dict(sessionKey=title_session, message=prompt, idempotencyKey=run_id),
+                        timeout=15, owner=owner,
+                    )
+            except _ChangeHeldBack:
+                raise
             except Exception as e:
                 pipe_log(f"Auto-title: chat.send failed: {e}")
                 return None
@@ -18088,6 +18712,16 @@ class Pipe:
                 if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
                     pipe_log(f"Auto-title: title run failed: {data.get('error')}")
                     return None
+                if payload.get("stream") == _STREAM_LIFECYCLE and data.get("phase") == _PHASE_END:
+                    # The run's end (a retired connection sends it too, and no event follows): what the
+                    # run wrote, else its transcript, else no title. Never wait for a final that may not come.
+                    if text.strip():
+                        return self._clean_title_text(text)
+                    try:
+                        found, whole = _history_text_for_run(await conn.session_history(title_session, limit=10), run_id)
+                    except Exception:
+                        return None
+                    return self._clean_title_text(whole) if found and whole else None
                 if payload.get("state") in ("error", "aborted"):
                     return None
                 if payload.get("state") == "final":
@@ -18095,16 +18729,17 @@ class Pipe:
                     return self._clean_title_text(final or text)
         finally:
             conn.unregister_consumer(title_session, run_id)
+            # The title run is a session of its own and nothing else would ever delete it. In the
+            # background: the title is shown without waiting for the archive and the delete.
+            if sent:
+                spawn_background(_delete_title_session(conn, title_session))
 
     @staticmethod
     def _clean_title_text(raw: str) -> str | None:
-        """Clean up raw model output into a valid title."""
-        title = raw.strip('\"\' \n\r')
-        if "\n" in title:
-            title = title.split("\n")[0].strip()
-        if len(title) > 80:
-            title = title[:77] + "..."
-        return title if title else None
+        """The title in the model's answer, or None when the answer is not a title (ELI-577c): the
+        title-gen agent sometimes explains itself instead of titling, and that was saved as the title."""
+        title = _tidy_title(raw)
+        return title if _is_a_title(title) else None
 
     async def pipe(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
@@ -18131,7 +18766,7 @@ class Pipe:
             _ensure_slash_prompts(lambda: self.valves)
             # aclosing: close the inner generator now, so its cancel handling runs
             # before the next message arrives.
-            async with contextlib.aclosing(self._pipe_impl(
+            async with _turn_in_flight(), contextlib.aclosing(self._pipe_impl(
                 body, __event_emitter__, __event_call__=__event_call__,
                 __user__=__user__, __metadata__=__metadata__, __request__=__request__,
                 __task__=__task__, __task_body__=__task_body__,
@@ -18324,6 +18959,7 @@ class _PipeTurn:
         self.session_thinking_ladder = None
         self.session_model_key = None
         self.session_runtime = None
+        self.gateway_active_run_ids = []
         # (model key, ladder) last filed: the queue wait probes every 1.5 s.
         self._ladder_recorded = None
 
@@ -18486,9 +19122,10 @@ class _PipeTurn:
             self.system_note += pending_agent_note(self.pending_sent_at)
         if not self.channel_id and self.owui_origin_chat_id and self.owui_origin_user_id:
             # A temporary chat's session is the Pipe's to delete once Open WebUI forgets the chat.
+            own_turn = _CURRENT_TURN.get()
             spawn_background(_temporary_sessions_tend(
                 self.conn, self.__request__, state_dir, self.session_key, self.owui_origin_chat_id,
-                self.owui_origin_user_id))
+                self.owui_origin_user_id, turns_open=lambda: _other_turns_open(own_turn)))
         # The file context goes once per session; a command goes without it.
         file_context, file_context_record = "", None
         if self.file_context and not command and not self._send_texts and not self.channel_id:
@@ -18731,6 +19368,7 @@ class _PipeTurn:
                     self.conn.drop_send_waiter(self.session_key, self)
             if self.ended:
                 return
+        self.show_thinking = await _thinking_visible(self.conn, self.session_key, self.pipe.valves)
         self.register_target()
 
     async def queued_behind_pending(self) -> bool:
@@ -18821,9 +19459,21 @@ class _PipeTurn:
         channel thread; only into this chat's own run at the same model and
         thinking level."""
         return (not self.turn.attachments and not self.channel_id
-                and self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                and (self.conn.user_turn_run_active(self.session_key, self.chat_id)
+                     or self.gateway_lists_this_chats_reply_run())
                 and self.conn.sent_settings.get(self.session_key)
                 == (self.model_override, self.requested_thinking))
+
+    def gateway_lists_this_chats_reply_run(self) -> bool:
+        """The Gateway's own row names the session's one active run, it is this chat's reply run, and this
+        connection has an open consumer for exactly that run: a run the Pipe has not seen a first event of yet
+        (`live_runs` counts a consumer only once it started) is still the one the Gateway steers into (ELI-578:
+        no 'Queued: waiting' flash before the steer). Without such a consumer (a restart mid-run, a run handed
+        over to a turn writer, an ended one) the message queues as before."""
+        ids = self.gateway_active_run_ids
+        parsed = parse_pipe_run_id(ids[0]) if len(ids) == 1 else None
+        return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
+                    and self.conn.has_open_consumer(self.session_key, ids[0]))
 
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""
@@ -18999,6 +19649,7 @@ class _PipeTurn:
             thinking=self.resolved_thinking,
             request_task_id=(self.__metadata__ or {}).get("task_id"),
             steer_pending=bool(getattr(self, "to_be_steered", False)),
+            show_thinking=self.show_thinking,
         )
         # An idle row read after admission means the run is over; one read
         # before may show the previous run's settle.
@@ -19040,6 +19691,9 @@ class _PipeTurn:
         # The renderer a turn writer uses too (ELI-147). Its `received` text is
         # the baseline cumulative events are diffed against (ELI-80).
         self.renderer = _TurnRenderer(self.lang)
+        # Whether this turn shows the model's thinking, decided once the run is sent (`_thinking_visible`).
+        self.show_thinking = getattr(self, "show_thinking", False)
+        self.renderer.show_thinking = self.show_thinking
         # Listed by the Status Action while this reply runs (ELI-186).
         live_key = (self.owui_origin_chat_id, getattr(self, "owui_message_id", None))
         if all(live_key):
@@ -19162,8 +19816,11 @@ class _PipeTurn:
                             self.images_made += 1
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
-                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self.renderer.feed(payload)
+                            # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
+                            for event in (a for a in added if _is_reasoning_event(a)):
+                                yield event
                             for text in (a for a in added if isinstance(a, str)):
                                 async for chunk in self.show_text(text):
                                     yield chunk
@@ -19180,7 +19837,7 @@ class _PipeTurn:
                         # Tool cards are Responses items OWUI folds into its
                         # output list, never part of the message text (ELI-147).
                         if stream == "tool":
-                            events = [a for a in added if isinstance(a, dict)]
+                            events = [a for a in added if isinstance(a, dict) and not _is_reasoning_event(a)]
                             if phase == "start":
                                 pipe_log(f"  Tool start: {name}")
                                 await self.maybe_show_live_view(name, data.get("args"))
@@ -19315,7 +19972,7 @@ class _PipeTurn:
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
             thinking=self.resolved_thinking, request_task_id=(self.__metadata__ or {}).get("task_id"),
-            span_run=self.steered_span_run, before=self.steered_replies_before())
+            span_run=self.steered_span_run, before=self.steered_replies_before(), show_thinking=self.show_thinking)
         self.conn.seed_run_renderer(self.session_key, self.our_run_id, self.queue, run_text)
         self.renderer.seed(run_text)
         self.assistant_stream_text = run_text.get("stream", "")
@@ -20016,6 +20673,7 @@ class _PipeTurn:
                 await self.save_end_snapshot()
 
     async def _session_run_active(self) -> bool:
+        self.gateway_active_run_ids = []   # set again by the describe below, when the row names them
         # describe.status flips to 'done' during a subagent-yield gap (ELI-56),
         # so a non-active status is confirmed with sessions.list's hasActiveRun.
         try:
@@ -20040,6 +20698,7 @@ class _PipeTurn:
                             state_dir=getattr(self.pipe.valves, "STATE_DIR", "")):
                         self._ladder_recorded = (self.session_model_key, ladder)
             # There is no `activeRunId`.
+            self.gateway_active_run_ids = [i for i in row.get("activeRunIds") or [] if isinstance(i, str)]
             if row.get("hasActiveRun") or row.get("activeRunIds") or status in _ACTIVE_RUN_STATES:
                 return True
         except Exception as ex:
