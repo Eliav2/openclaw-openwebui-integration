@@ -2479,6 +2479,42 @@ class NoDroppedMessagesTests(_TurnCase):
                  and (c.get("item") or {}).get("type") == "function_call"]
         self.assertEqual(len(cards), 1, "the card stays")
 
+    def _thought(self, run_id, text):
+        return {"type": "event", "event": "agent", "payload": {
+            "sessionKey": self.SK, "runId": run_id, "stream": "thinking",
+            "data": {"text": text, "delta": text, "isReasoningSnapshot": True}}}
+
+    async def _thinking_chunks(self, visible):
+        """The chunks of a reply whose run thinks, then answers; `visible`: what `_thinking_visible` decides (ELI-588)."""
+        with mock.patch.object(openclaw_pipe, "_thinking_visible", mock.AsyncMock(return_value=visible)):
+            gen = self._reply("what is 6 times 7", "m1")
+            first = asyncio.ensure_future(gen.__anext__())
+            await self._until_registered("run-1")
+            for ev in [self._thought("run-1", "Six times"), self._thought("run-1", "Six times seven is 42"),
+                       self._delta("run-1", "42"), self._final("run-1")]:
+                self._queue("run-1").put_nowait(ev)
+            chunks = [await asyncio.wait_for(first, 2)]
+            chunks += [c async for c in gen]
+        return chunks
+
+    async def test_the_owners_reply_streams_the_thinking_as_a_reasoning_block_before_the_answer(self):
+        chunks = await self._thinking_chunks(True)
+        blocks = [c for c in chunks if isinstance(c, dict) and (c.get("item") or {}).get("type") == "reasoning"]
+        self.assertGreaterEqual(len(blocks), 2, "it grows while the model thinks")
+        self.assertEqual({b["item"]["id"] for b in blocks}, {blocks[0]["item"]["id"]}, "one block, replaced in place")
+        self.assertEqual(blocks[-1]["item"]["status"], "completed", "the answer closes it")
+        self.assertIn("Six times seven is 42", blocks[-1]["item"]["summary"][0]["text"])
+        text = "".join(c for c in chunks if isinstance(c, str))
+        self.assertIn("42", text)
+        self.assertNotIn("Six times", text, "the thinking is not part of the reply text")
+        self.assertLess(chunks.index(blocks[0]), next(i for i, c in enumerate(chunks) if isinstance(c, str) and "42" in c))
+
+    async def test_a_reply_that_may_not_show_thinking_streams_none(self):
+        chunks = await self._thinking_chunks(False)
+        self.assertFalse([c for c in chunks if isinstance(c, dict) and (c.get("item") or {}).get("type") == "reasoning"])
+        text = "".join(c for c in chunks if isinstance(c, str))
+        self.assertNotIn("Six times", text)
+
     def _yield_events(self, run_id, result, is_error=False):
         """A spawn, then a `sessions_yield` with `result` (claude-cli's MCP names, 2026.11.5)."""
         def tool(tcid, name, phase, **data):

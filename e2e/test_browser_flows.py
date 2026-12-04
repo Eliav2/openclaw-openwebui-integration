@@ -677,6 +677,58 @@ def _new_user_token(token: str) -> str:
     return capture.api("POST", "/api/v1/auths/signin", {"email": email, "password": password})["token"]
 
 
+THINKING_DONE = "Thought for"   # Open WebUI's header of a finished reasoning block
+THINKING_RUNNING = "Thinking..."
+
+
+def test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_guests_does_not(
+        page, token, owner_is_the_admin):
+    """ELI-588: the Gateway's thinking text (Claude Code `--thinking-display summarized`) is Open
+    WebUI's own reasoning block in an owner user's chat: "Thinking..." while the model thinks,
+    "Thought for N seconds" collapsed when it answers, the text one click away, saved as a
+    reasoning item and never in the reply's text. A user not in OWNER_USERS gets none of it."""
+    hold_token = f"think{os.getpid()}_{len(_fake_llm_requests())}"
+    hold_dir = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
+    gate = os.path.join(hold_dir, f"hold-{hold_token}")
+    answer = f"E2E_THOUGHT_ANSWER {hold_token}"
+    capture.new_chat(page, capture.CLI_MODEL)
+    try:
+        capture.send(page, f"E2E_CLI_THINK {hold_token}")
+        # The fake model has thought and waits: the block is the reply's body, the answer not yet.
+        _wait(page, _body_text_js(-1, THINKING_RUNNING), "the reasoning block while the model thinks")
+        assert not page.evaluate(_body_text_js(-1, "E2E_THOUGHT_ANSWER")), "the answer came before the hold ended"
+    finally:
+        open(gate, "w").close()
+    _wait(page, _body_text_js(-1, answer), "the answer")
+    _wait(page, _body_text_js(-1, THINKING_DONE), "the finished block's header")
+    body = page.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at(-1).querySelector({json.dumps(REPLY_BODY)}).innerText")
+    assert "E2E_THOUGHT_PART" not in body, f"the block is not collapsed: {body!r}"
+    page.get_by_text(THINKING_DONE).last.click()
+    _wait(page, _body_text_js(-1, "E2E_THOUGHT_PART_2"), "the thinking text after opening the block", 30_000)
+    saved = _saved_assistant(page, token)
+    assert saved.get("content") == answer, f"the thinking is in the reply's text: {saved.get('content')!r}"
+    reasoning = [item for item in saved.get("output") or [] if item.get("type") == "reasoning"]
+    assert len(reasoning) == 1 and reasoning[0].get("status") == "completed", saved.get("output")
+    assert "E2E_THOUGHT_PART_2" in json.dumps(reasoning[0]), reasoning
+    _reload(page)
+    _wait(page, _body_text_js(-1, THINKING_DONE), "the block after a reload", 60_000)
+
+    guest_token = _new_user_token(token)
+    guest = capture.signed_in_page(page.context.browser, guest_token, capture.PHONE)
+    try:
+        open(gate, "w").close()
+        capture.new_chat(guest, capture.CLI_MODEL)
+        capture.send(guest, f"E2E_CLI_THINK {hold_token}")
+        _wait(guest, _body_text_js(-1, answer), "the guest's answer")
+        shown = guest.evaluate(f"() => {_message_text_js(-1)}")
+        assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, f"the guest sees the thinking: {shown!r}"
+        guest_saved = _saved_assistant(guest, guest_token)
+        assert not any(item.get("type") == "reasoning" for item in guest_saved.get("output") or []), guest_saved.get("output")
+        assert "E2E_THOUGHT_PART" not in json.dumps(guest_saved), "the guest's saved message holds the thinking"
+    finally:
+        guest.context.close()
+
+
 def test_only_an_owner_user_sees_the_context_line(page, token, owner_is_the_admin):
     """ELI-512: the context and rate-limit line under a reply is the owner's. A user not in
     OWNER_USERS (Ortal, a guest) gets the reply without it, on a phone, live and after a reload."""

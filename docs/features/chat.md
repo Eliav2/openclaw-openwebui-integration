@@ -3,7 +3,7 @@
 What a reply looks like in the chat: live text, the agent's tool calls as real cards, failures marked, images and files both ways, a usage line under each reply, and chat titles. Everything here works as soon as the Pipe is installed, except where a section says otherwise.
 
 Applies to: Pipe
-Valves: `USE_OWUI_FILES`, `OWUI_BASE_URL`, `ENABLE_FILE_SERVER`, `FILE_SERVER_BASE_URL`, `AUTO_TITLE`, `TITLE_GEN_AGENT_ID`, `LIVE_VIEW_URL`, `LIVE_VIEW_TOOLS`, `LIVE_VIEW_USERS`, `CONTROL_LINK_PATTERN`, `SYNC_SLASH_COMMANDS`, `SLASH_COMMANDS_EXCLUDE`, `PROMPT_PREFIX`, `SYNC_INTERVAL_MIN`
+Valves: `USE_OWUI_FILES`, `OWUI_BASE_URL`, `ENABLE_FILE_SERVER`, `FILE_SERVER_BASE_URL`, `AUTO_TITLE`, `TITLE_GEN_AGENT_ID`, `LIVE_VIEW_URL`, `LIVE_VIEW_TOOLS`, `LIVE_VIEW_USERS`, `CONTROL_LINK_PATTERN`, `SYNC_SLASH_COMMANDS`, `SLASH_COMMANDS_EXCLUDE`, `PROMPT_PREFIX`, `SYNC_INTERVAL_MIN`, `SHOW_THINKING`
 
 ## Streaming
 
@@ -121,6 +121,18 @@ Clamping lands on the nearest level at or below what you asked for, since quietl
 `off` can't turn thinking off on Claude Sonnet 5.5 and Haiku 5.5 run through claude-cli. The Gateway sends it as `MAX_THINKING_TOKENS=0`, which Claude Code ignores on those models, so they still think. The Pipe treats `off` as unsupported there and sends `low`, the lowest level they honour, with the note above. Other runtimes and other models keep `off`.
 
 Earlier versions set the level with a separate Thinking filter. It is gone: the [update notes](../install/update-uninstall.md#the-thinking-filter) say how to remove it.
+
+## The model's thinking
+
+<img src="../img/thinking-block-light.png" alt="A reply with the collapsed Thought for 3 seconds block opened on the model's thinking, then the answer" width="320">
+
+When the model thinks before it answers, the reply gets Open WebUI's own reasoning block above the answer: "Thinking..." while the model thinks, then a collapsed "Thought for N seconds" that opens on the text. The text is the model's summary of its thinking, kept in the chat like any other part of the reply, and never mixed into the answer's text.
+
+It shows only to the users in [`OWNER_USERS`](../configuration.md#owner_users), and only while [`SHOW_THINKING`](../configuration.md#show_thinking) is on (the default). The thinking can quote what the agent read to answer, such as its memory files or system instructions, so it is held to the people who already see all of that. With `OWNER_USERS` empty nobody gets it (unlike the owner's tools, which every user has when the valve is empty). Other users, and the shared thread of a channel, never get it. The Pipe never writes the text to its logs.
+
+What the Pipe shows is what the Gateway sends it as the `thinking` event of the run. For claude-cli on Opus 5.5 that text is empty unless Claude Code is started with `--thinking-display summarized`: the model's default is to omit it, and neither a Claude Code setting nor OpenClaw's configuration (2026.11.7, 2026.12.1) turns it on in the mode the Gateway uses ([openclaw/openclaw#205487](https://github.com/openclaw/openclaw/issues/205487)). Until OpenClaw has an option for it, a `claude` placed ahead of the real one on the Gateway's `PATH` can add the flag to the Gateway's own conversation runs. The flag is hidden from `claude --help` and a Claude Code that no longer knows it fails every run that passes it, so the wrapper has to check first: `claude --thinking-display x --version` prints `Allowed choices are summarized, ...` when it exists. Other runtimes and models send their thinking without any of this.
+
+Costs, measured on OpenClaw 2026.12.1 with Opus 5.5 over six prompts: the first words of the answer come about a second later (4.8 s against 3.8 s), the output tokens grow by about 2%. The text itself arrives late, a second or two before the answer, so the block mostly shows "Thinking..." until then. Set `SHOW_THINKING` off to hide the block for everyone.
 
 ## Images and files from the agent
 

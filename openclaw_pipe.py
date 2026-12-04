@@ -5944,6 +5944,18 @@ def _tool_call_started_event(name: str, tool_call_id: str, args_str: str,
 # stream so the live reply and a turn writer render it alike. Its id is
 # stable per note, so the same note again replaces it.
 PIPE_NOTE_STREAM = "pipe_note"
+
+# The Gateway's event for the model's thinking. With `--thinking-display summarized` on the claude process it
+# carries the growing text (`isReasoningSnapshot`), else only `progressTokens` (ELI-588).
+THINKING_STREAM = "thinking"
+# Open WebUI draws a Responses `reasoning` item as its own collapsible "Thought for N seconds" block.
+REASONING_ITEM = "reasoning"
+REASONING_ID_PREFIX = "rs_"
+
+
+def _is_reasoning_event(event) -> bool:
+    """A live event that is the thinking block (`_TurnRenderer._thinking_events`)."""
+    return isinstance(event, dict) and (event.get("item") or {}).get("type") == REASONING_ITEM
 _NOTE_ITEM_PREFIX = "msg_note_"
 # A tool result's takeover link (CONTROL_LINK_PATTERN), as a note (ELI-318).
 CONTROL_LINK_NOTE = ("**[Take control ↗]({link})**: the agent is waiting for you to do a step in "
@@ -6363,6 +6375,11 @@ class _TurnRenderer:
         self._compactions = 0
         self._compaction_note_id: str | None = None
         self._compaction_before = None
+        # Whether this turn shows the model's thinking (owner's chat, SHOW_THINKING: `_thinking_visible`), the open
+        # `reasoning` item and when its thinking began.
+        self.show_thinking = False
+        self._thinking_item: dict | None = None
+        self._thinking_began = 0.0
 
     @property
     def received(self) -> str:
@@ -6550,8 +6567,52 @@ class _TurnRenderer:
             self.output.append(copy.deepcopy(event["item"]))
         return events
 
+    def _thinking_events(self, data: dict) -> list:
+        """The `reasoning` item for a thinking event: one item per block of thinking, replaced by id as its text
+        grows. Events with no text (progress ticks) show nothing. The text starts over when a new message of the
+        run begins thinking (after a tool call), which is a new block."""
+        if not self.show_thinking:
+            return []
+        text = data.get("text") if isinstance(data.get("text"), str) else ""
+        if not data.get("isReasoningSnapshot"):
+            delta = data.get("delta") if isinstance(data.get("delta"), str) else ""
+            text = (self._thinking_text() + delta) if (delta and self._thinking_item is not None) else (text or delta)
+        if not text:
+            return []
+        events: list = []
+        item = self._thinking_item
+        if item is not None and not text.startswith(self._thinking_text()):
+            events += self._close_thinking()
+            item = None
+        if item is None:
+            item = {"type": REASONING_ITEM, "id": f"{REASONING_ID_PREFIX}{uuid.uuid4().hex[:24]}",
+                    "status": "in_progress", "summary": [{"type": "summary_text", "text": text}]}
+            self._thinking_item = item
+            self._thinking_began = time.monotonic()
+            self.output.append(item)
+        else:
+            item["summary"][0]["text"] = text
+        events.append({"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                       "item": copy.deepcopy(item)})
+        return events
+
+    def _thinking_text(self) -> str:
+        item = self._thinking_item
+        return item["summary"][0]["text"] if item is not None else ""
+
+    def _close_thinking(self) -> list:
+        """End the open block: completed, with how long it thought (whole seconds, as Open WebUI shows them)."""
+        item, self._thinking_item = self._thinking_item, None
+        if item is None:
+            return []
+        item["status"] = "completed"
+        item["duration"] = int(time.monotonic() - self._thinking_began)
+        return [{"type": "response.output_item.added", "output_index": _OUTPUT_APPEND_INDEX,
+                 "item": copy.deepcopy(item)}]
+
     def finished_output(self) -> list[dict]:
         """`output` as stored after the run: open calls closed, items completed."""
+        self._close_thinking()
         out = copy.deepcopy(self.output)
         out += [e["item"] for e in self._unanswered(TOOL_NO_RESULT_NOTE)]
         for item in out:
@@ -6567,6 +6628,10 @@ class _TurnRenderer:
         stream = payload.get("stream")
         name = data.get("name", "")
         phase = data.get("phase", "")
+        if stream == THINKING_STREAM:
+            return self._thinking_events(data)
+        if self._thinking_item is not None and stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+            events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
             if raw_delta:
@@ -7552,7 +7617,8 @@ class _GatewayConnection:
                             request_task_id: str | None = None,
                             span_run: str | None = None,
                             steer_pending: bool = False,
-                            before: list | None = None) -> None:
+                            before: list | None = None,
+                            show_thinking: bool = False) -> None:
         """Record that this run streams into an OWUI message and start its
         shadow `_TurnRenderer`. `request_task_id`: OWUI's request task, which
         a handover write waits for. `span_run`, `steer_pending` and `before`
@@ -7566,6 +7632,7 @@ class _GatewayConnection:
                                   "before": list(before or [])}
         self._run_renderers[key] = _TurnRenderer(
             ui_lang_of((self.parse_owui_session_key(session_key) or (None, None))[0]))
+        self._run_renderers[key].show_thinking = show_thinking
         # Bound memory for runs that never end.
         if len(self._run_targets) > 100:
             for stale in list(self._run_targets)[:50]:
@@ -9589,6 +9656,22 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     if user_id.lower() in owners:
         return True
     return _is_owner_user(owners, user_id, await _user_email(user_id))
+
+
+async def _thinking_visible(conn, session_key: str, valves) -> bool:
+    """Whether this chat's turns show the model's thinking: the SHOW_THINKING valve is on and the sender is
+    one of OWNER_USERS. An empty OWNER_USERS is no owner here (it makes every user the owner for tool rights,
+    which must not put the model's thinking, which can quote memory and system context, in front of everyone).
+    A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
+    if not getattr(valves, "SHOW_THINKING", False):
+        return False
+    if _CHANNEL_KEY_RE.match(session_key or ""):
+        return False
+    raw = await _owner_users_setting(conn)
+    owners = _parse_owner_users(raw) if raw is not None else frozenset()
+    if not owners:
+        return False
+    return await _sender_is_owner(conn, session_key)
 
 
 # The Gateway reads a message as a command ("/stop", "/model x") when its trimmed
@@ -18090,6 +18173,14 @@ class Pipe:
                 "include running commands and reading files. Use it whenever "
                 "someone other than the Gateway's owner can sign in to Open WebUI."
         )
+        SHOW_THINKING: bool = Field(
+            default=True,
+            description="Show the model's thinking in a reply as Open WebUI's own collapsible \"Thought for N "
+                "seconds\" block: \"Thinking...\" while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your "
+                "memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for "
+                "everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, "
+                "else Claude Code sends no thinking text and nothing shows."
+        )
         AGENT_ID: str = Field(
             default="main",
             description="Which OpenClaw agent handles these chats. Leave as "
@@ -19188,6 +19279,7 @@ class _PipeTurn:
                     self.conn.drop_send_waiter(self.session_key, self)
             if self.ended:
                 return
+        self.show_thinking = await _thinking_visible(self.conn, self.session_key, self.pipe.valves)
         self.register_target()
 
     async def queued_behind_pending(self) -> bool:
@@ -19468,6 +19560,7 @@ class _PipeTurn:
             thinking=self.resolved_thinking,
             request_task_id=(self.__metadata__ or {}).get("task_id"),
             steer_pending=bool(getattr(self, "to_be_steered", False)),
+            show_thinking=self.show_thinking,
         )
         # An idle row read after admission means the run is over; one read
         # before may show the previous run's settle.
@@ -19509,6 +19602,9 @@ class _PipeTurn:
         # The renderer a turn writer uses too (ELI-147). Its `received` text is
         # the baseline cumulative events are diffed against (ELI-80).
         self.renderer = _TurnRenderer(self.lang)
+        # Whether this turn shows the model's thinking, decided once the run is sent (`_thinking_visible`).
+        self.show_thinking = getattr(self, "show_thinking", False)
+        self.renderer.show_thinking = self.show_thinking
         # Listed by the Status Action while this reply runs (ELI-186).
         live_key = (self.owui_origin_chat_id, getattr(self, "owui_message_id", None))
         if all(live_key):
@@ -19631,8 +19727,11 @@ class _PipeTurn:
                             self.images_made += 1
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
-                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self.renderer.feed(payload)
+                            # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
+                            for event in (a for a in added if _is_reasoning_event(a)):
+                                yield event
                             for text in (a for a in added if isinstance(a, str)):
                                 async for chunk in self.show_text(text):
                                     yield chunk
@@ -19649,7 +19748,7 @@ class _PipeTurn:
                         # Tool cards are Responses items OWUI folds into its
                         # output list, never part of the message text (ELI-147).
                         if stream == "tool":
-                            events = [a for a in added if isinstance(a, dict)]
+                            events = [a for a in added if isinstance(a, dict) and not _is_reasoning_event(a)]
                             if phase == "start":
                                 pipe_log(f"  Tool start: {name}")
                                 await self.maybe_show_live_view(name, data.get("args"))
@@ -19784,7 +19883,7 @@ class _PipeTurn:
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
             thinking=self.resolved_thinking, request_task_id=(self.__metadata__ or {}).get("task_id"),
-            span_run=self.steered_span_run, before=self.steered_replies_before())
+            span_run=self.steered_span_run, before=self.steered_replies_before(), show_thinking=self.show_thinking)
         self.conn.seed_run_renderer(self.session_key, self.our_run_id, self.queue, run_text)
         self.renderer.seed(run_text)
         self.assistant_stream_text = run_text.get("stream", "")

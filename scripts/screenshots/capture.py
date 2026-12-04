@@ -36,6 +36,8 @@ from playwright.sync_api import Page, sync_playwright
 
 BASE = os.environ.get("OWUI_URL", "http://localhost:8080").rstrip("/")
 MODEL = "openclaw_gateway.default"
+# claude-cli on the stack's scripted `claude` (e2e/fake_claude.py), the model whose thinking text reaches the Pipe.
+CLI_MODEL = "openclaw_gateway.anthropic/claude-opus-5-5"
 PHONE = {"viewport": {"width": 390, "height": 844}, "device_scale_factor": 2,
          "is_mobile": True, "has_touch": True}
 DESKTOP = {"viewport": {"width": 1280, "height": 800}, "device_scale_factor": 2}
@@ -414,8 +416,8 @@ def dismiss_popups(page: Page) -> None:
     page.keyboard.press("Escape")
 
 
-def new_chat(page: Page) -> None:
-    page.goto(f"{BASE}/?models={MODEL}")
+def new_chat(page: Page, model: str = MODEL) -> None:
+    page.goto(f"{BASE}/?models={model}")
     page.wait_for_selector("#chat-input", timeout=60_000)
     dismiss_popups(page)
 
@@ -1269,6 +1271,25 @@ class Scenes:
         set_title(self.token, chat, "Build week review")
         self.s.shot(page, "compaction-note", selector=".chat-assistant >> nth=-1")
 
+    def thinking_block(self, page: Page) -> None:
+        """ELI-588: the model's thinking as Open WebUI's own collapsed "Thought for N seconds" block
+        above the answer, opened on its text. Only an owner user gets it, so the scene lists the
+        signed-in user in OWNER_USERS and puts the valve back."""
+        me = api("GET", "/api/v1/auths/", token=self.token)
+        before = pipe_valves(self.token, OWNER_USERS=me["email"])
+        try:
+            new_chat(page, CLI_MODEL)
+            chat = send(page, "Looking at the timetable, which route is faster to the island, the ferry or the bus?")
+            wait_js(page, last_text_has("Thought for", "The ferry: 40 minutes"), "the reply with its thinking block")
+            wait_reply_finished(page, "the reply over")
+            page.get_by_text("Thought for").last.click()
+            wait_js(page, last_text_has("The ferry is faster, and the bus is the fallback"), "the opened thinking")
+            park_mouse(page)
+            set_title(self.token, chat, "Getting to the island")
+            self.s.shot(page, "thinking-block", selector=".chat-assistant >> nth=-1")
+        finally:
+            pipe_valves(self.token, **before)
+
     def compact(self, page: Page) -> None:
         """The Status dialog's context section with its Compact pill, on the
         hero chat (three tool calls of history). No "after" shot: right after
@@ -1718,6 +1739,7 @@ def main(argv=None) -> int:
             shooter.run("streaming", scenes.streaming_and_reload, page)
             shooter.run("usage-goal", scenes.usage_goal, page)
             shooter.run("compaction-note", scenes.compaction_note, page)
+            shooter.run("thinking-block", scenes.thinking_block, page)
             shooter.run("subagent-result", scenes.subagent_result, page, needed_by=("spawn-card",))
             if scenes.spawn_chat:
                 shooter.run("spawn-card", scenes.spawn_card, page)
