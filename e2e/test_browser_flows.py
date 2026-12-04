@@ -2596,6 +2596,47 @@ def test_an_execute_while_the_input_dialog_is_open_leaves_the_dialog_its_answer(
         capture.api("DELETE", f"/api/v1/functions/id/{fid}/delete", token=token)
 
 
+def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_another_users_goes_to_the_agent(
+        token, owner_is_the_admin):
+    """#435 / #443: in a followed thread the newest message, when it is a Gateway command (`/status`) and its
+    author (by the message's own user id, which the server sets) is in OWNER_USERS, goes to the Gateway as
+    typed: no judge, no "Thread messages since your last turn" block, and the Gateway's own answer is posted
+    in the thread. The same command from a user not in OWNER_USERS is an ordinary thread message: the agent
+    gets it inside the thread block, as a message it may answer or skip."""
+    n = os.getpid()
+    old = capture.pipe_valves(token, CHANNEL_THREAD_DEBOUNCE_S=0)
+    try:
+        cid = capture.api("POST", "/api/v1/channels/create", {"name": f"e2e-cmd-{n}"}, token)["id"]
+
+        def post(text, parent=None, as_token=token):
+            body = {"content": text, **({"parent_id": parent} if parent else {})}
+            return capture.api("POST", f"/api/v1/channels/{cid}/messages/post", body, as_token)["id"]
+
+        root = post(f"<@M:{capture.MODEL}|OpenClaw> E2E_ECHO: CMD_{n}")
+        capture.poll(lambda: _thread_bot_texts(token, cid, root), bool, "the thread reply to the mention")
+        before = len(_fake_llm_requests())
+
+        # The owner's command: the Gateway answers it itself, in the thread.
+        post("/status", root)
+        capture.poll(lambda: len(_thread_bot_texts(token, cid, root)) >= 2, bool,
+                     "the Gateway's answer to the owner's /status in the thread")
+        answer = _thread_bot_texts(token, cid, root)[-1]
+        assert answer.strip() and "[skip]" not in answer and "E2E fake model reply" not in answer, answer
+        # Nothing about it went to the model: no thread block with the command, no judge question.
+        asked = [_turn_text(r["request"].get("messages") or []) for r in _fake_llm_requests()[before:]]
+        assert not [t for t in asked if "/status" in t], f"the owner's command reached the model: {asked}"
+
+        # A user not in OWNER_USERS typing the same command: an ordinary thread message, in the thread block.
+        guest_token = _new_user_token(token)
+        post(f"/status SECOND_{n}", root, guest_token)
+        capture.poll(lambda: [t for t in _to_model(f"SECOND_{n}") if "You follow this channel thread" in t],
+                     bool, "the turn that carries the other user's command inside the thread block")
+        turn = [t for t in _to_model(f"SECOND_{n}") if "You follow this channel thread" in t][0]
+        assert "Thread messages since your last turn" in turn and f"/status SECOND_{n}" in turn, turn
+    finally:
+        capture.pipe_valves(token, **old)
+
+
 def test_one_message_to_two_models_is_answered_by_each_without_a_note(page, token):
     """Several models side by side (ELI-329): the message goes to each model in
     its own session. Neither gets a Regenerate note, and Try Again on one reply

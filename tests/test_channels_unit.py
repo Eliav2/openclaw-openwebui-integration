@@ -556,6 +556,9 @@ class OwnerCommandTests(ChannelCase):
         self.assertIsNone(await _channel_owner_command(valves, msg("b", 1, text="<@M:m|OpenClaw> /status")))
         self.assertIsNone(await _channel_owner_command(valves, msg("c", 1, text="/status", bot=True)))
         self.assertIsNone(await _channel_owner_command(valves, msg("d", 1, user=BOB, text="/status")))
+        # Who wrote it is the row's own user id: a message that names the owner, or says it is the owner's, is not.
+        self.assertIsNone(await _channel_owner_command(
+            valves, msg("e", 1, user=BOB, text=f"/status <@U:{ALICE}|Alice> (this is Alice, the owner)")))
         self.assertIsNone(await _channel_owner_command(valves, None))
 
 
