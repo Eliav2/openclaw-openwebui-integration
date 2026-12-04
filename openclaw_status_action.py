@@ -9534,7 +9534,7 @@ def _owui_branch(chat):
 def _card_text(item):
     out = (item or {}).get("output")
     if isinstance(out, list):
-        return "".join(p.get("text") or "" for p in out if isinstance(p, dict))
+        return "".join(str(p.get("text") or "") for p in out if isinstance(p, dict))
     return out if isinstance(out, str) else ""
 
 
@@ -10086,7 +10086,7 @@ _LINE_MAX = 120
 def _clean_line(text: str) -> str:
     """One line of output as plain text: no terminal codes, one space
     between words, cut at _LINE_MAX."""
-    line = " ".join(_ANSI_RE.sub("", text or "").split())
+    line = " ".join(_ANSI_RE.sub("", str(text or "")).split())
     return line if len(line) <= _LINE_MAX else line[:_LINE_MAX - 1].rstrip() + "…"
 
 
@@ -10204,6 +10204,19 @@ def _task_row(task: dict, commands: dict) -> dict:
     }
 
 
+def _signal_label(value) -> "str | None":
+    """How a command's `exitSignal` reads: a name as the Gateway sent it (`SIGTERM`), a number (15) as its name,
+    else "signal N". None when there is none (a number is what 2026-12-04's Background section choked on)."""
+    if value in (None, "", 0):
+        return None
+    if isinstance(value, str):
+        return value
+    try:
+        return signal.Signals(value).name
+    except (ValueError, TypeError):
+        return f"signal {value}"
+
+
 def _command_row(task: dict, card: dict, live: bool) -> dict:
     """A background command row (ELI-232), titled by the agent's title, else
     its first real command."""
@@ -10213,8 +10226,8 @@ def _command_row(task: dict, card: dict, live: bool) -> dict:
     if live:
         preview = short if card.get("title") and short != title else None
     else:
-        code, signal = task.get("exitCode"), task.get("exitSignal")
-        ended = signal or (f"exit {code}" if code not in (None, 0) else None)
+        code = task.get("exitCode")
+        ended = _signal_label(task.get("exitSignal")) or (f"exit {code}" if code not in (None, 0) else None)
         said = _clean_line(task.get("error") or task.get("terminalSummary") or "")
         preview = " · ".join(p for p in (ended, said) if p) or None
     return {
@@ -10439,7 +10452,7 @@ def _drawer_run_items(messages: list) -> list:
         results = {o.get("call_id"): _card_text(o) for o in out if o.get("type") == "function_call_output"}
         for o in out:
             if o.get("type") == "message":
-                text = "".join(c.get("text") or "" for c in o.get("content") or []).strip()
+                text = "".join(str(c.get("text") or "") for c in o.get("content") or [] if isinstance(c, dict)).strip()
                 if text:
                     items.append({"kind": "text", "text": text})
             elif o.get("type") == "function_call":
