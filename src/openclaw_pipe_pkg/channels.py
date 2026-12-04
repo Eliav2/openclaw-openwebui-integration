@@ -51,6 +51,21 @@ _CHANNEL_RUN_STARTED = "started"
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
 # How much of an owner command's first word goes into a log line or a failure line.
 _CHANNEL_COMMAND_WORD_CHARS = 32
+# The Gateway commands an owner may send as typed in a followed thread (no judge, no thread block). Read-only or
+# scoped to this thread's session; anything else from the owner goes to the judge and the agent as any message does.
+# Left out on purpose: /new /reset (replace the shared session), /elevated /exec /bash (execution rights), /config
+# /mcp /plugins /debug /restart /update /allowlist /approve /login /send (the Gateway's own state), /export-session
+# /export-trajectory (write files), /reasoning /verbose /trace (reveal internal reasoning and plugin diagnostics to a
+# shared thread), /steer /followup /loop /btw /skill /learn /goal /dashboard (they start or steer agent work).
+_CHANNEL_BYPASS_COMMANDS = frozenset({
+    "help", "commands", "tools", "status", "whoami", "id", "context", "models",   # read-only
+    "model", "think", "thinking", "t", "compact", "stop",                          # this session only
+})
+_CHANNEL_LINE_BREAKS = ("\n", "\r")
+_CHANNEL_MODEL_COMMAND = "model"
+_CHANNEL_COMMAND_RE = re.compile(r"^/([a-z]+)(?:\s|$)")
+# /model may only name a model or switch this session: -a/--agent and -g/--global write the configured defaults.
+_CHANNEL_MODEL_FLAGS = frozenset({"-s", "--session"})
 
 
 def _channel_id_of(chat_id) -> "str | None":
@@ -370,15 +385,28 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
             return "started", final or text
 
 
+def _channel_bypass_command(text: str) -> bool:
+    """Whether `text` is one single-line command of `_CHANNEL_BYPASS_COMMANDS`, in the plain `/word args` form."""
+    if any(b in text for b in _CHANNEL_LINE_BREAKS):
+        return False
+    m = _CHANNEL_COMMAND_RE.match(text.lower())
+    if not m or m.group(1) not in _CHANNEL_BYPASS_COMMANDS:
+        return False
+    if m.group(1) == _CHANNEL_MODEL_COMMAND:
+        return all(not w.startswith("-") or w in _CHANNEL_MODEL_FLAGS for w in text.lower().split()[1:])
+    return True
+
+
 async def _channel_owner_command(valves, message) -> "str | None":
-    """The text of a thread message, exactly as typed, when it is a Gateway
-    command (`/think high`, `/status`) from a user in OWNER_USERS; else None.
-    With OWNER_USERS empty no one gets this: a thread is shared, and anyone
-    there would otherwise skip the judge. The agent's own messages never count."""
-    if not message or (message.get("meta") or {}).get("model_id"):
+    """The text of a thread message, exactly as typed, when it is an allowed Gateway command (`/status`,
+    `/think high`; `_CHANNEL_BYPASS_COMMANDS`) from a user in OWNER_USERS; else None. With OWNER_USERS empty
+    no one gets this: a thread is shared, and anyone there would otherwise skip the judge. The agent's own
+    messages and a webhook's never count. Who wrote it is the row's own user id, never the text."""
+    meta = (message or {}).get("meta") or {}
+    if not message or meta.get("model_id") or meta.get("webhook"):
         return None
     text = (message.get("content") or "").strip()
-    if not text or not _is_gateway_command(text):
+    if not text or not _channel_bypass_command(text):
         return None
     owners = _parse_owner_users(getattr(valves, "OWNER_USERS", "") or "")
     user_id = message.get("user_id")
@@ -388,13 +416,14 @@ async def _channel_owner_command(valves, message) -> "str | None":
 
 
 async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict, thread: dict, root: str,
-                                      *, owner: bool, still_needed, mark, post) -> str:
+                                      *, still_needed, mark, post) -> str:
     """Send an owner's command as typed, with no judge and no thread block, and
     post its reply in the thread, or one line saying it gave none. The cursor
     stays, so the next normal turn still shows the messages around it."""
     word = command.split()[0][:_CHANNEL_COMMAND_WORD_CHARS]
     pipe_log(f"[channels] thread {root[:8]}: owner command {word} sent as typed")
-    status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=owner,
+    # Always the thread's restricted connection (owner=False), whatever `_sender_is_owner` says of the thread's key.
+    status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=False,
                                        still_needed=still_needed)
     if status == _CHANNEL_RUN_STARTED:
         mark(judged=newest["created_at"], active=newest["created_at"])
@@ -452,7 +481,7 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
             return (st["threads"].get(root) or {}).get("cursor", 0) < newest["created_at"]
 
     if command is not None:
-        return await _channel_owner_command_turn(conn, key, command, newest, thread, root, owner=owner,
+        return await _channel_owner_command_turn(conn, key, command, newest, thread, root,
                                                  still_needed=still_needed, mark=mark, post=post)
     limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
     text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE

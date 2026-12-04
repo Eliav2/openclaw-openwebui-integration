@@ -30,11 +30,18 @@ When unsure, the agent stays silent. A mention always gets an answer.
 
 ### Commands from an owner
 
-A message in a followed thread that starts with `/`, such as `/think high`, `/status` or `/compact`, goes to the Gateway exactly as you typed it when you are in [`OWNER_USERS`](../configuration.md#owner_users): no relevance question and no thread block around it, so the Gateway reads it as a command for the thread's session. The reply is posted in the thread. When the command fails or gives no reply, one short line in the thread says so. The messages around it still reach the agent with its next turn there.
+An owner's message in a followed thread that is one of a short list of Gateway commands goes to the Gateway exactly as typed when you are in [`OWNER_USERS`](../configuration.md#owner_users): no relevance question and no thread block around it, so the Gateway reads it as a command for the thread's session. The reply is posted in the thread. When the command fails or gives no reply, one short line in the thread says so. The messages around it still reach the agent with its next turn there.
+
+The list is read-only commands and ones that touch only this thread's session:
+
+- `/status`, `/help`, `/commands`, `/tools`, `/whoami` (`/id`), `/context`, `/models`: they show something and change nothing.
+- `/model` (only to name a model or switch this session: with `-a`/`--agent` or `-g`/`--global`, which write the configured defaults, it is not on the list), `/think` (`/thinking`, `/t`), `/compact` and `/stop`: they change this session only.
+
+Any other command from an owner is an ordinary message: it gets the relevance question like the rest, and the agent decides. That includes `/new` and `/reset` (they would replace the session everyone in the thread shares), `/elevated`, `/exec` and `/bash` (execution rights), `/config`, `/mcp`, `/plugins`, `/restart` and `/update` (the Gateway's own state), `/export-session` and `/export-trajectory` (they write files), and `/reasoning`, `/verbose` and `/trace` (they reveal internal reasoning and plugin diagnostics to the whole thread). A command must stand alone on one line in the plain `/word arguments` form: `/status:x`, or a command with more lines after it, is a message too.
 
 - Only the newest message of a burst is looked at: in "text, then a command" the command runs; in "a command, then text" the burst gets the relevance question as usual.
-- Someone not in `OWNER_USERS` who starts a message with `/` gets the relevance question like any other message. With `OWNER_USERS` empty, no one's commands skip it: everyone in a thread would.
-- Channel turns run without owner rights (see [Who has which rights](#who-has-which-rights)), so the Gateway refuses commands that need them, such as `/new` and `/reset`.
+- Someone not in `OWNER_USERS` who starts a message with `/` gets the relevance question like any other message. With `OWNER_USERS` empty, no one's commands skip it: everyone in a thread would. Who wrote the message is the message's own user id, never what its text says; the agent's own messages and a webhook's never count.
+- The command always runs on the thread's connection without owner rights (see [Who has which rights](#who-has-which-rights)), whoever sent it.
 - A message that mentions the agent is a normal mention turn, even when it contains a command.
 
 If the agent is still busy in that thread (a long run, or a scheduled wake that is replying there), the follow-up waits for the run to end, however long that takes, and is sent then.
