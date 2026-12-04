@@ -152,6 +152,14 @@ class ThinkingVisibleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.visible(owners="2d206eab-acac-4945-bd2f-7e8b6365de8c",
                                             session="agent:main:openwebui:channel:abc:thread:t1"))
 
+    async def test_the_owner_list_is_read_once_so_a_change_between_reads_cannot_show_it_to_everyone(self):
+        reads = iter(["someone-else", ""])   # the second read of the old code saw an empty list: "everyone"
+
+        async def setting(_conn):
+            return next(reads, "")
+        with mock.patch.object(ocp, "_owner_users_setting", setting):
+            self.assertFalse(await ocp._thinking_visible(object(), SESSION, self.valves()))
+
 
 class ThinkingSurvivesTheTranscriptRebuildTests(unittest.TestCase):
     """The turn writer's end rebuilds the reply from the Gateway's transcript where it covers the run. The
@@ -210,6 +218,25 @@ class ThinkingSurvivesTheTranscriptRebuildTests(unittest.TestCase):
         merged = ocp._carry_reasoning([r(1), call, r(2), answer], [dict(call), dict(answer)])
         self.assertEqual([i["id"] for i in merged], ["rs_1", "call_1", "rs_2", "m1"])
         self.assertEqual([i["id"] for i in ocp._carry_reasoning([], [dict(call)])], ["call_1"])
+
+
+class StopMidThinkingTests(unittest.TestCase):
+    """Stop while the model thinks: Open WebUI's cancel save leaves the reasoning item `incomplete` (or
+    `in_progress`), and the Pipe's own close must finish it, as it does a tool card, not leave it to the
+    "Stopped." text that lands after."""
+
+    def test_a_stopped_open_block_is_closed_with_the_cards(self):
+        for status in ("incomplete", "in_progress"):
+            output = [{"type": "reasoning", "id": "rs_1", "status": status, "duration": 2,
+                       "summary": [{"type": "summary_text", "text": "weighing"}]}]
+            self.assertTrue(ocp._close_stopped_cards(output, "en"), status)
+            self.assertEqual(output[0]["status"], "completed", status)
+            self.assertEqual(output[0]["duration"], 2)
+            self.assertEqual(output[0]["summary"][0]["text"], "weighing")
+
+    def test_a_finished_block_is_left_alone(self):
+        output = [{"type": "reasoning", "id": "rs_1", "status": "completed", "duration": 2, "summary": []}]
+        self.assertFalse(ocp._close_stopped_cards(output, "en"))
 
 
 if __name__ == "__main__":

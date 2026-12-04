@@ -6168,6 +6168,11 @@ async def _sender_is_owner(conn, session_key: str) -> bool:
     owners = _parse_owner_users(raw)
     if not owners:
         return True
+    return await _listed_owner(owners, session_key)
+
+
+async def _listed_owner(owners: frozenset, session_key: str) -> bool:
+    """Whether `session_key`'s sender is one of the non-empty `owners` (read by the caller, once)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         # Shared thread: always restricted, so its tool list stays stable.
         return False
@@ -6193,7 +6198,7 @@ async def _thinking_visible(conn, session_key: str, valves) -> bool:
     owners = _parse_owner_users(raw) if raw is not None else frozenset()
     if not owners:
         return False
-    return await _sender_is_owner(conn, session_key)
+    return await _listed_owner(owners, session_key)
 
 
 # The Gateway reads a message as a command ("/stop", "/model x") when its trimmed

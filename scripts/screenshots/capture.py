@@ -37,7 +37,10 @@ from playwright.sync_api import Page, sync_playwright
 BASE = os.environ.get("OWUI_URL", "http://localhost:8080").rstrip("/")
 MODEL = "openclaw_gateway.default"
 # claude-cli on the stack's scripted `claude` (e2e/fake_claude.py), the model whose thinking text reaches the Pipe.
+# The e2e stack routes Opus to it (e2e/start_stack.sh); the screenshots stack serves Opus from the scripted
+# model like every other, and routes Sonnet to the scripted `claude` (stack-patch.json `agentRuntime`).
 CLI_MODEL = "openclaw_gateway.anthropic/claude-opus-5-5"
+SCREENSHOT_CLI_MODEL = "openclaw_gateway.anthropic/claude-sonnet-5-5"
 PHONE = {"viewport": {"width": 390, "height": 844}, "device_scale_factor": 2,
          "is_mobile": True, "has_touch": True}
 DESKTOP = {"viewport": {"width": 1280, "height": 800}, "device_scale_factor": 2}
@@ -1278,7 +1281,7 @@ class Scenes:
         me = api("GET", "/api/v1/auths/", token=self.token)
         before = pipe_valves(self.token, OWNER_USERS=me["email"])
         try:
-            new_chat(page, CLI_MODEL)
+            new_chat(page, SCREENSHOT_CLI_MODEL)
             chat = send(page, "Looking at the timetable, which route is faster to the island, the ferry or the bus?")
             wait_js(page, last_text_has("Thought for", "The ferry: 40 minutes"), "the reply with its thinking block")
             wait_reply_finished(page, "the reply over")
