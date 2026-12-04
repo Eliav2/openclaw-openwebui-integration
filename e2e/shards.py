@@ -93,6 +93,7 @@ SHARDS = {
         f"{BROWSER}::test_a_models_one_line_details_block_renders_collapsed",
         f"{BROWSER}::test_a_hebrew_stopped_card_keeps_its_hebrew_label",
         f"{BROWSER}::test_only_an_owner_user_sees_the_context_line",
+        f"{BROWSER}::test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_guests_does_not",
         f"{BROWSER}::test_a_message_sent_from_a_second_tab_keeps_the_running_reply",
         f"{BROWSER}::test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole",
     ],

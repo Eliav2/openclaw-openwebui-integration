@@ -532,6 +532,14 @@ class Pipe:
                 "include running commands and reading files. Use it whenever "
                 "someone other than the Gateway's owner can sign in to Open WebUI."
         )
+        SHOW_THINKING: bool = Field(
+            default=True,
+            description="Show the model's thinking in a reply as Open WebUI's own collapsible \"Thought for N "
+                "seconds\" block: \"Thinking...\" while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your "
+                "memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for "
+                "everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, "
+                "else Claude Code sends no thinking text and nothing shows."
+        )
         AGENT_ID: str = Field(
             default="main",
             description="Which OpenClaw agent handles these chats. Leave as "
@@ -1630,6 +1638,7 @@ class _PipeTurn:
                     self.conn.drop_send_waiter(self.session_key, self)
             if self.ended:
                 return
+        self.show_thinking = await _thinking_visible(self.conn, self.session_key, self.pipe.valves)
         self.register_target()
 
     async def queued_behind_pending(self) -> bool:
@@ -1910,6 +1919,7 @@ class _PipeTurn:
             thinking=self.resolved_thinking,
             request_task_id=(self.__metadata__ or {}).get("task_id"),
             steer_pending=bool(getattr(self, "to_be_steered", False)),
+            show_thinking=self.show_thinking,
         )
         # An idle row read after admission means the run is over; one read
         # before may show the previous run's settle.
@@ -1951,6 +1961,9 @@ class _PipeTurn:
         # The renderer a turn writer uses too (ELI-147). Its `received` text is
         # the baseline cumulative events are diffed against (ELI-80).
         self.renderer = _TurnRenderer(self.lang)
+        # Whether this turn shows the model's thinking, decided once the run is sent (`_thinking_visible`).
+        self.show_thinking = getattr(self, "show_thinking", False)
+        self.renderer.show_thinking = self.show_thinking
         # Listed by the Status Action while this reply runs (ELI-186).
         live_key = (self.owui_origin_chat_id, getattr(self, "owui_message_id", None))
         if all(live_key):
@@ -2073,8 +2086,11 @@ class _PipeTurn:
                             self.images_made += 1
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
-                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM):
+                        if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self.renderer.feed(payload)
+                            # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
+                            for event in (a for a in added if _is_reasoning_event(a)):
+                                yield event
                             for text in (a for a in added if isinstance(a, str)):
                                 async for chunk in self.show_text(text):
                                     yield chunk
@@ -2091,7 +2107,7 @@ class _PipeTurn:
                         # Tool cards are Responses items OWUI folds into its
                         # output list, never part of the message text (ELI-147).
                         if stream == "tool":
-                            events = [a for a in added if isinstance(a, dict)]
+                            events = [a for a in added if isinstance(a, dict) and not _is_reasoning_event(a)]
                             if phase == "start":
                                 pipe_log(f"  Tool start: {name}")
                                 await self.maybe_show_live_view(name, data.get("args"))
@@ -2226,7 +2242,7 @@ class _PipeTurn:
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
             thinking=self.resolved_thinking, request_task_id=(self.__metadata__ or {}).get("task_id"),
-            span_run=self.steered_span_run, before=self.steered_replies_before())
+            span_run=self.steered_span_run, before=self.steered_replies_before(), show_thinking=self.show_thinking)
         self.conn.seed_run_renderer(self.session_key, self.our_run_id, self.queue, run_text)
         self.renderer.seed(run_text)
         self.assistant_stream_text = run_text.get("stream", "")

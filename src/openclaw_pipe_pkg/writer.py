@@ -567,6 +567,9 @@ def _close_stopped_cards(output: list, lang: str) -> bool:
         parts = item.get("output") if isinstance(item, dict) and item.get("type") == _CALL_OUTPUT_ITEM else None
         if isinstance(parts, list) and [p.get("text") for p in parts if isinstance(p, dict)] == [TOOL_NO_RESULT_NOTE]:
             item["output"], changed = [{"type": OUTPUT_TEXT_PART, "text": stopped}], True
+    for item in output:   # a thinking block cut by the Stop (ELI-588), closed as its card siblings are
+        if isinstance(item, dict) and item.get("type") == REASONING_ITEM and item.get("status") in STOPPED_CARD_STATUSES:
+            item["status"], changed = "completed", True
     for at in range(len(output) - 1, -1, -1):
         item = output[at]
         if not isinstance(item, dict) or item.get("type") != _CALL_ITEM \
@@ -2239,6 +2242,8 @@ class _TurnWriter:
         if not rest.output:
             return None
         cut = min((starts[r] for r in self.runs[k:] if r in starts), default=(len(out), len(text)))
+        # The transcript has no thinking blocks: the ones that streamed (ELI-588) go back in.
+        rest.output[:] = _carry_reasoning(out[cut[0]:], rest.output)
         if k == 0 or cut == (0, 0):
             return rest
         prefix_out, prefix_text = copy.deepcopy(out[:cut[0]]), text[:cut[1]]
