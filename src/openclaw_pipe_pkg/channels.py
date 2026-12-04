@@ -51,16 +51,21 @@ _CHANNEL_RUN_STARTED = "started"
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
 # How much of an owner command's first word goes into a log line or a failure line.
 _CHANNEL_COMMAND_WORD_CHARS = 32
-# The Gateway commands an owner may send as typed in a followed thread (no judge, no thread block). Read-only or
-# scoped to this thread's session; anything else from the owner goes to the judge and the agent as any message does.
-# Left out on purpose: /new /reset (replace the shared session), /elevated /exec /bash (execution rights), /config
-# /mcp /plugins /debug /restart /update /allowlist /approve /login /send (the Gateway's own state), /export-session
-# /export-trajectory (write files), /reasoning /verbose /trace (reveal internal reasoning and plugin diagnostics to a
-# shared thread), /steer /followup /loop /btw /skill /learn /goal /dashboard (they start or steer agent work).
-_CHANNEL_BYPASS_COMMANDS = frozenset({
-    "help", "commands", "tools", "status", "whoami", "id", "context", "models",   # read-only
-    "model", "think", "thinking", "t", "compact", "stop",                          # this session only
-})
+# The Gateway commands an owner may send as typed in a followed thread (no judge, no thread block). The reply is
+# posted in the thread, which everyone in it reads, so a command may not print anything private to the owner: the
+# list is /help, the thinking level, compaction, stop, and picking a model. Anything else from the owner goes to the
+# judge and the agent as any message does. Left out on purpose: /status (quota, credential source, cost, plugin
+# health), /context (workspace path, injected files, skills), /tools /commands /models /whoami (what the owner's
+# setup holds), /model status and /model list (auth candidates, provider base URLs), /new /reset (replace the
+# shared session), /elevated /exec /bash (execution rights), /config /mcp /plugins /debug /restart /update
+# /allowlist /approve /login /send (the Gateway's own state), /export-session /export-trajectory (write files),
+# /reasoning /verbose /trace (reveal internal reasoning and diagnostics), /steer /followup /loop /btw /skill /learn
+# /goal /dashboard (start or steer agent work).
+_CHANNEL_BYPASS_COMMANDS = frozenset({"help", "think", "thinking", "t", "compact", "stop", "model"})
+# /model may name a model, say `default`, or stand alone, with `-s`/`--session` for this session only: `status` and
+# `list` print auth candidates and provider URLs, -a/--agent and -g/--global write the configured defaults.
+_CHANNEL_MODEL_FLAGS = frozenset({"-s", "--session"})
+_CHANNEL_MODEL_SUBCOMMANDS = frozenset({"status", "list"})
 _CHANNEL_LINE_BREAKS = ("\n", "\r")
 _CHANNEL_MODEL_COMMAND = "model"
 _CHANNEL_COMMAND_RE = re.compile(r"^/([a-z]+)(?:\s|$)")
@@ -392,9 +397,12 @@ def _channel_bypass_command(text: str) -> bool:
     m = _CHANNEL_COMMAND_RE.match(text.lower())
     if not m or m.group(1) not in _CHANNEL_BYPASS_COMMANDS:
         return False
-    if m.group(1) == _CHANNEL_MODEL_COMMAND:
-        return all(not w.startswith("-") or w in _CHANNEL_MODEL_FLAGS for w in text.lower().split()[1:])
-    return True
+    if m.group(1) != _CHANNEL_MODEL_COMMAND:
+        return True
+    args = text.lower().split()[1:]
+    refs = [w for w in args if not w.startswith("-")]
+    return (all(w in _CHANNEL_MODEL_FLAGS for w in args if w.startswith("-"))
+            and len(refs) <= 1 and not (set(refs) & _CHANNEL_MODEL_SUBCOMMANDS))
 
 
 async def _channel_owner_command(valves, message) -> "str | None":
