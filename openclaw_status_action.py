@@ -1540,10 +1540,12 @@ def _parse_owner_users(raw: str) -> frozenset:
 
 
 def _is_owner_user(owners: frozenset, user_id, email) -> bool:
-    """An empty list makes everyone an owner (the behaviour before the valve)."""
+    """An empty list makes everyone an owner (the behaviour before the valve). The listed entries were trimmed
+    when parsed; the user's id and stored email are lowercased only (Open WebUI does the same to an email), never
+    trimmed: ` owner@x.com` is another account than `owner@x.com` and must not count as it (ELI-591)."""
     if not owners:
         return True
-    return any(v and str(v).strip().lower() in owners for v in (user_id, email))
+    return any(v and str(v).lower() in owners for v in (user_id, email))
 
 
 # Run requests go out only through `_run_request`, which picks the connection:

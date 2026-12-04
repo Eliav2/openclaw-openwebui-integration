@@ -13,7 +13,7 @@ OpenClaw gives owner turns tools that act on your whole setup, such as schedulin
 
 Set [`OWNER_USERS`](../configuration.md#owner_users) on the Pipe to the Open WebUI user ids or emails that should keep full rights, comma-separated. Usually that is just your own email.
 
-Matching ignores case and spaces around each entry. A user is matched by id, or by the email of their Open WebUI account. When the Pipe cannot decide (the setting or the user cannot be read), the chat is treated as not the owner's.
+Matching ignores case and spaces around each entry. A user is matched by id, or by the email of their Open WebUI account, compared as Open WebUI stores it (lowercase, never trimmed): an account whose email has a space, tab or other padding is another account and is not matched by an entry without it. When the Pipe cannot decide (the setting or the user cannot be read), the chat is treated as not the owner's.
 
 ## What changes for other users
 
