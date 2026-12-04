@@ -2749,7 +2749,7 @@ def test_an_execute_while_the_input_dialog_is_open_leaves_the_dialog_its_answer(
 
 
 def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_another_users_goes_to_the_agent(
-        token, owner_is_the_admin):
+        page, token, owner_is_the_admin):
     """#435 / #443: in a followed thread the newest message, when it is a Gateway command (`/help`) and its
     author (by the message's own user id, which the server sets) is in OWNER_USERS, goes to the Gateway as
     typed: no judge, no "Thread messages since your last turn" block, and the Gateway's own answer is posted
@@ -2777,6 +2777,17 @@ def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_anothe
                      "the Gateway's answer to the owner's /help in the thread")
         answer = _thread_bot_texts(token, cid, root)[-1]
         assert answer.strip() and "[skip]" not in answer and "E2E fake model reply" not in answer, answer
+        # The Gateway's own /help text (its failure notice would pass the checks above): the command list and a pointer on.
+        assert "no reply from the Gateway" not in answer and "/stop" in answer and "/commands" in answer, answer
+        # What the people in the channel see: the Gateway's answer, in the thread.
+        page.goto(f"{capture.BASE}/channels/{cid}")
+        page.wait_for_selector(f"#chat-input:visible, #channel-input-{cid}-main:visible", timeout=60_000)
+        capture.dismiss_popups(page)
+        replies = page.locator("button", has_text="Replies")
+        replies.first.wait_for(timeout=TURN_MS)
+        replies.first.click()
+        _wait(page, "() => document.body.innerText.includes('/commands for full list')",
+              "the Gateway's /help answer, visible in the thread")
         # Nothing about it went to the model: no thread block with the command, no judge question.
         asked = [_turn_text(r["request"].get("messages") or []) for r in _fake_llm_requests()[before:]]
         assert not [t for t in asked if "/help" in t], f"the owner's command reached the model: {asked}"

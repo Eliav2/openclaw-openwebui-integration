@@ -336,6 +336,16 @@ async def _spin():
         await asyncio.sleep(0)
 
 
+class _NeverEntered:
+    """A send lock another follow-up holds for as long as it waits for idle."""
+
+    async def __aenter__(self):
+        await asyncio.Event().wait()
+
+    async def __aexit__(self, *a):
+        return False
+
+
 class _AsyncNull:
     async def __aenter__(self):
         return self
@@ -502,10 +512,11 @@ class OwnerCommandTests(ChannelCase):
         self.posted.append(args)
         return "new-id"
 
-    async def follow_up(self, restricted, owners=ALICE):
+    async def follow_up(self, restricted, owners=ALICE, main=None):
         """One follow-up for the newest message, as a Pipe with OWNER_USERS=`owners`
-        runs it: a channel thread always goes over the restricted connection."""
-        conn = FakeRunConn("started", companion="NO")
+        runs it: a channel thread always goes over the restricted connection (`main` is the Pipe's own
+        connection, which holds the send lock and reads the thread's idle state)."""
+        conn = main or FakeRunConn("started", companion="NO")
         conn._valves = lambda: types.SimpleNamespace(OWNER_USERS=owners, AGENT_ID="main")
         restricted.queues = conn.queues
         valves = types.SimpleNamespace(AGENT_ID="main", CHANNEL_CONTEXT_LIMIT=50, OWNER_USERS=owners)
@@ -588,6 +599,32 @@ class OwnerCommandTests(ChannelCase):
         self.assertEqual(got, "posted")
         self.assertEqual(restricted.methods(), ["chat.send"])
         self.assertNotIn("chat.send", admin.methods(), "the owner's command went out on the admin connection")
+
+    async def test_a_stop_goes_out_at_once_while_the_thread_is_running(self):
+        """/stop must reach a run that is going on: it waits for neither the thread's idle state nor the send
+        lock (a follow-up waiting for idle holds that lock), or it would run after the run it was to stop."""
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/stop"))
+        restricted = FakeRunConn("started", [final("Stopped.")], companion="NO")
+        main = FakeRunConn("started", companion="NO", active=[True, True, True])
+        main.send_section = lambda key: _NeverEntered()
+        self.assertEqual(await asyncio.wait_for(self.follow_up(restricted, main=main), 2), "posted")
+        self.assertEqual([m for m, _ in main.requests], [], "the stop asked the main connection about the thread")
+        self.assertEqual([m for m, _ in restricted.requests], ["chat.send"])
+        self.assertEqual(self.posted[0][-1], "Stopped.")
+
+    async def test_a_stop_the_gateway_never_answers_is_posted_as_sent(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/stop"))
+        restricted = FakeRunConn("started", [], companion="NO")
+        with mock.patch.object(openclaw_pipe, "_CHANNEL_STOP_REPLY_S", 0.05, create=True):
+            self.assertEqual(await asyncio.wait_for(self.follow_up(restricted), 2), "started")
+        self.assertEqual(self.posted[0][-1], "`/stop`: sent, no reply from the Gateway")
+
+    async def test_another_command_still_waits_for_the_thread_to_be_idle(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/compact"))
+        restricted = FakeRunConn("started", [final("Compacted.")], companion="NO")
+        main = FakeRunConn("started", companion="NO", active=[True, False])
+        self.assertEqual(await self.follow_up(restricted, main=main), "posted")
+        self.assertEqual([m for m, _ in main.requests], ["sessions.list", "sessions.list"])
 
     async def test_which_commands_skip_the_judge(self):
         """The reply is posted in the shared thread, so only commands that print nothing private to the owner

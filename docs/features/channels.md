@@ -36,7 +36,7 @@ The reply is read by everyone in the thread, so the list holds only commands tha
 
 - `/help`, with no arguments;
 - `/think` (`/thinking`, `/t`): the thinking level of this session;
-- `/compact`, and `/stop` with no arguments;
+- `/compact`, and `/stop` with no arguments (`/stop` goes out at once, without waiting for the thread's current run to end, so it reaches that run);
 - `/model`, alone or with a model name or `default`, and optionally `-s` (`--session`) for this session only.
 
 Any other command from an owner is an ordinary message: it gets the relevance question like the rest, and the agent decides. That includes `/status` (quota, credential source, cost, plugin health), `/context` (workspace path, injected files, skills), `/tools`, `/commands`, `/models` and `/whoami` (what your setup holds), `/model status` and `/model list` (auth candidates and provider URLs), `/new` and `/reset` (they would replace the session everyone in the thread shares), `/elevated`, `/exec` and `/bash` (execution rights), `/config`, `/mcp`, `/plugins`, `/restart` and `/update` (the Gateway's own state), `/export-session` and `/export-trajectory` (they write files), and `/reasoning`, `/verbose` and `/trace` (they reveal internal reasoning and plugin diagnostics). `/model` with `-a`/`--agent` or `-g`/`--global`, which write the configured defaults, is also not on the list. A command must stand alone on one line in the plain `/word arguments` form: `/think:high`, `/help xyz`, `/stop now` (the Gateway takes those two only bare), or a command with more lines after it, is a message too.

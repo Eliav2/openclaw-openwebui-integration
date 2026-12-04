@@ -48,6 +48,8 @@ _CHANNEL_FOLLOW_NOTE = (
 _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it."
 # `_channel_run` outcomes. Another turn had the message: nothing to post.
 _CHANNEL_LOG_DETAIL_CHARS = 160
+_CHANNEL_STOP_REPLY_S = 20
+_CHANNEL_STOP_COMMAND = "/stop"
 _CHANNEL_RUN_STARTED = "started"
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
 # How much of an owner command's first word goes into a log line or a failure line.
@@ -318,20 +320,22 @@ async def _channel_judge(conn, session_key: str, tail: str, *, owner: bool,
 
 
 async def _channel_run(conn, session_key: str, message: str, idempotency_key: str,
-                       *, owner: bool, still_needed=None) -> "tuple[str, str | None]":
+                       *, owner: bool, still_needed=None, immediate: bool = False) -> "tuple[str, str | None]":
     """Run one follow-up turn: ("started", text), or ("taken" | "covered" |
-    "failed", None)."""
+    "failed", None). `immediate` (a `/stop`, which has to reach the run going on): no send lock, no wait
+    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`."""
     # A send into a running turn is merged into it and never ends, so wait for
     # the session's run under the send lock first.
-    async with conn.send_section(session_key):
-        async def thread_active():
-            return await _session_list_active(conn, session_key, missing=False)
-        if await _wait_for_session_idle(conn, session_key, thread_active) is None:
-            pipe_log("[channels] follow-up: the Gateway cannot say whether the thread is busy; not sent")
-            return "failed", None
-        if still_needed is not None and not still_needed():
-            pipe_log("[channels] follow-up: a turn meanwhile already carried these messages")
-            return "covered", None
+    async with (contextlib.nullcontext() if immediate else conn.send_section(session_key)):
+        if not immediate:
+            async def thread_active():
+                return await _session_list_active(conn, session_key, missing=False)
+            if await _wait_for_session_idle(conn, session_key, thread_active) is None:
+                pipe_log("[channels] follow-up: the Gateway cannot say whether the thread is busy; not sent")
+                return "failed", None
+            if still_needed is not None and not still_needed():
+                pipe_log("[channels] follow-up: a turn meanwhile already carried these messages")
+                return "covered", None
         queue = conn.register_consumer(session_key, idempotency_key)
         run_id = idempotency_key
         try:
@@ -352,7 +356,13 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
             run_id = resp["runId"]
             queue = conn.register_consumer(session_key, run_id)
     try:
-        return await _channel_run_text(conn, session_key, run_id, queue)
+        if not immediate:
+            return await _channel_run_text(conn, session_key, run_id, queue)
+        try:
+            return await asyncio.wait_for(_channel_run_text(conn, session_key, run_id, queue), _CHANNEL_STOP_REPLY_S)
+        except asyncio.TimeoutError:
+            pipe_log(f"[channels] follow-up {run_id[:24]}: no reply within {_CHANNEL_STOP_REPLY_S} s; sent")
+            return _CHANNEL_RUN_STARTED, None
     finally:
         conn.unregister_consumer(session_key, run_id)
 
@@ -446,7 +456,7 @@ async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict
     pipe_log(f"[channels] thread {root[:8]}: owner command {word} sent as typed")
     # Always the thread's restricted connection (owner=False), whatever `_sender_is_owner` says of the thread's key.
     status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=False,
-                                       still_needed=still_needed)
+                                       still_needed=still_needed, immediate=command.lower() == _CHANNEL_STOP_COMMAND)
     if status == _CHANNEL_RUN_STARTED:
         mark(judged=newest["created_at"], active=newest["created_at"])
     else:
@@ -457,7 +467,8 @@ async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict
     if not reply:
         pipe_log(f"[channels] thread {root[:8]}: owner command {word} {status}, no reply text")
     await post(thread["channel"], root, newest["user_id"], thread.get("model_id") or "",
-               thread.get("model_name") or "", reply or f"`{word}`: {status}, no reply from the Gateway")
+               thread.get("model_name") or "",
+               reply or f"`{word}`: {'sent' if status == _CHANNEL_RUN_STARTED else status}, no reply from the Gateway")
     return "posted" if reply else status
 
 
