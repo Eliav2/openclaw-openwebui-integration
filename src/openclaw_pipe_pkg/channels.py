@@ -47,6 +47,7 @@ _CHANNEL_FOLLOW_NOTE = (
 )
 _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it."
 # `_channel_run` outcomes. Another turn had the message: nothing to post.
+_CHANNEL_LOG_DETAIL_CHARS = 160
 _CHANNEL_RUN_STARTED = "started"
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
 # How much of an owner command's first word goes into a log line or a failure line.
@@ -355,6 +356,12 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
         conn.unregister_consumer(session_key, run_id)
 
 
+def _channel_run_failed(run_id: str, why: str) -> "tuple[str, None]":
+    """A follow-up turn that ended without a reply: the reason goes to the log (it was silent before)."""
+    pipe_log(f"[channels] follow-up {run_id[:24]} failed: {why}")
+    return "failed", None
+
+
 async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tuple[str, str | None]":
     """The run's final text from its events, as `_generate_title_text` reads
     a title run."""
@@ -363,7 +370,7 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
         msg = await queue.get()
         kind = msg.get("type")
         if kind == _RESTART_MARKER_TYPE:
-            return "failed", None
+            return _channel_run_failed(run_id, "the Gateway connection restarted")
         if kind == _ROW_MARKER_TYPE:
             row = msg.get("row") or {}
             if row.get("hasActiveRun") is False and (msg.get("resync") or row.get("lastRunId") == run_id):
@@ -373,18 +380,21 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
                     # A reconnect at the end: the streamed text is the reply.
                     pipe_log(f"[channels] follow-up {run_id[:24]}: transcript unreadable ({ex!r}); "
                              "using the streamed text")
-                    return ("started", text) if text else ("failed", None)
+                    return ("started", text) if text else _channel_run_failed(run_id, "no text and no readable transcript")
                 found, whole = _history_text_for_run(hist, run_id)
-                return ("started", whole or text) if (found or text) else ("failed", None)
+                if found or text:
+                    return "started", whole or text
+                return _channel_run_failed(run_id, "the run ended with no text in the transcript")
             continue
         payload = msg.get("payload") or {}
         data = payload.get("data") or {}
         if payload.get("stream") == "assistant":
             text += data.get("delta") or ""
         if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
-            return "failed", None
+            return _channel_run_failed(run_id, f"lifecycle error: {str(data.get('error') or data)[:_CHANNEL_LOG_DETAIL_CHARS]}")
         if payload.get("state") in ("error", "aborted"):
-            return "failed", None
+            return _channel_run_failed(
+                run_id, f"{payload.get('state')}: {str(payload.get('errorMessage') or '')[:_CHANNEL_LOG_DETAIL_CHARS]}")
         if payload.get("state") == "final":
             final = _coerce_text(payload.get("message")) if payload.get("message") else ""
             return "started", final or text

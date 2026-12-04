@@ -2750,7 +2750,7 @@ def test_an_execute_while_the_input_dialog_is_open_leaves_the_dialog_its_answer(
 
 def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_another_users_goes_to_the_agent(
         token, owner_is_the_admin):
-    """#435 / #443: in a followed thread the newest message, when it is a Gateway command (`/think high`) and its
+    """#435 / #443: in a followed thread the newest message, when it is a Gateway command (`/help`) and its
     author (by the message's own user id, which the server sets) is in OWNER_USERS, goes to the Gateway as
     typed: no judge, no "Thread messages since your last turn" block, and the Gateway's own answer is posted
     in the thread. The same command from a user not in OWNER_USERS is an ordinary thread message: the agent
@@ -2769,22 +2769,25 @@ def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_anothe
         before = len(_fake_llm_requests())
 
         # The owner's command: the Gateway answers it itself, in the thread.
-        post("/think high", root)
+        # `/help`, not `/think high`: it changes nothing in the thread's session. The stack's default model takes no
+        # thinking level (the Gateway answers "not supported") and the next turn in that thread then ended with no
+        # model call (CI run 47405926691, reproduced against openclaw 2026.10.10).
+        post("/help", root)
         capture.poll(lambda: len(_thread_bot_texts(token, cid, root)) >= 2, bool,
-                     "the Gateway's answer to the owner's /think high in the thread")
+                     "the Gateway's answer to the owner's /help in the thread")
         answer = _thread_bot_texts(token, cid, root)[-1]
         assert answer.strip() and "[skip]" not in answer and "E2E fake model reply" not in answer, answer
         # Nothing about it went to the model: no thread block with the command, no judge question.
         asked = [_turn_text(r["request"].get("messages") or []) for r in _fake_llm_requests()[before:]]
-        assert not [t for t in asked if "/think high" in t], f"the owner's command reached the model: {asked}"
+        assert not [t for t in asked if "/help" in t], f"the owner's command reached the model: {asked}"
 
         # A user not in OWNER_USERS typing the same command: an ordinary thread message, in the thread block.
         guest_token = _new_user_token(token)
-        post(f"/think high SECOND_{n}", root, guest_token)
+        post(f"/help SECOND_{n}", root, guest_token)
         capture.poll(lambda: [t for t in _to_model(f"SECOND_{n}") if "You follow this channel thread" in t],
                      bool, "the turn that carries the other user's command inside the thread block")
         turn = [t for t in _to_model(f"SECOND_{n}") if "You follow this channel thread" in t][0]
-        assert "Thread messages since your last turn" in turn and f"/think high SECOND_{n}" in turn, turn
+        assert "Thread messages since your last turn" in turn and f"/help SECOND_{n}" in turn, turn
 
         # The owner's /status is not on the list (its reply would put quota, credentials and plugin health in front
         # of the whole thread): an ordinary message, in the thread block.

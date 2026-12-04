@@ -353,6 +353,22 @@ def final(t):
 
 
 class RunTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_turn_that_ends_without_a_reply_logs_why(self):
+        """A follow-up that fails used to be silent in the log (#443's red e2e had to be guessed at)."""
+        cases = {
+            "error": ({"payload": {"state": "error", "errorMessage": "Thinking level high is not supported"}},
+                      "error: Thinking level high is not supported"),
+            "lifecycle": ({"payload": {"stream": "lifecycle", "data": {"phase": "error", "error": "boom"}}},
+                          "lifecycle error: boom"),
+        }
+        for name, (event, expected) in cases.items():
+            with self.subTest(name), mock.patch.object(openclaw_pipe, "pipe_log") as log:
+                conn = FakeRunConn("started", [event])
+                got = await asyncio.wait_for(_channel_run(conn, "k", "m", "chanfollow-x", owner=True), 2)
+                self.assertEqual(got, ("failed", None))
+                lines = [c.args[0] for c in log.call_args_list]
+                self.assertTrue(any("failed: " + expected in line for line in lines), lines)
+
     async def test_only_the_sender_the_gateway_answers_started_gets_the_run(self):
         mine = FakeRunConn("started", [delta("Su"), delta("re"), final("Sure")])
         self.assertEqual(await _channel_run(mine, "k", "m", "chanfollow-x", owner=True), ("started", "Sure"))
