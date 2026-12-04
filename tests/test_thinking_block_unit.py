@@ -153,5 +153,64 @@ class ThinkingVisibleTests(unittest.IsolatedAsyncioTestCase):
                                             session="agent:main:openwebui:channel:abc:thread:t1"))
 
 
+class ThinkingSurvivesTheTranscriptRebuildTests(unittest.TestCase):
+    """The turn writer's end rebuilds the reply from the Gateway's transcript where it covers the run. The
+    transcript is not where the thinking block came from (and it must not be: the rebuild renderer never
+    shows thinking), so the streamed block has to be carried into the rebuilt reply, in front of what the
+    answer or tool call that followed it (CodeRabbit on #455)."""
+    RUN = "run-1"
+
+    def writer(self, streamed):
+        return mock.Mock(steered_into=None, runs=[self.RUN], run_id=self.RUN, run_started={},
+                         run_marks=[(self.RUN, 0, 0)], renderer=streamed, shown={}, message_id="msg-1",
+                         lang="en")
+
+    def span(self, *blocks):
+        return [{"role": "assistant", "content": list(blocks)}]
+
+    def rebuild(self, streamed, span):
+        with mock.patch.object(ocp, "_history_span_messages", return_value=span):
+            return ocp._TurnWriter._from_transcript(self.writer(streamed), {"messages": span})
+
+    def streamed_thought_then_answer(self):
+        r = shown()
+        r.feed(thinking("weighing the options"))
+        r.feed({"runId": self.RUN, "stream": "assistant", "data": {"delta": "Take the ferry.", "text": "Take the ferry."}})
+        r.flush()
+        return r
+
+    def test_the_streamed_block_is_in_the_rebuilt_reply_before_the_answer(self):
+        rebuilt = self.rebuild(self.streamed_thought_then_answer(),
+                               self.span({"type": "text", "text": "Take the ferry."}))
+        kinds = [i.get("type") for i in rebuilt.finished_output()]
+        self.assertEqual(kinds, ["reasoning", "message"], kinds)
+        self.assertEqual(rebuilt.visible_text.strip(), "Take the ferry.")
+
+    def test_the_carried_block_is_closed_and_unchanged(self):
+        streamed = self.streamed_thought_then_answer()
+        original = [i for i in streamed.output if i.get("type") == "reasoning"][0]
+        rebuilt = self.rebuild(streamed, self.span({"type": "text", "text": "Take the ferry."}))
+        carried = reasoning_items(rebuilt) if rebuilt.output else []
+        self.assertEqual(len(carried), 1)
+        self.assertEqual(carried[0]["id"], original["id"])
+        self.assertEqual(carried[0]["status"], "completed")
+
+    def test_a_reply_that_streamed_no_thinking_gains_none(self):
+        r = ocp._TurnRenderer()
+        r.feed({"runId": self.RUN, "stream": "assistant", "data": {"delta": "Take the ferry.", "text": "Take the ferry."}})
+        r.flush()
+        rebuilt = self.rebuild(r, self.span({"type": "text", "text": "Take the ferry."}))
+        self.assertEqual([i.get("type") for i in rebuilt.finished_output()], ["message"])
+
+    def test_blocks_around_a_tool_call_keep_their_places(self):
+        def r(i):
+            return {"type": "reasoning", "id": f"rs_{i}", "status": "completed", "summary": []}
+        call = {"type": "function_call", "id": "call_1"}
+        answer = {"type": "message", "id": "m1"}
+        merged = ocp._carry_reasoning([r(1), call, r(2), answer], [dict(call), dict(answer)])
+        self.assertEqual([i["id"] for i in merged], ["rs_1", "call_1", "rs_2", "m1"])
+        self.assertEqual([i["id"] for i in ocp._carry_reasoning([], [dict(call)])], ["call_1"])
+
+
 if __name__ == "__main__":
     unittest.main()

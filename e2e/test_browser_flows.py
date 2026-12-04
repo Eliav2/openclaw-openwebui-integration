@@ -722,6 +722,10 @@ def test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_gu
         _wait(guest, _body_text_js(-1, answer), "the guest's answer")
         shown = guest.evaluate(f"() => {_message_text_js(-1)}")
         assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, f"the guest sees the thinking: {shown!r}"
+        # The reply's body is the answer and nothing else: no reasoning header, running or finished.
+        body = guest.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at(-1)"
+                              f".querySelector({json.dumps(REPLY_BODY)}).innerText")
+        assert body.strip() == answer, f"the guest's reply body holds more than the answer: {body!r}"
         guest_saved = _saved_assistant(guest, guest_token)
         assert not any(item.get("type") == "reasoning" for item in guest_saved.get("output") or []), guest_saved.get("output")
         assert "E2E_THOUGHT_PART" not in json.dumps(guest_saved), "the guest's saved message holds the thinking"

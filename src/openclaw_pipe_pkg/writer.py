@@ -2239,6 +2239,8 @@ class _TurnWriter:
         if not rest.output:
             return None
         cut = min((starts[r] for r in self.runs[k:] if r in starts), default=(len(out), len(text)))
+        # The transcript has no thinking blocks: the ones that streamed (ELI-588) go back in.
+        rest.output[:] = _carry_reasoning(out[cut[0]:], rest.output)
         if k == 0 or cut == (0, 0):
             return rest
         prefix_out, prefix_text = copy.deepcopy(out[:cut[0]]), text[:cut[1]]

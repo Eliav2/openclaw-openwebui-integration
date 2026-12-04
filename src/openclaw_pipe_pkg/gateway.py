@@ -4114,6 +4114,35 @@ def _history_latest_prompt_tokens(history: dict) -> int | None:
     return None
 
 
+def _carry_reasoning(streamed: list, rebuilt: list) -> list:
+    """`rebuilt` (a reply rebuilt from the Gateway's transcript) with the thinking blocks that
+    streamed into `streamed`. The transcript is not where those came from, and the rebuild never
+    shows thinking, so the end of a turn would drop them. Each goes in front of the tool call that
+    followed it, when the rebuild has that call, else in front of the first answer after the last
+    call it passed, else at the end. Carried blocks are closed."""
+    merged = list(rebuilt)
+    seen = {item.get("id") for item in rebuilt}
+    last_call = -1   # index in `merged` of the latest streamed call met so far
+    for pos, item in enumerate(streamed):
+        if item.get("type") == _TOOL_CALL_ITEM and item.get("id") in seen:
+            last_call = next(i for i, m in enumerate(merged) if m.get("id") == item.get("id"))
+            continue
+        if item.get("type") != REASONING_ITEM:
+            continue
+        block = copy.deepcopy(item)
+        block["status"] = "completed"
+        anchor = next((a.get("id") for a in streamed[pos + 1:]
+                       if a.get("type") == _TOOL_CALL_ITEM and a.get("id") in seen), None)
+        if anchor is not None:
+            at = next(i for i, m in enumerate(merged) if m.get("id") == anchor)
+        else:
+            at = next((i for i in range(last_call + 1, len(merged)) if merged[i].get("type") == OUTPUT_MESSAGE_ITEM),
+                      len(merged))
+        merged.insert(at, block)
+        last_call = max(last_call, at) if anchor is None else last_call
+    return merged
+
+
 def _history_renderer(messages: list, lang: str = UI_LANG_DEFAULT) -> "_TurnRenderer":
     """A `_TurnRenderer` fed from `chat.history` instead of live events (ELI-88/90/92), its
     notes and card labels in `lang`."""
