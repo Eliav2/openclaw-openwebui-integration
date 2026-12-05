@@ -896,20 +896,28 @@ class WatcherTests(ChannelCase):
         self.assertEqual(w.stops, [(ROOT, "s")])
         self.assertEqual(w.handled, [])
 
-    async def test_a_stop_is_no_message_to_follow_up_but_the_others_still_are(self):
+    async def test_a_stop_drops_the_messages_still_waiting_before_it_and_not_those_after_it(self):
+        """/stop means stop: the agent must not start again on the text queued before it."""
         self.follow(at=5)
-        self.chan.messages = [msg("a", 10, parent=ROOT, text="one"), msg("s", 11, parent=ROOT, text="/stop"),
-                              msg("b", 12, parent=ROOT, text="two")]
+        self.chan.messages = [msg("a", 10, parent=ROOT, text="one"), msg("b", 11, parent=ROOT, text="two"),
+                              msg("s", 12, parent=ROOT, text="/stop")]
         w = self.stop_watcher(100)
         await self.tick(w)
-        self.assertEqual(w.stops, [(ROOT, "s")])
-        await self.tick(w)   # the stop has gone out: now the turn for the other messages
-        self.assertEqual(w.handled, [(ROOT, ["a", "b"])])
+        await self.tick(w)
+        self.assertEqual((w.stops, w.handled), ([(ROOT, "s")], []))
+        self.assertEqual(self.state()["threads"][ROOT]["judged"], 12 * S)
+        self.chan.messages.append(msg("c", 20, parent=ROOT, text="and now this"))
+        w.now = lambda: 200 * S
+        await self.tick(w)
+        self.assertEqual(w.handled, [(ROOT, ["c"])])
+        later = self.stop_watcher(10 * 3600)    # a watcher started later: no replay, nothing queued
+        await self.tick(later)
+        self.assertEqual(later.stops, [])
 
     async def test_no_follow_up_turn_starts_beside_a_stop_still_going_out(self):
         """The turn for the thread's other messages starts after the stop, never in the same pass or while it is in flight."""
         self.follow(at=5)
-        self.chan.messages = [msg("a", 10, parent=ROOT, text="one"), msg("s", 11, parent=ROOT, text="/stop")]
+        self.chan.messages = [msg("s", 10, parent=ROOT, text="/stop"), msg("b", 11, parent=ROOT, text="one")]
         w = self.stop_watcher(100)
         w.release_stop = asyncio.Event()
         await self.tick(w)
@@ -918,7 +926,7 @@ class WatcherTests(ChannelCase):
         w.release_stop.set()
         await asyncio.sleep(0)
         await self.tick(w)
-        self.assertEqual(w.handled, [(ROOT, ["a"])])
+        self.assertEqual(w.handled, [(ROOT, ["b"])])
 
     async def test_a_new_watcher_does_not_send_a_stop_again(self):
         """OWUI restarts and the Pipe being saved again make a new watcher over the same saved thread state; a /stop

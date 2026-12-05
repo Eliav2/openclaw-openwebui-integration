@@ -604,16 +604,20 @@ class _ChannelWatcher:
                                                 bot_message_ids=bot_ids) == "judge"]
                 # An owner's bare `/stop` is for the run going on, ours included: it does not wait for the thread's
                 # turn (`busy`) or the debounce, goes on its own task, and is no longer a message to follow up.
-                # Saved with the thread, so a new watcher does not send it again.
+                # Saved with the thread, so a new watcher does not send it again. A stop means stop: the messages
+                # still waiting before it (and it) are judged for good and get no turn; those after it proceed.
+                stop_at = 0
                 for m in pending:
                     if m["id"] not in self.stopped | set(t.get("stops", ())) and _is_bare_stop(m) \
                             and await _channel_owner_command(valves, m) is not None:
                         self.stopped.add(m["id"])
                         _channel_remember_stop(state_dir, root, m["id"])
+                        _channel_mark(state_dir, root, judged=m["created_at"])
+                        stop_at = max(stop_at, m["created_at"])
                         self.stopping.add(root)
                         spawn_background(self._handle_stop(valves, state_dir, root, t, m))
                 done = self.stopped | set(t.get("stops", ()))
-                pending = [m for m in pending if m["id"] not in done]
+                pending = [m for m in pending if m["id"] not in done and m["created_at"] > stop_at]
                 # A turn for the other messages starts after the stop has gone out, never beside it.
                 if not pending or root in self.busy or root in self.stopping:
                     continue
@@ -629,7 +633,7 @@ class _ChannelWatcher:
             key = _channel_session_key(getattr(valves, "AGENT_ID", "main") or "main", thread["channel"], root)
 
             def mark(**fields):
-                # Only that the thread is still in use: the messages before the stop stay to be judged.
+                # Only that the thread is still in use: the judged mark was already raised past the stop.
                 if _CHANNEL_ACTIVE_FIELD in fields:
                     _channel_mark(state_dir, root, **{_CHANNEL_ACTIVE_FIELD: fields[_CHANNEL_ACTIVE_FIELD]})
             await _channel_owner_command_turn(conn, key, _CHANNEL_STOP_COMMAND, message, thread, root,
