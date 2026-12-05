@@ -80,7 +80,7 @@ To watch a sub-agent while it works, open it from the [Status dialog](./status.m
 
 ## Images, files and questions
 
-A `MEDIA:` line in such a reply becomes an attached image or file, as in [your own replies](./chat.md#images-and-files-from-the-agent). The upload is stored as the chat owner's, as in your own replies, so it opens for the person whose chat it is.
+A `MEDIA:` line in such a reply becomes an attached image or file, as in [your own replies](./chat.md#images-and-files-from-the-agent). The upload is stored as the chat owner's, as in your own replies, so it opens for the person whose chat it is. The same holds when a background task finishes and the agent answers it: an image the Gateway delivered to the chat for the task (an `image_generate` that completes later) is in that reply, with every part of the agent's text, the text it wrote before a tool call and the final text after it.
 
 A reply that ends with a question asks it as a [question card](./questions.md#questions-in-replies-the-agent-starts) on the tab viewing the chat. With no such tab, the question stays as text.
 
