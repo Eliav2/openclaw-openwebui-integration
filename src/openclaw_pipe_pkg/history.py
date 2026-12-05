@@ -137,6 +137,10 @@ def _history_line_prune(folder: str, cutoff: float) -> None:
             pass
 
 
+class MetaReadError(RuntimeError):
+    """A message row's meta could not be read although Open WebUI keeps message rows."""
+
+
 class _OwuiHistoryRows:
     """Reads the line needs, by row, never loading the whole chat (ELI-115)."""
 
@@ -186,16 +190,26 @@ class _OwuiHistoryRows:
         return row[0], _coerce_text(row[1]), row[2]
 
     async def meta(self, message_id: str) -> dict:
-        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows)."""
+        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows).
+        A failed read on an Open WebUI that keeps rows raises MetaReadError: it is not "no meta" (ELI-593)."""
         try:
             row = await self._row(message_id, "meta")
-        except Exception:
+        except Exception as ex:
+            try:
+                rows = _owui_history_in_rows()
+            except Exception:
+                rows = False
+            if rows:
+                raise MetaReadError(repr(ex)) from ex
             return {}
         return row[0] if row is not None and isinstance(row[0], dict) else {}
 
     async def internal(self, message_id: str) -> bool:
         """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589)."""
-        return (await self.meta(message_id)).get("internal") is True
+        try:
+            return (await self.meta(message_id)).get("internal") is True
+        except MetaReadError:
+            return False
 
     async def origin(self) -> str | None:
         """The chat this one was cloned or forked from, if any."""
@@ -796,25 +810,44 @@ REGENERATE_ROW_NOTE = ("_This reply answered a message another session sent, whi
                        "To ask for a new answer, send a message._")
 
 
-async def _user_turn_meta(metadata: dict) -> dict:
-    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows)."""
+# The user turn's provenance when its meta could not be read: not typed by the user as far as we know (ELI-593).
+INTERNAL_UNKNOWN = "unknown"
+META_READ_RETRY_S = 0.2
+
+
+async def _user_turn_meta(metadata: dict) -> dict | None:
+    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows), or None when
+    the read failed twice: its provenance is unknown, and an unknown message is not claimed as typed."""
     chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
     if not (chat_id and user_id):
         return {}
-    meta = await _owui_history_rows(chat_id).meta(user_id)
-    return meta if isinstance(meta, dict) else {}
+    rows = _owui_history_rows(chat_id)
+    for attempt in range(2):
+        try:
+            meta = await rows.meta(user_id)
+            return meta if isinstance(meta, dict) else {}
+        except MetaReadError as ex:
+            pipe_log(f"[history] chat {chat_id[:8]}: the user turn's meta could not be read ({ex})"
+                     + ("; retrying" if not attempt else "; its provenance is unknown"))
+            if not attempt:
+                await asyncio.sleep(META_READ_RETRY_S)
+    return None
 
 
 async def _answers_an_inter_session_row(metadata: dict) -> bool:
     """Whether this request's user turn is a row the Pipe wrote: only a regenerate of the reply under it
     asks for that. Open WebUI's own `send_message` rows carry no mark and go to the agent as before."""
-    return bool((await _user_turn_meta(metadata)).get(ROW_META_MARK))
+    return bool((await _user_turn_meta(metadata) or {}).get(ROW_META_MARK))
 
 
 def _internal_type(meta) -> str | None:
     """None for a message someone typed; for one Open WebUI marks internal (`meta.internal`: its
-    `send_message` rows, sub-agent and timer reports), its `meta.type`, or "" without one (ELI-593)."""
+    `send_message` rows, sub-agent and timer reports), its `meta.type`, or "" without one (ELI-593).
+    A meta that could not be read (None) is INTERNAL_UNKNOWN: fail closed, never claimed as typed."""
+    if meta is None:
+        return INTERNAL_UNKNOWN
     if not isinstance(meta, dict) or meta.get("internal") is not True:
         return None
     kind = meta.get("type")
     return kind if isinstance(kind, str) else ""
+
