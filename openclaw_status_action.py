@@ -6985,8 +6985,11 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
   const CFG = __OPENCLAW_COMPOSER_CONFIG__;
   const KEY = '__openclawComposerBtn';
+  // Kept across a replacement of this script: a click in flight still finds its page.
+  let keptPageId = null;
   try {
     const prev = window[KEY];
+    keptPageId = window.__openclawPageId || null;
     if (prev && prev.version === CFG.version) {
       if (typeof prev.configure === 'function') prev.configure(CFG);
       return;
@@ -7017,6 +7020,9 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     prefixes: [],
     // Informational only: the Action does not use it for the status path.
     sessionId: null,
+    // This page's own id, sent with every Status request: the dialog opens
+    // on this page only, not on the user's other pages (ELI-600).
+    pageId: keptPageId || (Math.random().toString(36).slice(2) + Date.now().toString(36)),
     cache: {},
     // chat id -> its model, from the deliveries.
     models: {},
@@ -7140,7 +7146,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
         'Authorization': 'Bearer ' + token(),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(Object.assign({ page_id: state.pageId }, body)),
     }).then(function (r) {
       if (r && !r.ok) {
         return r.json().catch(function () { return {}; }).then(function (j) {
@@ -7507,6 +7513,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   try {
+    window.__openclawPageId = state.pageId;
     window[KEY] = {
       version: CFG.version,
       configure: configure,
@@ -7678,6 +7685,12 @@ async def _get_action_connection(valves_getter):
 _MODAL_OPEN_JS_TEMPLATE = r"""
 (function() {
   const IDENTITY = __OPENCLAW_IDENTITY__;
+  // The Action's events reach every page of the user (Open WebUI emits to the
+  // user's room), so a page that did not ask for this dialog ignores it. The
+  // composer's page id rides on the open request; the native action button
+  // sends none, and then every page shows it (the dialog-id guard on each
+  // fill and the Action's one-follow-per-dialog rule bound that).
+  if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
   const existing = document.getElementById('openclaw-status-modal-root');
   if (existing) existing.remove();
 
@@ -7848,7 +7861,25 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   // The dialog's own requests back to this same Action, the way
   // triggerCompact() makes one: same-origin, OWUI's stored token, and the
   // opening click's identity, so the Action's pushed fills reach this tab.
+  //
+  // Capped, as a seatbelt: at most ASK_MAX asks per ASK_WINDOW_MS for this
+  // dialog; past it the dialog stops asking for good (closing it still tells
+  // the Action) and every later ask rejects, so no loop can flood the server.
+  const ASK_MAX = 30;
+  const ASK_WINDOW_MS = 10000;
+  const askTimes = [];
+  let askHalted = false;
   function askAction(extra) {
+    if (!(extra && extra.mode === 'status-closed')) {
+      if (askHalted) return Promise.reject(new Error('status asks halted'));
+      const now = Date.now();
+      while (askTimes.length && now - askTimes[0] > ASK_WINDOW_MS) askTimes.shift();
+      if (askTimes.length >= ASK_MAX) {
+        askHalted = true;
+        return Promise.reject(new Error('status asks halted'));
+      }
+      askTimes.push(now);
+    }
     return fetch('/api/chat/actions/openclaw_status_action', {
       method: 'POST',
       headers: {
@@ -9875,17 +9906,19 @@ def _render_scheduled_stale_js() -> str:
     return _SCHEDULED_STALE_JS.replace("__OPENCLAW_TEXT__", _json_for_js(_SCHEDULED_STALE_TEXT))
 
 
-async def _changed_or_ended(changed: asyncio.Event, dialog: dict) -> bool:
+async def _changed_or_ended(changed: asyncio.Event, dialog: dict, superseded: asyncio.Event) -> bool:
     """Wait for `changed` (a `cron` event, a reconnect, a close of the
-    connection) or the dialog's end; True only for a change to an open dialog."""
-    waits = [asyncio.ensure_future(changed.wait()), asyncio.ensure_future(dialog["closed"].wait())]
+    connection), the dialog's end, or a newer ask for the same dialog
+    (`superseded`); True only for a change to an open dialog this ask still follows."""
+    waits = [asyncio.ensure_future(changed.wait()), asyncio.ensure_future(dialog["closed"].wait()),
+             asyncio.ensure_future(superseded.wait())]
     try:
         await asyncio.wait(waits, timeout=max(dialog["expires"] - time.time(), 0),
                            return_when=asyncio.FIRST_COMPLETED)
     finally:
         for w in waits:
             w.cancel()
-    return changed.is_set() and not dialog["closed"].is_set()
+    return changed.is_set() and not dialog["closed"].is_set() and not superseded.is_set()
 
 
 def _render_thinking_fill_js(data: dict) -> str:
@@ -9930,9 +9963,24 @@ def _dialog_open(user_id: str, session_key: str) -> tuple:
     dialog_id = uuid.uuid4().hex
     dialog = {"user": user_id, "session": session_key, "closed": asyncio.Event(),
               "expires": now + _DIALOG_FOLLOW_MAX_S, "rows": [], "total": 0,
-              "pending": False, "tapped": False, "subagents_sent": None}
+              "pending": False, "tapped": False, "subagents_sent": None, "sched_stop": None}
     _open_dialogs[dialog_id] = dialog
     return dialog_id, dialog
+
+
+def _for_dialog(code: str, dialog_id) -> str:
+    """`code` as one that runs only on the page showing dialog `dialog_id`.
+    Open WebUI emits to every page of the user, so each fill names its dialog:
+    a page with no dialog, or another one, ignores it (ELI-600)."""
+    return ("(function(){const S=window.__openclawStatus;"
+            f"if(!S||!S.identity||S.identity.dialogId!=={_json_for_js(dialog_id)})return;"
+            f"{code}\n}})();")
+
+
+def _dialog_emitter(__event_emitter__, dialog_id):
+    async def emit(code):
+        await __event_emitter__({"type": "execute", "data": {"code": _for_dialog(code, dialog_id)}})
+    return emit
 
 
 def _dialog_of(body: dict, user_id: str):
@@ -10756,6 +10804,8 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
+        # One line per request: a flood is then countable by mode (ELI-600).
+        pipe_log(f"[status-action] request mode={mode or 'status'} dialog={str(body.get('dialogId') or '-')[:8]}")
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)
         if mode == "subagent-detail":
@@ -10848,7 +10898,9 @@ class Action:
             previous["closed"].set()
         dialog_id, dialog = _dialog_open(user_id, session_key)
 
-        async def emit(code):
+        emit = _dialog_emitter(__event_emitter__, dialog_id)
+
+        async def emit_raw(code):
             await __event_emitter__({"type": "execute", "data": {"code": code}})
 
         if show_loading:
@@ -10858,14 +10910,18 @@ class Action:
                 "sessionId": body.get("session_id"),
                 "owuiModel": body.get("model"),
                 "dialogId": dialog_id,
+                "pageId": body.get("page_id"),
                 "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, session_key),
                 "subagentPollMs": int(_SUBAGENT_POLL_INTERVAL_S * 1000),
                 "backgroundPollMs": int(_BACKGROUND_POLL_INTERVAL_S * 1000),
             }
-            await emit(_render_modal_open_js(identity))
+            await emit_raw(_render_modal_open_js(identity))
         else:
-            # Post-compact refresh: put the sections back first.
-            await emit(_RESET_SECTIONS_JS.replace("__OPENCLAW_DIALOG_ID__", _json_for_js(dialog_id)))
+            # Post-compact refresh: put the sections back first (named by the
+            # dialog it replaces: the page still shows that one).
+            await emit_raw(_for_dialog(
+                _RESET_SECTIONS_JS.replace("__OPENCLAW_DIALOG_ID__", _json_for_js(dialog_id)),
+                body.get("dialogId")))
 
         thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit))
 
@@ -11219,8 +11275,7 @@ class Action:
         user_id = (__user__ or {}).get("id") or "unknown"
         dialog = _dialog_of(body, user_id)
 
-        async def emit(code):
-            await __event_emitter__({"type": "execute", "data": {"code": code}})
+        emit = _dialog_emitter(__event_emitter__, body.get("dialogId"))
 
         if dialog is None:
             await emit(_render_subagents_fill_js({"error": "This dialog is out of date: open it again."}))
@@ -11252,8 +11307,7 @@ class Action:
         chat_id = body.get("chat_id")
         user_id = (__user__ or {}).get("id") or "unknown"
 
-        async def emit(code):
-            await __event_emitter__({"type": "execute", "data": {"code": code}})
+        emit = _dialog_emitter(__event_emitter__, body.get("dialogId"))
 
         if not chat_id:
             return {"status": "error", "detail": "missing chat_id"}
@@ -11281,17 +11335,22 @@ class Action:
         user_id = (__user__ or {}).get("id") or "unknown"
         dialog = _dialog_of(body, user_id)
 
-        async def emit(code):
-            await __event_emitter__({"type": "execute", "data": {"code": code}})
+        emit = _dialog_emitter(__event_emitter__, body.get("dialogId"))
 
         if dialog is None:
             # Another worker's dialog, or one this worker forgot: say so.
             await emit(_render_section_error_js("scheduled", "This dialog is out of date: open it again."))
             return {"status": "error", "detail": "unknown dialog"}
         session_key = dialog["session"]
+        # One follow per dialog: a newer ask (a second page showing the same
+        # dialog, a retry) ends this one without a fill, so parked asks never
+        # pile up, and fills cannot multiply with the pages (ELI-600).
+        if dialog["sched_stop"] is not None:
+            dialog["sched_stop"].set()
+        superseded = dialog["sched_stop"] = asyncio.Event()
 
         def ended() -> bool:
-            return dialog["closed"].is_set() or time.time() >= dialog["expires"]
+            return dialog["closed"].is_set() or superseded.is_set() or time.time() >= dialog["expires"]
 
         # Every wait here is on an event: a `cron` event, the connection's
         # reconnect (hello) or close, the dialog's close, or its follow bound.
@@ -11311,19 +11370,19 @@ class Action:
                 if not stale:
                     stale = True
                     await emit(_render_scheduled_stale_js())
-                if not await _changed_or_ended(back, dialog):
+                if not await _changed_or_ended(back, dialog, superseded):
                     return {"status": "ok"}
                 continue
             # Compared and taken with no await between: a change after it sets the event.
             if not waited and not stale and body.get("revision") == _cron_token(conn):
                 waited = True
-                if not await _changed_or_ended(conn.cron_event(), dialog):
+                if not await _changed_or_ended(conn.cron_event(), dialog, superseded):
                     return {"status": "ok"}
                 continue        # read through a live connection: this one may have closed
             break
         data = await _scheduled_data(conn, asyncio.ensure_future(_read_scheduled(conn, session_key)),
                                      session_key, user_id, source)
-        if dialog["closed"].is_set():
+        if ended():
             return {"status": "ok"}
         await emit(_render_scheduled_fill_js(data))
         return {"status": "ok"}

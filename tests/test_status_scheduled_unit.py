@@ -349,6 +349,39 @@ class FollowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connect.await_count, 2)
         self.assertEqual([r["title"] for r in _fill(emitted)["rows"]], ["mine"])
 
+    async def test_a_newer_ask_for_the_dialog_ends_the_older_one_without_a_fill(self):
+        """ELI-600: one follow per dialog. A second page showing the same
+        dialog (or a retry) asks again; the parked ask before it ends silently,
+        so asks never pile up and one cron event is one fill."""
+        conn = _Conn([_job("mine")])
+        dialog_id, _dialog = self.dialog()
+        old, old_emitted = await self.ask(conn, dialog_id, action._cron_token(conn))
+        new, new_emitted = await self.ask(conn, dialog_id, action._cron_token(conn))
+        self.assertEqual(await asyncio.wait_for(old, 5), {"status": "ok"})      # ended by the newer ask
+        self.assertIsNone(_fill(old_emitted))
+        self.assertFalse(new.done())
+        self.assertEqual(conn.calls, [])
+        conn.cron_changed()
+        self.assertEqual(await asyncio.wait_for(new, 5), {"status": "ok"})
+        self.assertIsNone(_fill(old_emitted))
+        self.assertEqual([r["title"] for r in _fill(new_emitted)["rows"]], ["mine"])
+
+    async def test_a_fill_runs_only_on_the_page_showing_its_dialog(self):
+        """ELI-600: Open WebUI emits to every page of the user, so each fill
+        names its dialog; a page with no dialog, or another one, ignores it."""
+        conn = _Conn([_job("mine")])
+        dialog_id, _dialog = self.dialog()
+        task, emitted = await self.ask(conn, dialog_id, "fake:old")
+        await asyncio.wait_for(task, 5)
+        (code,) = _emitted_codes(emitted)
+        self.assertIn(json.dumps(dialog_id), code.split("openclaw-status-section-scheduled")[0])
+        shown = {}
+        for page, shows in (("mine", dialog_id), ("other", "d-other"), ("none", None)):
+            opener = _render_modal_open_js({**IDENTITY, "dialogId": shows}) if shows else ""
+            seen = run_page(_GUARD_PAGE_JS, {"now": NOW, "open": opener, "fill": code})
+            shown[page] = "mine" in seen["scheduled"]
+        self.assertEqual(shown, {"mine": True, "other": False, "none": False})
+
     async def test_a_closed_dialog_with_a_changed_revision_is_not_read(self):
         conn = _Conn([_job("mine")])
         dialog_id, dialog = self.dialog()
@@ -421,6 +454,16 @@ setTimeout(() => {
 """
 
 IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x", "dialogId": "d1"}
+
+# One page: its dialog (if it shows one), then a fill emitted for dialog X.
+_GUARD_PAGE_JS = _FAKE_DOM_JS + r"""
+global.localStorage = { getItem: () => 'tok' };
+global.fetch = () => Promise.resolve({});
+if (input.open) run(input.open);
+run(input.fill);
+const el = document.getElementById('openclaw-status-section-scheduled');
+console.log(JSON.stringify({ scheduled: el ? el.textContent : '' }));
+"""
 
 
 class PageTests(unittest.TestCase):
