@@ -3,7 +3,7 @@
 The Gateway sends `thinking` events ({text, delta, isReasoningSnapshot}) when the claude process is started with
 `--thinking-display summarized`; without it they carry only `progressTokens`. The renderer turns the text into a
 Responses `reasoning` item (Open WebUI draws it as a `<details type="reasoning">` block, open while it streams)
-for the owner's chats only (`SHOW_THINKING` valve, `OWNER_USERS`). The thinking text is never part of the reply
+for every user's chat (`SHOW_THINKING` valve). The thinking text is never part of the reply
 text and never in the Pipe's logs."""
 import asyncio
 import unittest
@@ -122,43 +122,31 @@ class ThinkingRendererTests(unittest.TestCase):
 
 
 class ThinkingVisibleTests(unittest.IsolatedAsyncioTestCase):
-    """Who sees it: the SHOW_THINKING valve, and only the owners (OWNER_USERS), never everyone when that is empty."""
+    """Who sees it (Eliav, 2026-12-05): every user's chat while SHOW_THINKING is on; nobody when it is off; never the
+    shared thread of a channel. OWNER_USERS plays no part."""
 
     def valves(self, show=True):
         return mock.Mock(SHOW_THINKING=show)
 
-    async def visible(self, *, owners, valves=None, session=SESSION):
-        async def setting(_conn):
-            return owners
-        with mock.patch.object(ocp, "_owner_users_setting", setting):
+    async def visible(self, *, valves=None, session=SESSION):
+        async def no_owner_read(_conn):
+            raise AssertionError("OWNER_USERS is not read for the thinking")
+        with mock.patch.object(ocp, "_owner_users_setting", no_owner_read):
             return await ocp._thinking_visible(object(), session, valves or self.valves())
 
     async def test_the_owner_sees_it(self):
-        self.assertTrue(await self.visible(owners="2d206eab-acac-4945-bd2f-7e8b6365de8c"))
+        self.assertTrue(await self.visible())
 
-    async def test_another_user_does_not(self):
-        self.assertFalse(await self.visible(owners="someone-else"))
+    async def test_another_users_chat_gets_it_too(self):
+        self.assertTrue(await self.visible(session="agent:main:openwebui-22222222-2222-4222-8222-222222222222-c1"))
 
-    async def test_no_owner_list_does_not_make_everyone_an_owner_here(self):
-        self.assertFalse(await self.visible(owners=""))
-
-    async def test_an_unreadable_list_is_off(self):
-        self.assertFalse(await self.visible(owners=None))
-
-    async def test_the_valve_turns_it_off_for_the_owner_too(self):
-        self.assertFalse(await self.visible(owners="2d206eab-acac-4945-bd2f-7e8b6365de8c", valves=self.valves(False)))
+    async def test_the_valve_turns_it_off_for_everyone(self):
+        for session in (SESSION, "agent:main:openwebui-22222222-2222-4222-8222-222222222222-c1"):
+            with self.subTest(session=session):
+                self.assertFalse(await self.visible(valves=self.valves(False), session=session))
 
     async def test_a_channel_thread_never(self):
-        self.assertFalse(await self.visible(owners="2d206eab-acac-4945-bd2f-7e8b6365de8c",
-                                            session="agent:main:openwebui:channel:abc:thread:t1"))
-
-    async def test_the_owner_list_is_read_once_so_a_change_between_reads_cannot_show_it_to_everyone(self):
-        reads = iter(["someone-else", ""])   # the second read of the old code saw an empty list: "everyone"
-
-        async def setting(_conn):
-            return next(reads, "")
-        with mock.patch.object(ocp, "_owner_users_setting", setting):
-            self.assertFalse(await ocp._thinking_visible(object(), SESSION, self.valves()))
+        self.assertFalse(await self.visible(session="agent:main:openwebui:channel:abc:thread:t1"))
 
 
 class ThinkingSurvivesTheTranscriptRebuildTests(unittest.TestCase):
