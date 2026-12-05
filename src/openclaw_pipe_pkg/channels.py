@@ -49,6 +49,7 @@ _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it
 # `_channel_run` outcomes. Another turn had the message: nothing to post.
 _CHANNEL_LOG_DETAIL_CHARS = 160
 _CHANNEL_STOP_REPLY_S = 20
+_CHANNEL_ACTIVE_FIELD = "active"
 _CHANNEL_STOP_COMMAND = "/stop"
 _CHANNEL_RUN_STARTED = "started"
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
@@ -429,6 +430,10 @@ def _channel_bypass_command(text: str) -> bool:
             and len(refs) <= 1 and not (set(refs) & _CHANNEL_MODEL_SUBCOMMANDS))
 
 
+def _is_bare_stop(message) -> bool:
+    return ((message or {}).get("content") or "").strip().lower() == _CHANNEL_STOP_COMMAND
+
+
 async def _channel_owner_command(valves, message) -> "str | None":
     """The text of a thread message, exactly as typed, when it is an allowed Gateway command (`/status`,
     `/think high`; `_CHANNEL_BYPASS_COMMANDS`) from a user in OWNER_USERS; else None. With OWNER_USERS empty
@@ -472,6 +477,15 @@ async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict
     return "posted" if reply else status
 
 
+def _channel_mark(state_dir: str, root: str, **fields) -> None:
+    """Raise fields of a followed thread's saved state (never lower one)."""
+    with _channel_state(state_dir) as st:
+        t = st["threads"].get(root)
+        if t is not None:
+            for k, v in fields.items():
+                t[k] = max(t.get(k, 0), v)
+
+
 async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: dict, pending: list,
                              *, use_judge: bool = True, post=None) -> str:
     """Judge, maybe run, maybe post. Returns "judged-no", "skip", "posted",
@@ -500,11 +514,7 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
         verdict = await _channel_judge(conn, key, tail, owner=owner, name=thread.get("model_name") or "")
 
     def mark(**fields):
-        with _channel_state(state_dir) as st:
-            t = st["threads"].get(root)
-            if t is not None:
-                for k, v in fields.items():
-                    t[k] = max(t.get(k, 0), v)
+        _channel_mark(state_dir, root, **fields)
 
     if verdict is False:
         mark(judged=newest["created_at"], active=newest["created_at"])
@@ -547,6 +557,7 @@ class _ChannelWatcher:
         self.conn_getter = conn_getter or (lambda: _get_gateway_connection(self.valves_getter))
         self.now = now
         self.busy = set()
+        self.stopped = set()   # ids of the `/stop` messages already sent (see `tick`)
 
     function_state = _ComposerWatcher.function_state
 
@@ -579,6 +590,14 @@ class _ChannelWatcher:
                 pending = [m for m in rows if m["parent_id"] == root and m["created_at"] > t.get("judged", 0)
                            and _channel_trigger(m, followed=threads,
                                                 bot_message_ids=bot_ids) == "judge"]
+                # An owner's bare `/stop` is for the run going on, ours included: it does not wait for the thread's
+                # turn (`busy`) or the debounce, goes on its own task, and is no longer a message to follow up.
+                for m in pending:
+                    if m["id"] not in self.stopped and _is_bare_stop(m) \
+                            and await _channel_owner_command(valves, m) is not None:
+                        self.stopped.add(m["id"])
+                        spawn_background(self._handle_stop(valves, state_dir, root, t, m))
+                pending = [m for m in pending if m["id"] not in self.stopped]
                 if not pending or root in self.busy:
                     continue
                 if self.now() - pending[-1]["created_at"] < debounce_ns:
@@ -586,6 +605,20 @@ class _ChannelWatcher:
                 self.busy.add(root)
                 spawn_background(self._handle(valves, state_dir, root, t, pending))
         return followed
+
+    async def _handle_stop(self, valves, state_dir, root, thread, message):
+        try:
+            conn = await self.conn_getter()
+            key = _channel_session_key(getattr(valves, "AGENT_ID", "main") or "main", thread["channel"], root)
+
+            def mark(**fields):
+                # Only that the thread is still in use: the messages before the stop stay to be judged.
+                if _CHANNEL_ACTIVE_FIELD in fields:
+                    _channel_mark(state_dir, root, **{_CHANNEL_ACTIVE_FIELD: fields[_CHANNEL_ACTIVE_FIELD]})
+            await _channel_owner_command_turn(conn, key, _CHANNEL_STOP_COMMAND, message, thread, root,
+                                              still_needed=lambda: True, mark=mark, post=_channel_post_reply)
+        except Exception as ex:
+            pipe_log(f"[channels] /stop in thread {root[:8]} failed: {ex!r}")
 
     async def _handle(self, valves, state_dir, root, thread, pending):
         try:

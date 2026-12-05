@@ -845,6 +845,52 @@ class WatcherTests(ChannelCase):
         await self.tick(w)
         self.assertEqual(w.handled, [])
 
+    def stop_watcher(self, now, owners=ALICE):
+        """A watcher whose `/stop` dispatches are recorded: (root, message id)."""
+        w = self.watcher(now)
+        w.valves_getter().OWNER_USERS = owners
+        w.stops = []
+
+        async def handle_stop(valves, state_dir, root, thread, message):
+            w.stops.append((root, message["id"]))
+        w._handle_stop = handle_stop
+        p = mock.patch.object(openclaw_pipe, "_user_email", mock.AsyncMock(return_value=None))
+        p.start()
+        self.addCleanup(p.stop)
+        return w
+
+    async def test_an_owners_stop_does_not_wait_for_our_own_running_turn_or_the_debounce(self):
+        """The main case for /stop is the turn this Pipe is running in the thread (`busy`): behind it, the stop
+        would land after the run it was to stop."""
+        self.follow(at=5)
+        self.chan.messages = [msg("s", 10, parent=ROOT, text="/stop")]
+        w = self.stop_watcher(11)          # 1 s after the message: inside the 15 s debounce
+        w.busy.add(ROOT)
+        await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s")])
+        await self.tick(w)                 # the next pass does not send it again
+        self.assertEqual(w.stops, [(ROOT, "s")])
+        self.assertEqual(w.handled, [])
+
+    async def test_a_stop_is_no_message_to_follow_up_but_the_others_still_are(self):
+        self.follow(at=5)
+        self.chan.messages = [msg("a", 10, parent=ROOT, text="one"), msg("s", 11, parent=ROOT, text="/stop"),
+                              msg("b", 12, parent=ROOT, text="two")]
+        w = self.stop_watcher(100)
+        await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s")])
+        self.assertEqual(w.handled, [(ROOT, ["a", "b"])])
+
+    async def test_only_an_owners_bare_stop_goes_past_the_running_turn(self):
+        self.follow(at=5)
+        for who, text in ((BOB, "/stop"), (ALICE, "/stop now"), (ALICE, "/compact"), (ALICE, "please /stop")):
+            with self.subTest(who=who, text=text):
+                self.chan.messages = [msg("s", 10, user=who, parent=ROOT, text=text)]
+                w = self.stop_watcher(11)
+                w.busy.add(ROOT)
+                await self.tick(w)
+                self.assertEqual((w.stops, w.handled), ([], []))   # waits for its turn like any message
+
     async def test_another_copy_of_the_pipe_leaves_this_copys_threads_alone(self):
         self.follow(at=5, function="openclaw_gateway_private")
         self.chan.messages = [msg("a", 10, parent=ROOT)]
