@@ -2129,14 +2129,17 @@ def _is_run_assistant_message(message, run_id: str) -> bool:
 
     Includes the media message the Gateway appends, keyed
     `<run id>:assistant-media[:n]` with no `runId` (2026.10.10,
-    appendInjectedAssistantMessageToTranscript)."""
+    appendInjectedAssistantMessageToTranscript), and the delivery mirror of a
+    background task's completion run, keyed
+    `<run id>:agent-loop:generated-media-host-transcript` (ELI-605)."""
     if not isinstance(message, dict) or message.get("role") != "assistant" or not run_id:
         return False
     meta = message.get("__openclaw") if isinstance(message.get("__openclaw"), dict) else {}
     if run_id in (meta.get("runId"), message.get("runId")):
         return True
     media_key = f"{run_id}:assistant-media"
-    return any(isinstance(key, str) and (key == media_key or key.startswith(media_key + ":"))
+    mirror_key = f"{run_id}:agent-loop:generated-media-host-transcript"
+    return any(isinstance(key, str) and (key in (media_key, mirror_key) or key.startswith(media_key + ":"))
                for key in (meta.get("idempotencyKey"), message.get("idempotencyKey")))
 
 
@@ -9315,7 +9318,7 @@ def _history_events(messages: list):
     (`toolCall` blocks plus `toolResult` messages).
 
     A claude-cli closer repeats its run's text, so it counts only when the
-    run carried none, and in place. Text after a tool call gets the live
+    run carried none or the closer says more than the run did, and in place. Text after a tool call gets the live
     stream's separator (`sawToolUseSinceText`). A `message` tool send's
     duplicate record is shown once (ELI-324). Claude Code's `<synthetic>`
     placeholder is skipped: as text it hid the closer after it (ELI-512)."""
@@ -9334,7 +9337,13 @@ def _history_events(messages: list):
             continue
         if _is_closing_message(message):
             closing = ((_history_item(message) or {}).get("text") or "").strip()
-            if not run_text and closing and closing not in _SILENT_SENTINELS:
+            # The closer repeats what the run's messages said (all of it, or all of it with a steered
+            # message's answer around it), so it is shown only when it has nothing in common with it: a run
+            # with no text, or a final text claude-cli did not import as a message of its own (a
+            # completion run's: its closer is the final text alone, ELI-605).
+            said, whole = " ".join(text.split()), " ".join(closing.split())
+            if closing and closing not in _SILENT_SENTINELS and (
+                    not run_text or not (whole in said or said in whole)):
                 delta = _message_boundary_separator(text, closing) + closing
                 text, tool_since_text = text + delta, False
                 yield {"stream": "assistant", "data": {"delta": delta}}

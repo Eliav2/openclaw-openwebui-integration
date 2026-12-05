@@ -484,14 +484,17 @@ def _is_run_assistant_message(message, run_id: str) -> bool:
 
     Includes the media message the Gateway appends, keyed
     `<run id>:assistant-media[:n]` with no `runId` (2026.10.10,
-    appendInjectedAssistantMessageToTranscript)."""
+    appendInjectedAssistantMessageToTranscript), and the delivery mirror of a
+    background task's completion run, keyed
+    `<run id>:agent-loop:generated-media-host-transcript` (ELI-605)."""
     if not isinstance(message, dict) or message.get("role") != "assistant" or not run_id:
         return False
     meta = message.get("__openclaw") if isinstance(message.get("__openclaw"), dict) else {}
     if run_id in (meta.get("runId"), message.get("runId")):
         return True
     media_key = f"{run_id}:assistant-media"
-    return any(isinstance(key, str) and (key == media_key or key.startswith(media_key + ":"))
+    mirror_key = f"{run_id}:agent-loop:generated-media-host-transcript"
+    return any(isinstance(key, str) and (key in (media_key, mirror_key) or key.startswith(media_key + ":"))
                for key in (meta.get("idempotencyKey"), message.get("idempotencyKey")))
 
 

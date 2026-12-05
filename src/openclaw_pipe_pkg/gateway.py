@@ -4162,7 +4162,7 @@ def _history_events(messages: list):
     (`toolCall` blocks plus `toolResult` messages).
 
     A claude-cli closer repeats its run's text, so it counts only when the
-    run carried none, and in place. Text after a tool call gets the live
+    run carried none or the closer says more than the run did, and in place. Text after a tool call gets the live
     stream's separator (`sawToolUseSinceText`). A `message` tool send's
     duplicate record is shown once (ELI-324). Claude Code's `<synthetic>`
     placeholder is skipped: as text it hid the closer after it (ELI-512)."""
@@ -4181,7 +4181,13 @@ def _history_events(messages: list):
             continue
         if _is_closing_message(message):
             closing = ((_history_item(message) or {}).get("text") or "").strip()
-            if not run_text and closing and closing not in _SILENT_SENTINELS:
+            # The closer repeats what the run's messages said (all of it, or all of it with a steered
+            # message's answer around it), so it is shown only when it has nothing in common with it: a run
+            # with no text, or a final text claude-cli did not import as a message of its own (a
+            # completion run's: its closer is the final text alone, ELI-605).
+            said, whole = " ".join(text.split()), " ".join(closing.split())
+            if closing and closing not in _SILENT_SENTINELS and (
+                    not run_text or not (whole in said or said in whole)):
                 delta = _message_boundary_separator(text, closing) + closing
                 text, tool_since_text = text + delta, False
                 yield {"stream": "assistant", "data": {"delta": delta}}
