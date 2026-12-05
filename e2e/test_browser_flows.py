@@ -2849,8 +2849,9 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         replies = page.locator("button", has_text="Replies")
         replies.first.wait_for(timeout=TURN_MS)
         replies.first.click()
-        first_line = stop_reply.strip().splitlines()[0][:40]
-        _wait(page, f"() => document.body.innerText.includes({json.dumps(first_line)})",
+        # Without the backticks: Open WebUI renders `/stop` as code, and innerText has no markdown.
+        shown = "stopped the turn running in this thread"
+        _wait(page, f"() => document.body.innerText.includes({json.dumps(shown)})",
               "the stop's reply, visible in the thread")
 
         # The run was aborted, not finished: letting its command end gives no second model request and no answer.
