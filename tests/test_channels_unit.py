@@ -366,6 +366,17 @@ def final(t):
 
 
 class RunTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_silent_closing_message_suppresses_a_streamed_draft(self):
+        """The turn's closing message is the reply: when it says the run ended silent, the draft that streamed is not."""
+        end = {"type": openclaw_pipe._ROW_MARKER_TYPE, "row": {"hasActiveRun": False, "lastRunId": "chanfollow-x"}}
+        for found, whole, expected in ((True, None, ("started", None)), (True, "Final.", ("started", "Final.")),
+                                       (False, None, ("started", "Draft"))):
+            with self.subTest(found=found, whole=whole), \
+                    mock.patch.object(openclaw_pipe, "_history_text_for_run", return_value=(found, whole)):
+                conn = FakeRunConn("started", [delta("Draft"), end])
+                self.assertEqual(await asyncio.wait_for(
+                    _channel_run(conn, "k", "m", "chanfollow-x", owner=True), 2), expected)
+
     async def test_a_turn_that_ends_without_a_reply_logs_why(self):
         """A follow-up that fails used to be silent in the log (#443's red e2e had to be guessed at)."""
         cases = {
@@ -895,13 +906,16 @@ class WatcherTests(ChannelCase):
         w.valves_getter().OWNER_USERS = owners
         w.stops = []
 
-        w.release_stop = None   # an Event: the stop stays in flight until it is set
+        w.release_stop = None   # an Event: every stop stays in flight until it is set
+        w.release = {}          # message id -> an Event: that stop stays in flight until it is set
 
         async def handle_stop(valves, state_dir, root, thread, message):
             w.stops.append((root, message["id"]))
             if w.release_stop is not None:
                 await w.release_stop.wait()
-            w.stopping.discard(root)
+            if message["id"] in w.release:
+                await w.release[message["id"]].wait()
+            w._stop_done(root)
         w._handle_stop = handle_stop
         p = mock.patch.object(openclaw_pipe, "_user_email", mock.AsyncMock(return_value=None))
         p.start()
@@ -967,10 +981,69 @@ class WatcherTests(ChannelCase):
             await self.tick(second)
             self.assertEqual((second.stops, second.handled), ([], []), later)
 
+    async def test_two_stops_in_one_pass_send_one_and_take_both(self):
+        self.follow(at=5)
+        self.chan.messages = [msg("s1", 10, parent=ROOT, text="/stop"), msg("s2", 11, parent=ROOT, text="/stop")]
+        w = self.stop_watcher(100)
+        await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s2")])
+        self.assertEqual(self.state()["threads"][ROOT]["stops"], ["s1", "s2"])
+        await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s2")])
+
+    async def test_a_failed_save_leaves_the_stop_to_the_next_pass(self):
+        """The id is taken only once it is saved: a state-lock failure must not make this watcher skip the stop for good."""
+        self.follow(at=5)
+        self.chan.messages = [msg("s", 10, parent=ROOT, text="/stop")]
+        w = self.stop_watcher(100)
+        real = openclaw_pipe._channel_remember_stop
+        with mock.patch.object(openclaw_pipe, "_channel_remember_stop", side_effect=OSError("lock")):
+            with self.assertRaises(OSError):
+                await w.tick()
+        self.assertEqual((w.stops, w.stopped, w.stopping), ([], set(), {}))
+        with mock.patch.object(openclaw_pipe, "_channel_remember_stop", real):
+            await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s")])
+
+    async def test_overlapping_stops_keep_the_thread_held_until_the_last_is_over(self):
+        self.follow(at=5)
+        self.chan.messages = [msg("s1", 10, parent=ROOT, text="/stop")]
+        w = self.stop_watcher(100)
+        w.release = {"s1": asyncio.Event(), "s2": asyncio.Event()}
+        await self.tick(w)
+        self.chan.messages += [msg("s2", 20, parent=ROOT, text="/stop"), msg("x", 21, parent=ROOT, text="more")]
+        w.now = lambda: 200 * S
+        await self.tick(w)
+        self.assertEqual(w.stops, [(ROOT, "s1"), (ROOT, "s2")])
+        self.assertEqual(w.stopping, {ROOT: 2})
+        w.release["s1"].set()
+        await asyncio.sleep(0)
+        await self.tick(w)
+        self.assertEqual((w.handled, w.stopping), ([], {ROOT: 1}))   # the second stop is still going out
+        w.release["s2"].set()
+        await asyncio.sleep(0)
+        await self.tick(w)
+        self.assertEqual(w.handled, [(ROOT, ["x"])])
+
+    async def test_a_stop_that_cannot_reach_the_gateway_says_it_was_not_sent(self):
+        self.follow(at=5)
+        thread = self.state()["threads"][ROOT]
+        w = self.watcher(100)
+        w.conn_getter = mock.AsyncMock(side_effect=OSError("down"))
+        w.stopping[ROOT] = 1
+        posted = []
+
+        async def post(*args):
+            posted.append(args)
+        with mock.patch.object(openclaw_pipe, "_channel_post_reply", post):
+            await w._handle_stop(w.valves_getter(), self.tmp, ROOT, thread, msg("s", 10, parent=ROOT, text="/stop"))
+        self.assertEqual([p[-1] for p in posted], ["`/stop`: not sent, the Gateway could not be reached"])
+        self.assertEqual(w.stopping, {})
+
     async def test_the_saved_stop_ids_are_bounded(self):
         self.follow(at=5)
         for i in range(60):
-            openclaw_pipe._channel_remember_stop(self.tmp, ROOT, f"s{i}")
+            openclaw_pipe._channel_remember_stop(self.tmp, ROOT, [f"s{i}"], 0)
         stops = self.state()["threads"][ROOT]["stops"]
         self.assertEqual((len(stops), stops[-1]), (50, "s59"))
 

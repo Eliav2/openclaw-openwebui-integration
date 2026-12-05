@@ -17547,8 +17547,10 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
                              "using the streamed text")
                     return ("started", text) if text else _channel_run_failed(run_id, "no text and no readable transcript")
                 found, whole = _history_text_for_run(hist, run_id)
-                if found or text:
-                    return "started", whole or text
+                if found:
+                    return "started", whole   # a silent closing message (None) suppresses a streamed draft
+                if text:
+                    return "started", text
                 return _channel_run_failed(run_id, "the run ended with no text in the transcript")
             continue
         payload = msg.get("payload") or {}
@@ -17643,14 +17645,16 @@ def _channel_mark(state_dir: str, root: str, **fields) -> None:
                 t[k] = max(t.get(k, 0), v)
 
 
-def _channel_remember_stop(state_dir: str, root: str, message_id: str) -> None:
-    """Save that an owner's `/stop` was sent, so a new watcher (an Open WebUI restart, the Pipe saved again)
-    does not send it a second time while it is still among the thread's pending messages."""
+def _channel_remember_stop(state_dir: str, root: str, message_ids: list, judged_at: int) -> None:
+    """Save, in one write, that owner `/stop`s were taken (their ids, so a new watcher: an Open WebUI restart, the Pipe
+    saved again, does not send one a second time while it is among the pending messages) and that the thread's
+    messages up to the last of them are judged. All or nothing: a failed save leaves them all to the next poll."""
     with _channel_state(state_dir) as st:
         t = st["threads"].get(root)
         if t is not None:
-            stops = [i for i in t.get("stops", []) if i != message_id] + [message_id]
+            stops = [i for i in t.get("stops", []) if i not in message_ids] + list(message_ids)
             t["stops"] = stops[-_CHANNEL_STOPS_KEPT:]
+            t["judged"] = max(t.get("judged", 0), judged_at)
 
 
 async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: dict, pending: list,
@@ -17725,7 +17729,7 @@ class _ChannelWatcher:
         self.now = now
         self.busy = set()
         self.stopped = set()   # ids of the `/stop` messages sent by this watcher (the saved thread state has the rest)
-        self.stopping = set()  # roots with a `/stop` going out: no follow-up turn starts for them meanwhile
+        self.stopping = {}     # root -> how many `/stop`s are going out: no follow-up turn starts for it meanwhile
 
     function_state = _ComposerWatcher.function_state
 
@@ -17763,15 +17767,16 @@ class _ChannelWatcher:
                 # Saved with the thread, so a new watcher does not send it again. A stop means stop: the messages
                 # still waiting before it (and it) are judged for good and get no turn; those after it proceed.
                 stop_at = 0
-                for m in pending:
-                    if m["id"] not in self.stopped | set(t.get("stops", ())) and _is_bare_stop(m) \
-                            and await _channel_owner_command(valves, m) is not None:
-                        self.stopped.add(m["id"])
-                        _channel_remember_stop(state_dir, root, m["id"])
-                        _channel_mark(state_dir, root, judged=m["created_at"])
-                        stop_at = max(stop_at, m["created_at"])
-                        self.stopping.add(root)
-                        spawn_background(self._handle_stop(valves, state_dir, root, t, m))
+                taken = self.stopped | set(t.get("stops", ()))
+                stops = [m for m in pending if m["id"] not in taken and _is_bare_stop(m)
+                         and await _channel_owner_command(valves, m) is not None]
+                if stops:
+                    # One stop for the pass (the last), all of them taken; saved before it is sent, in one write.
+                    stop_at = stops[-1]["created_at"]
+                    _channel_remember_stop(state_dir, root, [m["id"] for m in stops], stop_at)
+                    self.stopped.update(m["id"] for m in stops)
+                    self.stopping[root] = self.stopping.get(root, 0) + 1
+                    spawn_background(self._handle_stop(valves, state_dir, root, t, stops[-1]))
                 done = self.stopped | set(t.get("stops", ()))
                 pending = [m for m in pending if m["id"] not in done and m["created_at"] > stop_at]
                 # A turn for the other messages starts after the stop has gone out, never beside it.
@@ -17783,9 +17788,25 @@ class _ChannelWatcher:
                 spawn_background(self._handle(valves, state_dir, root, t, pending))
         return followed
 
+    def _stop_done(self, root: str) -> None:
+        """One `/stop` of `root` is over; the root is free for a follow-up turn when none remains."""
+        left = self.stopping.get(root, 0) - 1
+        if left > 0:
+            self.stopping[root] = left
+        else:
+            self.stopping.pop(root, None)
+
     async def _handle_stop(self, valves, state_dir, root, thread, message):
         try:
-            conn = await self.conn_getter()
+            try:
+                conn = await self.conn_getter()
+            except Exception as ex:
+                # Nothing was sent: say so (the stop is not replayed on its own: it is taken).
+                pipe_log(f"[channels] /stop in thread {root[:8]}: no Gateway connection: {ex!r}")
+                await _channel_post_reply(thread["channel"], root, message["user_id"], thread.get("model_id") or "",
+                                          thread.get("model_name") or "",
+                                          f"`{_CHANNEL_STOP_COMMAND}`: not sent, the Gateway could not be reached")
+                return
             key = _channel_session_key(getattr(valves, "AGENT_ID", "main") or "main", thread["channel"], root)
 
             def mark(**fields):
@@ -17797,7 +17818,7 @@ class _ChannelWatcher:
         except Exception as ex:
             pipe_log(f"[channels] /stop in thread {root[:8]} failed: {ex!r}")
         finally:
-            self.stopping.discard(root)
+            self._stop_done(root)
 
     async def _handle(self, valves, state_dir, root, thread, pending):
         try:

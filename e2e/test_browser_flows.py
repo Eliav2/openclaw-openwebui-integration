@@ -2829,18 +2829,26 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         capture.poll(lambda: _thread_bot_texts(token, cid, root), bool, "the thread reply to the mention")
         before = len(_thread_bot_texts(token, cid, root))
 
-        # The held follow-up: the model has the thread block and its command is running.
+        # The held follow-up: the model has the thread block, was offered a command and the thread's run is going.
+        thread_key = f"agent:main:openwebui:channel:{cid}:thread:{root}"
         post(f"E2E_HOLD {hold_token}", root)
-        capture.poll(lambda: [t for t in _to_model(hold_token) if "You follow this channel thread" in t],
-                     bool, "the follow-up turn that holds")
-        held_requests = len([r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])])
+
+        def held_requests():
+            return [r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])]
+        capture.poll(held_requests, bool, "the model's request for the held follow-up")
+        assert held_requests()[0]["reply"].get("tool") == "exec", held_requests()[0]["reply"]
+        assert [t for t in _to_model(hold_token) if "You follow this channel thread" in t]
+        capture.poll(lambda: (capture.session_row(thread_key) or {}).get("hasActiveRun"), bool,
+                     "the thread's run to be going (its command holding)")
+        asked = len(held_requests())
 
         post("/stop", root)
-        stop_reply = capture.poll(lambda: _thread_bot_texts(token, cid, root)[before:], bool,
-                                  "the stop's reply in the thread", timeout_s=60)[-1]
-        # The Gateway acked the stop with a run aborted (CI run 47456864730 showed it: the held turn ended "aborted",
-        # and nothing was posted while the ack was read as "not mine"): the thread says so, not the "no reply" fallback.
-        assert "stopped the turn running in this thread" in stop_reply, stop_reply
+        known = "stopped the turn running in this thread"
+        capture.poll(lambda: [t for t in _thread_bot_texts(token, cid, root)[before:] if known in t],
+                     bool, "the stop's acknowledgement in the thread", timeout_s=60)
+        # The original run is over (the state, not a pause): its command was still holding, so it did not finish.
+        capture.poll(lambda: not (capture.session_row(thread_key) or {}).get("hasActiveRun"), bool,
+                     "the thread's run to have ended after the stop", timeout_s=60)
 
         # What the people in the channel see: the stop's reply, in the thread.
         page.goto(f"{capture.BASE}/channels/{cid}")
@@ -2850,16 +2858,13 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         replies.first.wait_for(timeout=TURN_MS)
         replies.first.click()
         # Without the backticks: Open WebUI renders `/stop` as code, and innerText has no markdown.
-        shown = "stopped the turn running in this thread"
-        _wait(page, f"() => document.body.innerText.includes({json.dumps(shown)})",
+        _wait(page, f"() => document.body.innerText.includes({json.dumps(known)})",
               "the stop's reply, visible in the thread")
 
         # The run was aborted, not finished: letting its command end gives no second model request and no answer.
         with open(hold, "w") as fh:
             fh.write("go")
-        time.sleep(8)
-        again = len([r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])])
-        assert again == held_requests, f"the run went on after /stop: {held_requests} -> {again} model requests"
+        assert len(held_requests()) == asked, f"the run went on after /stop: {asked} -> {len(held_requests())} model requests"
         texts = _thread_bot_texts(token, cid, root)
         assert not [t for t in texts if "E2E_HOLD_END" in t], texts
     finally:
