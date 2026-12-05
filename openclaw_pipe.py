@@ -17187,6 +17187,44 @@ _CHANNEL_FOLLOW_NOTE = (
     "else: nothing is posted then. When unsure, reply [skip]."
 )
 _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it."
+# `_channel_run` outcomes. Another turn had the message: nothing to post.
+_CHANNEL_LOG_DETAIL_CHARS = 160
+_CHANNEL_STOP_REPLY_S = 20
+_CHANNEL_STOPS_KEPT = 50
+_CHANNEL_ACTIVE_FIELD = "active"
+_CHANNEL_STOP_COMMAND = "/stop"
+_CHANNEL_RUN_STARTED = "started"
+_CHANNEL_RUN_ABORTED = "aborted"   # a /stop the Gateway acked with a run aborted
+_CHANNEL_RUN_NOTHING = "nothing"   # a /stop the Gateway acked with no run to abort
+_CHANNEL_ABORT_ACK = "aborted"
+_CHANNEL_STOP_LINES = {
+    _CHANNEL_RUN_ABORTED: "`/stop`: stopped the turn running in this thread",
+    _CHANNEL_RUN_NOTHING: "`/stop`: nothing was running in this thread",
+}
+_CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
+# How much of an owner command's first word goes into a log line or a failure line.
+_CHANNEL_COMMAND_WORD_CHARS = 32
+# The Gateway commands an owner may send as typed in a followed thread (no judge, no thread block). The reply is
+# posted in the thread, which everyone in it reads, so a command may not print anything private to the owner: the
+# list is /help, the thinking level, compaction, stop, and picking a model. Anything else from the owner goes to the
+# judge and the agent as any message does. Left out on purpose: /status (quota, credential source, cost, plugin
+# health), /context (workspace path, injected files, skills), /tools /commands /models /whoami (what the owner's
+# setup holds), /model status and /model list (auth candidates, provider base URLs), /new /reset (replace the
+# shared session), /elevated /exec /bash (execution rights), /config /mcp /plugins /debug /restart /update
+# /allowlist /approve /login /send (the Gateway's own state), /export-session /export-trajectory (write files),
+# /reasoning /verbose /trace (reveal internal reasoning and diagnostics), /steer /followup /loop /btw /skill /learn
+# /goal /dashboard (start or steer agent work).
+_CHANNEL_BYPASS_COMMANDS = frozenset({"help", "think", "thinking", "t", "compact", "stop", "model"})
+# /model may name a model, say `default`, or stand alone, with `-s`/`--session` for this session only: `status` and
+# `list` print auth candidates and provider URLs, -a/--agent and -g/--global write the configured defaults.
+_CHANNEL_BARE_COMMANDS = frozenset({"help", "stop"})
+_CHANNEL_MODEL_FLAGS = frozenset({"-s", "--session"})
+_CHANNEL_MODEL_SUBCOMMANDS = frozenset({"status", "list"})
+_CHANNEL_LINE_BREAKS = ("\n", "\r")
+_CHANNEL_MODEL_COMMAND = "model"
+_CHANNEL_COMMAND_RE = re.compile(r"^/([a-z]+)(?:\s|$)")
+# /model may only name a model or switch this session: -a/--agent and -g/--global write the configured defaults.
+_CHANNEL_MODEL_FLAGS = frozenset({"-s", "--session"})
 
 
 def _channel_id_of(chat_id) -> "str | None":
@@ -17432,20 +17470,22 @@ async def _channel_judge(conn, session_key: str, tail: str, *, owner: bool,
 
 
 async def _channel_run(conn, session_key: str, message: str, idempotency_key: str,
-                       *, owner: bool, still_needed=None) -> "tuple[str, str | None]":
+                       *, owner: bool, still_needed=None, immediate: bool = False) -> "tuple[str, str | None]":
     """Run one follow-up turn: ("started", text), or ("taken" | "covered" |
-    "failed", None)."""
+    "failed", None). `immediate` (a `/stop`, which has to reach the run going on): no send lock, no wait
+    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`."""
     # A send into a running turn is merged into it and never ends, so wait for
     # the session's run under the send lock first.
-    async with conn.send_section(session_key):
-        async def thread_active():
-            return await _session_list_active(conn, session_key, missing=False)
-        if await _wait_for_session_idle(conn, session_key, thread_active) is None:
-            pipe_log("[channels] follow-up: the Gateway cannot say whether the thread is busy; not sent")
-            return "failed", None
-        if still_needed is not None and not still_needed():
-            pipe_log("[channels] follow-up: a turn meanwhile already carried these messages")
-            return "covered", None
+    async with (contextlib.nullcontext() if immediate else conn.send_section(session_key)):
+        if not immediate:
+            async def thread_active():
+                return await _session_list_active(conn, session_key, missing=False)
+            if await _wait_for_session_idle(conn, session_key, thread_active) is None:
+                pipe_log("[channels] follow-up: the Gateway cannot say whether the thread is busy; not sent")
+                return "failed", None
+            if still_needed is not None and not still_needed():
+                pipe_log("[channels] follow-up: a turn meanwhile already carried these messages")
+                return "covered", None
         queue = conn.register_consumer(session_key, idempotency_key)
         run_id = idempotency_key
         try:
@@ -17456,6 +17496,10 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
             conn.unregister_consumer(session_key, run_id, queue=queue)
             pipe_log(f"[channels] follow-up send failed: {ex}")
             return "failed", None
+        # A /stop that finds a run to stop is answered with an abort ack ({"ok", "aborted", "runIds"}) and no run of its own.
+        if immediate and isinstance(resp, dict) and _CHANNEL_ABORT_ACK in resp and resp.get("status") != _CHANNEL_RUN_STARTED:
+            conn.unregister_consumer(session_key, run_id, queue=queue)
+            return (_CHANNEL_RUN_ABORTED if resp[_CHANNEL_ABORT_ACK] else _CHANNEL_RUN_NOTHING), None
         # Only the first sender of a key gets "started".
         if (resp or {}).get("status") != "started":
             conn.unregister_consumer(session_key, run_id, queue=queue)
@@ -17466,9 +17510,21 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
             run_id = resp["runId"]
             queue = conn.register_consumer(session_key, run_id)
     try:
-        return await _channel_run_text(conn, session_key, run_id, queue)
+        if not immediate:
+            return await _channel_run_text(conn, session_key, run_id, queue)
+        try:
+            return await asyncio.wait_for(_channel_run_text(conn, session_key, run_id, queue), _CHANNEL_STOP_REPLY_S)
+        except asyncio.TimeoutError:
+            pipe_log(f"[channels] follow-up {run_id[:24]}: no reply within {_CHANNEL_STOP_REPLY_S} s; sent")
+            return _CHANNEL_RUN_STARTED, None
     finally:
         conn.unregister_consumer(session_key, run_id)
+
+
+def _channel_run_failed(run_id: str, why: str) -> "tuple[str, None]":
+    """A follow-up turn that ended without a reply: the reason goes to the log (it was silent before)."""
+    pipe_log(f"[channels] follow-up {run_id[:24]} failed: {why}")
+    return "failed", None
 
 
 async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tuple[str, str | None]":
@@ -17479,7 +17535,7 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
         msg = await queue.get()
         kind = msg.get("type")
         if kind == _RESTART_MARKER_TYPE:
-            return "failed", None
+            return _channel_run_failed(run_id, "the Gateway connection restarted")
         if kind == _ROW_MARKER_TYPE:
             row = msg.get("row") or {}
             if row.get("hasActiveRun") is False and (msg.get("resync") or row.get("lastRunId") == run_id):
@@ -17489,27 +17545,123 @@ async def _channel_run_text(conn, session_key: str, run_id: str, queue) -> "tupl
                     # A reconnect at the end: the streamed text is the reply.
                     pipe_log(f"[channels] follow-up {run_id[:24]}: transcript unreadable ({ex!r}); "
                              "using the streamed text")
-                    return ("started", text) if text else ("failed", None)
+                    return ("started", text) if text else _channel_run_failed(run_id, "no text and no readable transcript")
                 found, whole = _history_text_for_run(hist, run_id)
-                return ("started", whole or text) if (found or text) else ("failed", None)
+                if found:
+                    return "started", whole   # a silent closing message (None) suppresses a streamed draft
+                if text:
+                    return "started", text
+                return _channel_run_failed(run_id, "the run ended with no text in the transcript")
             continue
         payload = msg.get("payload") or {}
         data = payload.get("data") or {}
         if payload.get("stream") == "assistant":
             text += data.get("delta") or ""
         if payload.get("stream") == "lifecycle" and data.get("phase") == "error":
-            return "failed", None
+            return _channel_run_failed(run_id, f"lifecycle error: {str(data.get('error') or data)[:_CHANNEL_LOG_DETAIL_CHARS]}")
         if payload.get("state") in ("error", "aborted"):
-            return "failed", None
+            return _channel_run_failed(
+                run_id, f"{payload.get('state')}: {str(payload.get('errorMessage') or '')[:_CHANNEL_LOG_DETAIL_CHARS]}")
         if payload.get("state") == "final":
             final = _coerce_text(payload.get("message")) if payload.get("message") else ""
             return "started", final or text
 
 
+def _channel_bypass_command(text: str) -> bool:
+    """Whether `text` is one single-line command of `_CHANNEL_BYPASS_COMMANDS`, in the plain `/word args` form."""
+    if any(b in text for b in _CHANNEL_LINE_BREAKS):
+        return False
+    m = _CHANNEL_COMMAND_RE.match(text.lower())
+    if not m or m.group(1) not in _CHANNEL_BYPASS_COMMANDS:
+        return False
+    if m.group(1) in _CHANNEL_BARE_COMMANDS:
+        # The Gateway matches these only with no arguments: `/help xyz` is a message for the agent.
+        return len(text.split()) == 1
+    if m.group(1) != _CHANNEL_MODEL_COMMAND:
+        return True
+    args = text.lower().split()[1:]
+    refs = [w for w in args if not w.startswith("-")]
+    return (all(w in _CHANNEL_MODEL_FLAGS for w in args if w.startswith("-"))
+            and len(refs) <= 1 and not (set(refs) & _CHANNEL_MODEL_SUBCOMMANDS))
+
+
+def _is_bare_stop(message) -> bool:
+    return ((message or {}).get("content") or "").strip().lower() == _CHANNEL_STOP_COMMAND
+
+
+async def _channel_owner_command(valves, message) -> "str | None":
+    """The text of a thread message, exactly as typed, when it is an allowed Gateway command (`/status`,
+    `/think high`; `_CHANNEL_BYPASS_COMMANDS`) from a user in OWNER_USERS; else None. With OWNER_USERS empty
+    no one gets this: a thread is shared, and anyone there would otherwise skip the judge. The agent's own
+    messages and a webhook's never count. Who wrote it is the row's own user id, never the text."""
+    meta = (message or {}).get("meta") or {}
+    if not message or meta.get("model_id") or meta.get("webhook"):
+        return None
+    text = (message.get("content") or "").strip()
+    if not text or not _channel_bypass_command(text):
+        return None
+    owners = _parse_owner_users(getattr(valves, "OWNER_USERS", "") or "")
+    user_id = message.get("user_id")
+    if not owners or not user_id or not _is_owner_user(owners, user_id, await _user_email(user_id)):
+        return None
+    return text
+
+
+async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict, thread: dict, root: str,
+                                      *, still_needed, mark, post) -> str:
+    """Send an owner's command as typed, with no judge and no thread block, and
+    post its reply in the thread, or one line saying it gave none. The cursor
+    stays, so the next normal turn still shows the messages around it."""
+    word = command.split()[0][:_CHANNEL_COMMAND_WORD_CHARS]
+    pipe_log(f"[channels] thread {root[:8]}: owner command {word} sent as typed")
+    # Always the thread's restricted connection (owner=False), whatever `_sender_is_owner` says of the thread's key.
+    status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=False,
+                                       still_needed=still_needed, immediate=command.lower() == _CHANNEL_STOP_COMMAND)
+    if status == _CHANNEL_RUN_STARTED or status in _CHANNEL_STOP_LINES:
+        mark(judged=newest["created_at"], active=newest["created_at"])
+    else:
+        mark(judged=newest["created_at"])
+    if status in _CHANNEL_RUN_NOT_MINE:
+        return status
+    if status in _CHANNEL_STOP_LINES:
+        await post(thread["channel"], root, newest["user_id"], thread.get("model_id") or "",
+                   thread.get("model_name") or "", _CHANNEL_STOP_LINES[status])
+        return "posted"
+    reply = _channel_reply_text(final) if status == _CHANNEL_RUN_STARTED else None
+    if not reply:
+        pipe_log(f"[channels] thread {root[:8]}: owner command {word} {status}, no reply text")
+    await post(thread["channel"], root, newest["user_id"], thread.get("model_id") or "",
+               thread.get("model_name") or "",
+               reply or f"`{word}`: {'sent' if status == _CHANNEL_RUN_STARTED else status}, no reply from the Gateway")
+    return "posted" if reply else status
+
+
+def _channel_mark(state_dir: str, root: str, **fields) -> None:
+    """Raise fields of a followed thread's saved state (never lower one)."""
+    with _channel_state(state_dir) as st:
+        t = st["threads"].get(root)
+        if t is not None:
+            for k, v in fields.items():
+                t[k] = max(t.get(k, 0), v)
+
+
+def _channel_remember_stop(state_dir: str, root: str, message_ids: list, judged_at: int) -> None:
+    """Save, in one write, that owner `/stop`s were taken (their ids, so a new watcher: an Open WebUI restart, the Pipe
+    saved again, does not send one a second time while it is among the pending messages) and that the thread's
+    messages up to the last of them are judged. All or nothing: a failed save leaves them all to the next poll."""
+    with _channel_state(state_dir) as st:
+        t = st["threads"].get(root)
+        if t is not None:
+            stops = [i for i in t.get("stops", []) if i not in message_ids] + list(message_ids)
+            t["stops"] = stops[-_CHANNEL_STOPS_KEPT:]
+            t["judged"] = max(t.get("judged", 0), judged_at)
+
+
 async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: dict, pending: list,
                              *, use_judge: bool = True, post=None) -> str:
     """Judge, maybe run, maybe post. Returns "judged-no", "skip", "posted",
-    "taken" or "failed"."""
+    "taken", "covered" or "failed". An owner's command as the newest message
+    skips the judge and goes as typed (`_channel_owner_command_turn`)."""
     post = post or _channel_post_reply
     channel_id = thread["channel"]
     agent_id = getattr(valves, "AGENT_ID", "main") or "main"
@@ -17521,7 +17673,8 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
     since = [m for m in since if (m["content"] or "").strip() and not (m.get("meta") or {}).get("model_id")]
     names = await _channel_names(m["user_id"] for m in since)
     verdict = None
-    if use_judge:
+    command = await _channel_owner_command(valves, newest)
+    if use_judge and command is None:
         recent = await _channel_rows(channel_id, parent_id=root, upto_ns=newest["created_at"])
         tail_msgs = [m for m in recent if (m["content"] or "").strip()][-_CHANNEL_JUDGE_TAIL:]
         names.update(await _channel_names(m["user_id"] for m in tail_msgs))
@@ -17532,21 +17685,20 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
         verdict = await _channel_judge(conn, key, tail, owner=owner, name=thread.get("model_name") or "")
 
     def mark(**fields):
-        with _channel_state(state_dir) as st:
-            t = st["threads"].get(root)
-            if t is not None:
-                for k, v in fields.items():
-                    t[k] = max(t.get(k, 0), v)
+        _channel_mark(state_dir, root, **fields)
 
     if verdict is False:
         mark(judged=newest["created_at"], active=newest["created_at"])
         return "judged-no"
-    limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
-    text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
     def still_needed():
         with _channel_state(state_dir) as st:
             return (st["threads"].get(root) or {}).get("cursor", 0) < newest["created_at"]
 
+    if command is not None:
+        return await _channel_owner_command_turn(conn, key, command, newest, thread, root,
+                                                 still_needed=still_needed, mark=mark, post=post)
+    limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
+    text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
     status, final = await _channel_run(conn, key, text, f"chanfollow-{newest['id']}", owner=owner,
                                        still_needed=still_needed)
     if status in ("taken", "covered"):
@@ -17576,6 +17728,8 @@ class _ChannelWatcher:
         self.conn_getter = conn_getter or (lambda: _get_gateway_connection(self.valves_getter))
         self.now = now
         self.busy = set()
+        self.stopped = set()   # ids of the `/stop` messages sent by this watcher (the saved thread state has the rest)
+        self.stopping = {}     # root -> how many `/stop`s are going out: no follow-up turn starts for it meanwhile
 
     function_state = _ComposerWatcher.function_state
 
@@ -17608,13 +17762,63 @@ class _ChannelWatcher:
                 pending = [m for m in rows if m["parent_id"] == root and m["created_at"] > t.get("judged", 0)
                            and _channel_trigger(m, followed=threads,
                                                 bot_message_ids=bot_ids) == "judge"]
-                if not pending or root in self.busy:
+                # An owner's bare `/stop` is for the run going on, ours included: it does not wait for the thread's
+                # turn (`busy`) or the debounce, goes on its own task, and is no longer a message to follow up.
+                # Saved with the thread, so a new watcher does not send it again. A stop means stop: the messages
+                # still waiting before it (and it) are judged for good and get no turn; those after it proceed.
+                stop_at = 0
+                taken = self.stopped | set(t.get("stops", ()))
+                stops = [m for m in pending if m["id"] not in taken and _is_bare_stop(m)
+                         and await _channel_owner_command(valves, m) is not None]
+                if stops:
+                    # One stop for the pass (the last), all of them taken; saved before it is sent, in one write.
+                    stop_at = stops[-1]["created_at"]
+                    _channel_remember_stop(state_dir, root, [m["id"] for m in stops], stop_at)
+                    self.stopped.update(m["id"] for m in stops)
+                    self.stopping[root] = self.stopping.get(root, 0) + 1
+                    spawn_background(self._handle_stop(valves, state_dir, root, t, stops[-1]))
+                done = self.stopped | set(t.get("stops", ()))
+                pending = [m for m in pending if m["id"] not in done and m["created_at"] > stop_at]
+                # A turn for the other messages starts after the stop has gone out, never beside it.
+                if not pending or root in self.busy or root in self.stopping:
                     continue
                 if self.now() - pending[-1]["created_at"] < debounce_ns:
                     continue  # more may come: one turn for the burst
                 self.busy.add(root)
                 spawn_background(self._handle(valves, state_dir, root, t, pending))
         return followed
+
+    def _stop_done(self, root: str) -> None:
+        """One `/stop` of `root` is over; the root is free for a follow-up turn when none remains."""
+        left = self.stopping.get(root, 0) - 1
+        if left > 0:
+            self.stopping[root] = left
+        else:
+            self.stopping.pop(root, None)
+
+    async def _handle_stop(self, valves, state_dir, root, thread, message):
+        try:
+            try:
+                conn = await self.conn_getter()
+            except Exception as ex:
+                # Nothing was sent: say so (the stop is not replayed on its own: it is taken).
+                pipe_log(f"[channels] /stop in thread {root[:8]}: no Gateway connection: {ex!r}")
+                await _channel_post_reply(thread["channel"], root, message["user_id"], thread.get("model_id") or "",
+                                          thread.get("model_name") or "",
+                                          f"`{_CHANNEL_STOP_COMMAND}`: not sent, the Gateway could not be reached")
+                return
+            key = _channel_session_key(getattr(valves, "AGENT_ID", "main") or "main", thread["channel"], root)
+
+            def mark(**fields):
+                # Only that the thread is still in use: the judged mark was already raised past the stop.
+                if _CHANNEL_ACTIVE_FIELD in fields:
+                    _channel_mark(state_dir, root, **{_CHANNEL_ACTIVE_FIELD: fields[_CHANNEL_ACTIVE_FIELD]})
+            await _channel_owner_command_turn(conn, key, _CHANNEL_STOP_COMMAND, message, thread, root,
+                                              still_needed=lambda: True, mark=mark, post=_channel_post_reply)
+        except Exception as ex:
+            pipe_log(f"[channels] /stop in thread {root[:8]} failed: {ex!r}")
+        finally:
+            self._stop_done(root)
 
     async def _handle(self, valves, state_dir, root, thread, pending):
         try:
