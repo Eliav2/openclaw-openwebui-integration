@@ -17190,6 +17190,7 @@ _CHANNEL_MENTION_NOTE = "You were mentioned in the last message above: answer it
 # `_channel_run` outcomes. Another turn had the message: nothing to post.
 _CHANNEL_LOG_DETAIL_CHARS = 160
 _CHANNEL_STOP_REPLY_S = 20
+_CHANNEL_STOPS_KEPT = 50
 _CHANNEL_ACTIVE_FIELD = "active"
 _CHANNEL_STOP_COMMAND = "/stop"
 _CHANNEL_RUN_STARTED = "started"
@@ -17627,6 +17628,16 @@ def _channel_mark(state_dir: str, root: str, **fields) -> None:
                 t[k] = max(t.get(k, 0), v)
 
 
+def _channel_remember_stop(state_dir: str, root: str, message_id: str) -> None:
+    """Save that an owner's `/stop` was sent, so a new watcher (an Open WebUI restart, the Pipe saved again)
+    does not send it a second time while it is still among the thread's pending messages."""
+    with _channel_state(state_dir) as st:
+        t = st["threads"].get(root)
+        if t is not None:
+            stops = [i for i in t.get("stops", []) if i != message_id] + [message_id]
+            t["stops"] = stops[-_CHANNEL_STOPS_KEPT:]
+
+
 async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: dict, pending: list,
                              *, use_judge: bool = True, post=None) -> str:
     """Judge, maybe run, maybe post. Returns "judged-no", "skip", "posted",
@@ -17698,7 +17709,8 @@ class _ChannelWatcher:
         self.conn_getter = conn_getter or (lambda: _get_gateway_connection(self.valves_getter))
         self.now = now
         self.busy = set()
-        self.stopped = set()   # ids of the `/stop` messages already sent (see `tick`)
+        self.stopped = set()   # ids of the `/stop` messages sent by this watcher (the saved thread state has the rest)
+        self.stopping = set()  # roots with a `/stop` going out: no follow-up turn starts for them meanwhile
 
     function_state = _ComposerWatcher.function_state
 
@@ -17733,13 +17745,18 @@ class _ChannelWatcher:
                                                 bot_message_ids=bot_ids) == "judge"]
                 # An owner's bare `/stop` is for the run going on, ours included: it does not wait for the thread's
                 # turn (`busy`) or the debounce, goes on its own task, and is no longer a message to follow up.
+                # Saved with the thread, so a new watcher does not send it again.
                 for m in pending:
-                    if m["id"] not in self.stopped and _is_bare_stop(m) \
+                    if m["id"] not in self.stopped | set(t.get("stops", ())) and _is_bare_stop(m) \
                             and await _channel_owner_command(valves, m) is not None:
                         self.stopped.add(m["id"])
+                        _channel_remember_stop(state_dir, root, m["id"])
+                        self.stopping.add(root)
                         spawn_background(self._handle_stop(valves, state_dir, root, t, m))
-                pending = [m for m in pending if m["id"] not in self.stopped]
-                if not pending or root in self.busy:
+                done = self.stopped | set(t.get("stops", ()))
+                pending = [m for m in pending if m["id"] not in done]
+                # A turn for the other messages starts after the stop has gone out, never beside it.
+                if not pending or root in self.busy or root in self.stopping:
                     continue
                 if self.now() - pending[-1]["created_at"] < debounce_ns:
                     continue  # more may come: one turn for the burst
@@ -17760,6 +17777,8 @@ class _ChannelWatcher:
                                               still_needed=lambda: True, mark=mark, post=_channel_post_reply)
         except Exception as ex:
             pipe_log(f"[channels] /stop in thread {root[:8]} failed: {ex!r}")
+        finally:
+            self.stopping.discard(root)
 
     async def _handle(self, valves, state_dir, root, thread, pending):
         try:

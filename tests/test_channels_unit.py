@@ -570,6 +570,25 @@ class OwnerCommandTests(ChannelCase):
         self.assertEqual(text, "`/compact`: failed, no reply from the Gateway")
         self.assertEqual(self.state()["threads"][ROOT]["cursor"], 2 * S)
 
+    async def test_a_command_is_not_sent_again_by_a_new_watcher(self):
+        """A command that went as typed advances the thread's judged mark: a watcher started later (an Open WebUI
+        restart) does not find it pending, so /compact, /think, /model and /help are not replayed."""
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/compact"))
+        restricted = FakeRunConn("started", [final("Compacted.")], companion="NO")
+        self.assertEqual(await self.follow_up(restricted), "posted")
+        valves = types.SimpleNamespace(STATE_DIR=self.tmp, CHANNEL_THREAD_DEBOUNCE_S=0, CHANNEL_THREAD_IDLE_HOURS=24,
+                                       AGENT_ID="main", OWNER_USERS=ALICE)
+        w = _ChannelWatcher(lambda: valves, conn_getter=mock.AsyncMock(), now=lambda: 10 * 3600 * S)
+        handled = []
+
+        async def handle(valves, state_dir, root, thread, pending):
+            handled.append([m["id"] for m in pending])
+            w.busy.discard(root)
+        w._handle = handle
+        await w.tick()
+        await asyncio.sleep(0)
+        self.assertNotIn("c", [i for ids in handled for i in ids])
+
     async def test_a_command_another_turn_had_posts_nothing(self):
         self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/compact"))
         restricted = FakeRunConn("in_flight", companion="NO")
@@ -851,8 +870,13 @@ class WatcherTests(ChannelCase):
         w.valves_getter().OWNER_USERS = owners
         w.stops = []
 
+        w.release_stop = None   # an Event: the stop stays in flight until it is set
+
         async def handle_stop(valves, state_dir, root, thread, message):
             w.stops.append((root, message["id"]))
+            if w.release_stop is not None:
+                await w.release_stop.wait()
+            w.stopping.discard(root)
         w._handle_stop = handle_stop
         p = mock.patch.object(openclaw_pipe, "_user_email", mock.AsyncMock(return_value=None))
         p.start()
@@ -879,7 +903,43 @@ class WatcherTests(ChannelCase):
         w = self.stop_watcher(100)
         await self.tick(w)
         self.assertEqual(w.stops, [(ROOT, "s")])
+        await self.tick(w)   # the stop has gone out: now the turn for the other messages
         self.assertEqual(w.handled, [(ROOT, ["a", "b"])])
+
+    async def test_no_follow_up_turn_starts_beside_a_stop_still_going_out(self):
+        """The turn for the thread's other messages starts after the stop, never in the same pass or while it is in flight."""
+        self.follow(at=5)
+        self.chan.messages = [msg("a", 10, parent=ROOT, text="one"), msg("s", 11, parent=ROOT, text="/stop")]
+        w = self.stop_watcher(100)
+        w.release_stop = asyncio.Event()
+        await self.tick(w)
+        await self.tick(w)
+        self.assertEqual((w.stops, w.handled), ([(ROOT, "s")], []))
+        w.release_stop.set()
+        await asyncio.sleep(0)
+        await self.tick(w)
+        self.assertEqual(w.handled, [(ROOT, ["a"])])
+
+    async def test_a_new_watcher_does_not_send_a_stop_again(self):
+        """OWUI restarts and the Pipe being saved again make a new watcher over the same saved thread state; a /stop
+        that is still among the pending messages (the last one) must not abort whatever runs then."""
+        self.follow(at=5)
+        self.chan.messages = [msg("s", 10, parent=ROOT, text="/stop")]
+        first = self.stop_watcher(11)
+        await self.tick(first)
+        self.assertEqual(first.stops, [(ROOT, "s")])
+        self.assertEqual(self.state()["threads"][ROOT]["stops"], ["s"])
+        for later in (12, 10 * 3600):
+            second = self.stop_watcher(later)
+            await self.tick(second)
+            self.assertEqual((second.stops, second.handled), ([], []), later)
+
+    async def test_the_saved_stop_ids_are_bounded(self):
+        self.follow(at=5)
+        for i in range(60):
+            openclaw_pipe._channel_remember_stop(self.tmp, ROOT, f"s{i}")
+        stops = self.state()["threads"][ROOT]["stops"]
+        self.assertEqual((len(stops), stops[-1]), (50, "s59"))
 
     async def test_only_an_owners_bare_stop_goes_past_the_running_turn(self):
         self.follow(at=5)

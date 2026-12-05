@@ -2838,7 +2838,8 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         post("/stop", root)
         stop_reply = capture.poll(lambda: _thread_bot_texts(token, cid, root)[before:], bool,
                                   "the stop's reply in the thread", timeout_s=60)[-1]
-        assert stop_reply.strip(), stop_reply
+        # The Gateway's own answer to the stop, not the Pipe's fallback line for a stop that got no reply.
+        assert stop_reply.strip() and "no reply from the Gateway" not in stop_reply, stop_reply
 
         # What the people in the channel see: the stop's reply, in the thread.
         page.goto(f"{capture.BASE}/channels/{cid}")
