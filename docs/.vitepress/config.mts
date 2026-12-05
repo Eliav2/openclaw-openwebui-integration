@@ -234,6 +234,7 @@ export default withMermaid(defineConfig({
           { text: "Rehydration and persistence", link: "/rehydration-persistence" },
           { text: "Design: agent turns", link: "/design/agent-turns" },
           { text: "Design: ask-user modal", link: "/design/ask-user-modal" },
+          { text: "Design: inter-session row", link: "/design/inter-session-row" },
         ],
       },
     ],

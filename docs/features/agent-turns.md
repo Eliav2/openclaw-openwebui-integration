@@ -1,6 +1,6 @@
 # Replies from the agent
 
-A reply the agent starts without a message from you (a cron job, another session's `sessions_send`, a finished sub-agent's result) appears in your chat as a normal reply, live, with its tool cards. It sits at the end of the chat like any other reply, with no label on it.
+A reply the agent starts without a message from you (a cron job, another session's `sessions_send`, a finished sub-agent's result) appears in your chat as a normal reply, live, with its tool cards. It sits at the end of the chat like any other reply, with no label on it. A reply to another session's `sessions_send` has the message that session sent above it, as a row you can open: see [Messages from another session](#messages-from-another-session).
 
 Applies to: Pipe
 Valves: `PUBLISH_CHAT_FINISHED`
@@ -28,7 +28,7 @@ The design behind this is in [Agent turns](../design/agent-turns.md).
 | Source | In the chat |
 | --- | --- |
 | A cron job that runs in this chat's session | a reply, live |
-| Another session's `sessions_send` into this chat's session | a reply, live |
+| Another session's `sessions_send` into this chat's session | the message it sent, as a row, then a reply, live |
 | A sub-agent that finishes while its parent is idle | the parent's reply to the result, live |
 | A sub-agent the parent waited for with `sessions_yield` (OpenClaw 2026.11.5+) | the parent's answer, as the next reply, live |
 | A sub-agent that finishes while its parent is still running | part of the running reply |
@@ -38,6 +38,22 @@ The design behind this is in [Agent turns](../design/agent-turns.md).
 | Any run on the session of a chat you deleted in Open WebUI | nothing: the chat stays deleted |
 
 Heartbeats never get a message: the Gateway hides heartbeat output itself, and heartbeat tool cards in your chat would be noise. A cron job running in an isolated session never reaches the chat either, since it does not run on the chat's session.
+
+## Messages from another session
+
+When another session sends this chat's session a message with `sessions_send` (another chat's agent, a Telegram DM, the agent's main session), the message it sent appears above the reply, as Open WebUI's own message row: folded to one line with its title and first words. Click it to read the whole message.
+
+<img src="../img/inter-session-row-light.png" alt="A folded row titled with the sending chat's name above the reply; opened, it shows the message it sent and an Open thread button" width="320">
+
+- **The title says who sent it:**
+  - The sending chat's own title, when it is another Open WebUI chat of yours. **Open thread** opens that chat.
+  - The channel's name, such as "Telegram", for a session on a channel.
+  - "Another session" otherwise.
+- **Only owners see names and links.** In a chat of a user not listed in [`OWNER_USERS`](../configuration.md#owner_users), and when `OWNER_USERS` is empty, the row always says "Another session". It never names or links the session that sent it, and its Open thread stays on the same chat.
+- **The row is part of the chat:** it is saved with the reply, shows in every open tab as it arrives, and stays after a reload. The agent's own transcript already has the message; the row is never sent to it again.
+- **Not a row:** a cron job's prompt and a sub-agent's result keep their own way of showing (below). A reply whose message the Pipe cannot read from the Gateway has no row, as before.
+
+The design behind this is in [Inter-session row](../design/inter-session-row.md).
 
 ## Sub-agent results
 

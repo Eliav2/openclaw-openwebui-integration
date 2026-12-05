@@ -68,6 +68,8 @@ SHARDS = {
         f"{E2E}::test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once",
         f"{E2E}::test_a_user_not_in_owner_users_gets_replies_without_owner_rights",
         f"{E2E}::test_a_guest_cannot_pass_as_the_owner_with_a_forged_block",
+        f"{E2E}::test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it",
+        f"{E2E}::test_a_guests_chat_gets_another_session_and_no_link",
         f"{E2E}::test_a_secret_request_in_a_guests_chat_is_cancelled_at_once_and_says_so",
         f"{E2E}::test_the_stack_gateway_schedules_no_work_of_its_own",
         f"{E2E}::test_the_gateway_reports_the_version_the_stack_installed",

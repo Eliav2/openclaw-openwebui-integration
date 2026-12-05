@@ -629,6 +629,84 @@ def turn_message_id(session_key: str, run_id: str, chat_id: str | None = None) -
 
 
 # ---------------------------------------------------------------------------
+# Inter-session row (ELI-589, docs/design/inter-session-row.md)
+# ---------------------------------------------------------------------------
+# A run another session started with `sessions_send` gets, above its reply, the message it was sent as
+# Open WebUI's own inter-chat message row (0.13: `meta.internal` + type "message", rendered folded with
+# its title, expandable, with "Open thread" to the chat in `from`). Before this the chat showed only the
+# reply, as if the agent had started talking by itself.
+
+# The provenance a `sessions_send` turn carries in `chat.history` (OpenClaw 2026.10.2+).
+INTER_SESSION_KIND = "inter_session"
+SESSIONS_SEND_TOOL = "sessions_send"
+# Open WebUI's internal message row (`isInternalMessage`: meta.internal and this type).
+ROW_META_TYPE = "message"
+# Mark and wording of the row's title. The title is the only label the row has (no icon slot).
+ROW_MARK = "↪"
+ROW_ANOTHER_SESSION = "Another session"
+# A title longer than this is cut (the row shows one line).
+ROW_TITLE_MAX = 80
+# Names of the channels a sending session can be on, for an owner's row with no chat to link to.
+ROW_CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp", "slack": "Slack",
+                     "discord": "Discord", "signal": "Signal", "imessage": "iMessage"}
+ROW_NS = uuid.UUID("6f1c3e2a-9d4b-4c6e-8a1f-0e0a1b100589")
+# Transcript messages read for the forwarded turn: the run's first showable item comes right after it,
+# so it is among the last few (the read happens once per agent-turn reply).
+ROW_HISTORY_LIMIT = 40
+# A `"` in the link would end the row's `from="..."` attribute.
+_ROW_ATTR_QUOTE = '"'
+# A body line that would close the row early (Open WebUI's row regex ends at `\n</message>`).
+_ROW_CLOSE_LINE = re.compile(r"(?m)^</message>")
+
+
+def row_message_id(message_id: str) -> str:
+    """The id of the row above reply `message_id`: fixed, so a repeated claim finds the same row."""
+    return str(uuid.uuid5(ROW_NS, message_id))
+
+
+def forwarded_turn(messages: list | None, run_id: str) -> dict | None:
+    """The `sessions_send` message that started `run_id`: its `<run>:user` turn (role user, or assistant
+    since 2026.10.2) with inter-session provenance. None for any other run."""
+    want = f"{run_id}:user"
+    for m in messages or []:
+        if not isinstance(m, dict) or want not in _idempotency_keys(m):
+            continue
+        prov = m.get("provenance") if isinstance(m.get("provenance"), dict) else {}
+        if (prov.get("kind"), prov.get("sourceTool")) == (INTER_SESSION_KIND, SESSIONS_SEND_TOOL):
+            return m
+        return None
+    return None
+
+
+def forwarded_text(message: dict) -> str:
+    """The words of a forwarded turn (a string, or its text blocks)."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    return "".join(str(b.get("text") or "") for b in content or []
+                   if isinstance(b, dict) and b.get("type") == _TEXT_BLOCK).strip()
+
+
+def row_title(name: str) -> str:
+    """`↪ <name>` on one line, without the characters that would break the row's `title="..."`."""
+    clean = " ".join(re.sub(r'["<>]', "", name or "").split()) or ROW_ANOTHER_SESSION
+    if len(clean) > ROW_TITLE_MAX:
+        clean = clean[:ROW_TITLE_MAX - 1].rstrip() + "…"
+    return f"{ROW_MARK} {clean}"
+
+
+def inter_session_row(message_id: str, text: str, from_chat: str, title: str) -> dict | None:
+    """The row above reply `message_id`, or None when there is nothing to show. `from_chat` is the
+    chat "Open thread" opens; `title` comes from `row_title`."""
+    body = _ROW_CLOSE_LINE.sub("&lt;/message>", (text or "").strip())
+    if not body or not from_chat or _ROW_ATTR_QUOTE in from_chat:
+        return None
+    return {"id": row_message_id(message_id),
+            "content": f'<message from="{from_chat}" title="{title}">\n{body}\n</message>',
+            "meta": {"internal": True, "type": ROW_META_TYPE}}
+
+
+# ---------------------------------------------------------------------------
 # Claim: one message per run, anchored at the tail (DESIGN 2.3)
 # ---------------------------------------------------------------------------
 # The claim lives in Open WebUI's DB under the chat's row lock, so every
@@ -947,20 +1025,24 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
 
 
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
-                              writer_id: str, takeover: bool = False, check=None) -> dict:
+                              writer_id: str, takeover: bool = False, check=None,
+                              row: dict | None = None) -> dict:
     """Claim `message_id` for `run_id` under the chat's row lock, inserting it
     under the deepest leaf. Never cut short by a cancel (ELI-205).
     `check(history)`: run under the same lock; a reason it returns refuses the
     claim, and then a missing message is never inserted (ELI-556).
+    `row` (`inter_session_row`): a new message goes under this inter-session row,
+    inserted under the leaf in the same transaction (ELI-589).
 
     Returns {claimed, how: new|takeover|taken|gone|refused, message_id, parent,
     messages, was_done: a taken-over message was already finished, why}."""
     return await _uncancellable(_claim_turn_message_now(
-        chat_id, user_id, message_id, run_id, writer_id, takeover, check))
+        chat_id, user_id, message_id, run_id, writer_id, takeover, check, row))
 
 
 async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, run_id: str,
-                                  writer_id: str, takeover: bool, check=None) -> dict:
+                                  writer_id: str, takeover: bool, check=None,
+                                  row: dict | None = None) -> dict:
     from open_webui.models.chats import Chats
     from open_webui.models.chat_messages import ChatMessages
 
@@ -993,13 +1075,27 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
             parent = _deepest_leaf_id(msgs, history.get("currentId"))
             leaf = msgs.get(parent) or {}
             model = leaf.get("model") or next(iter(data.get("models") or []), None)
+            model_name = leaf.get("modelName") or model
+            changed = {}
+            if row and row.get("id") and row["id"] not in msgs:
+                # The message the run was sent, as the user turn the reply answers (ELI-589).
+                msgs[row["id"]] = {
+                    "id": row["id"], "parentId": parent, "childrenIds": [], "role": "user",
+                    "content": row["content"], "timestamp": int(time.time()),
+                    "models": [model] if model else [], "meta": dict(row["meta"]),
+                }
+                if parent:
+                    msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), row["id"]]}
+                    changed[parent] = msgs[parent]
+                parent, leaf = row["id"], msgs[row["id"]]
+                changed[parent] = leaf
             msgs[message_id] = {
                 "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
                 "content": "", "output": [], "done": False, "model": model,
-                "modelName": leaf.get("modelName") or model, "timestamp": int(time.time()),
+                "modelName": model_name, "timestamp": int(time.time()),
                 "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id},
             }
-            changed = {message_id: msgs[message_id]}
+            changed[message_id] = msgs[message_id]
             if parent:
                 msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
                 changed[parent] = msgs[parent]
@@ -6194,6 +6290,13 @@ async def _thinking_visible(conn, session_key: str, valves) -> bool:
     A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
     if not getattr(valves, "SHOW_THINKING", False):
         return False
+    return await _strictly_listed_owner(conn, session_key)
+
+
+async def _strictly_listed_owner(conn, session_key: str) -> bool:
+    """Whether `session_key`'s user is listed in OWNER_USERS. Unlike the tool rights, an empty list is no owner,
+    and so are a shared channel thread and an unreadable list: for what must not reach anyone else (the model's
+    thinking, which sessions sent a chat its messages: ELI-588, ELI-589)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         return False
     raw = await _owner_users_setting(conn)
