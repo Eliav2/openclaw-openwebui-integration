@@ -17194,6 +17194,13 @@ _CHANNEL_STOPS_KEPT = 50
 _CHANNEL_ACTIVE_FIELD = "active"
 _CHANNEL_STOP_COMMAND = "/stop"
 _CHANNEL_RUN_STARTED = "started"
+_CHANNEL_RUN_ABORTED = "aborted"   # a /stop the Gateway acked with a run aborted
+_CHANNEL_RUN_NOTHING = "nothing"   # a /stop the Gateway acked with no run to abort
+_CHANNEL_ABORT_ACK = "aborted"
+_CHANNEL_STOP_LINES = {
+    _CHANNEL_RUN_ABORTED: "`/stop`: stopped the turn running in this thread",
+    _CHANNEL_RUN_NOTHING: "`/stop`: nothing was running in this thread",
+}
 _CHANNEL_RUN_NOT_MINE = frozenset({"taken", "covered"})
 # How much of an owner command's first word goes into a log line or a failure line.
 _CHANNEL_COMMAND_WORD_CHARS = 32
@@ -17489,6 +17496,10 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
             conn.unregister_consumer(session_key, run_id, queue=queue)
             pipe_log(f"[channels] follow-up send failed: {ex}")
             return "failed", None
+        # A /stop that finds a run to stop is answered with an abort ack ({"ok", "aborted", "runIds"}) and no run of its own.
+        if immediate and isinstance(resp, dict) and _CHANNEL_ABORT_ACK in resp and resp.get("status") != _CHANNEL_RUN_STARTED:
+            conn.unregister_consumer(session_key, run_id, queue=queue)
+            return (_CHANNEL_RUN_ABORTED if resp[_CHANNEL_ABORT_ACK] else _CHANNEL_RUN_NOTHING), None
         # Only the first sender of a key gets "started".
         if (resp or {}).get("status") != "started":
             conn.unregister_consumer(session_key, run_id, queue=queue)
@@ -17604,12 +17615,16 @@ async def _channel_owner_command_turn(conn, key: str, command: str, newest: dict
     # Always the thread's restricted connection (owner=False), whatever `_sender_is_owner` says of the thread's key.
     status, final = await _channel_run(conn, key, command, f"chanfollow-{newest['id']}", owner=False,
                                        still_needed=still_needed, immediate=command.lower() == _CHANNEL_STOP_COMMAND)
-    if status == _CHANNEL_RUN_STARTED:
+    if status == _CHANNEL_RUN_STARTED or status in _CHANNEL_STOP_LINES:
         mark(judged=newest["created_at"], active=newest["created_at"])
     else:
         mark(judged=newest["created_at"])
     if status in _CHANNEL_RUN_NOT_MINE:
         return status
+    if status in _CHANNEL_STOP_LINES:
+        await post(thread["channel"], root, newest["user_id"], thread.get("model_id") or "",
+                   thread.get("model_name") or "", _CHANNEL_STOP_LINES[status])
+        return "posted"
     reply = _channel_reply_text(final) if status == _CHANNEL_RUN_STARTED else None
     if not reply:
         pipe_log(f"[channels] thread {root[:8]}: owner command {word} {status}, no reply text")

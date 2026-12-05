@@ -2838,8 +2838,9 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         post("/stop", root)
         stop_reply = capture.poll(lambda: _thread_bot_texts(token, cid, root)[before:], bool,
                                   "the stop's reply in the thread", timeout_s=60)[-1]
-        # The Gateway's own answer to the stop, not the Pipe's fallback line for a stop that got no reply.
-        assert stop_reply.strip() and "no reply from the Gateway" not in stop_reply, stop_reply
+        # The Gateway acked the stop with a run aborted (CI run 47456864730 showed it: the held turn ended "aborted",
+        # and nothing was posted while the ack was read as "not mine"): the thread says so, not the "no reply" fallback.
+        assert "stopped the turn running in this thread" in stop_reply, stop_reply
 
         # What the people in the channel see: the stop's reply, in the thread.
         page.goto(f"{capture.BASE}/channels/{cid}")

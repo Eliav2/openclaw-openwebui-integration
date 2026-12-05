@@ -257,6 +257,7 @@ class FakeRunConn:
     def __init__(self, status="started", events=(), companion=None, active=()):
         self.status, self.events, self.companion = status, list(events), companion
         self.active = list(active)  # hasActiveRun answers, in order; then idle
+        self.ack = None             # the chat.send answer instead of a run's (a /stop's abort ack)
         self.requests = []
         self._valves = lambda: types.SimpleNamespace(OWNER_USERS="", AGENT_ID="main")
         self.queues = {}
@@ -292,6 +293,8 @@ class FakeRunConn:
             return {"sessions": [{"key": k, "hasActiveRun": busy}
                                  for k in ("k", _channel_session_key("main", CID, ROOT))]}
         if method == "chat.send":
+            if self.ack is not None:
+                return self.ack
             if self.status == "started":
                 q = self.queues[params["idempotencyKey"]]
                 for e in self.events:
@@ -630,6 +633,28 @@ class OwnerCommandTests(ChannelCase):
         self.assertEqual([m for m, _ in main.requests], [], "the stop asked the main connection about the thread")
         self.assertEqual([m for m, _ in restricted.requests], ["chat.send"])
         self.assertEqual(self.posted[0][-1], "Stopped.")
+
+    async def test_a_stop_the_gateway_acks_with_an_abort_is_posted_as_stopped(self):
+        """A /stop that finds a run is answered by chat.send with {"ok", "aborted", "runIds"} and no run of its own
+        (CI run 47456864730: the stop aborted the held turn, and nothing was posted because the answer was not a run)."""
+        for ack, line in (({"ok": True, "aborted": True, "runIds": []}, "`/stop`: stopped the turn running in this thread"),
+                          ({"ok": True, "aborted": False, "runIds": []}, "`/stop`: nothing was running in this thread")):
+            with self.subTest(ack=ack):
+                self.posted.clear()
+                self.chan.messages.append(msg("s", 10, parent=ROOT, user=ALICE, text="/stop"))
+                restricted = FakeRunConn("started", companion="NO")
+                restricted.ack = ack
+                self.assertEqual(await self.follow_up(restricted), "posted")
+                self.assertEqual([p[-1] for p in self.posted], [line])
+                self.assertEqual(self.state()["threads"][ROOT]["judged"], 10 * S)
+                self.chan.messages.pop()
+
+    async def test_an_abort_ack_to_another_command_is_still_not_mine(self):
+        self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/compact"))
+        restricted = FakeRunConn("started", companion="NO")
+        restricted.ack = {"ok": True, "aborted": True, "runIds": []}
+        self.assertEqual(await self.follow_up(restricted), "taken")
+        self.assertEqual(self.posted, [])
 
     async def test_a_stop_the_gateway_never_answers_is_posted_as_sent(self):
         self.chan.messages.append(msg("c", 10, parent=ROOT, user=ALICE, text="/stop"))
