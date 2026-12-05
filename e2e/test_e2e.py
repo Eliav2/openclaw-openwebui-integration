@@ -1399,7 +1399,10 @@ def test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it(token, own
 
 def test_a_guests_chat_gets_no_row(token, guest_token, owner_users_set):
     """Rows are for owners only: a chat of a user not on OWNER_USERS shows the reply alone, as before,
-    and never learns which session sent it a message (on every Open WebUI version)."""
+    and never learns which session sent it a message. Only meaningful where Open WebUI shows rows:
+    before 0.13.5 the Pipe writes no row for anyone, so an absent row would prove nothing."""
+    if not _owui_shows_message_rows():
+        pytest.skip("Open WebUI before 0.13.5 shows no message rows: the owner gate is proven on the 0.13.5 lane")
     source, _ = _chat_turn(token, "Respond with exactly: E2E_ROW_OWNER_SOURCE")
     chat_id, _ = _chat_turn(guest_token, "Respond with exactly: E2E_ROW_GUEST_TARGET")
     _sessions_send(_session_key(guest_token, chat_id), _session_key(token, source),

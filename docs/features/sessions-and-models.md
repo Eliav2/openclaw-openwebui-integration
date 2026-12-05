@@ -27,6 +27,7 @@ The agent's memory of a chat is a single line of messages: each time you send, t
 
 - **Edit a message** and press Send: the note quotes the start of the message you replaced and says it, and everything after it, is no longer in the chat.
 - **Regenerate a reply** (Try Again): the note says the agent's earlier answer is no longer in the chat, so it answers your message afresh.
+  Under a [message from another session](./agent-turns.md#messages-from-another-session), Regenerate sends nothing to the agent: the new reply only says to send a message to ask again.
 - **Switch branches** with the arrows under a message, then send: the note says how many messages the chat no longer shows and how many it shows instead, quoting the first of each.
 - **Delete messages**, then send: the note says how many of the messages the agent remembers were deleted.
 
