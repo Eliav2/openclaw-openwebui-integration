@@ -23,7 +23,7 @@
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "13"
+_COMPOSER_BUTTON_VERSION = "14"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -38,8 +38,11 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
   const CFG = __OPENCLAW_COMPOSER_CONFIG__;
   const KEY = '__openclawComposerBtn';
+  // Kept across a replacement of this script: a click in flight still finds its page.
+  let keptPageId = null;
   try {
     const prev = window[KEY];
+    keptPageId = window.__openclawPageId || null;
     if (prev && prev.version === CFG.version) {
       if (typeof prev.configure === 'function') prev.configure(CFG);
       return;
@@ -70,6 +73,9 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     prefixes: [],
     // Informational only: the Action does not use it for the status path.
     sessionId: null,
+    // This page's own id, sent with every Status request: the dialog opens
+    // on this page only, not on the user's other pages (ELI-600).
+    pageId: keptPageId || (Math.random().toString(36).slice(2) + Date.now().toString(36)),
     cache: {},
     // chat id -> its model, from the deliveries.
     models: {},
@@ -193,7 +199,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
         'Authorization': 'Bearer ' + token(),
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(Object.assign({ page_id: state.pageId }, body)),
     }).then(function (r) {
       if (r && !r.ok) {
         return r.json().catch(function () { return {}; }).then(function (j) {
@@ -560,6 +566,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   try {
+    window.__openclawPageId = state.pageId;
     window[KEY] = {
       version: CFG.version,
       configure: configure,

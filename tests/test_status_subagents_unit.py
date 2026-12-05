@@ -437,7 +437,9 @@ class FinishedWhileOpenTests(unittest.IsolatedAsyncioTestCase):
 
         fills = [c for c in _emitted_codes(emitted)
                  if "getElementById('openclaw-status-section-subagents')" in c]
-        identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
+        # The page shows the dialog the fills are for (each fill names its dialog).
+        identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x",
+                    "dialogId": _dialog_id(emitted)}
         payload = {"now": self.NOW, "open": _render_modal_open_js(identity), "fills": fills,
                    "steps": [{"advance": 60}]}
         # The ended child is still listed (ELI-152) and stops counting.

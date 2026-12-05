@@ -1267,6 +1267,9 @@ class ClickWithoutTheChatTests(unittest.TestCase):
 
     def test_the_composer_button_posts_without_reading_the_chat(self):
         out = self._click("composer", chat_id="chat-1", chat_model="openclaw_gateway.default", session_id="sock1")
+        # The page's own id rides along (ELI-600): the dialog opens on this page only.
+        page_id = out["requests"][0]["body"].pop("page_id")
+        self.assertTrue(page_id)
         self.assertEqual(out["requests"], [{
             "url": "/api/chat/actions/openclaw_status_action", "method": "POST",
             "body": {"model": "openclaw_gateway.default", "chat_id": "chat-1", "id": "u1", "session_id": "sock1"},
@@ -1283,6 +1286,7 @@ class ClickWithoutTheChatTests(unittest.TestCase):
         out = self._click("toolbar", chat_id="chat-1", chat_model="openclaw_gateway.default", session_id="sock1")
         self.assertEqual(out["owuiHandled"], 0)
         self.assertTrue(out["prevented"])
+        self.assertTrue(out["requests"][0]["body"].pop("page_id"))
         self.assertEqual(out["requests"], [{
             "url": "/api/chat/actions/openclaw_status_action", "method": "POST",
             "body": {"model": "openclaw_gateway.default", "chat_id": "chat-1", "id": "a1", "session_id": "sock1"},
