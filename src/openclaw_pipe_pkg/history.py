@@ -796,10 +796,25 @@ REGENERATE_ROW_NOTE = ("_This reply answered a message another session sent, whi
                        "To ask for a new answer, send a message._")
 
 
+async def _user_turn_meta(metadata: dict) -> dict:
+    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows)."""
+    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
+    if not (chat_id and user_id):
+        return {}
+    meta = await _owui_history_rows(chat_id).meta(user_id)
+    return meta if isinstance(meta, dict) else {}
+
+
 async def _answers_an_inter_session_row(metadata: dict) -> bool:
     """Whether this request's user turn is a row the Pipe wrote: only a regenerate of the reply under it
     asks for that. Open WebUI's own `send_message` rows carry no mark and go to the agent as before."""
-    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
-    if not (chat_id and user_id):
-        return False
-    return bool((await _owui_history_rows(chat_id).meta(user_id)).get(ROW_META_MARK))
+    return bool((await _user_turn_meta(metadata)).get(ROW_META_MARK))
+
+
+def _internal_type(meta) -> str | None:
+    """None for a message someone typed; for one Open WebUI marks internal (`meta.internal`: its
+    `send_message` rows, sub-agent and timer reports), its `meta.type`, or "" without one (ELI-593)."""
+    if not isinstance(meta, dict) or meta.get("internal") is not True:
+        return None
+    kind = meta.get("type")
+    return kind if isinstance(kind, str) else ""

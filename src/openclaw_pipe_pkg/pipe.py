@@ -1144,6 +1144,9 @@ class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
 
+    # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
+    internal_type: str | None = None
+
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
                  _initial_visible_text, _send_texts, turn, _send_attachments=None):
@@ -1206,6 +1209,11 @@ class _PipeTurn:
                 finally:
                     _secret_asker_leave(self)
 
+    def _chat_send_params(self, **kw) -> dict:
+        """This turn's `chat.send` params: its session and chat, and the user turn's internal mark."""
+        return _owui_chat_send_params(session_key=self.session_key, owui_chat_id=self.owui_origin_chat_id,
+                                      owui_user_id=self.owui_origin_user_id, internal=self.internal_type, **kw)
+
     async def prepare(self):
         """The message, connection, session key, a cancelled run to take over,
         and the model patch."""
@@ -1267,7 +1275,10 @@ class _PipeTurn:
         # Regenerate of a reply to another session's message (ELI-589): its user turn is the Pipe's
         # inter-session row. The session already has that message; sending the row again would give
         # the agent another chat's words as this user's. Nothing is sent; the reply says why.
-        if await _answers_an_inter_session_row(self.__metadata__ or {}):
+        user_turn_meta = await _user_turn_meta(self.__metadata__ or {})
+        # A message Open WebUI marks internal is no one's typed words: the agent is told so (ELI-593).
+        self.internal_type = _internal_type(user_turn_meta)
+        if user_turn_meta.get(ROW_META_MARK):
             pipe_log("Regenerate of a reply to another session's message: nothing sent to the agent")
             yield REGENERATE_ROW_NOTE
             self.ended = True
@@ -1840,13 +1851,10 @@ class _PipeTurn:
             # the turn writer, which would take over the message mid-stream.
             self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
             self.conn.sent_settings[self.session_key] = (self.model_override, self.requested_thinking)
-            send_params = _owui_chat_send_params(
-                session_key=self.session_key,
+            send_params = self._chat_send_params(
                 message=_with_system_note(self.system_note,
                                           "\n\n".join(t for t in self.turn.unsent if t)),
                 idempotency_key=idempotency_key,
-                owui_chat_id=self.owui_origin_chat_id,
-                owui_user_id=self.owui_origin_user_id,
                 attachments=_numbered_attachments(
                     self.turn.attachments, combined=len(self.turn.unsent) > 1),
                 thinking=self.resolved_thinking,
@@ -3035,11 +3043,10 @@ class _PipeTurn:
             key = f"msg-{self.chat_id}-resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
-                resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
-                    session_key=self.session_key, message=_with_system_note(
+                resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(
+                    message=_with_system_note(
                         self.system_note, _resume_directive(self.visible_message_text, self.text)),
-                    idempotency_key=key, owui_chat_id=self.owui_origin_chat_id,
-                    owui_user_id=self.owui_origin_user_id, thinking=self.resolved_thinking), timeout=30)
+                    idempotency_key=key, thinking=self.resolved_thinking), timeout=30)
             except Exception as ex:
                 # The Gateway is closing: its next hello reads the row again.
                 self.conn.unregister_consumer(self.session_key, key, queue=resume_queue)
