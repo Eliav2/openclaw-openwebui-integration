@@ -351,8 +351,9 @@ def test_status_opened_in_another_tab_leaves_the_secret_dialog_its_answer(page):
     """Open WebUI's input dialog and its `execute` event share one callback in
     the tab: an `execute` arriving while the dialog is open took the dialog's
     answer, so Confirm reached nobody (ELI-195). Status opened from a second
-    tab of the chat sends one to every tab of the user; the tab with the
-    dialog gets it once the dialog is answered."""
+    tab of the chat sends one to every tab of the user (ELI-600: the dialog
+    opens only on the tab that asked, so the tab with the secret dialog gets
+    the event, answers it as before, and shows no Status dialog)."""
     capture.new_chat(page)
     capture.send(page, "E2E_ASK_SECRET")
     _secret_dialog_open(page)
@@ -369,9 +370,9 @@ def test_status_opened_in_another_tab_leaves_the_secret_dialog_its_answer(page):
         reply = page.evaluate(f"() => {capture.LAST_ASSISTANT}.innerText")
         # The scripted model echoes what reached it.
         assert "E2E_ANSWERED e2e-secret-value" in reply, reply[-200:]
-        # The held one: Status opens in this tab too, after the answer.
-        page.wait_for_selector("#openclaw-status-modal-root", timeout=30_000)
-        page.keyboard.press("Escape")
+        # The event reached this tab and was ignored: the dialog is the other tab's (ELI-600).
+        assert not page.query_selector("#openclaw-status-modal-root"), "Status opened in the tab that did not ask"
+        assert other.query_selector("#openclaw-status-modal-root"), "Status closed in the tab that asked"
     finally:
         other.close()
 def test_a_choice_that_mentions_a_password_keeps_its_options(page):

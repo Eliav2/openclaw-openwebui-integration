@@ -925,7 +925,7 @@ class ClaudeCliUsageFallbackTests(unittest.IsolatedAsyncioTestCase):
 class CompactTests(unittest.IsolatedAsyncioTestCase):
     """The Compact button's mode="compact": the dispatch and the completion poll."""
 
-    COMPACT_BODY = {"mode": "compact", "chat_id": "chat-1", "id": "msg-1", "session_id": "sess-1",
+    COMPACT_BODY = {"mode": "compact", "chat_id": "chat-1", "id": "msg-1", "session_id": "sess-1", "dialogId": "dlg-compact-1",
                      "model": "openclaw_gateway.anthropic/claude-sonnet-5"}
 
     async def test_mode_dispatch_routes_to_run_compact(self):
@@ -1005,6 +1005,11 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         codes = _emitted_codes(emitted)
         self.assertIn("Compacting", codes[0])
         self.assertIn("openclaw-status-sections", codes[1])  # skeleton reset, not full re-open
+        # ELI-600: both name the dialog Compact was pressed in; another page's dialog is left alone.
+        dialog_id = self.COMPACT_BODY.get("dialogId")
+        self.assertTrue(dialog_id)
+        for code in codes[:2]:
+            self.assertIn(f"S.identity.dialogId!=={json.dumps(dialog_id)}", code)
         self.assertTrue(any("getElementById('openclaw-status-section-context')" in c for c in codes))
         self.assertTrue(any("getElementById('openclaw-status-section-limits')" in c for c in codes))
         self.assertTrue(any("getElementById('openclaw-status-section-subagents')" in c for c in codes))

@@ -3822,7 +3822,10 @@ class Action:
             })
             return {"status": "error", "detail": "session busy"}
 
-        await __event_emitter__({"type": "execute", "data": {"code": _MODAL_COMPACTING_JS}})
+        # Only the page showing the dialog Compact was pressed in: another
+        # page's dialog of the same chat is not reset, so it must not be cleared.
+        await __event_emitter__({"type": "execute", "data": {
+            "code": _for_dialog(_MODAL_COMPACTING_JS, body.get("dialogId"))}})
 
         idempotency_key = f"{ACTION_RUN_PREFIX}compact-{chat_id}-{time.time()}"
         try:
