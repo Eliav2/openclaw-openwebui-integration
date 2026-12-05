@@ -1386,7 +1386,8 @@ def test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it(token, own
         assert not any((m.get("meta") or {}).get("internal") for m in msgs.values()), msgs
         _assert_clean(token, chat_id, msgs)
         return
-    assert row.get("role") == "user" and row.get("meta") == {"internal": True, "type": "message"}, row
+    assert row.get("role") == "user" and row.get("meta") == {
+        "internal": True, "type": "message", "openclaw_row": "sessions_send"}, row
     shown = INTER_SESSION_ROW_RE.match(row.get("content") or "")
     assert shown, row.get("content")
     assert shown.group(1) == source and shown.group(2) == f"↪ {E2E_TITLE}", shown.groups()

@@ -2152,7 +2152,7 @@ class _TurnWriter:
         Open WebUI's row always shows "Open thread", and an empty `from` opens a new chat."""
         if not await _strictly_listed_owner(self.conn, self.session_key):
             return self.chat_id, ROW_ANOTHER_SESSION
-        parsed = self.conn.parse_owui_session_key(str(prov.get("sourceSessionKey") or ""))
+        parsed = owui_chat_of_session_key(str(prov.get("sourceSessionKey") or ""))
         if parsed:
             source = await _owui_chat_row(parsed[1])
             if (source is not None and parsed[1] != self.chat_id

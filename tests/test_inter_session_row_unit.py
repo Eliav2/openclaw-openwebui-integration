@@ -11,8 +11,9 @@ from test_owui_rows_history_unit import CHAT, USER, RowsOwui
 
 import openclaw_pipe
 from openclaw_pipe import (
-    ROW_ANOTHER_SESSION, _GatewayConnection, _TurnWriter, forwarded_text, forwarded_turn, inter_session_row,
-    row_message_id, row_title,
+    REGENERATE_ROW_NOTE, ROW_ANOTHER_SESSION, _GatewayConnection, _TurnWriter, _history_quote, _shown_in_full,
+    forwarded_text, forwarded_turn, inter_session_row, owui_chat_of_session_key, row_bodies, row_message_id,
+    row_title,
 )
 
 # Open WebUI 0.13.5's ChatMessageRow parse (UserMessage.svelte), ported to Python: what the page shows.
@@ -55,7 +56,7 @@ class ForwardedTurnTests(unittest.TestCase):
 class RowTests(unittest.TestCase):
     def test_open_webui_reads_exactly_one_row_with_its_link_title_and_words(self):
         row = inter_session_row("m1", "line one\n\nline two", SOURCE_CHAT, row_title("Manager"))
-        self.assertEqual(row["meta"], {"internal": True, "type": "message"})
+        self.assertEqual(row["meta"], {"internal": True, "type": "message", "openclaw_row": "sessions_send"})
         self.assertEqual(row["id"], row_message_id("m1"))
         self.assertEqual(OWUI_ROW_RE.findall(row["content"]), [(SOURCE_CHAT, "↪ Manager", "line one\n\nline two")])
 
@@ -115,7 +116,7 @@ class ClaimWithRowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((r["claimed"], r["how"], r["parent"]), (True, "new", row["id"]))
         stored = self.owui.rows[row["id"]]
         self.assertEqual((stored["role"], stored["parentId"], stored["content"], stored["meta"]),
-                         ("user", "a1", row["content"], {"internal": True, "type": "message"}))
+                         ("user", "a1", row["content"], row["meta"]))
         self.assertEqual(self.owui.rows["m1"]["parentId"], row["id"])
         self.assertEqual(self.owui.rows["m1"]["model"], "openclaw_gateway.m")
         self.assertEqual(self.owui.chat.current_message_id, "m1")
@@ -179,6 +180,10 @@ class WriterRowTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_owners_chat_sent_from_their_own_chat_links_it_by_its_title(self):
         self.assertEqual(self.shown(await self.writer()._inter_session_row()), (SOURCE_CHAT, "↪ Manager loop"))
 
+    async def test_a_chat_of_the_same_user_on_another_agent_links_it_too(self):
+        self.history = {"messages": [forwarded(key=f"agent:coder:openwebui-{OWNER}-{SOURCE_CHAT}")]}
+        self.assertEqual(self.shown(await self.writer()._inter_session_row()), (SOURCE_CHAT, "↪ Manager loop"))
+
     async def test_a_chat_of_another_owner_is_never_linked_or_named(self):
         self.chats[SOURCE_CHAT] = types.SimpleNamespace(user_id="someone-else", title="Their secret plans")
         self.assertEqual(self.shown(await self.writer()._inter_session_row()), (self.CHAT, f"↪ {ROW_ANOTHER_SESSION}"))
@@ -236,6 +241,85 @@ class WriterRowTests(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(openclaw_pipe, "_register_turn_writer", lambda *_: None):
             await self.writer()._open(takeover=True)
         self.assertIsNone(seen["row"], "a takeover keeps the message where it is")
+
+
+class RowNeverReachesTheAgentTests(unittest.IsolatedAsyncioTestCase):
+    """Review of #458: the row is Open WebUI's alone. The agent's session already has the message, so a
+    regenerate or a branch replay must not send it the row's markup as this user's words."""
+
+    async def _prepare(self, meta_of_user_turn):
+        events, connected = [], []
+
+        async def emitter(event):
+            events.append(event)
+
+        async def get_conn(valves_getter):
+            connected.append(True)
+            raise openclaw_pipe.GatewayError("stop at the connection")
+
+        class Rows:
+            async def meta(self, message_id):
+                return meta_of_user_turn if message_id == "row-1" else {}
+        row = inter_session_row("old-reply", "please check the build", SOURCE_CHAT, row_title("Manager"))
+        pipe = openclaw_pipe.Pipe()
+        turn = openclaw_pipe._PipeTurn(
+            pipe, {"model": "openclaw_gateway.main", "messages": [
+                {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"},
+                {"role": "user", "content": row["content"]}]}, emitter, None, None,
+            {"chat_id": "chat-1", "user_id": "u1", "user_message_id": "row-1", "message_id": "new-reply"},
+            None, None, None, "", [], None)
+        with mock.patch("openclaw_pipe._get_gateway_connection", get_conn), \
+                mock.patch("openclaw_pipe._owui_history_rows", lambda chat_id: Rows()), \
+                mock.patch("openclaw_pipe._start_file_server", lambda: None), \
+                mock.patch("openclaw_pipe._ensure_orphan_reconcile", lambda *a: None):
+            yielded = [item async for item in turn.prepare()]
+        return turn, yielded, connected
+
+    async def test_regenerating_a_reply_under_the_pipes_row_sends_nothing_and_says_why(self):
+        turn, yielded, connected = await self._prepare(
+            inter_session_row("x", "y", SOURCE_CHAT, "t")["meta"])
+        self.assertTrue(turn.ended)
+        self.assertEqual(connected, [], "nothing goes to the Gateway")
+        self.assertEqual(yielded, [REGENERATE_ROW_NOTE])
+
+    async def test_open_webuis_own_send_message_row_still_goes_to_the_agent(self):
+        """Its rows carry no Pipe mark: that is another chat's message the agent has not had yet."""
+        turn, yielded, connected = await self._prepare({"internal": True, "type": "message"})
+        self.assertEqual(connected, [True])
+        self.assertNotIn(REGENERATE_ROW_NOTE, yielded)
+
+    async def test_a_branch_replay_skips_rows_and_quotes_only_their_words(self):
+        row = inter_session_row("m1", "please check the build", SOURCE_CHAT, row_title("Manager"))
+
+        class Rows:
+            async def internal(self, mid):
+                return mid == "r"
+
+            async def message(self, mid):
+                return {"u": ("user", "my own words", None), "r": ("user", row["content"], None),
+                        "a": ("assistant", "the answer", None)}[mid]
+        whole = await _shown_in_full(["u", "r", "a"], Rows())
+        self.assertEqual(whole, "User: my own words\n\nAssistant: the answer")
+        quote = _history_quote(row["content"])
+        self.assertNotIn("<message", quote)
+        self.assertIn("please check the build", quote)
+
+    def test_row_bodies_reads_only_messages_that_are_rows(self):
+        a = inter_session_row("m1", "one", SOURCE_CHAT, row_title("A"))["content"]
+        b = inter_session_row("m2", "two\nlines", SOURCE_CHAT, row_title("B"))["content"]
+        self.assertEqual(row_bodies(a), "one")
+        self.assertEqual(row_bodies(f"{a}\n\n{b}"), "one\n\ntwo\nlines")
+        self.assertIsNone(row_bodies(f"hello {a}"))
+        self.assertIsNone(row_bodies("plain words"))
+
+
+class CrossAgentSourceTests(unittest.TestCase):
+    def test_a_chat_of_any_agent_is_read_from_its_session_key(self):
+        self.assertEqual(owui_chat_of_session_key(f"agent:main:openwebui-{OWNER}-{SOURCE_CHAT}"), (OWNER, SOURCE_CHAT))
+        self.assertEqual(owui_chat_of_session_key(f"agent:coder:openwebui-{OWNER}-{SOURCE_CHAT}"), (OWNER, SOURCE_CHAT))
+        for key in ("agent:main:main", "agent:main:direct:eliav", f"agent:main:openwebui-{OWNER}-temporary:x",
+                    f"agent:main:openwebui-{OWNER}-{SOURCE_CHAT}:thread:1", ""):
+            self.assertIsNone(owui_chat_of_session_key(key), key)
 
 
 if __name__ == "__main__":

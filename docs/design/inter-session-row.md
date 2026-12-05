@@ -37,7 +37,7 @@ The Gateway's events carry no provenance (`sessions.changed` and the `agent`/`ch
 
 | The chat's user | The sending session | `from` (Open thread) | Title |
 | --- | --- | --- | --- |
-| Listed in `OWNER_USERS` | An Open WebUI chat of the same user, by Open WebUI's database | that chat | `↪ <its title>` |
+| Listed in `OWNER_USERS` | An Open WebUI chat of the same user, on any agent, by Open WebUI's database | that chat | `↪ <its title>` |
 | Listed in `OWNER_USERS` | An Open WebUI chat of anyone else, a missing one, or this chat itself | this chat | `↪ Another session` |
 | Listed in `OWNER_USERS` | A session on a channel (a Telegram or WhatsApp DM...) | this chat | `↪ Telegram` (the channel's name) |
 | Anyone else (a guest, `OWNER_USERS` empty) | anything | this chat | `↪ Another session` |
@@ -58,7 +58,10 @@ A guest's chat never learns which session wrote to it, its chat id, or its title
 
 ## What the agent and other code see
 
-- **The agent:** the row is an Open WebUI message only. The agent's session already has the turn, and the Pipe never sends a row to the Gateway: it sends a user's new message, and the row sits before the reply.
+- **The agent:** the row is an Open WebUI message only. The agent's session already has the turn, so the Pipe never sends a row to the Gateway:
+  - **A new message:** the Pipe sends only the user's new message (`messages[-1]`), and the row sits before the reply.
+  - **Regenerate of the reply:** the request's user turn is the row itself. The Pipe tells it by its mark in `meta` (`openclaw_row`), sends nothing, and the new reply says to send a message instead (`REGENERATE_ROW_NOTE`). Open WebUI's own `send_message` rows carry no mark: they are another chat's message the agent has not had yet, and go to it as before.
+  - **A branch replay** (the user went on from another model's answers): internal rows are left out of the messages replayed in full (`_shown_in_full`), and a quote in a history note shows a row's words, never its markup (`row_bodies`).
 - **claude-connectors' write gate** (workspace) counts a `<message from=...>` row in a turn as a relayed message, never the owner's own words. It shipped before rows did (ELI-589, part 1).
 
 ## Not in this change

@@ -67,6 +67,12 @@ class FakeRows:
     async def origin(self):
         return self.origin_id
 
+    async def internal(self, message_id):
+        return False   # no message rows here (ELI-589 covers them)
+
+    async def meta(self, message_id):
+        return {}
+
 
 def _chain(*ids, start=None):
     """A branch: user/assistant alternating, each the child of the one before."""

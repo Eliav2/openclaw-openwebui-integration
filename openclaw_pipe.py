@@ -647,6 +647,8 @@ INTER_SESSION_KIND = "inter_session"
 SESSIONS_SEND_TOOL = "sessions_send"
 # Open WebUI's internal message row (`isInternalMessage`: meta.internal and this type).
 ROW_META_TYPE = "message"
+# Marks a row the Pipe wrote (Open WebUI's own `send_message` rows carry none); its value is the kind of send.
+ROW_META_MARK = "openclaw_row"
 # Mark and wording of the row's title. The title is the only label the row has (no icon slot).
 ROW_MARK = "↪"
 ROW_ANOTHER_SESSION = "Another session"
@@ -663,6 +665,11 @@ ROW_HISTORY_LIMIT = 40
 _ROW_ATTR_QUOTE = '"'
 # A body line that would close the row early (Open WebUI's row regex ends at `\n</message>`).
 _ROW_CLOSE_LINE = re.compile(r"(?m)^</message>")
+# One row as Open WebUI parses it, and a message that is nothing but rows (Open WebUI joins them with a
+# blank line): `row_bodies` reads the words out of such a message.
+_ROW_BLOCK = r'<message from="[^"]*" title="[^"]*">\n([\s\S]*?)\n</message>'
+_ROWS_ONLY_RE = re.compile(rf"{_ROW_BLOCK}(?:\n\n{_ROW_BLOCK})*")
+_ROW_BLOCK_RE = re.compile(_ROW_BLOCK)
 
 
 def _owui_shows_message_rows() -> bool:
@@ -673,6 +680,17 @@ def _owui_shows_message_rows() -> bool:
     except Exception:
         return False
     return True
+
+
+# An Open WebUI chat's session key on any agent: `agent:<agent>:openwebui-<user uuid>-<chat uuid>`
+# (the Pipe's `_owui_session_key`). A send can come from a chat of another agent the same user talks to.
+_OWUI_CHAT_KEY_ANY_AGENT = re.compile(rf"^agent:[^:]+:openwebui-({_UUID_RE})-({_UUID_RE})$", re.IGNORECASE)
+
+
+def owui_chat_of_session_key(session_key: str) -> tuple[str, str] | None:
+    """(user id, chat id) of an Open WebUI chat's session key on any agent, else None."""
+    m = _OWUI_CHAT_KEY_ANY_AGENT.match(session_key or "")
+    return (m.group(1).lower(), m.group(2).lower()) if m else None
 
 
 def row_message_id(message_id: str) -> str:
@@ -711,6 +729,14 @@ def row_title(name: str) -> str:
     return f"{ROW_MARK} {clean}"
 
 
+def row_bodies(text: str | None) -> str | None:
+    """The words of a message that is only message rows, without their markup, else None."""
+    clean = (text or "").strip()
+    if not _ROWS_ONLY_RE.fullmatch(clean):
+        return None
+    return "\n\n".join(_ROW_BLOCK_RE.findall(clean))
+
+
 def inter_session_row(message_id: str, text: str, from_chat: str, title: str) -> dict | None:
     """The row above reply `message_id`, or None when there is nothing to show. `from_chat` is the
     chat "Open thread" opens; `title` comes from `row_title`."""
@@ -719,7 +745,7 @@ def inter_session_row(message_id: str, text: str, from_chat: str, title: str) ->
         return None
     return {"id": row_message_id(message_id),
             "content": f'<message from="{from_chat}" title="{title}">\n{body}\n</message>',
-            "meta": {"internal": True, "type": ROW_META_TYPE}}
+            "meta": {"internal": True, "type": ROW_META_TYPE, ROW_META_MARK: SESSIONS_SEND_TOOL}}
 
 
 # ---------------------------------------------------------------------------
@@ -12358,7 +12384,7 @@ class _TurnWriter:
         Open WebUI's row always shows "Open thread", and an empty `from` opens a new chat."""
         if not await _strictly_listed_owner(self.conn, self.session_key):
             return self.chat_id, ROW_ANOTHER_SESSION
-        parsed = self.conn.parse_owui_session_key(str(prov.get("sourceSessionKey") or ""))
+        parsed = owui_chat_of_session_key(str(prov.get("sourceSessionKey") or ""))
         if parsed:
             source = await _owui_chat_row(parsed[1])
             if (source is not None and parsed[1] != self.chat_id
@@ -16024,6 +16050,18 @@ class _OwuiHistoryRows:
             return None, None, None
         return row[0], _coerce_text(row[1]), row[2]
 
+    async def meta(self, message_id: str) -> dict:
+        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows)."""
+        try:
+            row = await self._row(message_id, "meta")
+        except Exception:
+            return {}
+        return row[0] if row is not None and isinstance(row[0], dict) else {}
+
+    async def internal(self, message_id: str) -> bool:
+        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589)."""
+        return (await self.meta(message_id)).get("internal") is True
+
     async def origin(self) -> str | None:
         """The chat this one was cloned or forked from, if any."""
         from sqlalchemy import select
@@ -16077,6 +16115,7 @@ async def _history_change(tail: list, user_id: str, reply_id: str, rows,
 
 
 def _history_quote(text: str | None) -> str:
+    text = row_bodies(text) or text   # a message row's words, never its markup (ELI-589)
     text = " ".join((text or "").split())
     if len(text) > HISTORY_QUOTE_CHARS:
         text = text[:HISTORY_QUOTE_CHARS - 1].rstrip() + "…"
@@ -16091,6 +16130,8 @@ async def _shown_in_full(shown: list, rows) -> str:
     """The shown messages in full, within the per-reply and total caps."""
     entries, used = [], 0
     for mid in shown:
+        if await rows.internal(mid):
+            continue   # a message row: another chat's words, not this branch's (ELI-589)
         role, text, _ = await rows.message(mid)
         text = _DETAILS_BLOCK.sub("", text or "").strip()
         if role not in ("user", "assistant") or not text:
@@ -16613,6 +16654,20 @@ async def _history_prefix(conn, state_dir: str, chat_id: str | None, session_key
 
 def _owui_history_rows(chat_id: str):
     return _OwuiHistoryRows(chat_id)
+
+
+# What a regenerated reply to another session's message says instead (ELI-589).
+REGENERATE_ROW_NOTE = ("_This reply answered a message another session sent, which can't be sent again. "
+                       "To ask for a new answer, send a message._")
+
+
+async def _answers_an_inter_session_row(metadata: dict) -> bool:
+    """Whether this request's user turn is a row the Pipe wrote: only a regenerate of the reply under it
+    asks for that. Open WebUI's own `send_message` rows carry no mark and go to the agent as before."""
+    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
+    if not (chat_id and user_id):
+        return False
+    return bool((await _owui_history_rows(chat_id).meta(user_id)).get(ROW_META_MARK))
 
 
 # --- filecontext -----------------------------------------------------------
@@ -19308,6 +19363,15 @@ class _PipeTurn:
                     "type": "info",
                     "content": "Continue isn't supported for OpenClaw agents: the reply is "
                                "already complete. Send a message to ask for more."}})
+            self.ended = True
+            return
+
+        # Regenerate of a reply to another session's message (ELI-589): its user turn is the Pipe's
+        # inter-session row. The session already has that message; sending the row again would give
+        # the agent another chat's words as this user's. Nothing is sent; the reply says why.
+        if await _answers_an_inter_session_row(self.__metadata__ or {}):
+            pipe_log("Regenerate of a reply to another session's message: nothing sent to the agent")
+            yield REGENERATE_ROW_NOTE
             self.ended = True
             return
 

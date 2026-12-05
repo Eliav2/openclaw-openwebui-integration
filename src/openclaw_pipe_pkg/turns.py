@@ -80,6 +80,8 @@ INTER_SESSION_KIND = "inter_session"
 SESSIONS_SEND_TOOL = "sessions_send"
 # Open WebUI's internal message row (`isInternalMessage`: meta.internal and this type).
 ROW_META_TYPE = "message"
+# Marks a row the Pipe wrote (Open WebUI's own `send_message` rows carry none); its value is the kind of send.
+ROW_META_MARK = "openclaw_row"
 # Mark and wording of the row's title. The title is the only label the row has (no icon slot).
 ROW_MARK = "↪"
 ROW_ANOTHER_SESSION = "Another session"
@@ -96,6 +98,11 @@ ROW_HISTORY_LIMIT = 40
 _ROW_ATTR_QUOTE = '"'
 # A body line that would close the row early (Open WebUI's row regex ends at `\n</message>`).
 _ROW_CLOSE_LINE = re.compile(r"(?m)^</message>")
+# One row as Open WebUI parses it, and a message that is nothing but rows (Open WebUI joins them with a
+# blank line): `row_bodies` reads the words out of such a message.
+_ROW_BLOCK = r'<message from="[^"]*" title="[^"]*">\n([\s\S]*?)\n</message>'
+_ROWS_ONLY_RE = re.compile(rf"{_ROW_BLOCK}(?:\n\n{_ROW_BLOCK})*")
+_ROW_BLOCK_RE = re.compile(_ROW_BLOCK)
 
 
 def _owui_shows_message_rows() -> bool:
@@ -106,6 +113,17 @@ def _owui_shows_message_rows() -> bool:
     except Exception:
         return False
     return True
+
+
+# An Open WebUI chat's session key on any agent: `agent:<agent>:openwebui-<user uuid>-<chat uuid>`
+# (the Pipe's `_owui_session_key`). A send can come from a chat of another agent the same user talks to.
+_OWUI_CHAT_KEY_ANY_AGENT = re.compile(rf"^agent:[^:]+:openwebui-({_UUID_RE})-({_UUID_RE})$", re.IGNORECASE)
+
+
+def owui_chat_of_session_key(session_key: str) -> tuple[str, str] | None:
+    """(user id, chat id) of an Open WebUI chat's session key on any agent, else None."""
+    m = _OWUI_CHAT_KEY_ANY_AGENT.match(session_key or "")
+    return (m.group(1).lower(), m.group(2).lower()) if m else None
 
 
 def row_message_id(message_id: str) -> str:
@@ -144,6 +162,14 @@ def row_title(name: str) -> str:
     return f"{ROW_MARK} {clean}"
 
 
+def row_bodies(text: str | None) -> str | None:
+    """The words of a message that is only message rows, without their markup, else None."""
+    clean = (text or "").strip()
+    if not _ROWS_ONLY_RE.fullmatch(clean):
+        return None
+    return "\n\n".join(_ROW_BLOCK_RE.findall(clean))
+
+
 def inter_session_row(message_id: str, text: str, from_chat: str, title: str) -> dict | None:
     """The row above reply `message_id`, or None when there is nothing to show. `from_chat` is the
     chat "Open thread" opens; `title` comes from `row_title`."""
@@ -152,7 +178,7 @@ def inter_session_row(message_id: str, text: str, from_chat: str, title: str) ->
         return None
     return {"id": row_message_id(message_id),
             "content": f'<message from="{from_chat}" title="{title}">\n{body}\n</message>',
-            "meta": {"internal": True, "type": ROW_META_TYPE}}
+            "meta": {"internal": True, "type": ROW_META_TYPE, ROW_META_MARK: SESSIONS_SEND_TOOL}}
 
 
 # ---------------------------------------------------------------------------

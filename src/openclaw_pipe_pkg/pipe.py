@@ -1264,6 +1264,15 @@ class _PipeTurn:
             self.ended = True
             return
 
+        # Regenerate of a reply to another session's message (ELI-589): its user turn is the Pipe's
+        # inter-session row. The session already has that message; sending the row again would give
+        # the agent another chat's words as this user's. Nothing is sent; the reply says why.
+        if await _answers_an_inter_session_row(self.__metadata__ or {}):
+            pipe_log("Regenerate of a reply to another session's message: nothing sent to the agent")
+            yield REGENERATE_ROW_NOTE
+            self.ended = True
+            return
+
         # OWUI sends content as a string, or as blocks when an image is attached.
         raw_content = messages[-1]["content"] if messages else ""
         self.text = _coerce_text(raw_content)

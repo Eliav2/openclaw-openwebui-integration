@@ -185,6 +185,18 @@ class _OwuiHistoryRows:
             return None, None, None
         return row[0], _coerce_text(row[1]), row[2]
 
+    async def meta(self, message_id: str) -> dict:
+        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows)."""
+        try:
+            row = await self._row(message_id, "meta")
+        except Exception:
+            return {}
+        return row[0] if row is not None and isinstance(row[0], dict) else {}
+
+    async def internal(self, message_id: str) -> bool:
+        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589)."""
+        return (await self.meta(message_id)).get("internal") is True
+
     async def origin(self) -> str | None:
         """The chat this one was cloned or forked from, if any."""
         from sqlalchemy import select
@@ -238,6 +250,7 @@ async def _history_change(tail: list, user_id: str, reply_id: str, rows,
 
 
 def _history_quote(text: str | None) -> str:
+    text = row_bodies(text) or text   # a message row's words, never its markup (ELI-589)
     text = " ".join((text or "").split())
     if len(text) > HISTORY_QUOTE_CHARS:
         text = text[:HISTORY_QUOTE_CHARS - 1].rstrip() + "…"
@@ -252,6 +265,8 @@ async def _shown_in_full(shown: list, rows) -> str:
     """The shown messages in full, within the per-reply and total caps."""
     entries, used = [], 0
     for mid in shown:
+        if await rows.internal(mid):
+            continue   # a message row: another chat's words, not this branch's (ELI-589)
         role, text, _ = await rows.message(mid)
         text = _DETAILS_BLOCK.sub("", text or "").strip()
         if role not in ("user", "assistant") or not text:
@@ -774,3 +789,17 @@ async def _history_prefix(conn, state_dir: str, chat_id: str | None, session_key
 
 def _owui_history_rows(chat_id: str):
     return _OwuiHistoryRows(chat_id)
+
+
+# What a regenerated reply to another session's message says instead (ELI-589).
+REGENERATE_ROW_NOTE = ("_This reply answered a message another session sent, which can't be sent again. "
+                       "To ask for a new answer, send a message._")
+
+
+async def _answers_an_inter_session_row(metadata: dict) -> bool:
+    """Whether this request's user turn is a row the Pipe wrote: only a regenerate of the reply under it
+    asks for that. Open WebUI's own `send_message` rows carry no mark and go to the agent as before."""
+    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
+    if not (chat_id and user_id):
+        return False
+    return bool((await _owui_history_rows(chat_id).meta(user_id)).get(ROW_META_MARK))

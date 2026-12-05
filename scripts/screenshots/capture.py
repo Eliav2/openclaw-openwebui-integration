@@ -491,6 +491,8 @@ def wait_js(page: Page, js: str, what: str, timeout_ms: int = TURN_TIMEOUT_MS) -
         raise TimeoutError(f"waiting for {what}: {ex}") from None
 
 
+# The first Open WebUI with internal message rows (the inter-session-row scene).
+MESSAGE_ROWS_FROM = (0, 13, 5)
 LAST_ASSISTANT = "[...document.querySelectorAll('.chat-assistant')].pop()"
 # The last reply, between the top bar and the composer, as a shot's clip.
 LAST_REPLY_CLIP = f"""() => {{
@@ -1134,7 +1136,14 @@ class Scenes:
 
     def inter_session_row(self, page: Page) -> None:
         """ELI-589: a message another of the owner's chats sent with sessions_send, as Open WebUI's
-        message row above its reply, opened: the words it was sent and Open thread to that chat."""
+        message row above its reply, opened: the words it was sent and Open thread to that chat.
+        Open WebUI has that row from 0.13.5: on an older image (the pinned one) the scene is skipped,
+        so a default run passes; record it with the workflow's owui_image set to 0.13.5 or later."""
+        version = str((api("GET", "/api/version") or {}).get("version") or "")
+        if tuple(int(n) for n in re.findall(r"\d+", version)[:3]) < MESSAGE_ROWS_FROM:
+            print(f"  skipped inter-session-row: Open WebUI {version or '?'} has no message rows "
+                  f"(needs {'.'.join(map(str, MESSAGE_ROWS_FROM))})", flush=True)
+            return
         me = api("GET", "/api/v1/auths/", token=self.token)
         old = pipe_valves(self.token, OWNER_USERS=me["email"])  # the link and the name are an owner's
         try:
