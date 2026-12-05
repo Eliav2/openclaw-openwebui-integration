@@ -1355,6 +1355,16 @@ def _sessions_send(target_key: str, source_key: str, text: str) -> None:
                                       "sourceSessionKey": source_key, "sourceChannel": "webchat"}})
 
 
+# Open WebUI shows an internal message row from 0.13.5; on older ones the Pipe writes none.
+MESSAGE_ROWS_FROM = (0, 13, 5)
+
+
+def _owui_shows_message_rows() -> bool:
+    status, got = _request("GET", "/api/version")
+    assert status == 200, got
+    return tuple(int(n) for n in re.findall(r"\d+", str(got.get("version")))[:3]) >= MESSAGE_ROWS_FROM
+
+
 def _row_and_reply(token: str, chat_id: str, word: str) -> tuple[dict, dict, dict]:
     msgs = _wait_for(token, chat_id, [word])
     reply = next(m for m in msgs.values()
@@ -1370,6 +1380,12 @@ def test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it(token, own
     _sessions_send(_session_key(token, chat_id), _session_key(token, source),
                    "Respond with exactly: E2E_ROW_REPLY")
     msgs, row, reply = _row_and_reply(token, chat_id, "E2E_ROW_REPLY")
+    if not _owui_shows_message_rows():
+        # No row to show it in: the reply goes under the chat's last reply, as before.
+        assert row.get("role") == "assistant" and "E2E_ROW_TARGET" in (row.get("content") or ""), row
+        assert not any((m.get("meta") or {}).get("internal") for m in msgs.values()), msgs
+        _assert_clean(token, chat_id, msgs)
+        return
     assert row.get("role") == "user" and row.get("meta") == {"internal": True, "type": "message"}, row
     shown = INTER_SESSION_ROW_RE.match(row.get("content") or "")
     assert shown, row.get("content")
@@ -1387,6 +1403,10 @@ def test_a_guests_chat_gets_another_session_and_no_link(token, guest_token, owne
     _sessions_send(_session_key(guest_token, chat_id), _session_key(token, source),
                    "Respond with exactly: E2E_ROW_GUEST_REPLY")
     msgs, row, _reply = _row_and_reply(guest_token, chat_id, "E2E_ROW_GUEST_REPLY")
+    if not _owui_shows_message_rows():
+        assert row.get("role") == "assistant", row
+        _assert_clean(guest_token, chat_id, msgs)
+        return
     shown = INTER_SESSION_ROW_RE.match(row.get("content") or "")
     assert shown, row
     assert shown.groups()[:2] == (chat_id, "↪ Another session"), shown.groups()

@@ -659,6 +659,16 @@ _ROW_ATTR_QUOTE = '"'
 _ROW_CLOSE_LINE = re.compile(r"(?m)^</message>")
 
 
+def _owui_shows_message_rows() -> bool:
+    """Open WebUI 0.13.5 and later show an internal message row (it writes them itself, with
+    `insert_internal_message`); 0.13.4 and older show its markup as a plain user message."""
+    try:
+        from open_webui.utils.subagents import insert_internal_message  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def row_message_id(message_id: str) -> str:
     """The id of the row above reply `message_id`: fixed, so a repeated claim finds the same row."""
     return str(uuid.uuid5(ROW_NS, message_id))

@@ -14,7 +14,7 @@ Open WebUI 0.13 shows a user message with `meta.internal: true` and `meta.type: 
 
 The page parses them with `^<message from="([^"]*)" title="([^"]*)">\n([\s\S]*?)\n</message>(?=\n\n<message |$(?![\s\S]))` and shows each block folded as "title · first line", with a chevron. Opened, it shows the words as Markdown and an **Open thread** button that opens `/c/<from>` in a page tab.
 
-The Pipe adds no frontend code and no Open WebUI patch: it writes this format.
+The Pipe adds no frontend code and no Open WebUI patch: it writes this format. The row arrived in 0.13.5, together with Open WebUI's own writer of it (`open_webui.utils.subagents.insert_internal_message`). 0.13.4 and older show the same markup as a plain message from the user. So the Pipe writes a row only when that writer exists (`_owui_shows_message_rows`), and reads no history otherwise.
 
 ## Where the words come from
 

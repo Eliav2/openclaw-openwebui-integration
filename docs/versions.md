@@ -29,6 +29,7 @@ An OpenClaw Gateway older than 2026.10.10 gets no messages: the Pipe answers eve
 | --- | --- | --- |
 | Tool cards (live, native) | Open WebUI 0.11.1 | 0.10.2 and 0.11.0: a card keeps spinning after its tool has finished, because 0.11.1 changed how Open WebUI pairs a call with its result and the Pipe follows 0.11.1 |
 | Replies the agent starts (cron jobs, sub-agent results, restart recovery) | Open WebUI 0.12.0 | 0.11.1 and older: the reply is never written to the chat. The writer needs the chat row lock 0.12 added |
+| The message another session sent, as a row above its reply ([Messages from another session](./features/agent-turns.md#messages-from-another-session)) | Open WebUI 0.13.5 | 0.13.4 and older have no such row: the reply shows alone, as before, and the Pipe writes no row |
 | Tool card headers in your language, with the call's title ([Tool cards](./features/chat.md#tool-cards)) | Open WebUI 0.13.1 | 0.13.0 and older read no card labels: every card shows the tool's name |
 | Status dialog styling | Open WebUI 0.12.0 | Older releases lack a few of its CSS classes: slightly different spacing and text size, nothing missing |
 | Status button in the composer on chat open | Open WebUI 0.12.0 | Appears after the next reply instead |

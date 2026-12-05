@@ -1,6 +1,7 @@
 """ELI-589: a run another session started with `sessions_send` shows the message it was sent as Open WebUI's
 own inter-chat message row above its reply (docs/design/inter-session-row.md)."""
 import re
+import sys
 import types
 import unittest
 from unittest import mock
@@ -82,6 +83,24 @@ class RowTests(unittest.TestCase):
         self.assertNotEqual(row_message_id("m1"), row_message_id("m2"))
 
 
+class MessageRowSupportTests(unittest.TestCase):
+    """Rows only where Open WebUI shows them: 0.13.5 added them along with its own writer of them."""
+
+    def test_an_open_webui_with_its_own_row_writer_shows_rows(self):
+        mod = types.ModuleType("open_webui.utils.subagents")
+        mod.insert_internal_message = lambda *a, **k: None
+        with mock.patch.dict(sys.modules, {"open_webui.utils": types.ModuleType("open_webui.utils"),
+                                           "open_webui.utils.subagents": mod}):
+            self.assertTrue(openclaw_pipe._owui_shows_message_rows())
+
+    def test_an_older_open_webui_does_not(self):
+        with mock.patch.dict(sys.modules, {"open_webui.utils": types.ModuleType("open_webui.utils"),
+                                           "open_webui.utils.subagents": types.ModuleType("open_webui.utils.subagents")}):
+            self.assertFalse(openclaw_pipe._owui_shows_message_rows())
+        with mock.patch.dict(sys.modules, {"open_webui.utils.subagents": None}):
+            self.assertFalse(openclaw_pipe._owui_shows_message_rows())
+
+
 class ClaimWithRowTests(unittest.IsolatedAsyncioTestCase):
     """The row goes under the leaf and the reply under the row, in the claim's one transaction
     (Open WebUI 0.13.5 rows: childrenIds rebuilt from parent links)."""
@@ -140,7 +159,12 @@ class WriterRowTests(unittest.IsolatedAsyncioTestCase):
 
         async def chat_row(chat_id):
             return self.chats.get(chat_id)
-        for name, fn in (("_strictly_listed_owner", strictly_listed_owner), ("_owui_chat_row", chat_row)):
+        self.rows_shown = True
+
+        def shows_rows():
+            return self.rows_shown
+        for name, fn in (("_strictly_listed_owner", strictly_listed_owner), ("_owui_chat_row", chat_row),
+                         ("_owui_shows_message_rows", shows_rows)):
             p = mock.patch.object(openclaw_pipe, name, fn)
             p.start()
             self.addCleanup(p.stop)
@@ -184,6 +208,12 @@ class WriterRowTests(unittest.IsolatedAsyncioTestCase):
         before = self.reads
         self.assertIsNone(await self.writer(pipe_run)._inter_session_row())
         self.assertEqual(self.reads, before, "a pipe run never reads the history for a row")
+
+    async def test_an_open_webui_without_message_rows_gets_none_and_no_read(self):
+        """Before 0.13.5 the row's markup would show as a plain message from the user."""
+        self.rows_shown = False
+        self.assertIsNone(await self.writer()._inter_session_row())
+        self.assertEqual(self.reads, 0)
 
     async def test_an_unreadable_history_is_no_row(self):
         async def broken(key, limit=None):
