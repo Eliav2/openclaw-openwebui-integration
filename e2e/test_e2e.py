@@ -1397,21 +1397,17 @@ def test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it(token, own
     _assert_clean(token, chat_id, msgs)
 
 
-def test_a_guests_chat_gets_another_session_and_no_link(token, guest_token, owner_users_set):
-    """A chat of a user not on OWNER_USERS never learns which session sent it a message."""
+def test_a_guests_chat_gets_no_row(token, guest_token, owner_users_set):
+    """Rows are for owners only: a chat of a user not on OWNER_USERS shows the reply alone, as before,
+    and never learns which session sent it a message (on every Open WebUI version)."""
     source, _ = _chat_turn(token, "Respond with exactly: E2E_ROW_OWNER_SOURCE")
     chat_id, _ = _chat_turn(guest_token, "Respond with exactly: E2E_ROW_GUEST_TARGET")
     _sessions_send(_session_key(guest_token, chat_id), _session_key(token, source),
                    "Respond with exactly: E2E_ROW_GUEST_REPLY")
-    msgs, row, _reply = _row_and_reply(guest_token, chat_id, "E2E_ROW_GUEST_REPLY")
-    if not _owui_shows_message_rows():
-        assert row.get("role") == "assistant", row
-        _assert_clean(guest_token, chat_id, msgs)
-        return
-    shown = INTER_SESSION_ROW_RE.match(row.get("content") or "")
-    assert shown, row
-    assert shown.groups()[:2] == (chat_id, "↪ Another session"), shown.groups()
-    assert source not in row["content"], "the owner's chat id must not reach a guest's chat"
+    msgs, parent, _reply = _row_and_reply(guest_token, chat_id, "E2E_ROW_GUEST_REPLY")
+    assert parent.get("role") == "assistant" and "E2E_ROW_GUEST_TARGET" in (parent.get("content") or ""), parent
+    assert not any((m.get("meta") or {}).get("internal") for m in msgs.values()), "an internal row in a guest's chat"
+    assert not any(source in (m.get("content") or "") for m in msgs.values()), "the owner's chat id reached a guest's chat"
     _assert_clean(guest_token, chat_id, msgs)
 
 

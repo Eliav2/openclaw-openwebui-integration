@@ -28,7 +28,7 @@ The design behind this is in [Agent turns](../design/agent-turns.md).
 | Source | In the chat |
 | --- | --- |
 | A cron job that runs in this chat's session | a reply, live |
-| Another session's `sessions_send` into this chat's session | the message it sent, as a row, then a reply, live |
+| Another session's `sessions_send` into this chat's session | the message it sent, as a row (owners' chats), then a reply, live |
 | A sub-agent that finishes while its parent is idle | the parent's reply to the result, live |
 | A sub-agent the parent waited for with `sessions_yield` (OpenClaw 2026.11.5+) | the parent's answer, as the next reply, live |
 | A sub-agent that finishes while its parent is still running | part of the running reply |
@@ -49,7 +49,7 @@ When another session sends this chat's session a message with `sessions_send` (a
   - The sending chat's own title, when it is another Open WebUI chat of yours (with any agent). **Open thread** opens that chat.
   - The channel's name, such as "Telegram", for a session on a channel.
   - "Another session" otherwise.
-- **Only owners see names and links.** In a chat of a user not listed in [`OWNER_USERS`](../configuration.md#owner_users), and when `OWNER_USERS` is empty, the row always says "Another session". It never names or links the session that sent it, and its Open thread stays on the same chat.
+- **Only owners get the row.** In a chat of a user not listed in [`OWNER_USERS`](../configuration.md#owner_users), and in every chat when `OWNER_USERS` is empty, the reply shows alone, as before: nothing tells that chat another session sent it a message.
 - **The row is part of the chat:** it is saved with the reply, shows in every open tab as it arrives, and stays after a reload. The agent's own transcript already has the message; the row is never sent to it again.
 - **Regenerate** on such a reply sends nothing: the message came from another session, so the new reply says to send a message to ask again.
 - **Not a row:** a cron job's prompt and a sub-agent's result keep their own way of showing (below). A reply whose message the Pipe cannot read from the Gateway has no row, as before.

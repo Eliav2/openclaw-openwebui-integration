@@ -33,21 +33,24 @@ The Gateway's events carry no provenance (`sessions.changed` and the `agent`/`ch
 - **Takeover:** a claim that takes over an existing message never adds a row. The message stays where it is.
 - **Branching:** the row is the user turn the reply answers, so the chat stays one branch: leaf → row → reply. A second run that starts at the same time chains after the reply, as before.
 
-## The link and the title
+## Who gets a row
 
-| The chat's user | The sending session | `from` (Open thread) | Title |
-| --- | --- | --- | --- |
-| Listed in `OWNER_USERS` | An Open WebUI chat of the same user, on any agent, by Open WebUI's database | that chat | `↪ <its title>` |
-| Listed in `OWNER_USERS` | An Open WebUI chat of anyone else, a missing one, or this chat itself | this chat | `↪ Another session` |
-| Listed in `OWNER_USERS` | A session on a channel (a Telegram or WhatsApp DM...) | this chat | `↪ Telegram` (the channel's name) |
-| Anyone else (a guest, `OWNER_USERS` empty) | anything | this chat | `↪ Another session` |
+Only a chat of a user listed in `OWNER_USERS` (the manager's privacy decision). In anyone else's chat (a guest's, a user not on the list, every user's when `OWNER_USERS` is empty), the reply shows alone, as before: no row, no words, no title. The check runs before the history read, so such a chat costs nothing.
+
+## The link and the title (an owner's chat)
+
+| The sending session | `from` (Open thread) | Title |
+| --- | --- | --- |
+| An Open WebUI chat of the same user, on any agent, by Open WebUI's database | that chat | `↪ <its title>` |
+| An Open WebUI chat of anyone else, a missing one, or this chat itself | this chat | `↪ Another session` |
+| A session on a channel (a Telegram or WhatsApp DM...) | this chat | `↪ Telegram` (the channel's name) |
 
 **Ownership.** The owner test is the strict one the model's thinking uses (`_strictly_listed_owner`):
 - an empty `OWNER_USERS` is no owner;
 - a shared channel thread is none either;
 - so is an unreadable valve list.
 
-A guest's chat never learns which session wrote to it, its chat id, or its title.
+A guest's chat never gets a row, so it never learns that another session wrote to it, which one, its chat id or its title.
 
 **Why `from` is this chat when there is no link.** Open WebUI's message row always shows Open thread:
 - **An empty `from`:** checked on 0.13.5, Open thread opens a blank New Chat tab.

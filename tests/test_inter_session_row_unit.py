@@ -137,8 +137,8 @@ class ClaimWithRowTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WriterRowTests(unittest.IsolatedAsyncioTestCase):
-    """Where the row's link and title come from: the sender's chat only for a listed owner whose
-    Open WebUI chat it is; anything else opens this chat itself and names nobody."""
+    """Rows only in a listed owner's chat. Its link and title: the sender's chat when Open WebUI's
+    database shows it is the same user's; anything else opens this chat itself."""
 
     CHAT = "c0c0c0c0-0000-4000-8000-000000000001"
     KEY = f"agent:main:openwebui-{OWNER}-{CHAT}"
@@ -190,11 +190,13 @@ class WriterRowTests(unittest.IsolatedAsyncioTestCase):
         del self.chats[SOURCE_CHAT]   # deleted, or not an Open WebUI chat at all
         self.assertEqual(self.shown(await self.writer()._inter_session_row()), (self.CHAT, f"↪ {ROW_ANOTHER_SESSION}"))
 
-    async def test_a_guest_or_non_owner_sees_another_session_and_no_link(self):
+    async def test_a_guest_or_non_owner_chat_gets_no_row_and_no_read(self):
+        """Manager's privacy decision: only listed owners get rows; anyone else's chat is as before."""
         self.owner = False
-        self.assertEqual(self.shown(await self.writer()._inter_session_row()), (self.CHAT, f"↪ {ROW_ANOTHER_SESSION}"))
-        self.history = {"messages": [forwarded(channel="telegram", key="agent:main:direct:eliav")]}
-        self.assertEqual(self.shown(await self.writer()._inter_session_row()), (self.CHAT, f"↪ {ROW_ANOTHER_SESSION}"))
+        for prov in (forwarded(), forwarded(channel="telegram", key="agent:main:direct:eliav")):
+            self.history = {"messages": [prov]}
+            self.assertIsNone(await self.writer()._inter_session_row())
+        self.assertEqual(self.reads, 0, "no history is read for a chat that gets no row")
 
     async def test_an_owner_sees_the_channel_of_a_session_that_is_no_chat(self):
         self.history = {"messages": [forwarded(channel="telegram", key="agent:main:direct:eliav")]}

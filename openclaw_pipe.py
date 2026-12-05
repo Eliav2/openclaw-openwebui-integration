@@ -12360,11 +12360,15 @@ class _TurnWriter:
     async def _inter_session_row(self) -> dict | None:
         """The row above this run's reply when another session sent it with `sessions_send`
         (ELI-589, docs/design/inter-session-row.md), else None. Pipe runs, cron wakes and
-        cron results are never sent that way, so they skip the history read, as does an Open
-        WebUI older than 0.13.5, which has no such row."""
+        cron results are never sent that way, so they skip the history read, as do a chat of a
+        user who is not a listed owner and an Open WebUI older than 0.13.5, which has no such row."""
         if parse_pipe_run_id(self.run_id) or self.wake is not None or self.cron_run is not None:
             return None
         if not _owui_shows_message_rows():
+            return None
+        # Owners only (manager's privacy decision): a chat of anyone else (a guest, a user not in
+        # OWNER_USERS, every user when it is empty) gets no row at all, as before this change.
+        if not await _strictly_listed_owner(self.conn, self.session_key):
             return None
         try:
             hist = await self.conn.session_history(self.session_key, limit=ROW_HISTORY_LIMIT)
@@ -12378,12 +12382,10 @@ class _TurnWriter:
         return inter_session_row(self.message_id, forwarded_text(turn), from_chat, row_title(name))
 
     async def _row_source(self, prov: dict) -> tuple[str, str]:
-        """(the chat "Open thread" opens, the name in the row's title). The sender's own chat and
-        title only when this chat's user is a listed owner and Open WebUI's database shows the
-        sender's chat is theirs too. Any other case opens this chat itself, which names nobody:
-        Open WebUI's row always shows "Open thread", and an empty `from` opens a new chat."""
-        if not await _strictly_listed_owner(self.conn, self.session_key):
-            return self.chat_id, ROW_ANOTHER_SESSION
+        """(the chat "Open thread" opens, the name in the row's title), for an owner's chat. The
+        sender's own chat and title only when Open WebUI's database shows that chat is this user's
+        too. Any other case opens this chat itself: Open WebUI's row always shows "Open thread", and
+        an empty `from` opens a new chat."""
         parsed = owui_chat_of_session_key(str(prov.get("sourceSessionKey") or ""))
         if parsed:
             source = await _owui_chat_row(parsed[1])
