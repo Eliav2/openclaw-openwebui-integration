@@ -4687,6 +4687,13 @@ async def _thinking_visible(conn, session_key: str, valves) -> bool:
     A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
     if not getattr(valves, "SHOW_THINKING", False):
         return False
+    return await _strictly_listed_owner(conn, session_key)
+
+
+async def _strictly_listed_owner(conn, session_key: str) -> bool:
+    """Whether `session_key`'s user is listed in OWNER_USERS. Unlike the tool rights, an empty list is no owner,
+    and so are a shared channel thread and an unreadable list: for what must not reach anyone else (the model's
+    thinking, which sessions sent a chat its messages: ELI-588, ELI-589)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         return False
     raw = await _owner_users_setting(conn)

@@ -622,6 +622,33 @@
           "say": "You've hit your session limit · resets 3:00pm (UTC)"
         }
       ]
+    },
+    {
+      "match": "draft the release notes for 2.4",
+      "steps": [
+        {
+          "say": "Here's a first draft: the new forecast chart, faster sync, and two fixes for the widget. I'll tidy it once the tag is out.",
+          "delay": 0.02
+        }
+      ]
+    },
+    {
+      "match": "watch the deploy queue for me today",
+      "steps": [
+        {
+          "say": "Sure, I'll watch the queue and tell you when something lands.",
+          "delay": 0.02
+        }
+      ]
+    },
+    {
+      "match": "Please check the deploy queue and tell me when it has shipped",
+      "steps": [
+        {
+          "say": "Checked the queue: 2.4 shipped to production at 14:05, and no job failed.",
+          "delay": 0.02
+        }
+      ]
     }
   ]
 }

@@ -871,6 +871,16 @@ async def _log_remote_reply_requests(conn: "_GatewayConnection", session_key: st
                  "in another Open WebUI worker (one worker per Pipe process only)")
 
 
+async def _owui_chat_row(chat_id: str):
+    """Open WebUI's chat `chat_id` (its `user_id`, `title`), or None when missing or unreadable."""
+    try:
+        from open_webui.models.chats import Chats
+        return await _owui_call(Chats.get_chat_by_id, chat_id)
+    except Exception as ex:
+        pipe_log(f"  turn writer: chat {chat_id[:8]}... unreadable: {ex!r}")
+        return None
+
+
 async def _owui_chat_has_task(chat_id: str) -> bool:
     """True while Open WebUI lists a task for `chat_id`, or when unsure."""
     try:
@@ -1258,9 +1268,10 @@ class _TurnWriter:
         # Each step once: a locked DB (ELI-167) can stop the open after the
         # claim committed, and a retry must not read it as another writer's.
         if self._claim is None:
+            row = None if takeover else await self._inter_session_row()
             claim = await _claim_turn_message(self.chat_id, self.user_id, self.message_id,
                                               self.run_id, self.conn.writer_id, takeover=takeover,
-                                              check=self.claim_check)
+                                              check=self.claim_check, row=row)
             if not claim["claimed"]:
                 if claim["how"] == CLAIM_REFUSED:
                     self.claim_refused = claim.get("why")
@@ -2113,6 +2124,45 @@ class _TurnWriter:
             pipe_log(f"  turn writer: the run's images could not be shown: {ex!r}")
             return ""
         return text
+
+    async def _inter_session_row(self) -> dict | None:
+        """The row above this run's reply when another session sent it with `sessions_send`
+        (ELI-589, docs/design/inter-session-row.md), else None. Pipe runs, cron wakes and
+        cron results are never sent that way, so they skip the history read, as do a chat of a
+        user who is not a listed owner and an Open WebUI older than 0.13.5, which has no such row."""
+        if parse_pipe_run_id(self.run_id) or self.wake is not None or self.cron_run is not None:
+            return None
+        if not _owui_shows_message_rows():
+            return None
+        # Owners only (manager's privacy decision): a chat of anyone else (a guest, a user not in
+        # OWNER_USERS, every user when it is empty) gets no row at all, as before this change.
+        if not await _strictly_listed_owner(self.conn, self.session_key):
+            return None
+        try:
+            hist = await self.conn.session_history(self.session_key, limit=ROW_HISTORY_LIMIT)
+        except Exception as ex:
+            pipe_log(f"  turn writer: chat.history for the inter-session row failed: {ex!r}")
+            return None
+        turn = forwarded_turn((hist or {}).get("messages"), self.run_id)
+        if turn is None:
+            return None
+        from_chat, name = await self._row_source(turn.get("provenance") or {})
+        return inter_session_row(self.message_id, forwarded_text(turn), from_chat, row_title(name))
+
+    async def _row_source(self, prov: dict) -> tuple[str, str]:
+        """(the chat "Open thread" opens, the name in the row's title), for an owner's chat. The
+        sender's own chat and title only when Open WebUI's database shows that chat is this user's
+        too. Any other case opens this chat itself: Open WebUI's row always shows "Open thread", and
+        an empty `from` opens a new chat."""
+        parsed = owui_chat_of_session_key(str(prov.get("sourceSessionKey") or ""))
+        if parsed:
+            source = await _owui_chat_row(parsed[1])
+            if (source is not None and parsed[1] != self.chat_id
+                    and getattr(source, "user_id", None) == self.user_id):
+                return parsed[1], getattr(source, "title", "") or ROW_ANOTHER_SESSION
+            return self.chat_id, ROW_ANOTHER_SESSION
+        channel = str(prov.get("sourceChannel") or "").lower()
+        return self.chat_id, ROW_CHANNEL_NAMES.get(channel, ROW_ANOTHER_SESSION)
 
     async def _open_at_end(self) -> bool:
         """Retry a locked open after the run ended (no event left to retry on).

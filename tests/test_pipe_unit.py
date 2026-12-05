@@ -9963,6 +9963,10 @@ class TurnWriterImageTests(_TurnWriterCase):
                                   "content": [{"type": "text", "text": "Done."}, *blocks]}]}
         self.conn.session_history = history
         self.shown = mock.AsyncMock(return_value="\n\n![x.png](/api/v1/files/f1/content)\n")
+        # These count the image re-reads; the inter-session row's one read at the open is not one (ELI-589).
+        row = mock.patch.object(openclaw_pipe._TurnWriter, "_inter_session_row", mock.AsyncMock(return_value=None))
+        row.start()
+        self.addCleanup(row.stop)
         for name, value in (("_gateway_images_text", self.shown),):
             patch = mock.patch.object(openclaw_pipe, name, value)
             patch.start()

@@ -491,6 +491,8 @@ def wait_js(page: Page, js: str, what: str, timeout_ms: int = TURN_TIMEOUT_MS) -
         raise TimeoutError(f"waiting for {what}: {ex}") from None
 
 
+# The first Open WebUI with internal message rows (the inter-session-row scene).
+MESSAGE_ROWS_FROM = (0, 13, 5)
 LAST_ASSISTANT = "[...document.querySelectorAll('.chat-assistant')].pop()"
 # The last reply, between the top bar and the composer, as a shot's clip.
 LAST_REPLY_CLIP = f"""() => {{
@@ -1132,6 +1134,47 @@ class Scenes:
         wait_reply_finished(page, "the cron reply finished")
         self.s.shot(page, "agent-turn")
 
+    def inter_session_row(self, page: Page) -> None:
+        """ELI-589: a message another of the owner's chats sent with sessions_send, as Open WebUI's
+        message row above its reply, opened: the words it was sent and Open thread to that chat.
+        Open WebUI has that row from 0.13.5: on an older image (the pinned one) the scene is skipped,
+        so a default run passes; record it with the workflow's owui_image set to 0.13.5 or later."""
+        version = str((api("GET", "/api/version") or {}).get("version") or "")
+        if tuple(int(n) for n in re.findall(r"\d+", version)[:3]) < MESSAGE_ROWS_FROM:
+            print(f"  skipped inter-session-row: Open WebUI {version or '?'} has no message rows "
+                  f"(needs {'.'.join(map(str, MESSAGE_ROWS_FROM))})", flush=True)
+            return
+        me = api("GET", "/api/v1/auths/", token=self.token)
+        old = pipe_valves(self.token, OWNER_USERS=me["email"])  # the link and the name are an owner's
+        try:
+            new_chat(page)
+            source = send(page, "Can you draft the release notes for 2.4?")
+            wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && a.innerText.includes('first draft'); }}",
+                    "the release chat's reply")
+            set_title(self.token, source, "Release 2.4")
+            new_chat(page)
+            chat = send(page, "Can you watch the deploy queue for me today?")
+            wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && a.innerText.includes('watch the queue'); }}",
+                    "the first reply")
+            set_title(self.token, chat, "Deploy queue")
+            gateway_call("agent", {
+                "sessionKey": f"agent:main:openwebui-{me['id']}-{chat}",
+                "message": "Release 2.4 is tagged. Please check the deploy queue and tell me when it has shipped.",
+                "idempotencyKey": f"shot-row-{uuid.uuid4().hex[:8]}",
+                "inputProvenance": {"kind": "inter_session", "sourceTool": "sessions_send",
+                                    "sourceSessionKey": f"agent:main:openwebui-{me['id']}-{source}",
+                                    "sourceChannel": "webchat"}})
+            # Row and reply arrive in the open tab live, with no reload.
+            wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && a.innerText.includes('shipped to production'); }}",
+                    "the reply to the forwarded message")
+            wait_reply_finished(page, "the reply finished")
+            row = page.locator("button:has-text('↪ Release 2.4') >> visible=true").first
+            row.click()
+            page.locator("text=Open thread >> visible=true").first.wait_for()
+            self.s.shot(page, "inter-session-row")
+        finally:
+            pipe_valves(self.token, **old)
+
     def media_turn(self, page: Page) -> None:
         """A cron reply with a MEDIA image followed by text. Replies the agent
         starts are finalized by the Pipe's turn writer, not the inline path."""
@@ -1736,6 +1779,7 @@ def main(argv=None) -> int:
             shooter.run("claude-login-prompts", scenes.claude_login_prompts, page)
             shooter.run("slash-commands", scenes.slash_commands, page)
             shooter.run("agent-turn", scenes.agent_turn, page)
+            shooter.run("inter-session-row", scenes.inter_session_row, page)
             shooter.run("media-turn", scenes.media_turn, page)
             shooter.run("failed-tool-live", scenes.failed_tool_live, page)
             shooter.run("first-reply", scenes.first_reply, page)

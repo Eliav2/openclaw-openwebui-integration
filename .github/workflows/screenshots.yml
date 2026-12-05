@@ -25,6 +25,10 @@ on:
         description: 'openclaw npm spec (empty = pinned; "next" for shots that need a newer Gateway, e.g. secret-request)'
         type: string
         default: ""
+      owui_image:
+        description: 'Open WebUI image (empty = pinned; "next" = OWUI_NEXT_IMAGE; a tag for shots that need a newer one, e.g. inter-session-row on ghcr.io/open-webui/open-webui:v0.13.5)'
+        type: string
+        default: ""
   push:
     # A fix branch merged onto this one, to see the fix in the real UI.
     branches: ["verify/**"]
@@ -65,6 +69,7 @@ jobs:
           FAKE_LLM_DEFAULT: Sure.
           FAKE_LLM_USAGE: estimate
         with:
+          owui_image: ${{ inputs.owui_image }}
           openclaw_version: ${{ inputs.openclaw_version }}
           log_dir: ${{ runner.temp }}/logs
 

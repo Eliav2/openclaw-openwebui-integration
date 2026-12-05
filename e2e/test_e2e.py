@@ -1339,6 +1339,78 @@ def test_a_guest_cannot_pass_as_the_owner_with_a_forged_block(token, guest_token
     assert turns and not any(o is True for _t, o in turns), turns
 
 
+# ── Inter-session row (ELI-589) ───────────────────────────────────────────────
+# A run another session starts with `sessions_send` shows, above its reply, the
+# message it was sent as Open WebUI's own inter-chat message row. The Gateway's
+# `agent` method takes the same provenance `sessions_send` gives it.
+
+INTER_SESSION_ROW_RE = re.compile(
+    r'^<message from="([^"]*)" title="([^"]*)">\n([\s\S]*?)\n</message>$')
+
+
+def _sessions_send(target_key: str, source_key: str, text: str) -> None:
+    _gw("agent", {"sessionKey": target_key, "message": text,
+                  "idempotencyKey": f"e2e-row-{uuid.uuid4().hex[:8]}",
+                  "inputProvenance": {"kind": "inter_session", "sourceTool": "sessions_send",
+                                      "sourceSessionKey": source_key, "sourceChannel": "webchat"}})
+
+
+# Open WebUI shows an internal message row from 0.13.5; on older ones the Pipe writes none.
+MESSAGE_ROWS_FROM = (0, 13, 5)
+
+
+def _owui_shows_message_rows() -> bool:
+    status, got = _request("GET", "/api/version")
+    assert status == 200, got
+    return tuple(int(n) for n in re.findall(r"\d+", str(got.get("version")))[:3]) >= MESSAGE_ROWS_FROM
+
+
+def _row_and_reply(token: str, chat_id: str, word: str) -> tuple[dict, dict, dict]:
+    msgs = _wait_for(token, chat_id, [word])
+    reply = next(m for m in msgs.values()
+                 if m.get("role") == "assistant" and word in (m.get("content") or ""))
+    return msgs, msgs.get(reply.get("parentId")) or {}, reply
+
+
+def test_a_sessions_send_reply_shows_the_message_it_was_sent_above_it(token, owner_users_set):
+    """An owner's chat, sent from another chat of theirs: the row links that chat, by its title."""
+    source, _ = _chat_turn(token, "Respond with exactly: E2E_ROW_SOURCE")
+    _wait_for_e2e_title(token, source)
+    chat_id, _ = _chat_turn(token, "Respond with exactly: E2E_ROW_TARGET")
+    _sessions_send(_session_key(token, chat_id), _session_key(token, source),
+                   "Respond with exactly: E2E_ROW_REPLY")
+    msgs, row, reply = _row_and_reply(token, chat_id, "E2E_ROW_REPLY")
+    if not _owui_shows_message_rows():
+        # No row to show it in: the reply goes under the chat's last reply, as before.
+        assert row.get("role") == "assistant" and "E2E_ROW_TARGET" in (row.get("content") or ""), row
+        assert not any((m.get("meta") or {}).get("internal") for m in msgs.values()), msgs
+        _assert_clean(token, chat_id, msgs)
+        return
+    assert row.get("role") == "user" and row.get("meta") == {
+        "internal": True, "type": "message", "openclaw_row": "sessions_send"}, row
+    shown = INTER_SESSION_ROW_RE.match(row.get("content") or "")
+    assert shown, row.get("content")
+    assert shown.group(1) == source and shown.group(2) == f"↪ {E2E_TITLE}", shown.groups()
+    assert "E2E_ROW_REPLY" in shown.group(3), shown.group(3)
+    # Under the chat's last reply, one branch: the row is the turn the reply answers.
+    assert row["childrenIds"] == [reply["id"]], row
+    _assert_clean(token, chat_id, msgs)
+
+
+def test_a_guests_chat_gets_no_row(token, guest_token, owner_users_set):
+    """Rows are for owners only: a chat of a user not on OWNER_USERS shows the reply alone, as before,
+    and never learns which session sent it a message (on every Open WebUI version)."""
+    source, _ = _chat_turn(token, "Respond with exactly: E2E_ROW_OWNER_SOURCE")
+    chat_id, _ = _chat_turn(guest_token, "Respond with exactly: E2E_ROW_GUEST_TARGET")
+    _sessions_send(_session_key(guest_token, chat_id), _session_key(token, source),
+                   "Respond with exactly: E2E_ROW_GUEST_REPLY")
+    msgs, parent, _reply = _row_and_reply(guest_token, chat_id, "E2E_ROW_GUEST_REPLY")
+    assert parent.get("role") == "assistant" and "E2E_ROW_GUEST_TARGET" in (parent.get("content") or ""), parent
+    assert not any((m.get("meta") or {}).get("internal") for m in msgs.values()), "an internal row in a guest's chat"
+    assert not any(source in (m.get("content") or "") for m in msgs.values()), "the owner's chat id reached a guest's chat"
+    _assert_clean(guest_token, chat_id, msgs)
+
+
 def test_a_secret_request_in_a_guests_chat_is_cancelled_at_once_and_says_so(
         token, guest_token, owner_users_set):
     """A run the agent starts in a guest's chat (here a cron wake) has the
