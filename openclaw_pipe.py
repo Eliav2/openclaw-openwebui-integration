@@ -5809,7 +5809,10 @@ def _owui_chat_send_params(
     owui_user_id: str | None,
     attachments: list | None = None,
     thinking: str | None = None,
+    internal: str | None = None,
 ) -> dict:
+    """`internal`: the user turn's type when Open WebUI marks it internal (`_internal_type`; "" for none),
+    stated in the metadata block so a gate reading it knows the user did not type it (ELI-593)."""
     params = dict(
         sessionKey=session_key,
         message=message,
@@ -5827,6 +5830,10 @@ def _owui_chat_send_params(
         }
         if owui_user_id and owui_user_id != "unknown":
             metadata["user_id"] = owui_user_id
+        if internal is not None:
+            metadata["internal"] = True
+            if internal:
+                metadata["internal_type"] = internal
         params["systemProvenanceReceipt"] = "\n".join([
             "Conversation info (untrusted metadata):",
             "```json",
@@ -17438,13 +17445,28 @@ REGENERATE_ROW_NOTE = ("_This reply answered a message another session sent, whi
                        "To ask for a new answer, send a message._")
 
 
+async def _user_turn_meta(metadata: dict) -> dict:
+    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows)."""
+    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
+    if not (chat_id and user_id):
+        return {}
+    meta = await _owui_history_rows(chat_id).meta(user_id)
+    return meta if isinstance(meta, dict) else {}
+
+
 async def _answers_an_inter_session_row(metadata: dict) -> bool:
     """Whether this request's user turn is a row the Pipe wrote: only a regenerate of the reply under it
     asks for that. Open WebUI's own `send_message` rows carry no mark and go to the agent as before."""
-    chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
-    if not (chat_id and user_id):
-        return False
-    return bool((await _owui_history_rows(chat_id).meta(user_id)).get(ROW_META_MARK))
+    return bool((await _user_turn_meta(metadata)).get(ROW_META_MARK))
+
+
+def _internal_type(meta) -> str | None:
+    """None for a message someone typed; for one Open WebUI marks internal (`meta.internal`: its
+    `send_message` rows, sub-agent and timer reports), its `meta.type`, or "" without one (ELI-593)."""
+    if not isinstance(meta, dict) or meta.get("internal") is not True:
+        return None
+    kind = meta.get("type")
+    return kind if isinstance(kind, str) else ""
 
 
 # --- filecontext -----------------------------------------------------------
@@ -20042,6 +20064,9 @@ class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
 
+    # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
+    internal_type: str | None = None
+
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
                  _initial_visible_text, _send_texts, turn, _send_attachments=None):
@@ -20104,6 +20129,11 @@ class _PipeTurn:
                 finally:
                     _secret_asker_leave(self)
 
+    def _chat_send_params(self, **kw) -> dict:
+        """This turn's `chat.send` params: its session and chat, and the user turn's internal mark."""
+        return _owui_chat_send_params(session_key=self.session_key, owui_chat_id=self.owui_origin_chat_id,
+                                      owui_user_id=self.owui_origin_user_id, internal=self.internal_type, **kw)
+
     async def prepare(self):
         """The message, connection, session key, a cancelled run to take over,
         and the model patch."""
@@ -20165,7 +20195,10 @@ class _PipeTurn:
         # Regenerate of a reply to another session's message (ELI-589): its user turn is the Pipe's
         # inter-session row. The session already has that message; sending the row again would give
         # the agent another chat's words as this user's. Nothing is sent; the reply says why.
-        if await _answers_an_inter_session_row(self.__metadata__ or {}):
+        user_turn_meta = await _user_turn_meta(self.__metadata__ or {})
+        # A message Open WebUI marks internal is no one's typed words: the agent is told so (ELI-593).
+        self.internal_type = _internal_type(user_turn_meta)
+        if user_turn_meta.get(ROW_META_MARK):
             pipe_log("Regenerate of a reply to another session's message: nothing sent to the agent")
             yield REGENERATE_ROW_NOTE
             self.ended = True
@@ -20738,13 +20771,10 @@ class _PipeTurn:
             # the turn writer, which would take over the message mid-stream.
             self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
             self.conn.sent_settings[self.session_key] = (self.model_override, self.requested_thinking)
-            send_params = _owui_chat_send_params(
-                session_key=self.session_key,
+            send_params = self._chat_send_params(
                 message=_with_system_note(self.system_note,
                                           "\n\n".join(t for t in self.turn.unsent if t)),
                 idempotency_key=idempotency_key,
-                owui_chat_id=self.owui_origin_chat_id,
-                owui_user_id=self.owui_origin_user_id,
                 attachments=_numbered_attachments(
                     self.turn.attachments, combined=len(self.turn.unsent) > 1),
                 thinking=self.resolved_thinking,
@@ -21940,11 +21970,10 @@ class _PipeTurn:
             key = f"msg-{self.chat_id}-resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
-                resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
-                    session_key=self.session_key, message=_with_system_note(
+                resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(
+                    message=_with_system_note(
                         self.system_note, _resume_directive(self.visible_message_text, self.text)),
-                    idempotency_key=key, owui_chat_id=self.owui_origin_chat_id,
-                    owui_user_id=self.owui_origin_user_id, thinking=self.resolved_thinking), timeout=30)
+                    idempotency_key=key, thinking=self.resolved_thinking), timeout=30)
             except Exception as ex:
                 # The Gateway is closing: its next hello reads the row again.
                 self.conn.unregister_consumer(self.session_key, key, queue=resume_queue)

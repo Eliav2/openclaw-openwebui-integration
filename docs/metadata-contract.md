@@ -36,6 +36,8 @@ conversation context.
 | `chat_id` | string (UUID v4) | ✅ | The OWUI conversation UUID. Stable for the lifetime of the chat. |
 | `source` | string | ✅ | Always `"openwebui"`. **Use this, not Sender, to detect OWUI origin.** |
 | `user_id` | string (UUID v4) | ⚠️ | The OWUI user UUID. **Omitted** when OWUI supplies no user id, the integration's internal fallback is the literal `unknown`, which is never emitted. Treat as optional. |
+| `internal` | boolean | ❌ | `true` only when Open WebUI marks the message internal (`meta.internal`): its `send_message` rows (another chat's message), sub-agent and timer reports. Nobody typed it in this chat, so treat it as a relayed message, not the user's words. **Absent** on a message the user typed. |
+| `internal_type` | string | ❌ | With `internal`: Open WebUI's `meta.type` (`message`, `subagent`, `timer`). Absent when Open WebUI gives none. |
 
 > The whole **Conversation info** block is emitted only when a `chat_id` is
 > available. Agents should handle its absence rather than assume it.
@@ -49,6 +51,7 @@ conversation context.
   `agent:{AGENT_ID}:openwebui-{user_id}-{chat_id}` (`AGENT_ID` is `main` by
   default; a non-default agent changes the key),
   matching the `chat_id` here
+- **Relayed, not typed:** `internal: true` means the user did not write this message (Open WebUI 0.13.5+ marks these; older versions never do), for example a gate that refuses a write only the user may ask for
 - **Distinguish surfaces:** OWUI has Conversation info; Discord has
   `Sessions` prefix; Control UI has neither
 

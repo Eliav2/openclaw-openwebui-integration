@@ -2269,7 +2269,10 @@ def _owui_chat_send_params(
     owui_user_id: str | None,
     attachments: list | None = None,
     thinking: str | None = None,
+    internal: str | None = None,
 ) -> dict:
+    """`internal`: the user turn's type when Open WebUI marks it internal (`_internal_type`; "" for none),
+    stated in the metadata block so a gate reading it knows the user did not type it (ELI-593)."""
     params = dict(
         sessionKey=session_key,
         message=message,
@@ -2287,6 +2290,10 @@ def _owui_chat_send_params(
         }
         if owui_user_id and owui_user_id != "unknown":
             metadata["user_id"] = owui_user_id
+        if internal is not None:
+            metadata["internal"] = True
+            if internal:
+                metadata["internal_type"] = internal
         params["systemProvenanceReceipt"] = "\n".join([
             "Conversation info (untrusted metadata):",
             "```json",
