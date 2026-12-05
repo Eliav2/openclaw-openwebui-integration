@@ -149,6 +149,36 @@ class StatusStormTests(unittest.TestCase):
                 __event_emitter__=None))
         self.assertIn("[status-action] request mode=status-closed dialog=abcdef12", lines)
 
+    def test_a_dialogs_polls_are_logged_once_a_minute_with_their_count(self):
+        from unittest import mock
+        lines, clock = [], [1000.0]
+        action._poll_log.clear()
+        with mock.patch.object(action, "pipe_log", side_effect=lines.append), \
+                mock.patch.object(action.time, "time", side_effect=lambda: clock[0]):
+            for _ in range(24):                       # two minutes of 5 s background polls
+                action._log_request("background-rows", "abcdef1234")
+                clock[0] += 5
+            action._log_request("status", None)       # not a poll: always logged
+            action._log_request("status", None)
+        polls = [line for line in lines if "background-rows" in line]
+        self.assertEqual(len(polls), 3, polls)         # the first, the count of the rest, the next window's first
+        self.assertIn("(+12 more in the last minute)", polls[1])
+        self.assertEqual(sum("mode=status dialog=-" in line for line in lines), 2)
+
+    def test_a_dialog_that_replaces_another_tells_the_action_the_old_one_closed(self):
+        page = r"""
+        global.localStorage = { getItem: () => 'tok' };
+        const sent = [];
+        global.fetch = (url, opts) => { const b = JSON.parse(opts.body); sent.push([b.mode, b.dialogId]); return Promise.resolve({}); };
+        run(input.first);
+        run(input.second);
+        console.log(JSON.stringify({ sent, open: document.body.walk().filter((e) => e.id === 'openclaw-status-modal-root').length }));
+        """
+        seen = run_page(_FAKE_DOM_JS + page, {
+            "now": NOW, "first": _render_modal_open_js({**IDENTITY, "dialogId": "d-old"}),
+            "second": _render_modal_open_js({**IDENTITY, "dialogId": "d-new"})})
+        self.assertEqual(seen, {"sent": [["status-closed", "d-old"]], "open": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7692,7 +7692,15 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   // fill and the Action's one-follow-per-dialog rule bound that).
   if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
   const existing = document.getElementById('openclaw-status-modal-root');
-  if (existing) existing.remove();
+  if (existing) {
+    // A dialog replaced by this one is dismissed too: tell the Action, so its
+    // follow stops reading for a dialog nobody sees (like closeDialog does).
+    const old = window.__openclawStatus;
+    if (old && old.identity && old.identity.dialogId && old.askAction) {
+      old.askAction({ mode: 'status-closed' }).catch(function() {});
+    }
+    existing.remove();
+  }
 
   const isDark = document.documentElement.classList.contains('dark');
 
@@ -9968,6 +9976,34 @@ def _dialog_open(user_id: str, session_key: str) -> tuple:
     return dialog_id, dialog
 
 
+# A dialog's own polls (background rows every 5 s, the sub-agent drawer every
+# 2.5 s) would write a log line each for as long as it is open. They are logged
+# once per mode and dialog per window, with the count of the others in it, so a
+# flood is still countable by mode (ELI-600) without a line per poll.
+_POLL_MODES = frozenset({"background-rows", "subagent-detail", "scheduled-rows"})
+_POLL_LOG_WINDOW_S = 60
+_poll_log: dict = {}
+
+
+def _log_request(mode: str, dialog_id) -> None:
+    tag = f"[status-action] request mode={mode} dialog={str(dialog_id or '-')[:8]}"
+    if mode not in _POLL_MODES:
+        pipe_log(tag)
+        return
+    now = time.time()
+    key = (mode, dialog_id)
+    for k in [k for k, v in _poll_log.items() if now - v["at"] > _POLL_LOG_WINDOW_S]:
+        skipped = _poll_log.pop(k)["skipped"]
+        if skipped:
+            pipe_log(f"[status-action] request mode={k[0]} dialog={str(k[1] or '-')[:8]} (+{skipped} more in the last minute)")
+    seen = _poll_log.get(key)
+    if seen is None:
+        _poll_log[key] = {"at": now, "skipped": 0}
+        pipe_log(tag)
+    else:
+        seen["skipped"] += 1
+
+
 def _for_dialog(code: str, dialog_id) -> str:
     """`code` as one that runs only on the page showing dialog `dialog_id`.
     Open WebUI emits to every page of the user, so each fill names its dialog:
@@ -10804,8 +10840,7 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
-        # One line per request: a flood is then countable by mode (ELI-600).
-        pipe_log(f"[status-action] request mode={mode or 'status'} dialog={str(body.get('dialogId') or '-')[:8]}")
+        _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)
         if mode == "subagent-detail":
