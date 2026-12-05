@@ -189,6 +189,7 @@ SHARDS = {
         f"{BROWSER}::test_one_message_to_two_models_is_answered_by_each_without_a_note",
         f"{BROWSER}::test_a_channel_mention_opens_a_thread_the_agent_follows",
         f"{BROWSER}::test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_another_users_goes_to_the_agent",
+        f"{BROWSER}::test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn",
     ],
 }
 

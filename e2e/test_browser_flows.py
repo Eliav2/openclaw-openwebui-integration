@@ -2809,6 +2809,62 @@ def test_an_owners_gateway_command_in_a_followed_thread_goes_as_typed_and_anothe
         capture.pipe_valves(token, **old)
 
 
+def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn(page, token, owner_is_the_admin):
+    """#443: the agent's follow-up in a thread is held (fake model's E2E_HOLD: a command that runs until the test
+    lets it end) while the owner posts a bare `/stop` in that thread. The watcher sends it past its own running
+    turn: the run ends aborted, the thread shows the stop's reply and never the answer the run would have
+    given, and the model is not asked again once the hold is released (a run that kept going would be)."""
+    n = os.getpid()
+    hold_token = f"stop{n}_{len(_fake_llm_requests())}"
+    hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")   # fake_llm hold_file
+    old = capture.pipe_valves(token, CHANNEL_THREAD_DEBOUNCE_S=0)
+    try:
+        cid = capture.api("POST", "/api/v1/channels/create", {"name": f"e2e-stop-{n}"}, token)["id"]
+
+        def post(text, parent=None):
+            body = {"content": text, **({"parent_id": parent} if parent else {})}
+            return capture.api("POST", f"/api/v1/channels/{cid}/messages/post", body, token)["id"]
+
+        root = post(f"<@M:{capture.MODEL}|OpenClaw> E2E_ECHO: STOPROOT_{n}")
+        capture.poll(lambda: _thread_bot_texts(token, cid, root), bool, "the thread reply to the mention")
+        before = len(_thread_bot_texts(token, cid, root))
+
+        # The held follow-up: the model has the thread block and its command is running.
+        post(f"E2E_HOLD {hold_token}", root)
+        capture.poll(lambda: [t for t in _to_model(hold_token) if "You follow this channel thread" in t],
+                     bool, "the follow-up turn that holds")
+        held_requests = len([r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])])
+
+        post("/stop", root)
+        stop_reply = capture.poll(lambda: _thread_bot_texts(token, cid, root)[before:], bool,
+                                  "the stop's reply in the thread", timeout_s=60)[-1]
+        assert stop_reply.strip(), stop_reply
+
+        # What the people in the channel see: the stop's reply, in the thread.
+        page.goto(f"{capture.BASE}/channels/{cid}")
+        page.wait_for_selector(f"#chat-input:visible, #channel-input-{cid}-main:visible", timeout=60_000)
+        capture.dismiss_popups(page)
+        replies = page.locator("button", has_text="Replies")
+        replies.first.wait_for(timeout=TURN_MS)
+        replies.first.click()
+        first_line = stop_reply.strip().splitlines()[0][:40]
+        _wait(page, f"() => document.body.innerText.includes({json.dumps(first_line)})",
+              "the stop's reply, visible in the thread")
+
+        # The run was aborted, not finished: letting its command end gives no second model request and no answer.
+        with open(hold, "w") as fh:
+            fh.write("go")
+        time.sleep(8)
+        again = len([r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])])
+        assert again == held_requests, f"the run went on after /stop: {held_requests} -> {again} model requests"
+        texts = _thread_bot_texts(token, cid, root)
+        assert not [t for t in texts if "E2E_HOLD_END" in t], texts
+    finally:
+        with open(hold, "w") as fh:
+            fh.write("go")
+        capture.pipe_valves(token, **old)
+
+
 def test_one_message_to_two_models_is_answered_by_each_without_a_note(page, token):
     """Several models side by side (ELI-329): the message goes to each model in
     its own session. Neither gets a Regenerate note, and Try Again on one reply
