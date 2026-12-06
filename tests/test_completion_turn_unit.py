@@ -67,6 +67,33 @@ class CompletionTranscriptTests(unittest.TestCase):
                     {"role": "assistant", "idempotencyKey": "cli-assistant:r1", "content": [{"type": "text", "text": closer}]}]
                 self.assertEqual(_history_renderer(messages).text, "Check quickly.\n\nUSER-DONE")
 
+    def test_adjacent_text_messages_are_not_repeated_by_a_closer_that_joins_them_with_a_newline(self):
+        # CodeRabbit on #463: the parser joins two adjacent messages with no separator ("First.Second."), the
+        # Gateway's closer with the boundary newlines; they must count as the same text.
+        messages = [
+            {"role": "assistant", "__openclaw": IMPORTED, "content": [{"type": "text", "text": "First."}]},
+            {"role": "assistant", "__openclaw": IMPORTED, "content": [{"type": "text", "text": "Second."}]},
+            {"role": "assistant", "idempotencyKey": "cli-assistant:r1",
+             "content": [{"type": "text", "text": "First.\n\nSecond."}]}]
+        text = _history_renderer(messages).text
+        self.assertEqual(text.count("First."), 1, text)
+        self.assertEqual(text.count("Second."), 1, text)
+
+    def test_a_steered_runs_closer_is_compared_with_its_own_runs_text_not_an_earlier_runs(self):
+        # CodeRabbit on #463: a recovered earlier run's text is in the reply too; the closer of the steered run
+        # ("Steered reply." + its answer) repeats only the steered run's text, so it must not be shown again.
+        messages = [
+            {"role": "assistant", "idempotencyKey": "cli-assistant:r0", "__openclaw": {"runId": "r0"},
+             "content": [{"type": "text", "text": "Earlier answer."}]},
+            {"role": "assistant", "__openclaw": IMPORTED, "content": [{"type": "text", "text": "Steered reply."}]},
+            {"role": "assistant", "__openclaw": IMPORTED, "content": [{"type": "text", "text": "Answer to the steer."}]},
+            {"role": "assistant", "idempotencyKey": "cli-assistant:r1", "__openclaw": {"runId": "r1"},
+             "content": [{"type": "text", "text": "Steered reply.\n\nAnswer to the steer."}]}]
+        text = _history_renderer(messages).text
+        self.assertEqual(text.count("Steered reply."), 1, text)
+        self.assertEqual(text.count("Answer to the steer."), 1, text)
+        self.assertEqual(text.count("Earlier answer."), 1, text)
+
     def test_the_host_delivered_image_is_the_runs(self):
         self.assertEqual(_history_image_blocks_for_run(completion_history(), RUN), [IMAGE])
 
