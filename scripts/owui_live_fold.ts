@@ -12,10 +12,12 @@ const events = JSON.parse(await Bun.stdin.text());
 let output = [];
 for (const event of events) {
 	// Open WebUI's cancel of a reply replaces the message's output with its
-	// own copy (Chat.svelte, the cancel event's handler).
-	output =
-		CANCEL_EVENTS.has(event.type)
-			? event.data.output
-			: applyResponseStreamEvent(output, event);
+	// own copy when it carries one (Chat.svelte, the cancel event's handler:
+	// `if (data?.output)`), and otherwise leaves it.
+	if (CANCEL_EVENTS.has(event.type)) {
+		output = event.data?.output || output;
+	} else {
+		output = applyResponseStreamEvent(output, event);
+	}
 }
 process.stdout.write(JSON.stringify(output));

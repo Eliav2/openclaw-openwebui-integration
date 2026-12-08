@@ -616,7 +616,11 @@ def _owui_local_runs(load: bool = True) -> dict:
     mod = _owui_runs_module(load)
     if mod is None:
         return {}
-    return getattr(mod, "runs", None) or getattr(mod, "tasks", None) or {}
+    for name in ("runs", "tasks"):
+        registry = getattr(mod, name, None)
+        if registry is not None:
+            return registry  # the live dict, empty or not: a run added later shows in it
+    return {}
 
 
 async def _owui_run_ids_by_chat(redis, chat_id: str) -> list:

@@ -114,6 +114,8 @@ class RunRegistryTests(unittest.IsolatedAsyncioTestCase):
         for version, runs in VERSIONS:
             with self.subTest(version):
                 reg = self.registry(runs)
+                # Empty, it is still the live registry: a run added later is found through it.
+                self.assertIs(ocp._owui_local_runs(), reg.local)
                 gate = asyncio.Event()
                 run_id, task = await ocp._owui_create_run(None, gate.wait(), CHAT)
                 self.assertEqual(reg.by_chat[CHAT], [run_id])

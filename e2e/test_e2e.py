@@ -77,13 +77,15 @@ def _owui_has_runs() -> bool:
     return _owui_version() >= RUNS_FROM
 
 
-def _chat_runs(token: str, chat_id: str) -> tuple[int, list]:
+def _chat_runs(token: str, chat_id: str) -> list:
     """The ids of the requests running in `chat_id` (what the page polls)."""
     if _owui_has_runs():
-        status, got = _request("GET", f"/api/v1/chats/{chat_id}/runs", token=token)
-        return status, (got or {}).get("run_ids") if isinstance(got, dict) else got
-    status, got = _request("GET", f"/api/tasks/chat/{chat_id}", token=token)
-    return status, (got or {}).get("task_ids") if isinstance(got, dict) else got
+        path, key = f"/api/v1/chats/{chat_id}/runs", "run_ids"
+    else:
+        path, key = f"/api/tasks/chat/{chat_id}", "task_ids"
+    status, got = _request("GET", path, token=token)
+    assert status == 200 and isinstance(got, dict) and isinstance(got.get(key), list), (status, got)
+    return got[key]
 
 
 def _stop_chat(token: str, chat_id: str):
@@ -646,8 +648,8 @@ def _assert_clean(token: str, chat_id: str, msgs: dict) -> None:
     assert not branched, f"a node with two children: {branched}"
     open_ = [k for k, m in msgs.items() if m.get("role") == "assistant" and m.get("done") is not True]
     assert not open_, f"assistant message(s) left generating: {open_}"
-    status, runs = _chat_runs(token, chat_id)
-    assert status == 200 and not runs, f"requests left: {runs}"
+    runs = _chat_runs(token, chat_id)
+    assert not runs, f"requests left: {runs}"
 
 
 def _status_lines(msg: dict) -> list:
@@ -1255,7 +1257,7 @@ def test_messages_waiting_behind_a_run_go_to_the_agent_as_one_turn(token):
             replies.append(_post_turn(token, chat_id, f"E2E_ECHO: {word}"))
             # In this order: each one's request is running before the next is sent.
             _until(f"{word}'s request running", lambda n=len(replies): len(
-                _chat_runs(token, chat_id)[1] or []) >= n + 1,
+                _chat_runs(token, chat_id)) >= n + 1,
                 timeout_s=60, every_s=0.2)
             # Its message is at the Gateway, to be steered in at the run's
             # next boundary (the reply's saved status says so), so all three
