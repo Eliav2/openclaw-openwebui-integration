@@ -16831,9 +16831,20 @@ def _file_context_digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _file_context_marked(text: str, citation_id, paragraphs) -> str:
+    """`text` as Open WebUI 0.14.0 sends it: its numbered paragraphs, each after its
+    [N#P] marker (middleware.py mark_paragraphs), or `text` itself when it has none."""
+    try:
+        return "\n\n".join(f"[{citation_id}#{p['id']}] {text[p['start']:p['end']]}" for p in paragraphs)
+    except (KeyError, TypeError):
+        return text
+
+
 def _file_context_chunks(sources) -> list[tuple[str, str, str, dict]]:
-    """(hash, file name, text, Open WebUI's description of its file) of each
-    retrieved chunk in Open WebUI's sources."""
+    """(hash, file name, text as sent, Open WebUI's description of its file) of
+    each retrieved chunk in Open WebUI's sources. The hash is of the chunk's own
+    text: from 0.14.0 the text sent numbers its paragraphs on from the chat's
+    earlier turns, so the same chunk is sent differently each turn."""
     chunks = []
     for source in sources or []:
         if not isinstance(source, dict):
@@ -16842,9 +16853,12 @@ def _file_context_chunks(sources) -> list[tuple[str, str, str, dict]]:
         if not isinstance(about, dict):
             about = {}
         name = about.get("name") or about.get("id") or "a file"
-        for text in source.get("document") or []:
+        ids, paragraphs = source.get("citation_ids") or [], source.get("paragraphs") or []
+        for i, text in enumerate(source.get("document") or []):
             if isinstance(text, str) and text:
-                chunks.append((_file_context_digest(text), name, text, about))
+                marks = paragraphs[i] if i < len(paragraphs) and i < len(ids) else None
+                sent = _file_context_marked(text, ids[i], marks) if marks else text
+                chunks.append((_file_context_digest(text), name, sent, about))
     return chunks
 
 
