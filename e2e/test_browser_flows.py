@@ -736,13 +736,19 @@ def test_every_users_chat_shows_the_models_thinking_as_a_collapsed_block_until_t
     before = capture.api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
     capture.api("POST", f"/api/v1/functions/id/{fid}/valves/update", {**before, "SHOW_THINKING": False}, token)
     try:
+        now = capture.api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
+        assert now.get("SHOW_THINKING") is False, f"the valve did not take: {now!r}"
         capture.new_chat(page, capture.CLI_MODEL)
         capture.send(page, f"E2E_CLI_THINK {hold_token}")
-        _wait(page, _body_text_js(-1, answer), "the answer with SHOW_THINKING off")
+        # Done, not just the answer's text: Open WebUI's own status line is "Thinking..." (the same words as the
+        # reasoning block's running header) until the turn ends, so the label proves nothing mid-turn.
+        _wait(page, _reply_js(-1, f"r.done && r.text.includes({json.dumps(answer)})"),
+              "the finished answer with SHOW_THINKING off")
         shown = page.evaluate(f"() => {_message_text_js(-1)}")
-        assert THINKING_DONE not in shown and THINKING_RUNNING not in shown and "E2E_THOUGHT_PART" not in shown, \
+        assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, \
             f"the block shows with SHOW_THINKING off: {shown!r}"
         off_saved = _saved_assistant(page, token)
+        assert off_saved.get("done") is True, off_saved
         assert not any(item.get("type") == "reasoning" for item in off_saved.get("output") or []), off_saved.get("output")
     finally:
         capture.api("POST", f"/api/v1/functions/id/{fid}/valves/update", before, token)
