@@ -1363,7 +1363,7 @@ class _TurnRenderer:
         self._compactions = 0
         self._compaction_note_id: str | None = None
         self._compaction_before = None
-        # Whether this turn shows the model's thinking (owner's chat, SHOW_THINKING: `_thinking_visible`), the open
+        # Whether this turn shows the model's thinking (SHOW_THINKING: `_thinking_visible`), the open
         # `reasoning` item and when its thinking began.
         self.show_thinking = False
         self._thinking_item: dict | None = None
@@ -4691,13 +4691,11 @@ async def _listed_owner(owners: frozenset, session_key: str) -> bool:
 
 
 async def _thinking_visible(conn, session_key: str, valves) -> bool:
-    """Whether this chat's turns show the model's thinking: the SHOW_THINKING valve is on and the sender is
-    one of OWNER_USERS. An empty OWNER_USERS is no owner here (it makes every user the owner for tool rights,
-    which must not put the model's thinking, which can quote memory and system context, in front of everyone).
-    A shared channel thread, an unreadable list and any doubt are off (ELI-588)."""
-    if not getattr(valves, "SHOW_THINKING", False):
-        return False
-    return await _strictly_listed_owner(conn, session_key)
+    """Whether this chat's turns show the model's thinking: the SHOW_THINKING valve is on (Eliav, 2026-12-05:
+    every user's chat, no owner check; the thinking can quote memory and system context, so the valve is for
+    installs without untrusted users). A shared channel thread is the one exception: its replies are read by
+    people who are not the sender (ELI-588)."""
+    return bool(getattr(valves, "SHOW_THINKING", False)) and not _CHANNEL_KEY_RE.match(session_key or "")
 
 
 async def _strictly_listed_owner(conn, session_key: str) -> bool:

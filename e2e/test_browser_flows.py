@@ -682,12 +682,14 @@ THINKING_DONE = "Thought for"   # Open WebUI's header of a finished reasoning bl
 THINKING_RUNNING = "Thinking..."
 
 
-def test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_guests_does_not(
+def test_every_users_chat_shows_the_models_thinking_as_a_collapsed_block_until_the_valve_turns_it_off(
         page, token, owner_is_the_admin):
     """ELI-588: the Gateway's thinking text (Claude Code `--thinking-display summarized`) is Open
-    WebUI's own reasoning block in an owner user's chat: "Thinking..." while the model thinks,
-    "Thought for N seconds" collapsed when it answers, the text one click away, saved as a
-    reasoning item and never in the reply's text. A user not in OWNER_USERS gets none of it."""
+    WebUI's own reasoning block in every user's chat while SHOW_THINKING is on: "Thinking..." while
+    the model thinks, "Thought for N seconds" collapsed when it answers, the text one click away,
+    saved as a reasoning item and never in the reply's text. A user not in OWNER_USERS gets it too
+    (the owner check is gone); with SHOW_THINKING off nobody does. A shared channel thread never
+    shows it: unit-tested (`test_a_channel_thread_never`), the browser flow here has no channel."""
     hold_token = f"think{os.getpid()}_{len(_fake_llm_requests())}"
     hold_dir = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
     gate = os.path.join(hold_dir, f"hold-{hold_token}")
@@ -721,17 +723,35 @@ def test_the_owners_chat_shows_the_models_thinking_as_a_collapsed_block_and_a_gu
         capture.new_chat(guest, capture.CLI_MODEL)
         capture.send(guest, f"E2E_CLI_THINK {hold_token}")
         _wait(guest, _body_text_js(-1, answer), "the guest's answer")
-        shown = guest.evaluate(f"() => {_message_text_js(-1)}")
-        assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, f"the guest sees the thinking: {shown!r}"
-        # The reply's body is the answer and nothing else: no reasoning header, running or finished.
-        body = guest.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at(-1)"
-                              f".querySelector({json.dumps(REPLY_BODY)}).innerText")
-        assert body.strip() == answer, f"the guest's reply body holds more than the answer: {body!r}"
+        # Not an owner, and the block is there all the same: the thinking is every user's.
+        _wait(guest, _body_text_js(-1, THINKING_DONE), "the guest's finished block header")
         guest_saved = _saved_assistant(guest, guest_token)
-        assert not any(item.get("type") == "reasoning" for item in guest_saved.get("output") or []), guest_saved.get("output")
-        assert "E2E_THOUGHT_PART" not in json.dumps(guest_saved), "the guest's saved message holds the thinking"
+        assert guest_saved.get("content") == answer, f"the thinking is in the guest's reply text: {guest_saved.get('content')!r}"
+        assert sum(item.get("type") == "reasoning" for item in guest_saved.get("output") or []) == 1, guest_saved.get("output")
     finally:
         guest.context.close()
+
+    # SHOW_THINKING off: nobody gets a block, the owner included.
+    fid = capture.MODEL.split(".", 1)[0]
+    before = capture.api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
+    capture.api("POST", f"/api/v1/functions/id/{fid}/valves/update", {**before, "SHOW_THINKING": False}, token)
+    try:
+        now = capture.api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
+        assert now.get("SHOW_THINKING") is False, f"the valve did not take: {now!r}"
+        capture.new_chat(page, capture.CLI_MODEL)
+        capture.send(page, f"E2E_CLI_THINK {hold_token}")
+        # Done, not just the answer's text: Open WebUI's own status line is "Thinking..." (the same words as the
+        # reasoning block's running header) until the turn ends, so the label proves nothing mid-turn.
+        _wait(page, _reply_js(-1, f"r.done && r.text.includes({json.dumps(answer)})"),
+              "the finished answer with SHOW_THINKING off")
+        shown = page.evaluate(f"() => {_message_text_js(-1)}")
+        assert THINKING_DONE not in shown and "E2E_THOUGHT_PART" not in shown, \
+            f"the block shows with SHOW_THINKING off: {shown!r}"
+        off_saved = _saved_assistant(page, token)
+        assert off_saved.get("done") is True, off_saved
+        assert not any(item.get("type") == "reasoning" for item in off_saved.get("output") or []), off_saved.get("output")
+    finally:
+        capture.api("POST", f"/api/v1/functions/id/{fid}/valves/update", before, token)
 
 
 def test_only_an_owner_user_sees_the_context_line(page, token, owner_is_the_admin):

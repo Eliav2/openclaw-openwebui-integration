@@ -46,7 +46,7 @@ Open WebUI user ids or emails, comma-separated, whose chats act with full owner 
 
 Type: `bool`. Default: `True`.
 
-Show the model's thinking in a reply as Open WebUI's own collapsible "Thought for N seconds" block: "Thinking..." while the model thinks, collapsed when it answers. Only chats of OWNER_USERS get it (it can quote your memory and system context): with OWNER_USERS empty, nobody does. Turn this off to hide it for everyone. It needs the Gateway's claude process started with `--thinking-display summarized`, else Claude Code sends no thinking text and nothing shows.
+Show the model's thinking in a reply as Open WebUI's own collapsible "Thought for N seconds" block: "Thinking..." while the model thinks, collapsed when it answers. Every user's chat gets it, and the thinking can quote your memory and system context: turn this off on an install with untrusted users. The shared thread of a channel never gets it. It needs the Gateway's claude process started with `--thinking-display summarized`, else Claude Code sends no thinking text and nothing shows.
 
 ### AGENT_ID
 
