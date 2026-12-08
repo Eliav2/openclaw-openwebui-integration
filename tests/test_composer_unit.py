@@ -395,8 +395,8 @@ class _TestWatcher(_ComposerWatcher):
         self.sent = []
         self.acks = list(acks or [])
 
-    def _session_pool_batches(self):
-        return [list(self.pool.items())]
+    async def _session_pool_batches(self):
+        yield list(self.pool.items())
 
     async def _chat_head(self, chat_id):
         chat = self.chats.get(chat_id)

@@ -555,7 +555,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
         const numbers = lines.every(function(l) { return /^\s*\d+[.)] /.test(l); });
         if (bullets || numbers) {
           const list = document.createElement(bullets ? 'ul' : 'ol');
-          list.className = (bullets ? 'list-disc ' : '') + 'pl-5 mb-2';
+          list.className = (bullets ? 'list-disc ' : '') + 'mb-2';
+          list.style.paddingLeft = '1.25rem';  // inline: Open WebUI 0.14.0 ships no pl-5
           if (numbers) list.style.listStyleType = 'decimal';
           lines.forEach(function(l) {
             const li = document.createElement('li');
@@ -713,7 +714,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
         const more = document.createElement('button');
         more.type = 'button';
         more.dataset.openclawShowEarlier = '1';
-        more.className = 'text-blue-600 dark:text-blue-400 ml-2';
+        more.className = 'text-blue-600 dark:text-blue-400';
+        more.style.marginLeft = '0.5rem';  // inline: Open WebUI 0.14.0 ships no ml-2
         more.textContent = 'Show earlier steps';
         more.onclick = function() {
           root.__earlier = true;
@@ -821,7 +823,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     closeBtn.onclick = close;
     if (phone) {
       closeBtn.textContent = '‹ Back';
-      closeBtn.className = 'text-sm text-blue-600 dark:text-blue-400 shrink-0 pr-1';
+      closeBtn.className = 'text-sm text-blue-600 dark:text-blue-400 shrink-0';
+      closeBtn.style.paddingRight = '0.25rem';  // inline: Open WebUI 0.14.0 ships no pr-1
       top.appendChild(closeBtn);
     }
     const titleEl = document.createElement('div');

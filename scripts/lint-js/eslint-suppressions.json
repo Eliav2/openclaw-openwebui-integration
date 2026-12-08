@@ -15,11 +15,6 @@
       "count": 4
     }
   },
-  "scripts/owui_live_fold.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "scripts/screenshots/sample-usage/index.js": {
     "no-magic-numbers": {
       "count": 6
