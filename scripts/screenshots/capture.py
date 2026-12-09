@@ -673,13 +673,14 @@ def wait_map(page: Page):
     return frame
 
 
-def scroll_chat(page: Page, dy: float) -> None:
-    """Scroll the chat (the map frame's scrolling ancestor) down by `dy` px."""
+def scroll_chat(page: Page, dy: float | None) -> None:
+    """Scroll the chat (the map frame's scrolling ancestor) down by `dy` px, or to its end (None)."""
     page.evaluate(f"""(dy) => {{
       let el = [...document.querySelectorAll({json.dumps(MAP_FRAME)})].pop();
       while (el && !(el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY)))
         el = el.parentElement;
-      (el || document.scrollingElement).scrollBy(0, dy);
+      el = el || document.scrollingElement;
+      if (dy === null) el.scrollTop = el.scrollHeight; else el.scrollBy(0, dy);
     }}""", dy)
     page.wait_for_timeout(300)  # the scroll settles
 
@@ -1734,7 +1735,8 @@ class Scenes:
           return p ? p.getBoundingClientRect().bottom : null;
         }}"""
         assert page.evaluate(words) is not None, "the agent's words are not under the map"
-        scroll_chat(page, page.evaluate(words) + MAP_COMPOSER_GAP_PX - composer_top(page))
+        # To the chat's end: anywhere above it Open WebUI floats a scroll-down button over the words.
+        scroll_chat(page, None)
         stops = frame.locator("li.stop")
         last = stops.nth(stops.count() - 1)
         first = stops.nth(stops.count() - MAP_STOPS_SHOWN).bounding_box()
