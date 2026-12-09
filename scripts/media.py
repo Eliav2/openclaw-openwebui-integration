@@ -46,17 +46,21 @@ MEDIA = (".png", ".jpg", ".gif", ".mp4", ".webm")
 
 
 def _strings(path: str, pattern: str) -> list:
-    """The module-level string constants of a Python file whose names match."""
+    """The module-level constants and functions of a Python file whose names match: a function
+    that builds markup (the map page's `_map_html`) shows on screen as much as a constant does."""
     with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
         tree = ast.parse(fh.read())
     found = []
     for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and fnmatch.fnmatchcase(node.name, pattern):
+            found.append(ast.unparse(node))
+            continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         for t in targets:
             if isinstance(t, ast.Name) and fnmatch.fnmatchcase(t.id, pattern) and node.value is not None:
                 found.append(f"{t.id}={ast.unparse(node.value)}")
     if not found:
-        raise SystemExit(f"media.json: {path}:{pattern} matches no constant")
+        raise SystemExit(f"media.json: {path}:{pattern} matches no constant or function")
     return found
 
 
@@ -69,7 +73,7 @@ def _env(path: str, key: str) -> list:
 
 
 def fingerprint(sources: list) -> str:
-    """One hash of a group's sources: `file.py:NAME_GLOB` (string constants) or `file.env:KEY`."""
+    """One hash of a group's sources: `file.py:NAME_GLOB` (constants and functions) or `file.env:KEY`."""
     parts = []
     for src in sources:
         path, name = src.split(":", 1)

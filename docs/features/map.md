@@ -8,7 +8,7 @@ Applies to: Pipe (needs the `map` Gateway plugin)
 
 The map comes first in the reply, above the agent's words:
 
-- A map with a numbered pin per stop and, when the agent was asked for directions, the route as a line. A multi-day plan gets one colour per day, with a legend.
+- A map with a numbered pin per stop and, when the agent was asked for directions, the route as a line. When the agent groups the stops by day, each day gets its own colour and a legend.
 - A summary per route: mode (walk, bike or drive), distance and time.
 
 <img src="../img/map-reply-light.png" alt="A phone chat: the question asks for two days in Lisbon on foot; the reply starts with a map titled Lisbon, two days on foot, a walk summary per day, and eight numbered pins on the streets of Lisbon, Day 1 in orange and Day 2 in blue, each day's walking route drawn between its pins" width="320">

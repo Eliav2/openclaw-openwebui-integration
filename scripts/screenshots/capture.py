@@ -1750,7 +1750,10 @@ class Scenes:
         page.wait_for_selector("#chat-input", timeout=60_000)
         frame = page.frame_locator(MAP_FRAME).last
         frame.locator("li.stop").first.wait_for(timeout=60_000)
-        # The map gives up after MAP_LOAD_TIMEOUT_MS (mapembed.py) and removes itself.
+        # MapLibre starts (its script is in) and, with no tiles, gives up after MAP_LOAD_TIMEOUT_MS
+        # (mapembed.py) and removes itself: the drawing stays. Without the start, there would be no
+        # give-up to see.
+        frame.locator("#mapview").wait_for(state="attached", timeout=MAP_WAIT_MS)
         frame.locator("#mapview").wait_for(state="detached", timeout=MAP_WAIT_MS)
         assert frame.locator("#fallback").is_visible()
         assert frame.locator("#fallback circle").count() == MAP_STOPS
