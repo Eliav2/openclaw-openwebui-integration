@@ -137,6 +137,14 @@ def _history_line_prune(folder: str, cutoff: float) -> None:
             pass
 
 
+def _owui_keeps_rows() -> bool:
+    """Whether this Open WebUI keeps message rows (0.13.5+); False when that cannot be told."""
+    try:
+        return bool(_owui_history_in_rows())
+    except Exception:
+        return False
+
+
 class MetaReadError(RuntimeError):
     """A message row's meta could not be read although Open WebUI keeps message rows."""
 
@@ -190,22 +198,22 @@ class _OwuiHistoryRows:
         return row[0], _coerce_text(row[1]), row[2]
 
     async def meta(self, message_id: str) -> dict:
-        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows).
-        A failed read on an Open WebUI that keeps rows raises MetaReadError: it is not "no meta" (ELI-593)."""
+        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows). A failed read, or no
+        row, on an Open WebUI that keeps rows raises MetaReadError: it is not "no meta" (ELI-593)."""
         try:
             row = await self._row(message_id, "meta")
         except Exception as ex:
-            try:
-                rows = _owui_history_in_rows()
-            except Exception:
-                rows = False
-            if rows:
+            if _owui_keeps_rows():
                 raise MetaReadError(repr(ex)) from ex
             return {}
+        if row is None and _owui_keeps_rows():
+            raise MetaReadError(f"no row for message {message_id[:8]}")
         return row[0] if row is not None and isinstance(row[0], dict) else {}
 
     async def internal(self, message_id: str) -> bool:
-        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589)."""
+        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589).
+        An unread meta answers False here, unlike the send's mark (`_internal_type`): this only picks what
+        the history shows of the message, and no gate reads it."""
         try:
             return (await self.meta(message_id)).get("internal") is True
         except MetaReadError:
@@ -816,11 +824,14 @@ META_READ_RETRY_S = 0.2
 
 
 async def _user_turn_meta(metadata: dict) -> dict | None:
-    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows), or None when
-    the read failed twice: its provenance is unknown, and an unknown message is not claimed as typed."""
+    """The `meta` of this request's user turn ({} without a saved chat or message rows), or None when it cannot
+    be read: no user turn id, no row, or a read that failed twice. Its provenance is then unknown, and an
+    unknown message is not claimed as typed (ELI-593)."""
     chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
-    if not (chat_id and user_id):
+    if not chat_id or _is_temporary_chat(str(chat_id)):
         return {}
+    if not user_id:
+        return None if _owui_keeps_rows() else {}
     rows = _owui_history_rows(chat_id)
     for attempt in range(2):
         try:

@@ -394,6 +394,30 @@ _INBOUND_META_RE = re.compile(
     r"\A\s*[A-Z][^\n]{0,80}\(untrusted metadata\):[ \t]*\n```[^\n]*\n.*?\n```[ \t]*(?:\n+|\Z)", re.S)
 
 
+# The Pipe's own block among them (`_owui_chat_send_params`), its JSON in group 1.
+_PIPE_META_RE = re.compile(r"\A\s*Conversation info \(untrusted metadata\):[ \t]*\n```[^\n]*\n(.*?)\n```", re.S)
+
+
+def _sent_internal(text: str) -> str | None:
+    """The mark (`_internal_type`) the Pipe's block in front of a stored user turn carries: None for a typed
+    send, else its type. INTERNAL_UNKNOWN without a block to read: never claimed as typed (ELI-593)."""
+    while True:
+        m = _INBOUND_META_RE.match(text or "")
+        if not m:
+            return INTERNAL_UNKNOWN
+        block = _PIPE_META_RE.match(m.group(0))
+        try:
+            meta = json.loads(block.group(1)) if block else None
+        except ValueError:
+            meta = None
+        if isinstance(meta, dict) and meta.get("source") == OWUI_SOURCE:
+            if meta.get("internal") is not True:
+                return None
+            kind = meta.get("internal_type")
+            return kind if isinstance(kind, str) else ""
+        text = text[m.end():]
+
+
 def _strip_inbound_meta(text: str) -> str:
     """`text` without the metadata blocks in front of it."""
     while True:
@@ -1898,14 +1922,15 @@ class _TurnWriter:
         if self.pending_resume and not self.closed:
             await self._send_resume(**self.resume_args)
 
-    async def _run_request(self) -> tuple[str | None, int]:
-        """(text, attachments) of the user's message M answers: the first
-        non-resume user turn naming M. (None, 0) when unreadable."""
+    async def _run_request(self) -> tuple[str | None, int, str | None]:
+        """(text, attachments, mark) of the user's message M answers: the first non-resume user turn naming M.
+        The mark is the one its send carried (`_sent_internal`), so a send that carried several messages, an
+        internal one among them, stays marked. (None, 0, INTERNAL_UNKNOWN) when unreadable."""
         try:
             hist = await self.conn.session_history(self.session_key, limit=RUN_HISTORY_LIMIT)
         except Exception as ex:
             pipe_log(f"  turn writer: chat.history for the resume failed: {ex!r}")
-            return None, 0
+            return None, 0, INTERNAL_UNKNOWN
         messages = (hist or {}).get("messages") or []
         for m in messages:
             run = _history_user_run_id(m)
@@ -1919,6 +1944,7 @@ class _TurnWriter:
             text = content if isinstance(content, str) else "".join(
                 str(b.get("text") or "") for b in blocks
                 if isinstance(b, dict) and b.get("type") == "text")
+            internal = _sent_internal(text)
             text = _strip_inbound_meta(text)
             # The Gateway stores an Open WebUI image turn's images in `__openclaw.media`.
             media = (m.get("__openclaw") or {}).get("media")
@@ -1927,8 +1953,8 @@ class _TurnWriter:
             if text.lstrip().startswith(RESUME_DIRECTIVE_PREFIX):
                 continue
             if text.strip() or attachments:
-                return text, attachments
-        return None, 0
+                return text, attachments, internal
+        return None, 0, INTERNAL_UNKNOWN
 
     def _limit_parkable(self) -> bool:
         """A reply of a saved chat's message, which a usage limit may park: the
@@ -1975,32 +2001,18 @@ class _TurnWriter:
         await _limit_park(self.conn, state_dir, rec)
         return True
 
-    async def _request_internal(self) -> str | None:
-        """The mark of the user turn M answers (M's parent row), which a resume quoting it carries (ELI-593).
-        An unreadable parent on an Open WebUI that keeps rows is INTERNAL_UNKNOWN, never typed."""
-        try:
-            _, parent = await _owui_history_rows(self.chat_id).parent(self.message_id)
-        except Exception as ex:
-            try:
-                rows = _owui_history_in_rows()
-            except Exception:
-                rows = False
-            if not rows:
-                return None
-            pipe_log(f"  turn writer: M's parent could not be read ({ex!r}); its provenance is unknown")
-            return INTERNAL_UNKNOWN
-        return _internal_type(await _user_turn_meta({"chat_id": self.chat_id, "user_message_id": parent}))
-
     async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
         """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
-        if (not self.request and not self.request_attachments) or (limit and not self.request_read):
-            # A limit park saved the text only: its attachments are read here (ELI-556).
-            text, self.request_attachments = await self._run_request()
-            self.request = self.request or text
-            self.request_read = True
-        if not self.request_internal_read:
-            self.request_internal = await self._request_internal()
+        need_text = (not self.request and not self.request_attachments) or (limit and not self.request_read)
+        if need_text or not self.request_internal_read:
+            # The quoted send's mark is read with it, also for a request the Pipe handed over (ELI-593).
+            text, attachments, self.request_internal = await self._run_request()
             self.request_internal_read = True
+            if need_text:
+                # A limit park saved the text only: its attachments are read here (ELI-556).
+                self.request_attachments = attachments
+                self.request = self.request or text
+                self.request_read = True
         if limit:
             directive = _limit_resume_directive(self.request, self.request_attachments,
                                                 self.renderer.visible_text)

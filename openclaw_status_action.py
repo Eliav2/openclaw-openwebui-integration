@@ -2272,6 +2272,10 @@ def _merged_internal(a: str | None, b: str | None) -> str | None:
     return "mixed"
 
 
+# The `source` of the Pipe's Conversation info block: the message came through Open WebUI.
+OWUI_SOURCE = "openwebui"
+
+
 def _owui_chat_send_params(
     session_key: str,
     message: str,
@@ -2297,7 +2301,7 @@ def _owui_chat_send_params(
     if owui_chat_id:
         metadata = {
             "chat_id": owui_chat_id,
-            "source": "openwebui",
+            "source": OWUI_SOURCE,
         }
         if owui_user_id and owui_user_id != "unknown":
             metadata["user_id"] = owui_user_id
@@ -2305,13 +2309,18 @@ def _owui_chat_send_params(
             metadata["internal"] = True
             if internal:
                 metadata["internal_type"] = internal
-        params["systemProvenanceReceipt"] = "\n".join([
-            "Conversation info (untrusted metadata):",
-            "```json",
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-            "```",
-        ])
+        params["systemProvenanceReceipt"] = _provenance_receipt(metadata)
     return params
+
+
+def _provenance_receipt(metadata: dict) -> str:
+    """The Conversation info block the Gateway puts in front of the message (`systemProvenanceReceipt`)."""
+    return "\n".join([
+        "Conversation info (untrusted metadata):",
+        "```json",
+        json.dumps(metadata, ensure_ascii=False, indent=2),
+        "```",
+    ])
 
 
 def _resolved_model_key(patch_resp: dict) -> str | None:

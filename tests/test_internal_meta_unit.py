@@ -197,46 +197,101 @@ class ProvenanceTravelsWithTheMessageTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WriterResumeCarriesTheMarkTests(unittest.IsolatedAsyncioTestCase):
-    """The turn writer's own resume quotes the request M answers: it carries that request's mark, read from
-    M's parent row, like the Pipe's resume does (a relayed request resumed after a restart is not typed)."""
+    """The turn writer's own resume (after a restart or a usage limit) quotes the send M answers. It carries the
+    mark that send carried, read from the Pipe's block in front of the stored user turn: one send can carry a
+    typed and a relayed message (parked, carried), and the resume must not lose the relayed one (W8 on #460)."""
 
-    async def _resume(self, parent_meta, parent_ok=True):
+    RUN = "r1"
+
+    async def _resume(self, stored_text, request=None):
         from test_pipe_unit import _TurnWriter
         conn = openclaw_pipe._GatewayConnection(lambda: None)
-        w = _TurnWriter(conn, session_key="k", chat_id="chat-1", user_id=OWNER, run_id="r1", message_id="m1")
-        w.request = "the relayed request"
+
+        async def session_history(key, limit=None):
+            if stored_text is None:
+                raise ConnectionError("closing")
+            return {"messages": [{"role": "user", "idempotencyKey": f"{self.RUN}:user", "content": stored_text}]}
+        conn.session_history = session_history
+        w = _TurnWriter(conn, session_key="k", chat_id="chat-1", user_id=OWNER, run_id=self.RUN, message_id="m1")
+        w.request = request
         sent = []
-
-        class Rows:
-            async def parent(self, message_id):
-                if not parent_ok:
-                    raise RuntimeError("database is locked")
-                return (True, "u-1") if message_id == "m1" else (False, None)
-
-            async def meta(self, message_id):
-                return parent_meta if message_id == "u-1" else {}
 
         async def run_request(conn, method, params, timeout=10):
             sent.append(params)
             return {"runId": params["idempotencyKey"]}
-        with mock.patch("openclaw_pipe._owui_history_rows", lambda chat_id: Rows()), \
-                mock.patch("openclaw_pipe._owui_history_in_rows", lambda: True), \
-                mock.patch.object(openclaw_pipe, "META_READ_RETRY_S", 0), \
-                mock.patch.object(openclaw_pipe, "_run_request", run_request):
+        with mock.patch.object(openclaw_pipe, "_run_request", run_request):
             await w._send_resume()
-        return block(sent[0])
+        return block(sent[0]), sent[0]["message"]
 
-    async def test_a_relayed_request_is_resumed_marked(self):
-        got = await self._resume({"internal": True, "type": "message"})
+    @staticmethod
+    def stored(*texts, internal=None):
+        """A stored user turn as the Gateway keeps it: the Pipe's block, then the send's text."""
+        receipt = openclaw_pipe._owui_chat_send_params("k", "x", "i", "chat-1", OWNER, internal=internal)
+        return receipt["systemProvenanceReceipt"] + "\n\n" + "\n\n".join(texts)
+
+    async def test_a_relayed_then_typed_send_is_resumed_marked(self):
+        merged = openclaw_pipe._merged_internal("message", None)
+        got, msg = await self._resume(self.stored("<message from=...>relayed</message>", "do it", internal=merged))
+        self.assertEqual((got["internal"], got["internal_type"]), (True, "message"))
+        self.assertIn("relayed", msg)
+
+    async def test_a_typed_then_relayed_send_is_resumed_marked(self):
+        merged = openclaw_pipe._merged_internal(None, "message")
+        got, _ = await self._resume(self.stored("do it", "<message from=...>relayed</message>", internal=merged))
         self.assertEqual((got["internal"], got["internal_type"]), (True, "message"))
 
-    async def test_a_typed_request_is_resumed_unmarked(self):
-        self.assertNotIn("internal", await self._resume({}))
+    async def test_mixed_types_stay_mixed(self):
+        got, _ = await self._resume(self.stored("a", "b", internal=openclaw_pipe._merged_internal("subagent", "timer")))
+        self.assertEqual(got["internal_type"], "mixed")
 
-    async def test_an_unreadable_parent_is_never_claimed_as_typed(self):
-        got = await self._resume({}, parent_ok=False)
+    async def test_a_typed_send_is_resumed_unmarked(self):
+        got, _ = await self._resume(self.stored("please do it"))
+        self.assertNotIn("internal", got)
+
+    async def test_a_request_the_pipe_handed_over_still_reads_the_mark(self):
+        got, _ = await self._resume(self.stored("relayed", internal="message"), request="relayed")
+        self.assertEqual(got["internal_type"], "message")
+
+    async def test_a_send_with_no_block_is_never_claimed_as_typed(self):
+        got, _ = await self._resume("please do it")
         self.assertEqual((got["internal"], got["internal_type"]), (True, openclaw_pipe.INTERNAL_UNKNOWN))
 
+    async def test_an_unreadable_history_is_never_claimed_as_typed(self):
+        got, _ = await self._resume(None, request="please do it")
+        self.assertEqual((got["internal"], got["internal_type"]), (True, openclaw_pipe.INTERNAL_UNKNOWN))
+
+
+class MissingRowsAreUnknownTests(unittest.IsolatedAsyncioTestCase):
+    """W8 on #460: on an Open WebUI that keeps message rows, a user turn with no row or no id is unknown, not
+    typed. A temporary chat keeps no rows, and an Open WebUI before 0.13.5 neither: those stay typed."""
+
+    async def _meta(self, metadata, row, rows_kept=True):
+        rows = openclaw_pipe._OwuiHistoryRows("chat-1")
+
+        async def one_row(*a):
+            return row
+        with mock.patch.object(rows, "_row", one_row), \
+                mock.patch("openclaw_pipe._owui_history_rows", lambda chat_id: rows), \
+                mock.patch.object(openclaw_pipe, "_owui_history_in_rows", lambda: rows_kept), \
+                mock.patch.object(openclaw_pipe, "META_READ_RETRY_S", 0):
+            return openclaw_pipe._internal_type(await openclaw_pipe._user_turn_meta(metadata))
+
+    async def test_no_row_is_unknown(self):
+        got = await self._meta({"chat_id": "chat-1", "user_message_id": "u"}, None)
+        self.assertEqual(got, openclaw_pipe.INTERNAL_UNKNOWN)
+
+    async def test_no_user_turn_id_is_unknown(self):
+        self.assertEqual(await self._meta({"chat_id": "chat-1"}, None), openclaw_pipe.INTERNAL_UNKNOWN)
+
+    async def test_a_row_without_meta_is_typed(self):
+        self.assertIsNone(await self._meta({"chat_id": "chat-1", "user_message_id": "u"}, (None,)))
+
+    async def test_a_temporary_chat_is_typed(self):
+        self.assertIsNone(await self._meta({"chat_id": "local:abc", "user_message_id": "u"}, None))
+
+    async def test_no_rows_kept_is_typed(self):
+        self.assertIsNone(await self._meta({"chat_id": "chat-1", "user_message_id": "u"}, None, rows_kept=False))
+        self.assertIsNone(await self._meta({"chat_id": "chat-1"}, None, rows_kept=False))
 
 if __name__ == "__main__":
     unittest.main()

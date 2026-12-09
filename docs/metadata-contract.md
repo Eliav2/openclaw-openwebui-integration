@@ -33,14 +33,17 @@ conversation context.
 
 | Field | Type | Always present | Description |
 |-------|------|----------------|-------------|
-| `chat_id` | string (UUID v4) | ✅ | The OWUI conversation UUID. Stable for the lifetime of the chat. |
+| `chat_id` | string (UUID v4) | ✅ | The OWUI conversation UUID. Stable for the lifetime of the chat. A channel thread's follow-up turn has `channel_id` instead (see below). |
 | `source` | string | ✅ | Always `"openwebui"`. **Use this, not Sender, to detect OWUI origin.** |
 | `user_id` | string (UUID v4) | ⚠️ | The OWUI user UUID. **Omitted** when OWUI supplies no user id, the integration's internal fallback is the literal `unknown`, which is never emitted. Treat as optional. |
 | `internal` | boolean | ❌ | `true` only when Open WebUI marks the message internal (`meta.internal`): its `send_message` rows (another chat's message), sub-agent and timer reports. Nobody typed it in this chat, so treat it as a relayed message, not the user's words. **Absent** on a message the user typed. |
-| `internal_type` | string | ❌ | With `internal`: Open WebUI's `meta.type` (`message`, `subagent`, `timer`). `unknown` when the message's meta could not be read (never claimed as typed), `mixed` when one send carries messages of different types. Absent when Open WebUI gives none. A resume of an interrupted reply carries the mark of the request it quotes. |
+| `internal_type` | string | ❌ | With `internal`: Open WebUI's `meta.type` (`message`, `subagent`, `timer`), or `channel` for a channel thread's follow-up turn, which quotes the thread's messages. `unknown` when the message's meta could not be read, or Open WebUI keeps message rows and the message has no row or id: never claimed as typed. `mixed` when one send carries messages of different types. Absent when Open WebUI gives none. A resume of an interrupted reply carries the mark its quoted send carried, and `unknown` when that send has no block to read. |
 
 > The whole **Conversation info** block is emitted only when a `chat_id` is
-> available. Agents should handle its absence rather than assume it.
+> available, or on a channel thread's follow-up turn. Agents should handle its absence rather than assume it.
+> An absent block does not mean typed: only a block with `source: "openwebui"` and no `internal` does. An
+> owner's command typed in a channel thread (`/stop`, `/think`) goes as typed with no block, and a channel thread's
+> session key (`agent:{AGENT_ID}:openwebui:channel:{channel_id}:thread:{root_id}`) names no chat.
 
 ### Usage patterns
 

@@ -5812,6 +5812,10 @@ def _merged_internal(a: str | None, b: str | None) -> str | None:
     return "mixed"
 
 
+# The `source` of the Pipe's Conversation info block: the message came through Open WebUI.
+OWUI_SOURCE = "openwebui"
+
+
 def _owui_chat_send_params(
     session_key: str,
     message: str,
@@ -5837,7 +5841,7 @@ def _owui_chat_send_params(
     if owui_chat_id:
         metadata = {
             "chat_id": owui_chat_id,
-            "source": "openwebui",
+            "source": OWUI_SOURCE,
         }
         if owui_user_id and owui_user_id != "unknown":
             metadata["user_id"] = owui_user_id
@@ -5845,13 +5849,18 @@ def _owui_chat_send_params(
             metadata["internal"] = True
             if internal:
                 metadata["internal_type"] = internal
-        params["systemProvenanceReceipt"] = "\n".join([
-            "Conversation info (untrusted metadata):",
-            "```json",
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-            "```",
-        ])
+        params["systemProvenanceReceipt"] = _provenance_receipt(metadata)
     return params
+
+
+def _provenance_receipt(metadata: dict) -> str:
+    """The Conversation info block the Gateway puts in front of the message (`systemProvenanceReceipt`)."""
+    return "\n".join([
+        "Conversation info (untrusted metadata):",
+        "```json",
+        json.dumps(metadata, ensure_ascii=False, indent=2),
+        "```",
+    ])
 
 
 def _resolved_model_key(patch_resp: dict) -> str | None:
@@ -11337,6 +11346,30 @@ _INBOUND_META_RE = re.compile(
     r"\A\s*[A-Z][^\n]{0,80}\(untrusted metadata\):[ \t]*\n```[^\n]*\n.*?\n```[ \t]*(?:\n+|\Z)", re.S)
 
 
+# The Pipe's own block among them (`_owui_chat_send_params`), its JSON in group 1.
+_PIPE_META_RE = re.compile(r"\A\s*Conversation info \(untrusted metadata\):[ \t]*\n```[^\n]*\n(.*?)\n```", re.S)
+
+
+def _sent_internal(text: str) -> str | None:
+    """The mark (`_internal_type`) the Pipe's block in front of a stored user turn carries: None for a typed
+    send, else its type. INTERNAL_UNKNOWN without a block to read: never claimed as typed (ELI-593)."""
+    while True:
+        m = _INBOUND_META_RE.match(text or "")
+        if not m:
+            return INTERNAL_UNKNOWN
+        block = _PIPE_META_RE.match(m.group(0))
+        try:
+            meta = json.loads(block.group(1)) if block else None
+        except ValueError:
+            meta = None
+        if isinstance(meta, dict) and meta.get("source") == OWUI_SOURCE:
+            if meta.get("internal") is not True:
+                return None
+            kind = meta.get("internal_type")
+            return kind if isinstance(kind, str) else ""
+        text = text[m.end():]
+
+
 def _strip_inbound_meta(text: str) -> str:
     """`text` without the metadata blocks in front of it."""
     while True:
@@ -12841,14 +12874,15 @@ class _TurnWriter:
         if self.pending_resume and not self.closed:
             await self._send_resume(**self.resume_args)
 
-    async def _run_request(self) -> tuple[str | None, int]:
-        """(text, attachments) of the user's message M answers: the first
-        non-resume user turn naming M. (None, 0) when unreadable."""
+    async def _run_request(self) -> tuple[str | None, int, str | None]:
+        """(text, attachments, mark) of the user's message M answers: the first non-resume user turn naming M.
+        The mark is the one its send carried (`_sent_internal`), so a send that carried several messages, an
+        internal one among them, stays marked. (None, 0, INTERNAL_UNKNOWN) when unreadable."""
         try:
             hist = await self.conn.session_history(self.session_key, limit=RUN_HISTORY_LIMIT)
         except Exception as ex:
             pipe_log(f"  turn writer: chat.history for the resume failed: {ex!r}")
-            return None, 0
+            return None, 0, INTERNAL_UNKNOWN
         messages = (hist or {}).get("messages") or []
         for m in messages:
             run = _history_user_run_id(m)
@@ -12862,6 +12896,7 @@ class _TurnWriter:
             text = content if isinstance(content, str) else "".join(
                 str(b.get("text") or "") for b in blocks
                 if isinstance(b, dict) and b.get("type") == "text")
+            internal = _sent_internal(text)
             text = _strip_inbound_meta(text)
             # The Gateway stores an Open WebUI image turn's images in `__openclaw.media`.
             media = (m.get("__openclaw") or {}).get("media")
@@ -12870,8 +12905,8 @@ class _TurnWriter:
             if text.lstrip().startswith(RESUME_DIRECTIVE_PREFIX):
                 continue
             if text.strip() or attachments:
-                return text, attachments
-        return None, 0
+                return text, attachments, internal
+        return None, 0, INTERNAL_UNKNOWN
 
     def _limit_parkable(self) -> bool:
         """A reply of a saved chat's message, which a usage limit may park: the
@@ -12918,32 +12953,18 @@ class _TurnWriter:
         await _limit_park(self.conn, state_dir, rec)
         return True
 
-    async def _request_internal(self) -> str | None:
-        """The mark of the user turn M answers (M's parent row), which a resume quoting it carries (ELI-593).
-        An unreadable parent on an Open WebUI that keeps rows is INTERNAL_UNKNOWN, never typed."""
-        try:
-            _, parent = await _owui_history_rows(self.chat_id).parent(self.message_id)
-        except Exception as ex:
-            try:
-                rows = _owui_history_in_rows()
-            except Exception:
-                rows = False
-            if not rows:
-                return None
-            pipe_log(f"  turn writer: M's parent could not be read ({ex!r}); its provenance is unknown")
-            return INTERNAL_UNKNOWN
-        return _internal_type(await _user_turn_meta({"chat_id": self.chat_id, "user_message_id": parent}))
-
     async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
         """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
-        if (not self.request and not self.request_attachments) or (limit and not self.request_read):
-            # A limit park saved the text only: its attachments are read here (ELI-556).
-            text, self.request_attachments = await self._run_request()
-            self.request = self.request or text
-            self.request_read = True
-        if not self.request_internal_read:
-            self.request_internal = await self._request_internal()
+        need_text = (not self.request and not self.request_attachments) or (limit and not self.request_read)
+        if need_text or not self.request_internal_read:
+            # The quoted send's mark is read with it, also for a request the Pipe handed over (ELI-593).
+            text, attachments, self.request_internal = await self._run_request()
             self.request_internal_read = True
+            if need_text:
+                # A limit park saved the text only: its attachments are read here (ELI-556).
+                self.request_attachments = attachments
+                self.request = self.request or text
+                self.request_read = True
         if limit:
             directive = _limit_resume_directive(self.request, self.request_attachments,
                                                 self.renderer.visible_text)
@@ -16819,6 +16840,14 @@ def _history_line_prune(folder: str, cutoff: float) -> None:
             pass
 
 
+def _owui_keeps_rows() -> bool:
+    """Whether this Open WebUI keeps message rows (0.13.5+); False when that cannot be told."""
+    try:
+        return bool(_owui_history_in_rows())
+    except Exception:
+        return False
+
+
 class MetaReadError(RuntimeError):
     """A message row's meta could not be read although Open WebUI keeps message rows."""
 
@@ -16872,22 +16901,22 @@ class _OwuiHistoryRows:
         return row[0], _coerce_text(row[1]), row[2]
 
     async def meta(self, message_id: str) -> dict:
-        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows).
-        A failed read on an Open WebUI that keeps rows raises MetaReadError: it is not "no meta" (ELI-593)."""
+        """A message's `meta` ({} when it has none, or its Open WebUI keeps no message rows). A failed read, or no
+        row, on an Open WebUI that keeps rows raises MetaReadError: it is not "no meta" (ELI-593)."""
         try:
             row = await self._row(message_id, "meta")
         except Exception as ex:
-            try:
-                rows = _owui_history_in_rows()
-            except Exception:
-                rows = False
-            if rows:
+            if _owui_keeps_rows():
                 raise MetaReadError(repr(ex)) from ex
             return {}
+        if row is None and _owui_keeps_rows():
+            raise MetaReadError(f"no row for message {message_id[:8]}")
         return row[0] if row is not None and isinstance(row[0], dict) else {}
 
     async def internal(self, message_id: str) -> bool:
-        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589)."""
+        """An internal message (Open WebUI 0.13.5's message rows): no one's words in this chat (ELI-589).
+        An unread meta answers False here, unlike the send's mark (`_internal_type`): this only picks what
+        the history shows of the message, and no gate reads it."""
         try:
             return (await self.meta(message_id)).get("internal") is True
         except MetaReadError:
@@ -17498,11 +17527,14 @@ META_READ_RETRY_S = 0.2
 
 
 async def _user_turn_meta(metadata: dict) -> dict | None:
-    """The `meta` of this request's user turn ({} without a chat, a user turn id or message rows), or None when
-    the read failed twice: its provenance is unknown, and an unknown message is not claimed as typed."""
+    """The `meta` of this request's user turn ({} without a saved chat or message rows), or None when it cannot
+    be read: no user turn id, no row, or a read that failed twice. Its provenance is then unknown, and an
+    unknown message is not claimed as typed (ELI-593)."""
     chat_id, user_id = metadata.get("chat_id"), metadata.get("user_message_id")
-    if not (chat_id and user_id):
+    if not chat_id or _is_temporary_chat(str(chat_id)):
         return {}
+    if not user_id:
+        return None if _owui_keeps_rows() else {}
     rows = _owui_history_rows(chat_id)
     for attempt in range(2):
         try:
@@ -18328,6 +18360,10 @@ def _channel_id_of(chat_id) -> "str | None":
     return None
 
 
+# The mark of a follow-up turn, which quotes a channel thread's messages (ELI-593).
+INTERNAL_CHANNEL = "channel"
+
+
 def _channel_session_key(agent_id: str, channel_id: str, root_id: str) -> str:
     return f"agent:{agent_id}:openwebui:channel:{channel_id}:thread:{root_id}"
 
@@ -18564,10 +18600,12 @@ async def _channel_judge(conn, session_key: str, tail: str, *, owner: bool,
 
 
 async def _channel_run(conn, session_key: str, message: str, idempotency_key: str,
-                       *, owner: bool, still_needed=None, immediate: bool = False) -> "tuple[str, str | None]":
+                       *, owner: bool, still_needed=None, immediate: bool = False,
+                       receipt: str | None = None) -> "tuple[str, str | None]":
     """Run one follow-up turn: ("started", text), or ("taken" | "covered" |
     "failed", None). `immediate` (a `/stop`, which has to reach the run going on): no send lock, no wait
-    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`."""
+    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`.
+    `receipt`: the Conversation info block the send carries (`_provenance_receipt`)."""
     # A send into a running turn is merged into it and never ends, so wait for
     # the session's run under the send lock first.
     async with (contextlib.nullcontext() if immediate else conn.send_section(session_key)):
@@ -18583,9 +18621,10 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
         queue = conn.register_consumer(session_key, idempotency_key)
         run_id = idempotency_key
         try:
-            resp = await _run_request(conn, RUN_SEND, dict(
-                sessionKey=session_key, message=message, idempotencyKey=idempotency_key),
-                timeout=30, owner=owner)
+            params = dict(sessionKey=session_key, message=message, idempotencyKey=idempotency_key)
+            if receipt:
+                params["systemProvenanceReceipt"] = receipt
+            resp = await _run_request(conn, RUN_SEND, params, timeout=30, owner=owner)
         except Exception as ex:
             conn.unregister_consumer(session_key, run_id, queue=queue)
             pipe_log(f"[channels] follow-up send failed: {ex}")
@@ -18793,8 +18832,11 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
                                                  still_needed=still_needed, mark=mark, post=post)
     limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
     text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
+    # The thread's messages are quoted, not one user's typed words: marked internal (ELI-593).
+    receipt = _provenance_receipt({"channel_id": channel_id, "source": OWUI_SOURCE,
+                                   "internal": True, "internal_type": INTERNAL_CHANNEL})
     status, final = await _channel_run(conn, key, text, f"chanfollow-{newest['id']}", owner=owner,
-                                       still_needed=still_needed)
+                                       still_needed=still_needed, receipt=receipt)
     if status in ("taken", "covered"):
         mark(judged=newest["created_at"])
         return status
