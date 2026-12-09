@@ -7037,6 +7037,22 @@ async def _emit_message_snapshot(__event_emitter__, content):
     )
 
 
+# What a reply shows: the keys a completion that is not done carries to a page.
+COMPLETION_SHOWN_KEYS = ("content", "output")
+
+
+async def _emit_completion(emit, data: dict) -> None:
+    """Send `data`, a reply's `chat:completion`. Open WebUI 0.14.0 skips a done
+    one for a message its page already shows done (Chat.svelte
+    `applySequencedCompletionEvent`), as it shows a reply the Pipe finishes
+    after the page's own end or corrects later: the reply's text goes first
+    in one that is not done, which every version applies."""
+    shown = {k: data[k] for k in COMPLETION_SHOWN_KEYS if k in data}
+    if data.get("done") and shown:
+        await emit({"type": "chat:completion", "data": shown})
+    await emit({"type": "chat:completion", "data": data})
+
+
 async def _live_output(request, chat_id: str | None, message_id: str | None) -> list | None:
     """Open WebUI's live copy of a streaming reply's `output`, or None.
     A chat read spanning the end-of-reply save gets neither copy nor output

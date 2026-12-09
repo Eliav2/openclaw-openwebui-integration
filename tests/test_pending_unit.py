@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 import test_pipe_unit  # noqa: F401  (installs the module stubs openclaw_pipe needs)
-from _test_helpers import owui_modules
+from _test_helpers import owui_014_page_shows, owui_modules
 
 import openclaw_pipe
 from openclaw_pipe import (
@@ -468,6 +468,21 @@ class RunTests(_Db):
         self.assertIsNone(seen["request"])
         self.assertEqual(self.events[-1]["data"]["content"], "note answer")
         self.assertTrue(self.events[-1]["data"]["done"])
+
+    async def test_a_waiting_bubble_open_webui_0_14_shows_done_gets_the_whole_reply(self):
+        """ELI-615: Open WebUI 0.14.0 holds the waiting bubble done and skips a `response:completion`
+        and a done `chat:completion` for it, so the "Sent at" note and the answer must reach it in a
+        completion that is not done."""
+        async def fake_impl(self_, body, emitter, **kw):
+            yield "_(Sent at 10:00, while the gateway was down. Delivered now.)_\n\n"
+            yield "BROWSER_KEPT"
+            await openclaw_pipe._pending_delivered(CHAT, M1)
+
+        self.assertTrue(await self.run_with(fake_impl))
+        shown = owui_014_page_shows(self.events, {"id": M1, "content": "", "done": True})
+        text = "".join(c.get("text", "") for i in shown.get("output") or [] for c in i.get("content") or [])
+        self.assertIn("Sent at", text)
+        self.assertIn("BROWSER_KEPT", text)
 
     async def test_a_replayed_turn_counts_as_open_and_starts_outside_a_session_change(self):
         """ELI-577d: a kept message run again is a turn like any other. It waits for a session change in

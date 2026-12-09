@@ -418,8 +418,7 @@ async def _pending_run(pipe, claim: dict) -> bool:
         fields.update(content=text, output=output)
     await _owui_upsert_message(chat_id, message_id, fields)
     await emit({"type": "status", "data": {"description": "", "done": True}})
-    await emit({"type": "chat:completion", "data": {"done": True, "content": text, **(
-        {"output": output} if output else {})}})
+    await _emit_completion(emit, {"done": True, "content": text, **({"output": output} if output else {})})
     if sent and getattr(pipe.valves, "PUBLISH_CHAT_FINISHED", False):
         await _publish_chat_finished(chat_id, message_id, user_id)
     pipe_log(f"  pending: {message_id[:8]}... in chat {chat_id[:8]}...: "

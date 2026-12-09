@@ -126,6 +126,23 @@ async def _introduce_turn_message(chat_id: str, user_id: str, messages: dict, cu
     }, room=f"chat:{chat_id}")
 
 
+async def _show_reply_running(metadata: dict | None) -> None:
+    """Show a request's reply running in the chat's tabs, before its first
+    text. A tab draws a queued message's reply done when the chat reloads
+    before that reply's run is registered (Chat.svelte `loadChat`, `canFinish`),
+    and Open WebUI 0.14.0 then skips the reply's completions for good
+    (`applySequencedCompletionEvent`). A tab merges a node that is not done
+    over its copy (`mergeChatMessages`), so the reply streams again."""
+    chat_id, message_id = (metadata or {}).get("chat_id"), (metadata or {}).get("message_id")
+    if not (chat_id and message_id) or _is_temporary_chat(chat_id):
+        return
+    try:
+        await _introduce_turn_message(chat_id, (metadata or {}).get("user_id"),
+                                      {message_id: {"id": message_id, "done": False}}, None, message_id)
+    except Exception as ex:
+        pipe_log(f"  reply {message_id[:8]}...: showing it running failed: {ex!r}")
+
+
 def _turn_message_patch(message_id: str, parent: str | None, message: dict) -> dict:
     """The `chat:messages` nodes for `message`. The parent gets only the link:
     the page merges childrenIds as a set and keeps its other fields."""
@@ -481,13 +498,14 @@ async def _note_only_completion(chat_id: str, message_id: str, user_id: str | No
 
     emit = await get_event_emitter({"chat_id": chat_id, "message_id": message_id, "user_id": user_id,
                                     "internal": True}, update_db=False)
-    await emit({"type": "chat:completion", "data": data})
+    await _emit_completion(emit, data)
     if _is_temporary_chat(chat_id):
         return
-    shared = {k: v for k, v in data.items() if k in SHARED_COMPLETION_KEYS}
-    await sio.emit("events", {"chat_id": chat_id, "message_id": message_id, "user_id": user_id,
-                              "shared": True, "data": {"type": "chat:completion", "data": shared}},
-                   room=f"chat:{chat_id}")
+
+    async def to_room(event: dict) -> None:
+        await sio.emit("events", {"chat_id": chat_id, "message_id": message_id, "user_id": user_id,
+                                  "shared": True, "data": event}, room=f"chat:{chat_id}")
+    await _emit_completion(to_room, {k: v for k, v in data.items() if k in SHARED_COMPLETION_KEYS})
 
 
 # What Open WebUI's shared copy of a completion carries (socket/main.py `get_event_emitter`).
@@ -673,7 +691,7 @@ async def _close_unsent_reply(conn: "_GatewayConnection", ref: dict, note: str, 
         else:
             emit = await get_event_emitter({"chat_id": chat_id, "message_id": message_id,
                                             "user_id": ref.get("user_id")}, update_db=False)
-            await emit({"type": "chat:completion", "data": data})
+            await _emit_completion(emit, data)
         pipe_log(f"  reply {message_id[:8]}... ended: {note}")
     except Exception as ex:
         pipe_log(f"  reply {message_id[:8]}...: closing note failed: {ex!r}")
@@ -960,7 +978,7 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
                                             "user_id": user_id}, update_db=False)
             if maps:
                 await emit({"type": "embeds", "data": {**maps, "replace": True}})
-            await emit({"type": "chat:completion", "data": {"done": True, "content": text, "output": output}})
+            await _emit_completion(emit, {"done": True, "content": text, "output": output})
             pipe_log(f"  reply {ref['message_id'][:8]}... settled from the transcript around a steer")
     except Exception as ex:
         pipe_log(f"  settling the replies around a steer failed: {ex!r}")
@@ -2113,7 +2131,7 @@ class _TurnWriter:
                 # toast or notification in another chat (ELI-512).
                 await _note_only_completion(self.chat_id, self.message_id, self.user_id, data)
             else:
-                await emit({"type": "chat:completion", "data": data})
+                await _emit_completion(emit, data)
             if not self.newer_run:
                 await emit({"type": "chat:active", "data": {"active": False}})
                 if pushed:

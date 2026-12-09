@@ -27,7 +27,9 @@ from unittest import mock
 
 import conftest  # noqa: F401  (imports real pydantic before the stubs can shadow it)
 
-from _test_helpers import FakeSio, RecordingEmitter, fake_owui, owui_modules, run_on_virtual_clock  # noqa: E402
+from _test_helpers import (  # noqa: E402
+    FakeSio, RecordingEmitter, fake_owui, owui_014_page_shows, owui_modules, run_on_virtual_clock,
+)
 from _paged_sessions import PagedSessions, crowd  # noqa: E402
 from _test_stubs import install_stubs  # noqa: E402
 
@@ -11925,7 +11927,8 @@ class RegressionPlanTests(_RoutingCase):
         self.assertEqual((m["content"], m["done"], self.cards(m)), ("Reading them.\n\nFound it.", True, 1))
         self.assertEqual(n_tasks, 1, "one Open WebUI task: only one connection writes M")
         self.assertEqual(n_intro, 1, "M introduced once")
-        self.assertEqual(len(self.owui.events("chat:completion")), 1, "M finalized once")
+        self.assertEqual(sum(1 for d in self.owui.events("chat:completion") if d["data"].get("done")), 1,
+                         "M finalized once")
 
     async def test_tool_cards_from_the_transcript(self):
         """Events after the first tool call were lost; M ends with the transcript's cards."""
@@ -12620,6 +12623,37 @@ class SupersededLoadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before + 1)
             await gen.aclose()
         self.assertEqual(openclaw_pipe._TURNS_IN_FLIGHT, before)
+
+    async def test_a_reply_is_shown_running_before_its_first_text(self):
+        """ELI-614: Open WebUI's page draws a queued message's reply done when the chat reloads
+        before the reply's run is registered, and 0.14.0 then skips the reply's completions. The
+        Pipe pushes the reply not done before its first text reaches the page, once; a background
+        task's request has no reply to show."""
+        pipe = openclaw_pipe.Pipe()
+        self.current = pipe
+        order = []
+
+        async def impl(*a, **kw):
+            yield "first"
+            yield "second"
+
+        async def introduce(chat_id, user_id, messages, current_id, message_id=None):
+            order.append((chat_id, user_id, messages, current_id, message_id))
+        body = {"model": "openclaw_gateway.m", "messages": [{"role": "user", "content": "hi"}]}
+        meta = {"chat_id": "c1", "message_id": "m1", "user_id": "u1", "session_id": "s1"}
+
+        async def emit(_):
+            pass
+        with mock.patch.object(pipe, "_pipe_impl", impl), \
+                mock.patch.object(openclaw_pipe, "_introduce_turn_message", introduce):
+            async for item in pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object()):
+                order.append(item)
+            self.assertEqual(order, [("c1", "u1", {"m1": {"id": "m1", "done": False}}, None, "m1"), "first", "second"])
+            order.clear()
+            async for item in pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object(),
+                                        __task__="title_generation"):
+                order.append(item)
+        self.assertEqual(order, ["first", "second"], "a background task's request pushed a reply")
 
     async def test_a_failed_lookup_serves_the_turn_here(self):
         self.current = RuntimeError("db locked")
@@ -19500,7 +19534,7 @@ class MidRunSteeringTests(_TurnCase):
         """Run `_settle_steered_replies` on `refs`. `saved`: message id -> the saved message, or a
         callable giving it. `hold`: an Event the settle must wait for before it reads the replies
         (nothing is written until it is set). `tasks`: Open WebUI's task ids by chat and its
-        tasks. Returns (upserts, log lines)."""
+        tasks. Returns (upserts, log lines); the events sent to each reply land in `self.emitted`."""
         conn, sk = self.conn, self.SK
         conn.session_history = mock.AsyncMock(side_effect=lambda *a, **k: history() if callable(history) else history)
 
@@ -19510,8 +19544,12 @@ class MidRunSteeringTests(_TurnCase):
                 got = saved[message_id]
                 return got() if callable(got) else got
 
-        async def emitter(*_a, **_k):
-            return mock.AsyncMock()
+        self.emitted = {}
+
+        async def emitter(info, **_k):
+            async def emit(event):
+                self.emitted.setdefault(info["message_id"], []).append(event)
+            return emit
         modules = owui_modules(get_event_emitter=emitter)
         modules["open_webui.models"] = types.ModuleType("open_webui.models")
         modules["open_webui.models.chats"] = types.ModuleType("open_webui.models.chats")
@@ -19566,6 +19604,24 @@ class MidRunSteeringTests(_TurnCase):
         self.assertEqual(upserts[tomato["message_id"]]["content"], openclaw_pipe.ui_text("sent_with_next"))
         self.assertTrue(upserts[tomato["message_id"]]["done"])
         self.assertNotIn(blue["message_id"], upserts)
+
+    async def test_a_reply_the_settle_corrects_shows_it_on_open_webui_0_14(self):
+        """ELI-614: the page shows the first reply done, with the steered answer the run's events
+        put in it. Open WebUI 0.14.0 skips a done `chat:completion` for a done message, so the
+        settle's correction goes first in one that is not done."""
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        history = {"messages": [user(self.R1, "E2E_SLOW x"), said("E2E_SLOW_DONE", stop="end_turn"),
+                                user(self.R2, "E2E_ECHO: ANSWER"), said("ANSWER", stop="end_turn"),
+                                said("E2E_SLOW_DONE\n\nANSWER", run=self.R1, key=f"cli-assistant:{self.R1}")]}
+        first, steered = self._refs()[:2]
+        saved = {first["message_id"]: self._msg("E2E_SLOW_DONE\n\nANSWER"),
+                 steered["message_id"]: self._msg("ANSWER")}
+        upserts, logged = await self._settle([first, steered], saved, history)
+        self.assertIn(first["message_id"], upserts, logged)
+        self.assertEqual(upserts[first["message_id"]]["content"], "E2E_SLOW_DONE")
+        shown = owui_014_page_shows(self.emitted[first["message_id"]],
+                                    {"content": "E2E_SLOW_DONE\n\nANSWER", "done": True})
+        self.assertEqual(shown["content"], "E2E_SLOW_DONE")
 
     async def test_a_late_steers_settle_waits_for_the_transcript_and_takes_the_whole_chain(self):
         """The late steer's settle (`_on_user_message_committed`) starts from [first, tomato]:
