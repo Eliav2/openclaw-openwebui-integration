@@ -640,7 +640,6 @@ MAP_TILES_HOST = "tiles.openfreemap.org"
 MAP_WAIT_MS = 60_000       # the MapLibre script, the style and the tiles, loaded live
 MAP_CLIP_MARGIN_PX = 8
 MAP_COMPOSER_GAP_PX = 12   # between the map's bottom and the composer, once scrolled
-MAP_DESKTOP_SIDE_PX = 16   # room on each side of the reply in the desktop shot
 MAP_DRAG_STEPS = 5
 MAP_DRAG_STEP_PX = 6
 MAP_HINT_IN_MS = 150       # MapLibre's two-finger hint fades in (50 ms) and holds a second before it fades
@@ -1762,17 +1761,6 @@ class Scenes:
             "x": 0, "y": top["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
             "height": map_box["y"] + map_box["height"] - top["y"] + 2 * MAP_CLIP_MARGIN_PX})
 
-    def map_desktop(self, page: Page) -> None:
-        """The saved map chat at desktop width."""
-        page.goto(f"{BASE}/c/{self.map_chat}")
-        page.wait_for_selector("#chat-input", timeout=60_000)
-        frame = wait_map(page)
-        clip = ask_to_map_clip(page, frame)
-        reply = page.locator(".chat-assistant").last.bounding_box()
-        left = max(0, reply["x"] - MAP_DESKTOP_SIDE_PX)
-        clip.update(x=left, width=min(reply["x"] + reply["width"] + MAP_DESKTOP_SIDE_PX, DESKTOP["viewport"]["width"]) - left)
-        self.s.shot(page, "map-desktop", clip=clip)
-
     def image_input(self, page: Page) -> None:
         """An image attached in the composer reaches the agent."""
         path = os.path.join(self.s.out, "debug", "hourly-forecast.png")
@@ -1962,10 +1950,9 @@ def main(argv=None) -> int:
             map_browser = pw.chromium.launch(args=MAP_BROWSER_ARGS)
             try:
                 mpage = signed_in_page(map_browser, token, PHONE)
-                shooter.run("map", scenes.map_phone, mpage, needed_by=("map-drawing", "map-desktop"))
+                shooter.run("map", scenes.map_phone, mpage, needed_by=("map-drawing",))
                 if scenes.map_chat:
                     shooter.run("map-drawing", scenes.map_drawing, signed_in_page(map_browser, token, PHONE))
-                    shooter.run("map-desktop", scenes.map_desktop, signed_in_page(map_browser, token, DESKTOP))
             finally:
                 map_browser.close()
             shooter.run("valves", scenes.admin_valves, page)

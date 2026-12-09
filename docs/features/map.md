@@ -6,14 +6,37 @@ Applies to: Pipe (needs the `map` Gateway plugin)
 
 ## What you see
 
-- A map with a numbered pin per stop and, when the agent was asked for directions, the route as a line. A multi-day plan gets one colour per day.
-- A summary per route: mode (walk, bike or drive), distance and time.
-- The stops as a list under the map, in order, with the place the geocoder matched and a **Copy** button for the coordinates. The page has no links: the coordinates are for pasting into your own maps app.
-- A stop the geocoder could not find is named under the list instead of being dropped silently.
-- On a phone the map needs two fingers to move, so scrolling the chat past it still works with one.
-- Without WebGL, or when the map tiles cannot load, a drawing of the stops and the route stays in place of the map.
+The map comes first in the reply, above the agent's words:
 
-The map stays in the chat: a reload shows it again.
+- A map with a numbered pin per stop and, when the agent was asked for directions, the route as a line. A multi-day plan gets one colour per day, with a legend.
+- A summary per route: mode (walk, bike or drive), distance and time.
+
+<img src="../img/map-reply-light.png" alt="A phone chat: the question asks for two days in Lisbon on foot; the reply starts with a map titled Lisbon, two days on foot, a walk summary per day, and eight numbered pins on the streets of Lisbon, Day 1 in orange and Day 2 in blue, each day's walking route drawn between its pins" width="320">
+
+_A two-day walking plan on a phone: one colour and one route line per day._
+
+On a phone the map needs two fingers to move, so scrolling the chat past it still works with one. A one-finger drag leaves the map where it is and shows how to move it:
+
+<img src="../img/map-two-fingers-light.png" alt="The same map dimmed, with Use two fingers to move the map written across it" width="320">
+
+_A one-finger drag on the map: it stays put and says to use two fingers._
+
+Under the map, the stops as a list, in order:
+
+- Each with the place the geocoder matched, the agent's note when it gave one, and a **Copy** button for the coordinates. The page has no links: the coordinates are for pasting into your own maps app.
+- A stop the geocoder could not find is named under the list instead of being dropped silently.
+
+<img src="../img/map-stops-light.png" alt="The end of the stop list: stop 7, São Jorge Castle, with its note, matched address, coordinates and a Copy button; stop 8, Miradouro da Senhora do Monte, whose button reads Copied; under them, Not placed: Tia Rosa's fado room (not found), and the map data credits" width="320">
+
+_The end of the stop list: stop 8 just copied, and the one stop the geocoder could not place._
+
+Without WebGL, or when the map tiles cannot load, a drawing of the stops and the routes stays in place of the map, and the list under it works as before:
+
+<img src="../img/map-drawing-light.png" alt="The same reply opened again without the map tiles: the title, the summaries and the legend, and in place of the map a plain drawing of the eight numbered stops and the two day routes" width="320">
+
+_The same chat reopened in a browser that cannot reach the map tiles: the drawing stays._
+
+The map stays in the chat: a reload, or opening the chat on another device, shows it again.
 
 ## How it works
 

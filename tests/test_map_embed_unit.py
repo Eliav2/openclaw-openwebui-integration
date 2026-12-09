@@ -171,6 +171,11 @@ class MapHtmlTests(unittest.TestCase):
         self.assertIn("Atlantis", h)
         self.assertIn("not found", h)
 
+    def test_unresolved_stops_are_one_sentence(self):
+        h = self.html(unresolved=[{"n": 3, "label": "Atlantis", "reason": "not found"},
+                                  {"n": 4, "label": "El Dorado", "reason": "not found"}])
+        self.assertIn('<p class="missing">Not placed: Atlantis (not found); El Dorado (not found).</p>', h)
+
     def test_the_page_tells_its_height_to_the_chat(self):
         self.assertIn("iframe:height", self.html())
 
