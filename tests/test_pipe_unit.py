@@ -12637,23 +12637,54 @@ class SupersededLoadTests(unittest.IsolatedAsyncioTestCase):
             yield "first"
             yield "second"
 
-        async def introduce(chat_id, user_id, messages, current_id, message_id=None):
-            order.append((chat_id, user_id, messages, current_id, message_id))
+        async def show(metadata):
+            order.append(("shown", metadata["message_id"]))
         body = {"model": "openclaw_gateway.m", "messages": [{"role": "user", "content": "hi"}]}
         meta = {"chat_id": "c1", "message_id": "m1", "user_id": "u1", "session_id": "s1"}
 
         async def emit(_):
             pass
         with mock.patch.object(pipe, "_pipe_impl", impl), \
-                mock.patch.object(openclaw_pipe, "_introduce_turn_message", introduce):
+                mock.patch.object(openclaw_pipe, "_show_reply_running", show):
             async for item in pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object()):
                 order.append(item)
-            self.assertEqual(order, [("c1", "u1", {"m1": {"id": "m1", "done": False}}, None, "m1"), "first", "second"])
+            self.assertEqual(order, [("shown", "m1"), "first", "second"])
             order.clear()
             async for item in pipe.pipe(body, emit, __user__={"id": "u1"}, __metadata__=meta, __request__=object(),
                                         __task__="title_generation"):
                 order.append(item)
         self.assertEqual(order, ["first", "second"], "a background task's request pushed a reply")
+
+    async def test_the_running_reply_goes_only_to_its_users_tabs(self):
+        """#470 review: only the tabs of the request's user and the chat's owner can draw the reply
+        done (`canFinish` reads `message.user_id ?? chat.user_id`). The bare node never goes to the
+        chat's room, where another user's tab would merge a node with no role or parent."""
+        sent = []
+
+        class Sio:
+            async def emit(self, event, data, room=None, **_kw):
+                sent.append((event, data, room))
+        meta = {"chat_id": "c1", "message_id": "m1", "user_id": "u2"}
+        for owner, rooms in (("u1", ["user:u2", "user:u1"]), ("u2", ["user:u2"]),
+                             (openclaw_pipe._UploadOwnerUnknown("no owner"), ["user:u2"])):
+            sent.clear()
+
+            async def chat_owner(chat_id, owner=owner):
+                self.assertEqual(chat_id, "c1")
+                if isinstance(owner, Exception):
+                    raise owner
+                return owner
+            with mock.patch.dict(sys.modules, owui_modules(sio=Sio())), \
+                    mock.patch.object(openclaw_pipe, "_chat_owner_id", chat_owner):
+                await openclaw_pipe._show_reply_running(meta)
+            self.assertEqual([room for _e, _d, room in sent], rooms, owner)
+            for event, data, _room in sent:
+                self.assertEqual(event, "events")
+                self.assertEqual(data["data"], {"type": "chat:messages", "data": {
+                    "messages": {"m1": {"id": "m1", "done": False}}, "currentId": None}})
+                # Open WebUI's page merges `chat:messages` only from a shared event.
+                self.assertIs(data["shared"], True)
+                self.assertEqual((data["chat_id"], data["message_id"]), ("c1", "m1"))
 
     async def test_a_failed_lookup_serves_the_turn_here(self):
         self.current = RuntimeError("db locked")

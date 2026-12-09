@@ -11051,18 +11051,33 @@ async def _introduce_turn_message(chat_id: str, user_id: str, messages: dict, cu
 
 
 async def _show_reply_running(metadata: dict | None) -> None:
-    """Show a request's reply running in the chat's tabs, before its first
+    """Show a request's reply running in its users' tabs, before its first
     text. A tab draws a queued message's reply done when the chat reloads
     before that reply's run is registered (Chat.svelte `loadChat`, `canFinish`),
     and Open WebUI 0.14.0 then skips the reply's completions for good
     (`applySequencedCompletionEvent`). A tab merges a node that is not done
-    over its copy (`mergeChatMessages`), so the reply streams again."""
+    over its copy (`mergeChatMessages`), so the reply streams again.
+
+    `canFinish` finishes only a reply of the tab's own user (`message.user_id`,
+    else the chat's owner): the node goes to the rooms of the request's user
+    and of the chat's owner. Another user's tab in a shared chat never drew it
+    done, and a bare node (no role, no parent) would only disturb its thread."""
     chat_id, message_id = (metadata or {}).get("chat_id"), (metadata or {}).get("message_id")
     if not (chat_id and message_id) or _is_temporary_chat(chat_id):
         return
+    users = [(metadata or {}).get("user_id")]
     try:
-        await _introduce_turn_message(chat_id, (metadata or {}).get("user_id"),
-                                      {message_id: {"id": message_id, "done": False}}, None, message_id)
+        users.append(await _chat_owner_id(chat_id))
+    except Exception as ex:
+        pipe_log(f"  reply {message_id[:8]}...: its chat's owner is unknown ({ex!r}); shown to its user only")
+    try:
+        from open_webui.socket.main import sio
+
+        event = {"chat_id": chat_id, "message_id": message_id, "user_id": users[0], "shared": True,
+                 "data": {"type": "chat:messages", "data": {
+                     "messages": {message_id: {"id": message_id, "done": False}}, "currentId": None}}}
+        for user_id in dict.fromkeys(u for u in users if u):
+            await sio.emit("events", event, room=f"user:{user_id}")
     except Exception as ex:
         pipe_log(f"  reply {message_id[:8]}...: showing it running failed: {ex!r}")
 
