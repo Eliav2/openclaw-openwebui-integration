@@ -4700,8 +4700,8 @@ async def _thinking_visible(conn, session_key: str, valves) -> bool:
 
 async def _strictly_listed_owner(conn, session_key: str) -> bool:
     """Whether `session_key`'s user is listed in OWNER_USERS. Unlike the tool rights, an empty list is no owner,
-    and so are a shared channel thread and an unreadable list: for what must not reach anyone else (the model's
-    thinking, which sessions sent a chat its messages: ELI-588, ELI-589)."""
+    and so are a shared channel thread and an unreadable list: for what must not reach anyone else (which sessions
+    sent a chat its messages, the inter-session rows: ELI-589; the model's thinking no longer uses it, ELI-588)."""
     if _CHANNEL_KEY_RE.match(session_key or ""):
         return False
     raw = await _owner_users_setting(conn)

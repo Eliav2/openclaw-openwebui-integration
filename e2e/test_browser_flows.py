@@ -749,6 +749,8 @@ def test_every_users_chat_shows_the_models_thinking_as_a_collapsed_block_until_t
             f"the block shows with SHOW_THINKING off: {shown!r}"
         off_saved = _saved_assistant(page, token)
         assert off_saved.get("done") is True, off_saved
+        assert off_saved.get("content") == answer, f"the saved reply is not just the answer: {off_saved.get('content')!r}"
+        assert "E2E_THOUGHT_PART" not in json.dumps(off_saved), "the saved message holds the thinking with SHOW_THINKING off"
         assert not any(item.get("type") == "reasoning" for item in off_saved.get("output") or []), off_saved.get("output")
     finally:
         capture.api("POST", f"/api/v1/functions/id/{fid}/valves/update", before, token)

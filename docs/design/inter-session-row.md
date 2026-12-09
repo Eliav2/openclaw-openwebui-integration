@@ -45,7 +45,7 @@ Only a chat of a user listed in `OWNER_USERS` (the manager's privacy decision). 
 | An Open WebUI chat of anyone else, a missing one, or this chat itself | this chat | `↪ Another session` |
 | A session on a channel (a Telegram or WhatsApp DM...) | this chat | `↪ Telegram` (the channel's name) |
 
-**Ownership.** The owner test is the strict one the model's thinking uses (`_strictly_listed_owner`):
+**Ownership.** The owner test is the strict one `_strictly_listed_owner` applies to inter-session rows:
 - an empty `OWNER_USERS` is no owner;
 - a shared channel thread is none either;
 - so is an unreadable valve list.
