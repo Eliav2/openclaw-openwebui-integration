@@ -2499,6 +2499,7 @@ _CHAT_FINAL = "final"
 _PHASE_END = "end"
 _PHASE_START = "start"
 _STREAM_LIFECYCLE = "lifecycle"
+_STREAM_ASSISTANT = "assistant"  # a run's text deltas
 _DISPOSITION_SILENT = "silent"  # `terminalReply.disposition` of a run that ended with a silent reply
 
 

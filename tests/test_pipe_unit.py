@@ -20480,6 +20480,21 @@ class CronResultTurnTests(_RoutingCase):
             await self.spin()
             self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
 
+    async def test_on_12_6_an_ordinary_run_whose_start_row_was_missed_streams_its_text_at_once(self):
+        """Review on #475: its first text says it is no cron run (a cron run streams none), so its message
+        opens on that text while the run goes (the writer opens only on something to show), before its lane."""
+        self.conn.gateway_version = "2026.12.6"
+        other = "0b0b0b0b-0000-4000-8000-00000000000b"
+        self.cron("started")
+        self.row = {"hasActiveRun": True, "activeRunIds": [other], "lastRunId": "r-earlier"}
+        self.history = _turn_history(run=other)
+        _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 300, **_delta("ORDINARY_TEXT")}))
+        await self.spin()
+        m = self.new_messages().get(turn_message_id(self.key, other, self.CHAT))
+        self.assertIsNotNone(m, "its message opens on its first text")
+        self.assertIs(m.get("done"), False)
+        self.assertNotIn(self.message_of(), self.new_messages())
+
     async def test_on_12_6_a_cron_run_whose_start_row_was_missed_is_told_by_its_lane(self):
         self.conn.gateway_version = "2026.12.6"
         self.cron("started")
