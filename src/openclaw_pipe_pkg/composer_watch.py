@@ -72,13 +72,21 @@ class _ComposerWatcher:
             return False
 
     @staticmethod
-    def _session_pool_batches():
+    async def _session_pool_batches():
+        """The socket session pool, batch by batch. From Open WebUI 0.14.0
+        `get_session_pool_batches` is an async generator."""
         import open_webui.socket.main as _owui_socket_main
         getter = getattr(_owui_socket_main, "get_session_pool_batches", None)
-        if getter is not None:
-            return getter()
-        pool = getattr(_owui_socket_main, "SESSION_POOL", None) or {}
-        return [list(pool.items())]
+        if getter is None:
+            yield list((getattr(_owui_socket_main, "SESSION_POOL", None) or {}).items())
+            return
+        batches = getter()
+        if hasattr(batches, "__aiter__"):
+            async for batch in batches:
+                yield batch
+        else:
+            for batch in batches:
+                yield batch
 
     @staticmethod
     async def _chat_head(chat_id):
@@ -135,7 +143,7 @@ class _ComposerWatcher:
         now = time.monotonic() if now is None else now
         live = set()
         due = []
-        for batch in self._session_pool_batches():
+        async for batch in self._session_pool_batches():
             for sid, session in batch:
                 if not isinstance(session, dict):
                     continue

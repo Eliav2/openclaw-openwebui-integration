@@ -219,6 +219,55 @@ class FileContextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(CHUNK_A, await self.turn("r2", CHUNK_A))
 
 
+PARAGRAPHS = ("Day 3: Kyoto, Fushimi Inari at 7:00.", "Day 4: Nara, deer park.")
+PLAN = "\n\n".join(PARAGRAPHS)
+
+
+def numbered_source(first: int, citation_id=1, text=PLAN):
+    """A source as Open WebUI 0.14.0 leaves it (middleware.py get_source_paragraphs): its
+    paragraphs numbered from where the chat's earlier turns stopped, kept on the source."""
+    spans, start = [], 0
+    for number, paragraph in enumerate(PARAGRAPHS, first):
+        start = text.index(paragraph, start)
+        spans.append({"id": number, "start": start, "end": start + len(paragraph)})
+        start += len(paragraph)
+    return {**source(text), "citation_ids": [citation_id], "paragraphs": [spans]}
+
+
+def numbered_wrapped(src, typed=TYPED):
+    """0.14.0's context: each paragraph after its [N#P] marker (mark_paragraphs)."""
+    doc, citation_id = src["document"][0], src["citation_ids"][0]
+    body = "\n\n".join(f"[{citation_id}#{p['id']}] {doc[p['start']:p['end']]}" for p in src["paragraphs"][0])
+    return TEMPLATE.format(f'<source id="{citation_id}" name="plan.md" resource-type="text">{body}</source>\n') \
+        + "\n" + typed
+
+
+class NumberedParagraphsTests(unittest.IsolatedAsyncioTestCase):
+    """Open WebUI 0.14.0 sends a source as numbered paragraphs, numbered on from the chat's
+    earlier turns ([1#1] [1#2], then [1#3] [1#4]): the same file is a different text each turn."""
+
+    setUp = FileContextTests.setUp
+    session = FileContextTests.session
+
+    async def numbered_turn(self, reply, first):
+        src = numbered_source(first)
+        context = ocp._file_context_split(numbered_wrapped(src), TYPED)[0]
+        text, record = await ocp._file_context_message(self.conn, self.state, self.key, reply, context, [src])
+        ocp._file_context_hold(self.key, text, record)
+        await ocp._file_context_commit(self.conn, self.state, self.key, [text])
+        return text
+
+    async def test_the_numbered_file_goes_once(self):
+        self.session("s1")
+        first = await self.numbered_turn("r1", 1)
+        self.assertIn("[1#1] " + PARAGRAPHS[0], first)
+        second = await self.numbered_turn("r2", 3)
+        for paragraph in PARAGRAPHS:
+            self.assertNotIn(paragraph, second)
+        self.assertIn('<source id="1" name="plan.md" resource-type="text"></source>', second)
+        self.assertIn(NOTE, second)
+
+
 class PipeFileContextTests(MultiModelBase):
     """The Pipe's request path: what chat.send carries over three turns."""
 

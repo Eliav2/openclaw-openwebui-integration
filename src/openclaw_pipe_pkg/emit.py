@@ -329,8 +329,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
     if request is None or not chat_id or not message_id:
         return None
     try:
-        from open_webui.tasks import get_response_streams_by_chat_id
-        streams = await get_response_streams_by_chat_id(
+        streams = await _owui_runs_module_or_raise().get_response_streams_by_chat_id(
             getattr(request.app.state, "redis", None), chat_id)
     except Exception as ex:
         pipe_log(f"  live output of {message_id[:8]}...: {ex!r}")

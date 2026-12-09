@@ -19,6 +19,7 @@ so a plain `pytest` on a laptop never tries to talk to a live instance.
 from __future__ import annotations
 
 import concurrent.futures
+import functools
 import glob
 import json
 import os
@@ -57,6 +58,52 @@ def _request(method: str, path: str, body=None, token: str | None = None,
             return resp.status, (payload if raw else json.loads(payload or "null"))
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode()[:2000]
+
+
+# Open WebUI 0.14.0 renamed its tasks to runs: the endpoints and their fields (main.py
+# list_runs_by_chat_id_endpoint, cancel_runs_by_chat_id_endpoint, list_runs_endpoint), and the
+# message meta key the request's id is saved under.
+RUNS_FROM = (0, 14, 0)
+
+
+@functools.cache
+def _owui_version() -> tuple:
+    status, got = _request("GET", "/api/version")
+    assert status == 200, got
+    return tuple(int(n) for n in re.findall(r"\d+", str(got.get("version")))[:3])
+
+
+def _owui_has_runs() -> bool:
+    return _owui_version() >= RUNS_FROM
+
+
+def _chat_runs(token: str, chat_id: str) -> list:
+    """The ids of the requests running in `chat_id` (what the page polls)."""
+    if _owui_has_runs():
+        path, key = f"/api/v1/chats/{chat_id}/runs", "run_ids"
+    else:
+        path, key = f"/api/tasks/chat/{chat_id}", "task_ids"
+    status, got = _request("GET", path, token=token)
+    assert status == 200 and isinstance(got, dict) and isinstance(got.get(key), list), (status, got)
+    return got[key]
+
+
+def _stop_chat(token: str, chat_id: str):
+    """What the page's Stop does: cancel every request of the chat."""
+    path = f"/api/v1/chats/{chat_id}/runs/cancel" if _owui_has_runs() else f"/api/tasks/chat/{chat_id}/stop"
+    return _request("POST", path, token=token)
+
+
+def _all_runs(token: str) -> list:
+    """Every running request's id (admin)."""
+    status, got = _request("GET", "/api/v1/runs" if _owui_has_runs() else "/api/tasks", token=token)
+    assert status == 200, got
+    return got["runs" if _owui_has_runs() else "tasks"]
+
+
+def _request_run_id(message: dict) -> str | None:
+    """The id of the request that wrote `message`, from its meta."""
+    return (message.get("meta") or {}).get("run_id" if _owui_has_runs() else "task_id")
 
 
 @pytest.fixture(scope="session")
@@ -601,8 +648,8 @@ def _assert_clean(token: str, chat_id: str, msgs: dict) -> None:
     assert not branched, f"a node with two children: {branched}"
     open_ = [k for k, m in msgs.items() if m.get("role") == "assistant" and m.get("done") is not True]
     assert not open_, f"assistant message(s) left generating: {open_}"
-    status, tasks = _request("GET", f"/api/tasks/chat/{chat_id}", token=token)
-    assert status == 200 and not (tasks or {}).get("task_ids"), f"tasks left: {tasks}"
+    runs = _chat_runs(token, chat_id)
+    assert not runs, f"requests left: {runs}"
 
 
 def _status_lines(msg: dict) -> list:
@@ -1064,11 +1111,11 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
         _until("the running reply showing the run",
                lambda: "E2E_LATE_PART_1" in _output_text(page.streamed(held)), timeout_s=60, every_s=0.2)
         # What Send now does: Open WebUI cancels the running reply, then sends.
-        _request("POST", f"/api/tasks/chat/{chat_id}/stop", token=token)
+        _stop_chat(token, chat_id)
         tomato = _post_turn(token, chat_id, f"say tomato-{word}", model=CLI_MODEL)
         _until("Claude Code past the send, at its next boundary", lambda: logged(f"boundary {word}"),
                timeout_s=60, every_s=0.2)
-        _request("POST", f"/api/tasks/chat/{chat_id}/stop", token=token)
+        _stop_chat(token, chat_id)
         blue = _post_turn(token, chat_id, f"say blue-{word}", model=CLI_MODEL)
         _until("the blue message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[blue].get("statusHistory")), timeout_s=60, every_s=0.2)
@@ -1126,11 +1173,11 @@ def test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once(token)
         _until("the running reply showing the run",
                lambda: "E2E_LATE_PART_1" in _output_text(page.streamed(held)), timeout_s=60, every_s=0.2)
         # Both sent before Claude Code reaches its next boundary, each with a Send now.
-        _request("POST", f"/api/tasks/chat/{chat_id}/stop", token=token)
+        _stop_chat(token, chat_id)
         tomato = _post_turn(token, chat_id, f"add tomatoes-{word}", model=CLI_MODEL)
         _until("the tomatoes message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[tomato].get("statusHistory")), timeout_s=60, every_s=0.2)
-        _request("POST", f"/api/tasks/chat/{chat_id}/stop", token=token)
+        _stop_chat(token, chat_id)
         milk = _post_turn(token, chat_id, f"remove milk-{word}", model=CLI_MODEL)
         _until("the milk message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[milk].get("statusHistory")), timeout_s=60, every_s=0.2)
@@ -1210,7 +1257,7 @@ def test_messages_waiting_behind_a_run_go_to_the_agent_as_one_turn(token):
             replies.append(_post_turn(token, chat_id, f"E2E_ECHO: {word}"))
             # In this order: each one's request is running before the next is sent.
             _until(f"{word}'s request running", lambda n=len(replies): len(
-                (_request("GET", f"/api/tasks/chat/{chat_id}", token=token)[1] or {}).get("task_ids") or []) >= n + 1,
+                _chat_runs(token, chat_id)) >= n + 1,
                 timeout_s=60, every_s=0.2)
             # Its message is at the Gateway, to be steered in at the run's
             # next boundary (the reply's saved status says so), so all three
@@ -1360,9 +1407,7 @@ MESSAGE_ROWS_FROM = (0, 13, 5)
 
 
 def _owui_shows_message_rows() -> bool:
-    status, got = _request("GET", "/api/version")
-    assert status == 200, got
-    return tuple(int(n) for n in re.findall(r"\d+", str(got.get("version")))[:3]) >= MESSAGE_ROWS_FROM
+    return _owui_version() >= MESSAGE_ROWS_FROM
 
 
 def _row_and_reply(token: str, chat_id: str, word: str) -> tuple[dict, dict, dict]:
@@ -2079,15 +2124,13 @@ def test_a_handed_over_reply_reads_not_done_in_the_db_once_its_request_ended(tok
         "stream": True, "chat_id": chat_id, "id": aid, "session_id": f"e2e-{uuid.uuid4().hex[:8]}",
         "parent_id": uid, "user_message": user}, token)
     assert status == 200, ack
-    request_task = (_db_message(chat_id, aid).get("meta") or {}).get("task_id")
+    request_task = _request_run_id(_db_message(chat_id, aid))
     assert request_task, "Open WebUI records the request's task id on M"
     _until("the run's recovery claim to be stored", lambda: _crash_recoverable(key))
     _kill_and_restart_gateway()
 
     def request_ended():
-        status, got = _request("GET", "/api/tasks", token=token)
-        assert status == 200, got
-        return request_task not in got["tasks"]
+        return request_task not in _all_runs(token)
     _until("the request's task to end", request_ended, timeout_s=120)
     if _gateway_recovers_a_crash():
         # The reply is still being written (40 slow words): `done` here is the
@@ -3481,7 +3524,7 @@ def test_stop_while_a_plugin_approval_waits_takes_the_card_away(token):
         _, card_call = page.wait("the approval card", lambda: page.call_of_type("request:user_input"), 60)
         interaction = card_call["data"]["data"]["interaction_id"]
         # What the page's Stop button does.
-        status, body = _request("POST", f"/api/tasks/chat/{chat_id}/stop", token=token)
+        status, body = _stop_chat(token, chat_id)
         assert status == 200, f"stop failed: {status} {body}"
 
         def withdrawn():

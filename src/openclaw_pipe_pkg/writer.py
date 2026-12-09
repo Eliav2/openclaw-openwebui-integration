@@ -145,7 +145,7 @@ async def _save_response_stream(task_id, chat_id, message_id, text: str, output:
     """Open WebUI's mid-turn copy of a message. 0.12.3 dropped the `content`
     argument (the GET rebuilds text from `output`)."""
     import inspect
-    from open_webui.tasks import save_response_stream
+    save_response_stream = _owui_runs_module_or_raise().save_response_stream
 
     if "content" in inspect.signature(save_response_stream).parameters:
         await save_response_stream(_owui_redis(), task_id, chat_id, message_id, text, output)
@@ -158,9 +158,7 @@ async def _clear_response_stream(task_id: str | None) -> None:
     if not task_id:
         return
     try:
-        from open_webui.tasks import clear_response_stream
-
-        await clear_response_stream(_owui_redis(), task_id)
+        await _owui_runs_module_or_raise().clear_response_stream(_owui_redis(), task_id)
     except Exception as ex:
         pipe_log(f"  turn writer: clearing the response stream failed: {ex!r}")
 
@@ -324,7 +322,7 @@ def _owui_request_task(task_id: str | None):
     end-of-stream save). None once ended or unknown."""
     if not task_id:
         return None
-    return (getattr(sys.modules.get("open_webui.tasks"), "tasks", None) or {}).get(task_id)
+    return _owui_local_runs(load=False).get(task_id)
 
 # From 2026.11.5 a crash is not resumed: the idle session a restart leaves reads like one the Gateway is
 # about to recover, so the message waits this long for a recovery run before it ends as cut off.
@@ -751,31 +749,22 @@ def _tool_card_ids(output: list) -> set:
 # end after the handover stopped it (ELI-509). Parking runs on the cancel path
 # itself, so this only bounds a request that does not end on its cancel.
 HANDOVER_PARK_TIMEOUT_S = 5.0
-# `open_webui.tasks.stop_task(redis, task_id)` as of Open WebUI 0.13.2 to 0.13.4, by module.
+# Open WebUI's `stop_run(redis, run_id)` (before 0.14.0 `stop_task(redis, task_id)`), by module.
 _STOP_TASK: dict[int, object] = {}
 
 
 def _owui_stop_task():
-    """Open WebUI's own per-task Stop (`tasks.stop_task`, what its stop endpoint
+    """Open WebUI's own per-run Stop (`_owui_stop_run_fn`, what its stop endpoint
     calls), resolved once per loaded module; None when it is missing or its
-    signature is not `(redis, task_id)`, as in 0.13.2 to 0.13.4."""
-    import inspect
-    mod = sys.modules.get("open_webui.tasks")
+    signature is not `(redis, id)`."""
+    mod = _owui_runs_module()
     if mod is None:
-        try:
-            import open_webui.tasks as mod
-        except Exception:
-            return None
+        return None
     if id(mod) not in _STOP_TASK:
-        fn = getattr(mod, "stop_task", None)
-        try:
-            params = list(inspect.signature(fn).parameters) if fn is not None else []
-        except (TypeError, ValueError):
-            params = []
-        ok = params == ["redis", "task_id"] and inspect.iscoroutinefunction(fn)
-        _STOP_TASK[id(mod)] = fn if ok else None
-        if not ok:
-            pipe_log("  [warn] open_webui.tasks.stop_task is missing or not (redis, task_id): "
+        fn = _owui_stop_run_fn(mod)
+        _STOP_TASK[id(mod)] = fn
+        if fn is None:
+            pipe_log("  [warn] Open WebUI's stop_run is missing or not (redis, run_id): "
                      "a message sent while a reply runs is steered without ending that "
                      "reply's request (ELI-509)")
     return _STOP_TASK[id(mod)]
@@ -823,7 +812,7 @@ async def _hand_over_running_reply(conn: "_GatewayConnection", session_key: str,
     stop_task = _owui_stop_task()
     if stop_task is None:
         pipe_log(f"  [warn] handover skipped for {session_key}: this Open WebUI's "
-                 "open_webui.tasks.stop_task is missing or changed; the message is "
+                 "stop_run is missing or changed; the message is "
                  "steered without ending the running reply")
         return False
     # As Open WebUI's Stop: the open question card first (cancelBrowserInteractions), so its
@@ -861,8 +850,7 @@ async def _log_remote_reply_requests(conn: "_GatewayConnection", session_key: st
     if not parsed or not conn.live_runs(session_key):
         return
     try:
-        from open_webui.tasks import list_task_ids_by_item_id
-        ids = await list_task_ids_by_item_id(_owui_redis(), parsed[1])
+        ids = await _owui_run_ids_by_chat(_owui_redis(), parsed[1])
     except Exception:
         return
     remote = [t for t in ids or () if t != own_task_id and _owui_request_task(t) is None]
@@ -884,8 +872,7 @@ async def _owui_chat_row(chat_id: str):
 async def _owui_chat_has_task(chat_id: str) -> bool:
     """True while Open WebUI lists a task for `chat_id`, or when unsure."""
     try:
-        from open_webui.tasks import list_task_ids_by_item_id
-        return bool(await list_task_ids_by_item_id(_owui_redis(), chat_id))
+        return bool(await _owui_run_ids_by_chat(_owui_redis(), chat_id))
     except Exception:
         return True
 
@@ -897,9 +884,9 @@ async def _settle_waits(conn: "_GatewayConnection", refs: list) -> None:
         if writer is not None and writer.saving():
             await writer.wait_done()
     try:
-        from open_webui.tasks import list_task_ids_by_item_id, tasks
+        tasks = _owui_local_runs()
         for chat_id in dict.fromkeys(r["chat_id"] for r in refs):
-            for task_id in await list_task_ids_by_item_id(_owui_redis(), chat_id):
+            for task_id in await _owui_run_ids_by_chat(_owui_redis(), chat_id):
                 task = tasks.get(task_id)
                 if task is not None and not task.done() and task is not asyncio.current_task():
                     await asyncio.wait({task})
@@ -1083,16 +1070,21 @@ def _owui_sends_mid_run(chat_id: str | None) -> bool:
     return bool(is_saved_chat_id(chat_id))
 
 
-def _sent_from_a_page(metadata: dict | None, user_id: str | None) -> bool:
+async def _sent_from_a_page(metadata: dict | None, user_id: str | None) -> bool:
     """Whether a request came from an open chat page of `user_id`: its
     `session_id` is that user's live socket (socket/main.py SESSION_POOL, as
-    main.py checks it). An API client's is absent or made up."""
+    main.py checks it). An API client's is absent or made up. From Open WebUI
+    0.14.0 `get_user_id_from_session_pool` is a coroutine."""
+    import inspect
     sid = (metadata or {}).get("session_id")
     if not isinstance(sid, str) or not sid or not user_id:
         return False
     try:
         from open_webui.socket.main import get_user_id_from_session_pool
-        return get_user_id_from_session_pool(sid) == user_id
+        owner = get_user_id_from_session_pool(sid)
+        if inspect.isawaitable(owner):
+            owner = await owner
+        return owner == user_id
     except Exception:
         return False
 
@@ -1292,11 +1284,9 @@ class _TurnWriter:
                 await _introduce_turn_message(self.chat_id, self.user_id, claim["messages"],
                                               self.message_id)
         claim = self._claim
-        from open_webui.tasks import create_task
-
         if self.task_id is None:
-            self.task_id, _ = await create_task(_owui_redis(), self._hold(), id=self.chat_id)
-        meta = {"task_id": self.task_id}
+            self.task_id, _ = await _owui_create_run(_owui_redis(), self._hold(), self.chat_id)
+        meta = {_owui_run_meta_key(): self.task_id}
         if self.wake is not None:
             # For a successor to adopt this message (ELI-103 step 4).
             meta["openclaw_wake"] = {k: self.wake.get(k) for k in ("key", "at", "job")}
@@ -3925,8 +3915,7 @@ async def _owui_chat_has_live_task(chat_id: str) -> bool:
     """True while Open WebUI runs a task for `chat_id`, or when unsure."""
     try:
         from open_webui.main import app
-        from open_webui.tasks import list_task_ids_by_item_id
-        return bool(await list_task_ids_by_item_id(getattr(app.state, "redis", None), chat_id))
+        return bool(await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id))
     except Exception as ex:
         pipe_log(f"  orphan stub: cannot read Open WebUI tasks ({ex}); leaving chat {chat_id[:8]}... alone")
         return True
@@ -4027,7 +4016,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         # No task id: its request may still be on its way, since that
         # request's model listing starts this sweep (ELI-156). Unless the stub
         # predates this process.
-        task_id = (stub.get("meta") or {}).get("task_id")
+        task_id = _owui_request_run_id(stub.get("meta"))
         if not task_id and not _stub_predates_process(stub):
             return "skip"
         if await _owui_chat_has_live_task(chat_id):
@@ -4086,7 +4075,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             return "skip"
         if _turn_writer_alive((current.get("meta") or {}).get("openclaw_writer")):
             return "skip"  # a turn writer took it over (DESIGN 2.6) and finishes it
-        if (current.get("meta") or {}).get("task_id") != task_id:
+        if _owui_request_run_id(current.get("meta")) != task_id:
             return "skip"  # a new request took it while the transcript was read
         claim = f"{session_key}:{run_id}" if run_id else None
         if claim:

@@ -58,7 +58,7 @@ PENDING_DAY_TIME_FORMAT = "%d/%m %H:%M"
 PENDING_SECONDS_PER_DAY = 86400
 PENDING_ERROR_TEXT = "**Error delivering your message:** {error}"
 # Metadata keys a replay must not carry: they belong to the request that ended.
-PENDING_REQUEST_ONLY_META = ("task_id",)
+PENDING_REQUEST_ONLY_META = (OWUI_RUN_ID_KEY, OWUI_TASK_ID_KEY)
 # Not a Gateway failure: an earlier message of the chat still waits, so this one queues behind it.
 PENDING_BEHIND_CODE = "earlier-message-waits"
 
