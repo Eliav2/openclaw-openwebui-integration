@@ -94,6 +94,23 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(_subagent_row({"key": CHILD, "status": "running"})["title"], CHILD)
 
 
+class EndTimeTests(unittest.TestCase):
+    """A live row has no end time, as a task row (`_task_row`): OpenClaw 2026.12.5 can list a
+    child `running` with its run's `endedAt` already set (E2E run 48226753715), and the
+    dialog then shows a running row with a stopped clock."""
+
+    def test_a_running_child_whose_row_already_has_an_end_shows_none(self):
+        row = _subagent_row({"key": CHILD, "status": "running", "startedAt": NOW - 21_645,
+                             "endedAt": NOW})
+        self.assertEqual(row["status"], "running")
+        self.assertEqual(row["startedAt"], NOW - 21_645)
+        self.assertIsNone(row["endedAt"])
+
+    def test_an_ended_child_keeps_its_end(self):
+        row = _subagent_row({"key": CHILD, "status": "done", "startedAt": NOW - 21_645, "endedAt": NOW})
+        self.assertEqual(row["endedAt"], NOW)
+
+
 class DialogRowTests(unittest.TestCase):
     """B2, B4, B7: one-line title, a status chip, the time, a 2-line preview."""
 
