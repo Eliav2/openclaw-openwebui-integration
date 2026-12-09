@@ -147,3 +147,25 @@ def run_on_virtual_clock(coro):
         if leftovers:
             loop.run_until_complete(asyncio.gather(*leftovers, return_exceptions=True))
         loop.close()
+
+
+def owui_014_page_shows(events: list, message: dict) -> dict:
+    """What an Open WebUI 0.14.0 tab shows of `message` (`content`, `output`, `done`) after the
+    completion events in `events` (Chat.svelte `applySequencedCompletionEvent` and
+    `chatCompletionEventHandler`, v0.14.0:1701-1745 and :4407-4475). It skips every
+    `response:completion` and a done `chat:completion` while the message is done; 0.13.5 applied
+    both. Text deltas are left out: these tests ask what a done message ends showing."""
+    shown = dict(message)
+    for event in events:
+        data = event.get("data") or {}
+        if event.get("type") != "chat:completion" or (shown.get("done") and data.get("done")):
+            continue
+        if data.get("output") is not None:
+            shown["output"] = data["output"]
+            shown["content"] = "".join(c.get("text", "") for i in data["output"] if i.get("type") == "message"
+                                       for c in i.get("content") or [])
+        elif data.get("content"):
+            shown["content"] = data["content"]
+        if data.get("done"):
+            shown["done"] = True
+    return shown

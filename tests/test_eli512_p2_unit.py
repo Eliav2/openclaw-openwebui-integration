@@ -208,8 +208,9 @@ class NoteOnlyNotificationTests(_WriterCase):
 
 class NoteOnlyDeliveryTests(_WriterCase):
     def shared(self):
+        """The room's done completions (each follows its text in one that is not done, `_emit_completion`)."""
         return [(d, room) for e, d, room in self.owui.emits if e == "events" and d.get("shared")
-                and d["data"].get("type") == "chat:completion"]
+                and d["data"].get("type") == "chat:completion" and d["data"]["data"].get("done")]
 
     async def test_the_chats_other_viewers_still_get_a_note_only_reply(self):
         """`internal` skips Open WebUI's shared copy for the chat's room: the Pipe sends it."""

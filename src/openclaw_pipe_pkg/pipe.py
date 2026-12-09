@@ -1042,7 +1042,11 @@ class Pipe:
                 __user__=__user__, __metadata__=__metadata__, __request__=__request__,
                 __task__=__task__, __task_body__=__task_body__,
             )) as turn_gen:
+                shown = bool(__task__)  # a background task's request writes no reply
                 async for item in turn_gen:
+                    if item and not shown:
+                        shown = True
+                        await _show_reply_running(__metadata__)
                     yield item
 
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
