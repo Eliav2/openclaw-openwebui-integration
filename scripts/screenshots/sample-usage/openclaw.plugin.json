@@ -1,7 +1,7 @@
 {
   "id": "screenshot-sample-usage",
   "name": "Screenshot sample usage",
-  "description": "Test-only: answers claudeCliUsage.status with fixed sample rate-limit windows, so the screenshot stack's Status dialog has bars to show, and adds a sample Agent tool that answers like Claude Code's background Agent call. It also reports a sample context compaction after a scene reads its build log, and a deploy_release tool that asks for a plugin approval. Never install this on a real Gateway.",
+  "description": "Test-only: answers claudeCliUsage.status with fixed sample rate-limit windows, so the screenshot stack's Status dialog has bars to show, and adds a sample Agent tool that answers like Claude Code's background Agent call. It also reports a sample context compaction after a scene reads its build log, and a deploy_release tool that asks for a plugin approval, and a map tool that answers with one fixed map of Lisbon and serves it on map.get. Never install this on a real Gateway.",
   "activation": {
     "onStartup": true
   },
@@ -12,7 +12,8 @@
   "contracts": {
     "tools": [
       "Agent",
-      "deploy_release"
+      "deploy_release",
+      "map"
     ]
   }
 }

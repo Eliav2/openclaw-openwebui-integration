@@ -649,6 +649,76 @@
           "delay": 0.02
         }
       ]
+    },
+    {
+      "match": "two days in Lisbon on foot",
+      "steps": [
+        {
+          "say": "Putting the plan on a map.",
+          "tool": "map",
+          "args": {
+            "title": "Lisbon, two days on foot",
+            "stops": [
+              {
+                "label": "Praça do Comércio",
+                "query": "Praça do Comércio, Lisbon, Portugal",
+                "group": "Day 1"
+              },
+              {
+                "label": "Santa Justa Lift",
+                "query": "Elevador de Santa Justa, Lisbon, Portugal",
+                "group": "Day 1",
+                "note": "Walk up the stairs behind it instead of queuing"
+              },
+              {
+                "label": "Miradouro de São Pedro de Alcântara",
+                "query": "Miradouro de São Pedro de Alcântara, Lisbon, Portugal",
+                "group": "Day 1"
+              },
+              {
+                "label": "Príncipe Real Garden",
+                "query": "Jardim do Príncipe Real, Lisbon, Portugal",
+                "group": "Day 1"
+              },
+              {
+                "label": "Lisbon Cathedral",
+                "query": "Sé de Lisboa, Lisbon, Portugal",
+                "group": "Day 2"
+              },
+              {
+                "label": "Miradouro de Santa Luzia",
+                "query": "Miradouro de Santa Luzia, Lisbon, Portugal",
+                "group": "Day 2"
+              },
+              {
+                "label": "São Jorge Castle",
+                "query": "Castelo de São Jorge, Lisbon, Portugal",
+                "group": "Day 2",
+                "note": "Opens at 9:00; go first thing"
+              },
+              {
+                "label": "Miradouro da Senhora do Monte",
+                "query": "Miradouro da Senhora do Monte, Lisbon, Portugal",
+                "group": "Day 2",
+                "note": "Sunset"
+              },
+              {
+                "label": "Tia Rosa's fado room",
+                "query": "Tia Rosa fado room Alfama Lisbon",
+                "group": "Day 2"
+              }
+            ],
+            "route": {
+              "mode": "walk",
+              "by": "group"
+            }
+          }
+        },
+        {
+          "say": "Day 1 (orange) stays downtown and climbs to Bairro Alto: from Praça do Comércio (1) up past the Santa Justa Lift (2) to the two viewpoints, ending in the Príncipe Real garden (4), about 2 km. Day 2 (blue) is Alfama and Graça: the cathedral (5), Santa Luzia (6), the castle (7) when it opens, and Senhora do Monte (8) for the sunset. I could not find Tia Rosa's fado room; send me its street and I'll add it.",
+          "delay": 0.02
+        }
+      ]
     }
   ]
 }

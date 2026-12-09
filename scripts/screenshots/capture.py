@@ -630,6 +630,74 @@ def back_to_dialog(page: Page) -> None:
     page.wait_for_selector("#openclaw-drawer-root", state="detached", timeout=10_000)
 
 
+# The in-chat map (scenes.json "two days in Lisbon on foot"; scripts/screenshots/sample-usage/lisbon-map.json).
+MAP_ASK = "Plan two days in Lisbon on foot, with a map"
+MAP_DONE = "send me its street"
+MAP_FRAME = ".chat-assistant iframe"
+MAP_STOPS = 8              # the stops the map plugin placed (a ninth was not found)
+MAP_STOPS_SHOWN = 2        # the last stops in the map-stops shot
+MAP_TILES_HOST = "tiles.openfreemap.org"
+MAP_WAIT_MS = 60_000       # the MapLibre script, the style and the tiles, loaded live
+MAP_CLIP_MARGIN_PX = 8
+MAP_COMPOSER_GAP_PX = 12   # between the map's bottom and the composer, once scrolled
+MAP_DESKTOP_SIDE_PX = 16   # room on each side of the reply in the desktop shot
+MAP_DRAG_STEPS = 5
+MAP_DRAG_STEP_PX = 6
+MAP_HINT_IN_MS = 150       # MapLibre's two-finger hint fades in (50 ms) and holds a second before it fades
+# The browser for the map scenes: WebGL in software on a runner with no GPU (Chromium no longer
+# falls back to SwiftShader for WebGL on its own).
+MAP_BROWSER_ARGS = ["--enable-unsafe-swiftshader"]
+# Until the map's iframe has its full height (the page posts it) and is laid out.
+MAP_FRAME_SIZED_JS = f"""() => {{
+  const f = [...document.querySelectorAll({json.dumps(MAP_FRAME)})].pop();
+  if (!f) return false;
+  const h = f.getBoundingClientRect().height;
+  const same = window.__mapH === h; window.__mapH = h;
+  return same && h > innerHeight / 2;
+}}"""
+
+
+def wait_map_frame_sized(page: Page, frame) -> None:
+    wait_js(page, MAP_FRAME_SIZED_JS, "the map's frame at its full height", MAP_WAIT_MS)
+
+
+def wait_map(page: Page):
+    """The last reply's map, drawn by MapLibre on its tiles with every pin: its frame locator."""
+    frame = page.frame_locator(MAP_FRAME).last
+    frame.locator("li.stop").first.wait_for(timeout=MAP_WAIT_MS)
+    assert frame.locator("li.stop").count() == MAP_STOPS
+    # The map is shown only once its tiles are in; until then the drawing is.
+    frame.locator("#mapview").wait_for(state="visible", timeout=MAP_WAIT_MS)
+    assert frame.locator(".pin").count() == MAP_STOPS
+    assert not frame.locator("#fallback").is_visible()
+    wait_map_frame_sized(page, frame)
+    return frame
+
+
+def scroll_map_above_composer(page: Page, frame) -> dict:
+    """Scroll the chat until the map's bottom sits just above the composer; the map's box then."""
+    box = frame.locator("#map").bounding_box()
+    composer = page.evaluate("() => document.getElementById('message-input-container').getBoundingClientRect().top")
+    page.evaluate(f"""(dy) => {{
+      let el = [...document.querySelectorAll({json.dumps(MAP_FRAME)})].pop();
+      while (el && !(el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY)))
+        el = el.parentElement;
+      (el || document.scrollingElement).scrollBy(0, dy);
+    }}""", box["y"] + box["height"] + MAP_COMPOSER_GAP_PX - composer)
+    page.wait_for_timeout(300)  # the scroll settles
+    return frame.locator("#map").bounding_box()
+
+
+def reply_to_map_clip(page: Page, map_box: dict) -> dict:
+    """From the last reply's top (or the top bar, when the reply starts above it) to under the map."""
+    top = page.evaluate(f"""() => {{
+      const a = {LAST_ASSISTANT}, nav = document.querySelector('nav');
+      return Math.max(a.getBoundingClientRect().top - {MAP_CLIP_MARGIN_PX}, nav ? nav.getBoundingClientRect().bottom : 0);
+    }}""")
+    width = page.viewport_size["width"]
+    return {"x": 0, "y": top, "width": width, "height": map_box["y"] + map_box["height"] + MAP_CLIP_MARGIN_PX - top}
+
+
 class Shooter:
     def __init__(self, out: str, only: set | None):
         self.out, self.only = out, only
@@ -658,8 +726,10 @@ class Shooter:
             raise AssertionError(f"{name}: deny-listed text visible: {sorted(set(hits))[:10]}")
 
     def shot(self, page: Page, name: str, *, selector: str | None = None,
-             clip_js: str | None = None, text_selector: str | None = None, allow: tuple = ()) -> None:
-        """The viewport, one element, or a JS-computed clip, as <name>-light.png."""
+             clip_js: str | None = None, clip: dict | None = None, text_selector: str | None = None,
+             allow: tuple = (), animations: str = "disabled") -> None:
+        """The viewport, one element, or a clip (JS-computed or given), as <name>-light.png.
+        `animations="allow"` keeps a hint that is fading out on screen ("disabled" ends its fade)."""
         # A toast from another chat's reply is never the subject of a shot.
         page.evaluate("""() => { if (document.getElementById('shot-no-toasts')) return;
           const s = document.createElement('style'); s.id = 'shot-no-toasts';
@@ -671,11 +741,11 @@ class Shooter:
             return
         path = os.path.join(self.out, f"{name}-light.png")
         if selector:
-            page.locator(selector).first.screenshot(path=path, animations="disabled")
-        elif clip_js:
-            page.screenshot(path=path, clip=page.evaluate(clip_js), animations="disabled")
+            page.locator(selector).first.screenshot(path=path, animations=animations)
+        elif clip_js or clip:
+            page.screenshot(path=path, clip=clip or page.evaluate(clip_js), animations=animations)
         else:
-            page.screenshot(path=path, animations="disabled")
+            page.screenshot(path=path, animations=animations)
         self.written.append(path)
         print(f"  wrote {path}", flush=True)
 
@@ -717,6 +787,7 @@ class Scenes:
         self.spawn_chat: str | None = None
         self.background_chat: str | None = None
         self.long_chat: str | None = None
+        self.map_chat: str | None = None
         self.steers = gateway_release() >= STEER_RELEASE
 
     def hero(self, page: Page) -> None:
@@ -1611,6 +1682,87 @@ class Scenes:
         self.s.shot(page, "send-now")
         self._both_persisted(page)
 
+    def map_phone(self, page: Page) -> None:
+        """The in-chat map on a phone (the screenshot plugin's `map`, a two-day walk in Lisbon that
+        the real map plugin made): the reply with the map on its tiles, MapLibre's hint after a
+        one-finger drag, and the end of the stop list with a Copy that worked and the stop not placed."""
+        page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+        new_chat(page)
+        self.map_chat = send(page, MAP_ASK)
+        wait_js(page, last_text_has(MAP_DONE), "the reply after the map call")
+        wait_reply_finished(page, "the map reply over")
+        wait_api(self.token, self.map_chat, MAP_DONE, tool_results=1)
+        set_title(self.token, self.map_chat, "Lisbon in two days")
+        frame = wait_map(page)
+
+        map_box = scroll_map_above_composer(page, frame)
+        self.s.shot(page, "map-reply", clip=reply_to_map_clip(page, map_box))
+
+        # One finger on the map scrolls the chat, not the map: MapLibre says to use two.
+        map_box = frame.locator("#map").bounding_box()
+        x, y = map_box["x"] + map_box["width"] / 2, map_box["y"] + map_box["height"] / 2
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        for k in range(1, MAP_DRAG_STEPS + 1):
+            cdp.send("Input.dispatchTouchEvent",
+                     {"type": "touchMove", "touchPoints": [{"x": x + k * MAP_DRAG_STEP_PX, "y": y}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        # MapLibre shows the hint for a moment, then fades it out over a second or two.
+        page.wait_for_timeout(MAP_HINT_IN_MS)
+        hint = frame.locator(".maplibregl-cooperative-gesture-screen")
+        opacity = hint.evaluate("e => Number(getComputedStyle(e).opacity)")
+        assert opacity == 1, f"no two-finger hint after a one-finger drag (opacity {opacity})"
+        top, bottom = frame.locator("h1").bounding_box(), frame.locator("#map").bounding_box()
+        self.s.shot(page, "map-two-fingers", animations="allow", clip={
+            "x": 0, "y": top["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
+            "height": bottom["y"] + bottom["height"] - top["y"] + 2 * MAP_CLIP_MARGIN_PX})
+
+        # The last stops, the Copy of the last one tapped, the stop the geocoder could not place.
+        stops = frame.locator("li.stop")
+        last = stops.nth(stops.count() - 1)
+        last.locator("button.copy").tap()
+        last.locator("button.copy", has_text="Copied").wait_for(timeout=5_000)
+        coords = last.locator("button.copy").get_attribute("data-coords")
+        first = stops.nth(stops.count() - MAP_STOPS_SHOWN).bounding_box()
+        foot = frame.locator(".foot").bounding_box()
+        self.s.shot(page, "map-stops", clip={
+            "x": 0, "y": first["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
+            "height": foot["y"] + foot["height"] - first["y"] + 2 * MAP_CLIP_MARGIN_PX})
+        pasted = page.evaluate("() => navigator.clipboard.readText()")
+        print(f"  clipboard after Copy: {pasted!r}", flush=True)
+        assert pasted == coords, f"Copy put {pasted!r} on the clipboard, not {coords!r}"
+
+    def map_drawing(self, page: Page) -> None:
+        """The saved map chat reopened in a phone browser that cannot reach the map tiles: the
+        drawing of the stops and the routes stays in place of the map."""
+        page.context.route(f"https://{MAP_TILES_HOST}/**", lambda route: route.abort())
+        page.goto(f"{BASE}/c/{self.map_chat}")
+        page.wait_for_selector("#chat-input", timeout=60_000)
+        frame = page.frame_locator(MAP_FRAME).last
+        frame.locator("li.stop").first.wait_for(timeout=60_000)
+        # The map gives up after MAP_LOAD_TIMEOUT_MS (mapembed.py) and removes itself.
+        frame.locator("#mapview").wait_for(state="detached", timeout=MAP_WAIT_MS)
+        assert frame.locator("#fallback").is_visible()
+        assert frame.locator("#fallback circle").count() == MAP_STOPS
+        wait_map_frame_sized(page, frame)
+        map_box = scroll_map_above_composer(page, frame)
+        top = frame.locator("h1").bounding_box()
+        self.s.shot(page, "map-drawing", clip={
+            "x": 0, "y": top["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
+            "height": map_box["y"] + map_box["height"] - top["y"] + 2 * MAP_CLIP_MARGIN_PX})
+
+    def map_desktop(self, page: Page) -> None:
+        """The saved map chat at desktop width."""
+        page.goto(f"{BASE}/c/{self.map_chat}")
+        page.wait_for_selector("#chat-input", timeout=60_000)
+        frame = wait_map(page)
+        map_box = scroll_map_above_composer(page, frame)
+        clip = reply_to_map_clip(page, map_box)
+        reply = page.locator(".chat-assistant").last.bounding_box()
+        left = max(0, reply["x"] - MAP_DESKTOP_SIDE_PX)
+        clip.update(x=left, width=min(reply["x"] + reply["width"] + MAP_DESKTOP_SIDE_PX, DESKTOP["viewport"]["width"]) - left)
+        self.s.shot(page, "map-desktop", clip=clip)
+
     def image_input(self, page: Page) -> None:
         """An image attached in the composer reaches the agent."""
         path = os.path.join(self.s.out, "debug", "hourly-forecast.png")
@@ -1797,6 +1949,15 @@ def main(argv=None) -> int:
             shooter.run("queued-together", scenes.queued_together, page)
             shooter.run("send-now", scenes.send_now, page)
             shooter.run("image-input", scenes.image_input, page)
+            map_browser = pw.chromium.launch(args=MAP_BROWSER_ARGS)
+            try:
+                mpage = signed_in_page(map_browser, token, PHONE)
+                shooter.run("map", scenes.map_phone, mpage, needed_by=("map-drawing", "map-desktop"))
+                if scenes.map_chat:
+                    shooter.run("map-drawing", scenes.map_drawing, signed_in_page(map_browser, token, PHONE))
+                    shooter.run("map-desktop", scenes.map_desktop, signed_in_page(map_browser, token, DESKTOP))
+            finally:
+                map_browser.close()
             shooter.run("valves", scenes.admin_valves, page)
             if scenes.hero_chat:
                 shooter.run("thinking-level", scenes.thinking_level, page)
