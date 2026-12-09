@@ -20430,10 +20430,64 @@ class CronResultTurnTests(_RoutingCase):
             self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
 
     async def test_on_12_6_a_cron_run_whose_start_row_was_missed_is_the_cron_run(self):
-        """No start row came (a reconnect in between): at its end the cron run it would execute decides."""
+        """Neither its start row nor its lane came (its events were lost): at its end the cron run it would
+        execute decides."""
         self.conn.gateway_version = "2026.12.6"
         self.cron("started")
         self.row = {"hasActiveRun": False, "activeRunIds": [], "lastRunId": self.RUN}
+        self.hidden_run(self.RUN, self.START)
+        await self.spin()
+        self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
+
+    def lane_event(self, run, ts, lane):
+        """The lifecycle event naming the run's lane that both 2026.12.5 and 2026.12.6 send before its end."""
+        _turn_route_now(self.conn, self.ev(run, {"ts": ts, "lane": lane, "stream": "lifecycle",
+                                                 "data": {"phase": "model"}}))
+
+    async def test_on_12_6_an_ordinary_run_whose_start_row_was_missed_does_not_take_the_cron_run(self):
+        """Review on #475: no start row came for the ordinary run queued ahead of the cron run. Its lane
+        (`main`), sent before its end, says it is no cron execution, so it keeps its own message and the
+        cron run's own run takes the cron run."""
+        self.conn.gateway_version = "2026.12.6"
+        other = "0b0b0b0b-0000-4000-8000-00000000000b"
+        with mock.patch.object(openclaw_pipe, "RESUME_TURN_WAIT_S", 0.05):
+            self.cron("started")
+            self.row = {"hasActiveRun": True, "activeRunIds": [other], "lastRunId": "r-earlier"}
+            self.history = _turn_history(run=other)
+            _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 300, **_delta("ORDINARY_TEXT")}))
+            await self.spin()
+            self.lane_event(other, self.START + 301, "main")
+            _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 302, "state": "final"}))
+            await self.spin()
+            self.conn._on_sessions_changed({"sessionKey": self.key, "hasActiveRun": False, "status": "done",
+                                            "lastRunId": other, "reason": "chat.run.settled"})
+            await asyncio.sleep(0.2)   # rule F's window
+            await self.spin()
+            self.assertNotIn(self.message_of(), self.new_messages())
+            self.assertIn(turn_message_id(self.key, other, self.CHAT), self.new_messages())
+            self.row = {"hasActiveRun": True, "activeRunIds": [self.RUN], "lastRunId": other}
+            _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 700, "stream": "run_status",
+                                                          "data": {"phase": "preparing_workspace"}}))
+            await self.spin()
+            self.lane_event(self.RUN, self.START + 750, openclaw_pipe.CRON_RUN_LANE)
+            self.hidden_run(self.RUN, self.START)
+            await self.spin()
+            self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
+            self.cron("finished", durationMs=1011)
+            await self.spin()
+            self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
+
+    async def test_on_12_6_a_cron_run_whose_start_row_was_missed_is_told_by_its_lane(self):
+        self.conn.gateway_version = "2026.12.6"
+        self.cron("started")
+        self.row = {"hasActiveRun": True, "activeRunIds": [self.RUN], "lastRunId": "r-earlier"}
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 700, "stream": "run_status",
+                                                      "data": {"phase": "preparing_workspace"}}))
+        await self.spin()
+        self.lane_event(self.RUN, self.START + 750, openclaw_pipe.CRON_RUN_LANE)
         self.hidden_run(self.RUN, self.START)
         await self.spin()
         self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}

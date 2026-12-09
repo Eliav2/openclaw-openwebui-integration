@@ -3149,14 +3149,26 @@ async def _hidden_cron_run(conn: "_GatewayConnection", sess: str, run: str, pump
         while hidden is None:
             held.append(await pump.queue.get())
             hidden = await _runs_hidden(conn, sess, run, pump.cron_at)
-            if hidden is None and names_cron_run_in_row(conn.gateway_version) and _ends_the_kind_wait(held[-1]):
-                # Its start's row never came (a reconnect): the cron run it would execute decides.
-                hidden = True
+            if hidden is None and names_cron_run_in_row(conn.gateway_version):
+                # Its start's row never came (a reconnect): its lane says, before its end.
+                lane = _event_lane(held[-1])
+                if lane is not None:
+                    hidden = lane == CRON_RUN_LANE
+                elif _ends_the_kind_wait(held[-1]):
+                    # Neither came (its events were lost): the cron run it would execute decides.
+                    hidden = True
         return await _cron_run_of(conn, sess, run, pump.cron_at) if hidden else None
     finally:
         rest = [pump.queue.get_nowait() for _ in range(pump.queue.qsize())]
         for item in held + rest:
             pump.queue.put_nowait(item)
+
+
+def _event_lane(item: tuple) -> str | None:
+    """The lane a run's event names (`CRON_RUN_LANE` for a cron execution), else None."""
+    kind, payload = item
+    lane = payload.get("lane") if kind == _PUMP_EVENT and isinstance(payload, dict) else None
+    return lane if isinstance(lane, str) and lane else None
 
 
 def _ends_the_kind_wait(item: tuple) -> bool:

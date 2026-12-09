@@ -1436,6 +1436,11 @@ def refuses_a_pipe_resume(version) -> bool:
 CRON_RUN_IN_ROW_FROM = (2026, 12, 6)
 
 
+# The `lane` a run's lifecycle event names near its end (before its terminal event) when it executes a cron
+# job; an ordinary run names its own ("main"). Seen on 2026.12.5 and 2026.12.6.
+CRON_RUN_LANE = "cron-nested"
+
+
 def names_cron_run_in_row(version) -> bool:
     """True for a Gateway whose session row shows a hidden cron run as active, then as last: the row no
     longer tells it from an ordinary run, the heard or listed cron run does. Unknown versions count as older."""
