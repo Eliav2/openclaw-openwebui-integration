@@ -1,0 +1,251 @@
+{
+ "_comment": "The output of the real Gateway plugin `map` (gateway-plugins/map in the openclaw-workspace repo, commit e42304cb) for `input`, made on 2026-12-09 by calling its lib/map.js buildMap() with its own geocode() and route() against the live Photon, Nominatim and OSRM servers, and its own map id (randomBytes(MAP_ID_BYTES)). Two things differ from the plugin running in a Gateway: the User-Agent names this repository instead of the plugin's default contact, and the lookup cache was in memory. Nothing in `result` or `geometry` was edited by hand. `result` is what the agent's tool call returns, `geometry` what map.get returns. The screenshot stack serves it with no geocoding or routing (index.js); the browser still loads MapLibre and the OpenFreeMap tiles live.",
+ "input": {
+  "title": "Lisbon, two days on foot",
+  "stops": [
+   {
+    "label": "Praça do Comércio",
+    "query": "Praça do Comércio, Lisbon, Portugal",
+    "group": "Day 1"
+   },
+   {
+    "label": "Santa Justa Lift",
+    "query": "Elevador de Santa Justa, Lisbon, Portugal",
+    "group": "Day 1",
+    "note": "Walk up the stairs behind it instead of queuing"
+   },
+   {
+    "label": "Miradouro de São Pedro de Alcântara",
+    "query": "Miradouro de São Pedro de Alcântara, Lisbon, Portugal",
+    "group": "Day 1"
+   },
+   {
+    "label": "Príncipe Real Garden",
+    "query": "Jardim do Príncipe Real, Lisbon, Portugal",
+    "group": "Day 1"
+   },
+   {
+    "label": "Lisbon Cathedral",
+    "query": "Sé de Lisboa, Lisbon, Portugal",
+    "group": "Day 2"
+   },
+   {
+    "label": "Miradouro de Santa Luzia",
+    "query": "Miradouro de Santa Luzia, Lisbon, Portugal",
+    "group": "Day 2"
+   },
+   {
+    "label": "São Jorge Castle",
+    "query": "Castelo de São Jorge, Lisbon, Portugal",
+    "group": "Day 2",
+    "note": "Opens at 9:00; go first thing"
+   },
+   {
+    "label": "Miradouro da Senhora do Monte",
+    "query": "Miradouro da Senhora do Monte, Lisbon, Portugal",
+    "group": "Day 2",
+    "note": "Sunset"
+   },
+   {
+    "label": "Tia Rosa's fado room",
+    "query": "Tia Rosa fado room Alfama Lisbon",
+    "group": "Day 2"
+   }
+  ],
+  "route": {
+   "mode": "walk",
+   "by": "group"
+  }
+ },
+ "result": {
+  "mapId": "2fbb26765449d404",
+  "title": "Lisbon, two days on foot",
+  "stops": [
+   {
+    "n": 1,
+    "label": "Praça do Comércio",
+    "lat": 38.7077151,
+    "lon": -9.1365238,
+    "group": "Day 1",
+    "place": "Praça do Comércio, São Nicolau, Santa Maria Maior, Madalena, Lisboa, 1100-148, Portugal"
+   },
+   {
+    "n": 2,
+    "label": "Santa Justa Lift",
+    "lat": 38.7121169,
+    "lon": -9.1393753,
+    "group": "Day 1",
+    "note": "Walk up the stairs behind it instead of queuing",
+    "place": "Elevador de Santa Justa, Rua de Santa Justa, Santa Maria Maior, Madalena, Lisboa, 1100-062, Portugal"
+   },
+   {
+    "n": 3,
+    "label": "Miradouro de São Pedro de Alcântara",
+    "lat": 38.7154576,
+    "lon": -9.1440371,
+    "group": "Day 1",
+    "place": "Miradouro de São Pedro de Alcântara, Rua de São Pedro de Alcântara, Bairro Alto, Misericórdia, Lisboa, 1250-238, Portugal"
+   },
+   {
+    "n": 4,
+    "label": "Príncipe Real Garden",
+    "lat": 38.7162843,
+    "lon": -9.1486158,
+    "group": "Day 1",
+    "place": "Jardim do Príncipe Real, Misericórdia, Lisboa, 1250-184, Portugal"
+   },
+   {
+    "n": 5,
+    "label": "Lisbon Cathedral",
+    "lat": 38.7098185,
+    "lon": -9.1328001,
+    "group": "Day 2",
+    "place": "Sé de Lisboa, Largo da Sé, Sé, Santa Maria Maior, Madalena, Lisboa, 1100-501, Portugal"
+   },
+   {
+    "n": 6,
+    "label": "Miradouro de Santa Luzia",
+    "lat": 38.7117382,
+    "lon": -9.1301295,
+    "group": "Day 2",
+    "place": "Miradouro de Santa Luzia, Largo de Santa Luzia, Santiago, Santa Maria Maior, Madalena, Lisboa, 1100-487, Portugal"
+   },
+   {
+    "n": 7,
+    "label": "São Jorge Castle",
+    "lat": 38.7139258,
+    "lon": -9.133483,
+    "group": "Day 2",
+    "note": "Opens at 9:00; go first thing",
+    "place": "Castelo de São Jorge, Rua de Santa Cruz do Castelo, Castelo, Santa Maria Maior, Madalena, Lisboa, 1100-129, Portugal"
+   },
+   {
+    "n": 8,
+    "label": "Miradouro da Senhora do Monte",
+    "lat": 38.7190781,
+    "lon": -9.1329112,
+    "group": "Day 2",
+    "note": "Sunset",
+    "place": "Miradouro da Senhora do Monte, Rua da Senhora do Monte, Graça, São Vicente, Lisboa, 1170-112, Portugal"
+   }
+  ],
+  "routes": [
+   {
+    "group": "Day 1",
+    "mode": "walk",
+    "distanceM": 1943.5,
+    "durationS": 1563.4
+   },
+   {
+    "group": "Day 2",
+    "mode": "walk",
+    "distanceM": 2178.4,
+    "durationS": 1744.4
+   }
+  ],
+  "unresolved": [
+   {
+    "n": 9,
+    "label": "Tia Rosa's fado room",
+    "reason": "not found"
+   }
+  ],
+  "note": "The map is shown to the user inline in the chat. Refer to places by their number and label; do not repeat the coordinates."
+ },
+ "geometry": {
+  "ok": true,
+  "title": "Lisbon, two days on foot",
+  "stops": [
+   {
+    "n": 1,
+    "label": "Praça do Comércio",
+    "lat": 38.7077151,
+    "lon": -9.1365238,
+    "group": "Day 1",
+    "place": "Praça do Comércio, São Nicolau, Santa Maria Maior, Madalena, Lisboa, 1100-148, Portugal"
+   },
+   {
+    "n": 2,
+    "label": "Santa Justa Lift",
+    "lat": 38.7121169,
+    "lon": -9.1393753,
+    "group": "Day 1",
+    "note": "Walk up the stairs behind it instead of queuing",
+    "place": "Elevador de Santa Justa, Rua de Santa Justa, Santa Maria Maior, Madalena, Lisboa, 1100-062, Portugal"
+   },
+   {
+    "n": 3,
+    "label": "Miradouro de São Pedro de Alcântara",
+    "lat": 38.7154576,
+    "lon": -9.1440371,
+    "group": "Day 1",
+    "place": "Miradouro de São Pedro de Alcântara, Rua de São Pedro de Alcântara, Bairro Alto, Misericórdia, Lisboa, 1250-238, Portugal"
+   },
+   {
+    "n": 4,
+    "label": "Príncipe Real Garden",
+    "lat": 38.7162843,
+    "lon": -9.1486158,
+    "group": "Day 1",
+    "place": "Jardim do Príncipe Real, Misericórdia, Lisboa, 1250-184, Portugal"
+   },
+   {
+    "n": 5,
+    "label": "Lisbon Cathedral",
+    "lat": 38.7098185,
+    "lon": -9.1328001,
+    "group": "Day 2",
+    "place": "Sé de Lisboa, Largo da Sé, Sé, Santa Maria Maior, Madalena, Lisboa, 1100-501, Portugal"
+   },
+   {
+    "n": 6,
+    "label": "Miradouro de Santa Luzia",
+    "lat": 38.7117382,
+    "lon": -9.1301295,
+    "group": "Day 2",
+    "place": "Miradouro de Santa Luzia, Largo de Santa Luzia, Santiago, Santa Maria Maior, Madalena, Lisboa, 1100-487, Portugal"
+   },
+   {
+    "n": 7,
+    "label": "São Jorge Castle",
+    "lat": 38.7139258,
+    "lon": -9.133483,
+    "group": "Day 2",
+    "note": "Opens at 9:00; go first thing",
+    "place": "Castelo de São Jorge, Rua de Santa Cruz do Castelo, Castelo, Santa Maria Maior, Madalena, Lisboa, 1100-129, Portugal"
+   },
+   {
+    "n": 8,
+    "label": "Miradouro da Senhora do Monte",
+    "lat": 38.7190781,
+    "lon": -9.1329112,
+    "group": "Day 2",
+    "note": "Sunset",
+    "place": "Miradouro da Senhora do Monte, Rua da Senhora do Monte, Graça, São Vicente, Lisboa, 1170-112, Portugal"
+   }
+  ],
+  "unresolved": [
+   {
+    "n": 9,
+    "label": "Tia Rosa's fado room",
+    "reason": "not found"
+   }
+  ],
+  "routes": [
+   {
+    "group": "Day 1",
+    "mode": "walk",
+    "distanceM": 1943.5,
+    "durationS": 1563.4,
+    "polyline": "ibgkFdnwv@CFm@PWFMDC@C@E@A?E@E@C@IBYH{@TG@EB_AV??EBC@A?{@VA?A?A@C@A???NhA@D@DLz@?@A@A@?B@D@F?@}Bp@iCt@gCt@C?C@eCr@@D??C@@J@H@D@D???C@?A??BA@@FDA?BJl@?BI??H?HD?D??B@VDb@ALZdABFiAn@C@OFGL]Ri@|@c@l@Pf@e@l@y@~@l@rAC@@@A@?@A@?B?B?BH~@@B?B?DABA@s@d@MHA@??A?kBdASJE@EBIBI?KFC@C@IDIDECCAMEWKEAg@XIY?CAAQHACSJKa@YN[PA?]PJ^QHDBSL?@@DRp@z@e@BJ?B[P]\\En@I~@KvAEV?BADw@zEADCHAJEHEJA@ADSZ@@BF@@@@DFDDEFEDGJA@A@AB?DDFGN?HAR?HBRDLCJCJCFCF"
+   },
+   {
+    "group": "Day 2",
+    "mode": "walk",
+    "distanceM": 2178.4,
+    "durationS": 1744.4,
+    "polyline": "gngkFzvvv@Cc@?I?C@?@?@A?G@QJg@C??A@K@I?G@CAUuAE?BKj@AHAAEAA?AA?BAAEQC@A??A?CA?I]AE?CC@A@Ke@Kc@AEIYCECECKMSOWEG@A@AIQYW[SOEGCA?g@DCA_@AQGC??E?EAEBC?CKKGG@A?A?A?AAAAA???EEG?A?@DF?DA?A@A??@AB@@?@@@@??@?FAHAFCDOC??AB?B?BCj@?Z?JAFCPAJKp@CPaAjAA@ABAB?B?BLx@Jl@DP@FA@AB?BFn@?@?NKFM@a@BMCMIKGICICc@TYPOPQPQH??PIPQNQXQb@UHBHBJFLHLB`@CLAJG?O?AGo@?C@C@AAGEQKm@My@?C?C@C@C@AEKMYWi@OQSQISQSCACGk@DWMSISGi@c@MKAAc@@UB[PQIKAKFOJQLK@qAb@y@NkATCACCCKOs@CGEGGEKOIMCCSu@GI?AI@A?A?k@LA?A?C?A?]G?C@AEAC?oCm@AA??AC??CBKDGIa@Cs@GAf@Eh@?FEZKdA??EACVAJE`@M?E?GJWlASz@Ol@CDWZ[VDV?@AFABENGLKD"
+   }
+  ]
+ }
+}

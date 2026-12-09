@@ -10634,7 +10634,7 @@ ol{list-style:none;margin:12px 0 0;padding:0}
 .sub{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .coords{font:12px ui-monospace,monospace;color:var(--muted)}
 button.copy{flex:none;min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--fg);font:inherit;font-size:13px}
-.missing{margin:10px 0 0;color:var(--muted);font-size:13px}
+.missing{margin:10px 0 12px;color:var(--muted);font-size:13px}
 """
 
 _MAP_PAGE_JS = """
@@ -10761,7 +10761,7 @@ def _map_html(geo: MapGeometry, map_id: str | None = None) -> str:
             f'<div class="coords">{esc(coords)}</div></div>'
             f'<button class="copy" type="button" data-coords="{esc(coords)}" '
             f'aria-label="Copy coordinates of {esc(s["label"])}">Copy</button></li>')
-    missing = "".join(f"{esc(u['label'])} ({esc(u['reason'])}); " for u in unresolved)
+    missing = "; ".join(f"{esc(u['label'])} ({esc(u['reason'])})" for u in unresolved)
     data = {"style": MAP_STYLE_URL,
             "stops": [{"n": s["n"], "lat": s["lat"], "lon": s["lon"], "color": s["color"]} for s in colored],
             "routes": [{"polyline": r["polyline"], "color": r["color"]} for r in lines]}
@@ -10779,7 +10779,7 @@ def _map_html(geo: MapGeometry, map_id: str | None = None) -> str:
         f'<p class="legend">{legend}</p>'
         f'<div id="map">{_map_fallback_svg(stops, routes) if stops else ""}</div>'
         f'<ol id="stops">{"".join(items)}</ol>'
-        f'{f"""<p class="missing">Not placed: {missing}</p>""" if missing else ""}'
+        f'{f"""<p class="missing">Not placed: {missing}.</p>""" if missing else ""}'
         '<p class="foot">Map data © OpenStreetMap contributors, © OpenMapTiles, OpenFreeMap.</p>'
         f'<script type="application/json" id="data">{_json_for_script(data)}</script>'
         f'<script src="{MAPLIBRE_JS_URL}" integrity="{MAPLIBRE_JS_SRI}" crossorigin="anonymous" async id="lib"></script>'

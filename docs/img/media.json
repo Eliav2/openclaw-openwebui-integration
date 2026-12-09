@@ -16,6 +16,18 @@
         "src/openclaw_pipe_pkg/action.py:_*_JS*"
       ],
       "files": "^(status-|subagent-drawer|tile-status-dialog|demos/status-dialog\\.)"
+    },
+    "map": {
+      "_comment": "The in-chat map's page: its styles and script, the functions that write its markup and drawing, and the MapLibre and tile URLs and numbers it is drawn with.",
+      "sources": [
+        "src/openclaw_pipe_pkg/mapembed.py:_MAP_PAGE_*",
+        "src/openclaw_pipe_pkg/mapembed.py:MAP*",
+        "src/openclaw_pipe_pkg/mapembed.py:_map_html",
+        "src/openclaw_pipe_pkg/mapembed.py:_map_fallback_svg",
+        "src/openclaw_pipe_pkg/mapembed.py:_map_color",
+        "src/openclaw_pipe_pkg/mapembed.py:_d*_text"
+      ],
+      "files": "^map-"
     }
   },
   "files": {
@@ -325,6 +337,34 @@
         "chrome": "86d17ffd5eaebce8"
       },
       "manual": true
+    },
+    "map-drawing-light.png": {
+      "sha": "986c911988669cf2",
+      "groups": {
+        "chrome": "38189d18ec7bb1f3",
+        "map": "12438ea59a73aae5"
+      }
+    },
+    "map-reply-light.png": {
+      "sha": "c67c8eaafc2576e0",
+      "groups": {
+        "chrome": "38189d18ec7bb1f3",
+        "map": "12438ea59a73aae5"
+      }
+    },
+    "map-stops-light.png": {
+      "sha": "056a4532f968d6d8",
+      "groups": {
+        "chrome": "38189d18ec7bb1f3",
+        "map": "12438ea59a73aae5"
+      }
+    },
+    "map-two-fingers-light.png": {
+      "sha": "cd524497839b5e7f",
+      "groups": {
+        "chrome": "38189d18ec7bb1f3",
+        "map": "12438ea59a73aae5"
+      }
     },
     "media-turn-light.png": {
       "sha": "ece7c67c34c4128b",
