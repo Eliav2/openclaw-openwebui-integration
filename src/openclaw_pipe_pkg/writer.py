@@ -3037,8 +3037,13 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
                         pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
                                  f"{GATEWAY_RECOVERY_GRACE_S} s: the Pipe resumes it")
                         writer.resumes += 1
+                        # A send refused before keeps its key: it may have been taken in.
+                        retry = dict(writer.resume_args) if writer.pending_resume else {}
                         writer.pending_resume = True
-                        await writer._send_resume()
+                        await writer._send_resume(**retry)
+                        if writer.pending_resume:
+                            # Refused: a hello may send it first, else the next grace tries again.
+                            spawn_background(_give_up_on_recovery(pump))
                         continue
                     pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
                              f"{GATEWAY_RECOVERY_GRACE_S} s: ends as cut off")
@@ -3112,10 +3117,10 @@ async def _runs_hidden(conn: "_GatewayConnection", sess: str, run: str,
     cron run's first event comes (its settle follows): a row naming that run
     tells; an active row naming none does not. Nor does a row sampled before
     the run's first event at `at_ms` (a cached row keeps its `snapshotAt`).
-    From 2026.12.6 the row names a hidden cron run too: True, and the cron run
-    it would execute decides (`_cron_run_of`)."""
+    From 2026.12.6 the row names a hidden cron run too; what tells is whether
+    the run's start kept the session's activity, None until its start's row came."""
     if names_cron_run_in_row(conn.gateway_version):
-        return True
+        return conn.run_kept_session_activity(sess, run)
     try:
         row = (await conn.send_request("sessions.describe", {"key": sess}, timeout=10)).get("session") or {}
     except Exception as ex:
@@ -3144,11 +3149,21 @@ async def _hidden_cron_run(conn: "_GatewayConnection", sess: str, run: str, pump
         while hidden is None:
             held.append(await pump.queue.get())
             hidden = await _runs_hidden(conn, sess, run, pump.cron_at)
+            if hidden is None and names_cron_run_in_row(conn.gateway_version) and _ends_the_kind_wait(held[-1]):
+                # Its start's row never came (a reconnect): the cron run it would execute decides.
+                hidden = True
         return await _cron_run_of(conn, sess, run, pump.cron_at) if hidden else None
     finally:
         rest = [pump.queue.get_nowait() for _ in range(pump.queue.qsize())]
         for item in held + rest:
             pump.queue.put_nowait(item)
+
+
+def _ends_the_kind_wait(item: tuple) -> bool:
+    """A pump item after which no row will tell a run's kind: its terminal event, or the session's settle."""
+    kind, payload = item
+    return kind == _PUMP_SETTLED or (kind == _PUMP_EVENT and isinstance(payload, dict)
+                                     and _is_terminal_event(payload))
 
 
 async def _running_cron_jobs(conn: "_GatewayConnection", sess: str, run: str, at_ms: float) -> list:

@@ -14066,6 +14066,29 @@ class GatewayTenRecoveryRoutingTests(_RoutingCase):
         self.assertIn("Found it.", m.get("content", ""))
         self.assertNotIn("did not continue it", m.get("content", ""))
 
+    async def test_on_12_6_a_refused_resume_send_is_tried_again_with_its_key_then_ends(self):
+        """Review on #475: a resume send the Gateway refuses leaves no run to wait for. The next grace sends
+        it again under the same key (it may have been taken in), and past MAX_TURN_RESUMES the reply ends
+        with the note, not open for ever."""
+        self.crash("2026.12.6")
+        sends = []
+
+        async def run_request(conn, method, params, **kw):
+            sends.append(params["idempotencyKey"])
+            raise GatewayError("chat.send: session busy")
+        with mock.patch.object(openclaw_pipe, "GATEWAY_RECOVERY_GRACE_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_run_request", run_request):
+            await self.restarted("2026.12.6", {})
+            mid = turn_message_id(self.key, self.RUN, self.CHAT)
+            for _ in range(openclaw_pipe.MAX_TURN_RESUMES + 1):
+                await asyncio.sleep(0.1)
+                await self.spin()
+        self.assertEqual(len(sends), openclaw_pipe.MAX_TURN_RESUMES, sends)
+        self.assertEqual(set(sends), {sends[0]}, "a refused send keeps its key")
+        m = self.owui.msgs()[mid]
+        self.assertIs(m.get("done"), True)
+        self.assertIn("did not continue it", m.get("content", ""))
+
     async def test_on_11_3_the_message_waits_for_the_recovery_with_no_grace(self):
         self.crash("2026.11.3")
         with mock.patch.object(openclaw_pipe, "GATEWAY_RECOVERY_GRACE_S", 0.05):
@@ -20350,6 +20373,10 @@ class CronResultTurnTests(_RoutingCase):
         self.cron("started")
         self.row = {"status": "running", "hasActiveRun": True, "activeRunIds": [self.RUN],
                     "lastRunId": "r-earlier"}
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 700, "stream": "run_status",
+                                                      "data": {"phase": "preparing_workspace"}}))
+        await self.spin()
+        self.start_row(self.RUN, self.START + 700, kept=True)
         self.hidden_run(self.RUN, self.START)
         await self.spin()
         self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
@@ -20363,6 +20390,56 @@ class CronResultTurnTests(_RoutingCase):
         self.assertEqual(list(msgs), [self.message_of()], msgs)
         m = msgs[self.message_of()]
         self.assertEqual((m["content"].strip(), m["done"]), ("E2E_WAKE_CHAT", True))
+
+    def start_row(self, run, started, kept):
+        """The row 2026.12.6 pushes at a run's lifecycle start. Its `updatedAt` is the run's `startedAt`,
+        except for a cron execution, which keeps the session's activity as it was."""
+        self.conn._on_sessions_changed({"sessionKey": self.key, "phase": "start", "runId": run,
+                                        "startedAt": started, "updatedAt": started - 4359 if kept else started})
+
+    async def test_on_12_6_an_ordinary_run_queued_ahead_of_the_cron_run_does_not_take_it(self):
+        """As on 2026.11.5 (`test_an_ordinary_run_queued_in_the_lane_does_not_take_the_cron_run`), now that
+        the row names both runs: the ordinary run's start stamps the row's activity, the cron run's does not."""
+        self.conn.gateway_version = "2026.12.6"
+        # Rule F (2026.11.10+) waits its window out for a run with no Pipe key that ended inside it.
+        with mock.patch.object(openclaw_pipe, "RESUME_TURN_WAIT_S", 0.05):
+            other = "0b0b0b0b-0000-4000-8000-00000000000b"
+            self.cron("started")
+            self.row = {"hasActiveRun": True, "activeRunIds": [other], "lastRunId": "r-earlier"}
+            self.history = _turn_history(run=other)
+            self.start_row(other, self.START + 300, kept=False)
+            for n, payload in enumerate((_delta("ORDINARY_TEXT"), {"state": "final"})):
+                _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 300 + n, **payload}))
+            await self.spin()
+            self.conn._on_sessions_changed({"sessionKey": self.key, "hasActiveRun": False, "status": "done",
+                                            "lastRunId": other, "reason": "chat.run.settled"})
+            await asyncio.sleep(0.2)   # rule F's window
+            await self.spin()
+            self.assertNotIn(self.message_of(), self.new_messages())
+            self.assertIn(turn_message_id(self.key, other, self.CHAT), self.new_messages())
+            self.row = {"hasActiveRun": True, "activeRunIds": [self.RUN], "lastRunId": other}
+            _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 700, "stream": "run_status",
+                                                          "data": {"phase": "preparing_workspace"}}))
+            await self.spin()
+            self.start_row(self.RUN, self.START + 700, kept=True)
+            self.hidden_run(self.RUN, self.START)
+            await self.spin()
+            self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
+            self.cron("finished", durationMs=1011)
+            await self.spin()
+            self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
+
+    async def test_on_12_6_a_cron_run_whose_start_row_was_missed_is_the_cron_run(self):
+        """No start row came (a reconnect in between): at its end the cron run it would execute decides."""
+        self.conn.gateway_version = "2026.12.6"
+        self.cron("started")
+        self.row = {"hasActiveRun": False, "activeRunIds": [], "lastRunId": self.RUN}
+        self.hidden_run(self.RUN, self.START)
+        await self.spin()
+        self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        self.assertEqual(self.new_messages()[self.message_of()]["content"].strip(), "E2E_WAKE_CHAT")
 
     async def test_an_ordinary_run_its_row_names_stays_ordinary_with_no_cron_job(self):
         """2026.12.6: with no cron job into the session, a run that is not the
