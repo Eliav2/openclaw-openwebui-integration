@@ -75,7 +75,7 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 - [**Recovery from lost events**](./reliability.md#lost-events): lost events are filled in from the Gateway's transcript, and silence is never mistaken for the end
 - [**Stop that actually stops**](./reliability.md#stop): aborts the run and kills the tool that is still running
 - [**Send now keeps the run**](./reliability.md#send-now): Send now continues the running reply and then answers your message, instead of killing it
-- [**Clean redeploys**](./reliability.md#redeploys): a redeploy never leaves a duplicate connection writing every message twice
+- [**Clean redeploys**](./reliability.md#redeploys): each Pipe copy keeps its own connection, and a redeploy never leaves a duplicate connection writing every message twice
 - [**Background tasks skipped**](./reliability.md#open-webui-background-tasks): Open WebUI's own title, tag, follow-up, emoji and autocomplete calls never reach your agent
 - [**Continue Response handled**](./reliability.md#continue-response): Open WebUI's Continue button leaves a finished reply as it was and says why, instead of sending the agent its own reply
 - [**Actionable errors**](../troubleshooting.md): failures name the valve, the config key and the command that fixes them

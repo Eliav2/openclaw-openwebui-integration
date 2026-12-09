@@ -4923,7 +4923,7 @@ class RetiredConnectionServesItsReplyTests(unittest.IsolatedAsyncioTestCase):
         run = f"msg-{self.CHAT}-{self.MSG}-1792100000.5"
         old = _GatewayConnection(valves)
         old.register_consumer(key, run)                # the reply the old load streams
-        socket_main._openclaw_gateway_connection_v1 = old
+        setattr(socket_main, openclaw_pipe._PIPE_CONN_SLOT, old)
         new = _GatewayConnection(valves)
         spawned = []
 
@@ -4964,7 +4964,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
                 disconnect_calls["n"] += 1
 
         stale = _FakeStaleConn()
-        fake_socket_module._openclaw_gateway_connection_v1 = stale
+        setattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT, stale)
 
         with mock.patch("openclaw_pipe._gateway_connection", None):
             await _reap_stale_gateway_connection()
@@ -4977,7 +4977,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
 
         disconnect_calls = {"n": 0}
         conn.disconnect = mock.AsyncMock(side_effect=lambda: disconnect_calls.__setitem__("n", disconnect_calls["n"] + 1))
-        fake_socket_module._openclaw_gateway_connection_v1 = conn
+        setattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT, conn)
 
         with mock.patch("openclaw_pipe._gateway_connection", conn):
             await _reap_stale_gateway_connection()
@@ -5003,7 +5003,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
             async def disconnect(self):
                 raise RuntimeError("socket already dead")
 
-        fake_socket_module._openclaw_gateway_connection_v1 = _FakeStaleConn()
+        setattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT, _FakeStaleConn())
 
         with mock.patch("openclaw_pipe._gateway_connection", None):
             await _reap_stale_gateway_connection()  # must not raise
@@ -5022,7 +5022,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
                 self._stopped = False
 
         stale = _FakeStaleConn()
-        fake_socket_module._openclaw_gateway_connection_v1 = stale
+        setattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT, stale)
         with mock.patch("openclaw_pipe._gateway_connection", None):
             await _reap_stale_gateway_connection()
 
@@ -5034,7 +5034,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
         fake_socket_module = fake_owui(self)
         stale = _GatewayConnection(lambda: None)
         stale._connect_and_start = mock.AsyncMock()
-        fake_socket_module._openclaw_gateway_connection_v1 = stale
+        setattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT, stale)
 
         with mock.patch("openclaw_pipe._gateway_connection", None):
             await _reap_stale_gateway_connection()
@@ -5112,7 +5112,7 @@ class GatewayReloadReapTests(unittest.IsolatedAsyncioTestCase):
 
         _remember_gateway_connection(conn)
 
-        self.assertIs(fake_socket_module._openclaw_gateway_connection_v1, conn)
+        self.assertIs(getattr(fake_socket_module, openclaw_pipe._PIPE_CONN_SLOT), conn)
 
     def test_remember_is_a_noop_outside_owui(self):
         sys.modules.pop("open_webui.socket.main", None)

@@ -6,9 +6,9 @@
 
 # ---------------------------------------------------------------------------
 # Gateway connection for the Status Action.
-#   1. Reuse a Pipe's `_GatewayConnection`, stashed on `open_webui.socket.main`
-#      in one slot per Pipe copy (see `_conn_slot` in gateway.py). Only ever
-#      READ those slots: writing one would let that Pipe's
+#   1. Reuse the chat's Pipe connection, stashed on `open_webui.socket.main`
+#      in its function's slot (see `_conn_slot` in gateway.py). Only ever
+#      READ that slot: writing it would let that Pipe's
 #      `_reap_stale_gateway_connection()` tear down a connection it does not own.
 #   2. Else open our own, owned by this module only. It reuses the Pipe's
 #      persisted device identity, so no second `openclaw devices approve`.
@@ -25,32 +25,18 @@ def _pipe_conn_reusable(pipe_conn) -> bool:
     return pipe_conn is not None and _cron_token(pipe_conn) is not None and not pipe_conn.endpoint_moved()
 
 
-def _pipe_connection(valves_getter):
-    """A reusable connection of a Pipe copy for this Action's GATEWAY_URL, or
-    None. Each copy stashes its own (`_conn_slot` in gateway.py), so every slot
-    is a candidate; one opened for another Gateway is passed over."""
+def _pipe_connection(function_id):
+    """Read the connection for the Pipe that owns this chat."""
     import open_webui.socket.main as _owui_socket_main
-    try:
-        want = _parse_gateway_url(valves_getter().GATEWAY_URL)
-    except Exception:   # no valves yet, or an unparseable URL: any Gateway
-        want = None
-    for name in sorted(vars(_owui_socket_main)):
-        if name != _STALE_CONN_ATTR and not name.startswith(_STALE_CONN_ATTR + "_"):
-            continue
-        conn = getattr(_owui_socket_main, name, None)
-        if not _pipe_conn_reusable(conn):
-            continue
-        if want is not None and getattr(conn, "_endpoint", None) not in (None, want):
-            continue
-        return conn
-    return None
+    conn = getattr(_owui_socket_main, _conn_slot(function_id), None)
+    return conn if _pipe_conn_reusable(conn) else None
 
 
-def _known_action_connection(valves_getter):
+def _known_action_connection(function_id):
     """The connection `_get_action_connection` would use, up or down, without
     connecting: something to wait on while the Gateway is unreachable."""
     try:
-        pipe_conn = _pipe_connection(valves_getter)
+        pipe_conn = _pipe_connection(function_id)
         if pipe_conn is not None:
             return pipe_conn
     except Exception:
@@ -58,11 +44,10 @@ def _known_action_connection(valves_getter):
     return _action_fallback_connection
 
 
-async def _get_action_connection(valves_getter):
+async def _get_action_connection(valves_getter, function_id):
     """Return (connection, source) where source is "pipe" or "action-own"."""
     try:
-        # A connection opened for an earlier GATEWAY_URL is not reused.
-        pipe_conn = _pipe_connection(valves_getter)
+        pipe_conn = _pipe_connection(function_id)
         if pipe_conn is not None:
             await pipe_conn.ensure_connected()
             return pipe_conn, "pipe"
@@ -3316,12 +3301,11 @@ class Action:
             return {"status": "error", "detail": "could not save it, try again"}
         return {"status": "ok", "level": level}
 
-    async def _fill_thinking(self, body: dict, __user__, emit) -> None:
+    async def _fill_thinking(self, function_id, __user__, emit) -> None:
         """The Thinking level section: the levels and the user's current one. Open WebUI only, so it
         fills even with no Gateway."""
         try:
-            fid = await resolve_function_id(body.get("model"))
-            current = await thinking_default_of(__user__ or {}, fid)
+            current = await thinking_default_of(__user__ or {}, function_id)
             levels = _thinking_default_levels(self.valves.STATE_DIR)
             if current not in levels:
                 levels = levels + [current]
@@ -3377,8 +3361,6 @@ class Action:
                 _RESET_SECTIONS_JS.replace("__OPENCLAW_DIALOG_ID__", _json_for_js(dialog_id)),
                 body.get("dialogId")))
 
-        thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit))
-
         # Open WebUI only, so this section fills even with no Gateway.
         chat_task = asyncio.ensure_future(_load_owui_recent(chat_id, user_id))
 
@@ -3393,8 +3375,10 @@ class Action:
 
         agents_ready = asyncio.ensure_future(fill_agents())
 
+        function_id = await resolve_function_id(body.get("model"))
+        thinking_ready = asyncio.ensure_future(self._fill_thinking(function_id, __user__, emit))
         try:
-            conn, source = await _get_action_connection(lambda: self.valves)
+            conn, source = await _get_action_connection(lambda: self.valves, function_id)
         except Exception as ex:
             pipe_log(f"[status-action] connect failed: {ex}")
             for section in _GATEWAY_SECTIONS:
@@ -3737,7 +3721,8 @@ class Action:
         dialog["tapped"] = True
         rows = dialog["rows"]
         try:
-            conn, source = await _get_action_connection(lambda: self.valves)
+            function_id = await resolve_function_id(body.get("model"))
+            conn, source = await _get_action_connection(lambda: self.valves, function_id)
             previews = await conn.send_request(
                 "sessions.preview", dict(keys=[r["key"] for r in rows], limit=20, maxChars=2000), timeout=5)
         except Exception as ex:
@@ -3768,7 +3753,8 @@ class Action:
         session_key = _owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
         chat_task = asyncio.ensure_future(_load_owui_recent(chat_id, user_id))
         try:
-            conn, source = await _get_action_connection(lambda: self.valves)
+            function_id = await resolve_function_id(body.get("model"))
+            conn, source = await _get_action_connection(lambda: self.valves, function_id)
         except Exception as ex:
             # The page keeps its rows and asks again (ELI-261).
             pipe_log(f"[status-action] background-rows connect failed: {ex}")
@@ -3796,6 +3782,7 @@ class Action:
             await emit(_render_section_error_js("scheduled", "This dialog is out of date: open it again."))
             return {"status": "error", "detail": "unknown dialog"}
         session_key = dialog["session"]
+        function_id = await resolve_function_id(body.get("model"))
         # One follow per dialog: a newer ask (a second page showing the same
         # dialog, a retry) ends this one without a fill, so parked asks never
         # pile up, and fills cannot multiply with the pages (ELI-600).
@@ -3813,10 +3800,10 @@ class Action:
         while True:
             if ended():
                 return {"status": "ok"}
-            known = _known_action_connection(lambda: self.valves)
+            known = _known_action_connection(function_id)
             back = known.cron_event() if known is not None else None
             try:
-                conn, source = await _get_action_connection(lambda: self.valves)
+                conn, source = await _get_action_connection(lambda: self.valves, function_id)
             except Exception as ex:
                 pipe_log(f"[status-action] scheduled-rows connect failed: {ex}")
                 if back is None:
@@ -3861,7 +3848,8 @@ class Action:
         session_key = _owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
 
         try:
-            conn, source = await _get_action_connection(lambda: self.valves)
+            function_id = await resolve_function_id(body.get("model"))
+            conn, source = await _get_action_connection(lambda: self.valves, function_id)
         except Exception as ex:
             await __event_emitter__({
                 "type": "execute",
@@ -3990,7 +3978,8 @@ class Action:
             return {"status": "error", "detail": "legacy task id"}
 
         try:
-            conn, source = await _get_action_connection(lambda: self.valves)
+            function_id = await resolve_function_id(body.get("model"))
+            conn, source = await _get_action_connection(lambda: self.valves, function_id)
         except Exception as ex:
             pipe_log(f"[status-action] subagent-detail connect failed: {ex}")
             await __event_emitter__({"type": "execute", "data": {
