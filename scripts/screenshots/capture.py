@@ -674,28 +674,40 @@ def wait_map(page: Page):
     return frame
 
 
-def scroll_map_above_composer(page: Page, frame) -> dict:
-    """Scroll the chat until the map's bottom sits just above the composer; the map's box then."""
-    box = frame.locator("#map").bounding_box()
-    composer = page.evaluate("() => document.getElementById('message-input-container').getBoundingClientRect().top")
+def scroll_chat(page: Page, dy: float) -> None:
+    """Scroll the chat (the map frame's scrolling ancestor) down by `dy` px."""
     page.evaluate(f"""(dy) => {{
       let el = [...document.querySelectorAll({json.dumps(MAP_FRAME)})].pop();
       while (el && !(el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY)))
         el = el.parentElement;
       (el || document.scrollingElement).scrollBy(0, dy);
-    }}""", box["y"] + box["height"] + MAP_COMPOSER_GAP_PX - composer)
+    }}""", dy)
     page.wait_for_timeout(300)  # the scroll settles
+
+
+def composer_top(page: Page) -> float:
+    return page.evaluate("() => document.getElementById('message-input-container').getBoundingClientRect().top")
+
+
+def scroll_map_above_composer(page: Page, frame) -> dict:
+    """Scroll the chat until the map's bottom sits just above the composer; the map's box then."""
+    box = frame.locator("#map").bounding_box()
+    scroll_chat(page, box["y"] + box["height"] + MAP_COMPOSER_GAP_PX - composer_top(page))
     return frame.locator("#map").bounding_box()
 
 
-def reply_to_map_clip(page: Page, map_box: dict) -> dict:
-    """From the last reply's top (or the top bar, when the reply starts above it) to under the map."""
-    top = page.evaluate(f"""() => {{
-      const a = {LAST_ASSISTANT}, nav = document.querySelector('nav');
-      return Math.max(a.getBoundingClientRect().top - {MAP_CLIP_MARGIN_PX}, nav ? nav.getBoundingClientRect().bottom : 0);
-    }}""")
-    width = page.viewport_size["width"]
-    return {"x": 0, "y": top, "width": width, "height": map_box["y"] + map_box["height"] + MAP_CLIP_MARGIN_PX - top}
+def ask_to_map_clip(page: Page, frame) -> dict:
+    """The question and the reply's map under it: the chat scrolled so the user's message sits under
+    the top bar, clipped from there to under the map (the map's page comes before the reply's words).
+    It has to fit above the composer."""
+    ask = "() => [...document.querySelectorAll('.user-message')].pop().getBoundingClientRect().top"
+    nav = page.evaluate("() => { const n = document.querySelector('nav'); return n ? n.getBoundingClientRect().bottom : 0; }")
+    scroll_chat(page, page.evaluate(ask) - MAP_CLIP_MARGIN_PX - nav)
+    top = page.evaluate(ask) - MAP_CLIP_MARGIN_PX
+    box = frame.locator("#map").bounding_box()
+    bottom = box["y"] + box["height"] + MAP_CLIP_MARGIN_PX
+    assert bottom <= composer_top(page), f"the question and the map do not fit above the composer ({bottom:.0f} px)"
+    return {"x": 0, "y": top, "width": page.viewport_size["width"], "height": bottom - top}
 
 
 class Shooter:
@@ -1695,8 +1707,7 @@ class Scenes:
         set_title(self.token, self.map_chat, "Lisbon in two days")
         frame = wait_map(page)
 
-        map_box = scroll_map_above_composer(page, frame)
-        self.s.shot(page, "map-reply", clip=reply_to_map_clip(page, map_box))
+        self.s.shot(page, "map-reply", clip=ask_to_map_clip(page, frame))
 
         # One finger on the map scrolls the chat, not the map: MapLibre says to use two.
         map_box = frame.locator("#map").bounding_box()
@@ -1756,8 +1767,7 @@ class Scenes:
         page.goto(f"{BASE}/c/{self.map_chat}")
         page.wait_for_selector("#chat-input", timeout=60_000)
         frame = wait_map(page)
-        map_box = scroll_map_above_composer(page, frame)
-        clip = reply_to_map_clip(page, map_box)
+        clip = ask_to_map_clip(page, frame)
         reply = page.locator(".chat-assistant").last.bounding_box()
         left = max(0, reply["x"] - MAP_DESKTOP_SIDE_PX)
         clip.update(x=left, width=min(reply["x"] + reply["width"] + MAP_DESKTOP_SIDE_PX, DESKTOP["viewport"]["width"]) - left)
