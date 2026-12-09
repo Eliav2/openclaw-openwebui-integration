@@ -37,7 +37,7 @@ conversation context.
 | `source` | string | ✅ | Always `"openwebui"`. **Use this, not Sender, to detect OWUI origin.** |
 | `user_id` | string (UUID v4) | ⚠️ | The OWUI user UUID. **Omitted** when OWUI supplies no user id, the integration's internal fallback is the literal `unknown`, which is never emitted. Treat as optional. |
 | `internal` | boolean | ❌ | `true` only when Open WebUI marks the message internal (`meta.internal`): its `send_message` rows (another chat's message), sub-agent and timer reports. Nobody typed it in this chat, so treat it as a relayed message, not the user's words. **Absent** on a message the user typed. |
-| `internal_type` | string | ❌ | With `internal`: Open WebUI's `meta.type` (`message`, `subagent`, `timer`). Absent when Open WebUI gives none. |
+| `internal_type` | string | ❌ | With `internal`: Open WebUI's `meta.type` (`message`, `subagent`, `timer`). `unknown` when the message's meta could not be read (never claimed as typed), `mixed` when one send carries messages of different types. Absent when Open WebUI gives none. A resume of an interrupted reply carries the mark of the request it quotes. |
 
 > The whole **Conversation info** block is emitted only when a `chat_id` is
 > available. Agents should handle its absence rather than assume it.

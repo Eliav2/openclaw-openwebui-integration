@@ -12170,6 +12170,8 @@ class _TurnWriter:
         self.request: str | None = None  # the user's message M answers, quoted by a resume
         self.request_attachments = 0    # its images or files, which a resume cannot carry
         self.request_read = False       # read from the transcript (a limit resume reads it once)
+        self.request_internal: str | None = None   # its mark (`_internal_type`), read with it (ELI-593)
+        self.request_internal_read = False
         self.awaiting_row = False       # kept open for a Gateway recovery
         self.holds_for_resume = False   # a run with no turn may be its resume (rule F): `end` waits for the verdict
         self.held_end: tuple | None = None   # the row an `end` held back meanwhile, replayed if the run is not its resume
@@ -12916,6 +12918,22 @@ class _TurnWriter:
         await _limit_park(self.conn, state_dir, rec)
         return True
 
+    async def _request_internal(self) -> str | None:
+        """The mark of the user turn M answers (M's parent row), which a resume quoting it carries (ELI-593).
+        An unreadable parent on an Open WebUI that keeps rows is INTERNAL_UNKNOWN, never typed."""
+        try:
+            _, parent = await _owui_history_rows(self.chat_id).parent(self.message_id)
+        except Exception as ex:
+            try:
+                rows = _owui_history_in_rows()
+            except Exception:
+                rows = False
+            if not rows:
+                return None
+            pipe_log(f"  turn writer: M's parent could not be read ({ex!r}); its provenance is unknown")
+            return INTERNAL_UNKNOWN
+        return _internal_type(await _user_turn_meta({"chat_id": self.chat_id, "user_message_id": parent}))
+
     async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
         """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
         if (not self.request and not self.request_attachments) or (limit and not self.request_read):
@@ -12923,6 +12941,9 @@ class _TurnWriter:
             text, self.request_attachments = await self._run_request()
             self.request = self.request or text
             self.request_read = True
+        if not self.request_internal_read:
+            self.request_internal = await self._request_internal()
+            self.request_internal_read = True
         if limit:
             directive = _limit_resume_directive(self.request, self.request_attachments,
                                                 self.renderer.visible_text)
@@ -12934,7 +12955,7 @@ class _TurnWriter:
             resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
                 session_key=self.session_key, message=directive, idempotency_key=key,
                 owui_chat_id=self.chat_id, owui_user_id=self.user_id,
-                thinking=self.thinking), timeout=30)
+                thinking=self.thinking, internal=self.request_internal), timeout=30)
         except Exception as ex:
             pipe_log(f"  turn writer: resume refused ({ex}); sending it on the next hello")
             # Sent again as this resume: a limit one keeps its directive and its key.

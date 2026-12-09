@@ -196,5 +196,47 @@ class ProvenanceTravelsWithTheMessageTests(unittest.IsolatedAsyncioTestCase):
                          "carried into a typed reply's send: that send is marked internal, never typed")
 
 
+class WriterResumeCarriesTheMarkTests(unittest.IsolatedAsyncioTestCase):
+    """The turn writer's own resume quotes the request M answers: it carries that request's mark, read from
+    M's parent row, like the Pipe's resume does (a relayed request resumed after a restart is not typed)."""
+
+    async def _resume(self, parent_meta, parent_ok=True):
+        from test_pipe_unit import _TurnWriter
+        conn = openclaw_pipe._GatewayConnection(lambda: None)
+        w = _TurnWriter(conn, session_key="k", chat_id="chat-1", user_id=OWNER, run_id="r1", message_id="m1")
+        w.request = "the relayed request"
+        sent = []
+
+        class Rows:
+            async def parent(self, message_id):
+                if not parent_ok:
+                    raise RuntimeError("database is locked")
+                return (True, "u-1") if message_id == "m1" else (False, None)
+
+            async def meta(self, message_id):
+                return parent_meta if message_id == "u-1" else {}
+
+        async def run_request(conn, method, params, timeout=10):
+            sent.append(params)
+            return {"runId": params["idempotencyKey"]}
+        with mock.patch("openclaw_pipe._owui_history_rows", lambda chat_id: Rows()), \
+                mock.patch("openclaw_pipe._owui_history_in_rows", lambda: True), \
+                mock.patch.object(openclaw_pipe, "META_READ_RETRY_S", 0), \
+                mock.patch.object(openclaw_pipe, "_run_request", run_request):
+            await w._send_resume()
+        return block(sent[0])
+
+    async def test_a_relayed_request_is_resumed_marked(self):
+        got = await self._resume({"internal": True, "type": "message"})
+        self.assertEqual((got["internal"], got["internal_type"]), (True, "message"))
+
+    async def test_a_typed_request_is_resumed_unmarked(self):
+        self.assertNotIn("internal", await self._resume({}))
+
+    async def test_an_unreadable_parent_is_never_claimed_as_typed(self):
+        got = await self._resume({}, parent_ok=False)
+        self.assertEqual((got["internal"], got["internal_type"]), (True, openclaw_pipe.INTERNAL_UNKNOWN))
+
+
 if __name__ == "__main__":
     unittest.main()
