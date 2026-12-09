@@ -1064,7 +1064,7 @@ class Pipe:
                 if isinstance(event, dict) and event.get("type") == "status":
                     turn.status_open = not (event.get("data") or {}).get("done")
                 await __event_emitter__(event)
-        request = _owui_request_task((__metadata__ or {}).get("task_id"))
+        request = _owui_request_task(_owui_request_run_id(__metadata__))
         if request is not None and _send_texts is None:
             def _request_ended(_task):
                 # Open WebUI ended the request with this reply's status line
@@ -1118,7 +1118,7 @@ class Pipe:
                         _settle_cancel_intent, turn.conn, turn.session_key,
                         turn.run_id, turn.chat_id, __event_call__,
                         message_id=(__metadata__ or {}).get("message_id"),
-                        task_id=(__metadata__ or {}).get("task_id")),
+                        task_id=_owui_request_run_id(__metadata__)),
                     waiting=waiting,
                 )
             raise
@@ -1421,7 +1421,7 @@ class _PipeTurn:
         if self.owui_origin_chat_id and meta.get("message_id") and not self.channel_id:
             self.turn.reply = {"chat_id": self.owui_origin_chat_id, "user_id": user_id,
                                "message_id": meta["message_id"],
-                               "request_task_id": meta.get("task_id")}
+                               "request_task_id": _owui_request_run_id(meta)}
         if self.owui_origin_chat_id and self.__event_emitter__ and not self.channel_id:
             # Page hooks: a later cancel can ask whether it was Stop or Send now,
             # and AUTO_SEND_WHILE_RUNNING sends a queued message at once.
@@ -1442,10 +1442,10 @@ class _PipeTurn:
         self.adopted_run_id = None
         self.adopted_queue = None
         self.adopted_run_text = None
-        own_task_id = (self.__metadata__ or {}).get("task_id")
+        own_task_id = _owui_request_run_id(self.__metadata__)
         if (self.owui_origin_chat_id and not self.channel_id
                 and _owui_sends_mid_run(self.owui_origin_chat_id)
-                and _sent_from_a_page(self.__metadata__, self.owui_origin_user_id)):
+                and await _sent_from_a_page(self.__metadata__, self.owui_origin_user_id)):
             # From Open WebUI 0.13.4 a page sends this with no Send now cancelling the
             # running reply first: end it as one, so it is parked for this claim like on
             # 0.13.3 (ELI-509). An API client's message waits behind the run, as before.
@@ -1683,13 +1683,13 @@ class _PipeTurn:
         payload = _pending_payload(self.body, meta, self.__user__)
         sent_at = pending_sent_time(meta)
         if payload is None or not await _pending_enqueue(
-                chat_id, message_id, payload, sent_at, meta.get("task_id")):
+                chat_id, message_id, payload, sent_at, _owui_request_run_id(meta)):
             return False
         await _emit_status(self.__event_emitter__, ui_text("gateway_wait", self.lang), done=False)
         if self.turn is not None:
             self.turn.deferred = True
         ref = {"chat_id": chat_id, "message_id": message_id, "user_id": meta.get("user_id"),
-               "request_task_id": meta.get("task_id")}
+               "request_task_id": _owui_request_run_id(meta)}
         spawn_background(_pending_arm_after_request(self.pipe, ref))
         pipe_log(f"  pending: {message_id[:8]}... kept for the gateway ({error})")
         return True
@@ -1926,7 +1926,7 @@ class _PipeTurn:
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
             thinking=self.resolved_thinking,
-            request_task_id=(self.__metadata__ or {}).get("task_id"),
+            request_task_id=_owui_request_run_id(self.__metadata__),
             steer_pending=bool(getattr(self, "to_be_steered", False)),
             show_thinking=self.show_thinking,
         )
@@ -2250,7 +2250,7 @@ class _PipeTurn:
         self.turn.run_id = self.our_run_id
         self.conn.register_run_target(
             self.session_key, self.our_run_id, self.owui_origin_chat_id, self.owui_message_id,
-            thinking=self.resolved_thinking, request_task_id=(self.__metadata__ or {}).get("task_id"),
+            thinking=self.resolved_thinking, request_task_id=_owui_request_run_id(self.__metadata__),
             span_run=self.steered_span_run, before=self.steered_replies_before(), show_thinking=self.show_thinking)
         self.conn.seed_run_renderer(self.session_key, self.our_run_id, self.queue, run_text)
         self.renderer.seed(run_text)
@@ -2512,7 +2512,7 @@ class _PipeTurn:
             settle=functools.partial(
                 _settle_cancel_intent, self.conn, self.session_key, self.our_run_id,
                 self.owui_origin_chat_id, self.__event_call__, self.owui_message_id,
-                (self.__metadata__ or {}).get("task_id")),
+                _owui_request_run_id(self.__metadata__)),
             waiting=self.turn.waiting,
             reply=({"message_id": self.owui_message_id,
                     "renderer": copy.deepcopy(self.renderer)}
@@ -2561,7 +2561,7 @@ class _PipeTurn:
             return None
         return {"chat_id": chat_id, "message_id": message_id,
                 "user_id": (self.__user__ or {}).get("id") if isinstance(self.__user__, dict) else None,
-                "request_task_id": (self.__metadata__ or {}).get("task_id"),
+                "request_task_id": _owui_request_run_id(self.__metadata__),
                 "lang": getattr(self, "lang", UI_LANG_DEFAULT),
                 # The text it showed: it keeps it, whatever the saved content reads.
                 "shown": getattr(self, "visible_message_text", ""),
@@ -2834,7 +2834,7 @@ class _PipeTurn:
             spawn_background(_settle_steered_replies(self.conn, self.session_key, [
                 *self.steered_replies_before(),
                 {"chat_id": self.owui_origin_chat_id, "message_id": self.owui_message_id,
-                 "request_task_id": (self.__metadata__ or {}).get("task_id"),
+                 "request_task_id": _owui_request_run_id(self.__metadata__),
                  "span_run": self.steered_span_run}], lang=self.lang))
 
         if not self.aborted and self.text_yielded:

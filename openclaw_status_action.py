@@ -563,6 +563,102 @@ def _subagent_index_mark_seeded(rows=()) -> None:
     _subagent_index_update(change)
 
 
+# --- owui_runs -------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Open WebUI's registry of what runs in a chat: each chat request, and each
+# turn writer's hold. Open WebUI 0.14.0 renamed it from tasks to runs: the
+# module (`open_webui.tasks` became `open_webui.runs`), its functions and
+# local dict, the request's `__metadata__` key and the message `meta` key
+# (`task_id` became `run_id`). These resolve whichever this Open WebUI has.
+
+OWUI_RUNS_MODULE = "open_webui.runs"  # 0.14.0 and later
+OWUI_TASKS_MODULE = "open_webui.tasks"  # up to 0.13.5
+# The id of a chat request in `__metadata__` and in its message's `meta`.
+OWUI_RUN_ID_KEY = "run_id"
+OWUI_TASK_ID_KEY = "task_id"
+# `stop_run(redis, run_id)` / `stop_task(redis, task_id)`, the only stop shape used.
+_OWUI_STOP_PARAMS = (["redis", OWUI_RUN_ID_KEY], ["redis", OWUI_TASK_ID_KEY])
+
+
+def _owui_runs_module(load: bool = True):
+    """Open WebUI's runs module, or None. Without `load`, only one already imported."""
+    for name in (OWUI_RUNS_MODULE, OWUI_TASKS_MODULE):
+        mod = sys.modules.get(name)
+        if mod is not None:
+            return mod
+    if not load:
+        return None
+    import importlib
+    for name in (OWUI_RUNS_MODULE, OWUI_TASKS_MODULE):
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    return None
+
+
+def _owui_runs_module_or_raise():
+    mod = _owui_runs_module()
+    if mod is None:
+        raise ImportError(f"no {OWUI_RUNS_MODULE} or {OWUI_TASKS_MODULE}")
+    return mod
+
+
+def _owui_runs_attr(mod, runs_name: str, tasks_name: str):
+    """`runs_name` on 0.14.0's module, else `tasks_name` (the 0.13 name)."""
+    value = getattr(mod, runs_name, None)
+    return value if value is not None else getattr(mod, tasks_name)
+
+
+def _owui_local_runs(load: bool = True) -> dict:
+    """This worker's running requests by id (`runs`, before 0.14.0 `tasks`); {} when unknown."""
+    mod = _owui_runs_module(load)
+    if mod is None:
+        return {}
+    for name in ("runs", "tasks"):
+        registry = getattr(mod, name, None)
+        if registry is not None:
+            return registry  # the live dict, empty or not: a run added later shows in it
+    return {}
+
+
+async def _owui_run_ids_by_chat(redis, chat_id: str) -> list:
+    """Ids of the requests Open WebUI runs in `chat_id`. ImportError without the module."""
+    mod = _owui_runs_module_or_raise()
+    return await _owui_runs_attr(mod, "list_run_ids_by_item_id", "list_task_ids_by_item_id")(redis, chat_id)
+
+
+async def _owui_create_run(redis, coroutine, chat_id: str):
+    """Run `coroutine` as Open WebUI's run of `chat_id`: (its id, its asyncio task)."""
+    mod = _owui_runs_module_or_raise()
+    return await _owui_runs_attr(mod, "create_run", "create_task")(redis, coroutine, id=chat_id)
+
+
+def _owui_stop_run_fn(mod):
+    """Open WebUI's per-run Stop (`stop_run`, before 0.14.0 `stop_task`), or None
+    when missing or not `(redis, id)` async."""
+    import inspect
+    fn = getattr(mod, "stop_run", None) or getattr(mod, "stop_task", None)
+    try:
+        params = list(inspect.signature(fn).parameters) if fn is not None else []
+    except (TypeError, ValueError):
+        params = []
+    return fn if params in _OWUI_STOP_PARAMS and inspect.iscoroutinefunction(fn) else None
+
+
+def _owui_request_run_id(meta: dict | None) -> str | None:
+    """A request's run id from its `__metadata__`, or a message's from its `meta`."""
+    meta = meta or {}
+    return meta.get(OWUI_RUN_ID_KEY) or meta.get(OWUI_TASK_ID_KEY)
+
+
+def _owui_run_meta_key() -> str:
+    """The message `meta` key Open WebUI reads a message's run id from."""
+    mod = _owui_runs_module()
+    return OWUI_TASK_ID_KEY if getattr(mod, "__name__", None) == OWUI_TASKS_MODULE else OWUI_RUN_ID_KEY
+
+
 # --- turns -----------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -946,14 +1042,14 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
     try:
         from open_webui.models.chat_messages import ChatMessages
         from open_webui.models.chats import Chats
-        from open_webui.tasks import list_task_ids_by_item_id, tasks
         from starlette.requests import Request
 
         if not await ChatMessages.has_queued_message(chat_id, reply_id):
             return
         # A request still running in the chat answers them itself when it ends
         # (middleware.py background_tasks_handler): after it, only what it left.
-        for task_id in await list_task_ids_by_item_id(getattr(getattr(app, "state", None), "redis", None), chat_id):
+        tasks = _owui_local_runs()
+        for task_id in await _owui_run_ids_by_chat(getattr(getattr(app, "state", None), "redis", None), chat_id):
             task = tasks.get(task_id)
             if task is not None and not task.done() and task is not asyncio.current_task():
                 await asyncio.wait({task})
@@ -6947,8 +7043,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
     if request is None or not chat_id or not message_id:
         return None
     try:
-        from open_webui.tasks import get_response_streams_by_chat_id
-        streams = await get_response_streams_by_chat_id(
+        streams = await _owui_runs_module_or_raise().get_response_streams_by_chat_id(
             getattr(request.app.state, "redis", None), chat_id)
     except Exception as ex:
         pipe_log(f"  live output of {message_id[:8]}...: {ex!r}")
@@ -8166,7 +8261,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
         const numbers = lines.every(function(l) { return /^\s*\d+[.)] /.test(l); });
         if (bullets || numbers) {
           const list = document.createElement(bullets ? 'ul' : 'ol');
-          list.className = (bullets ? 'list-disc ' : '') + 'pl-5 mb-2';
+          list.className = (bullets ? 'list-disc ' : '') + 'mb-2';
+          list.style.paddingLeft = '1.25rem';  // inline: Open WebUI 0.14.0 ships no pl-5
           if (numbers) list.style.listStyleType = 'decimal';
           lines.forEach(function(l) {
             const li = document.createElement('li');
@@ -8324,7 +8420,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
         const more = document.createElement('button');
         more.type = 'button';
         more.dataset.openclawShowEarlier = '1';
-        more.className = 'text-blue-600 dark:text-blue-400 ml-2';
+        more.className = 'text-blue-600 dark:text-blue-400';
+        more.style.marginLeft = '0.5rem';  // inline: Open WebUI 0.14.0 ships no ml-2
         more.textContent = 'Show earlier steps';
         more.onclick = function() {
           root.__earlier = true;
@@ -8432,7 +8529,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     closeBtn.onclick = close;
     if (phone) {
       closeBtn.textContent = '‹ Back';
-      closeBtn.className = 'text-sm text-blue-600 dark:text-blue-400 shrink-0 pr-1';
+      closeBtn.className = 'text-sm text-blue-600 dark:text-blue-400 shrink-0';
+      closeBtn.style.paddingRight = '0.25rem';  // inline: Open WebUI 0.14.0 ships no pr-1
       top.appendChild(closeBtn);
     }
     const titleEl = document.createElement('div');

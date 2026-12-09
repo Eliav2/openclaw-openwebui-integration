@@ -78,6 +78,7 @@ openclaw-openwebui-integration/
 │       ├── pipe.py              # Pipe class: valves and the pipe() entry point
 │       ├── gateway.py            # WebSocket connection, handshake, event dispatch/demux
 │       ├── turns.py              # Which Open WebUI message each run writes into
+│       ├── owui_runs.py          # Open WebUI's run registry, as runs (0.14.0+) or tasks (up to 0.13.5)
 │       ├── writer.py             # Writes runs the agent starts (cron, sub-agent) into the chat
 │       ├── action.py              # Status Action class
 │       ├── composer.py            # Composer Claw button: in-page JS snippet + emit helper
@@ -114,8 +115,8 @@ openclaw-openwebui-integration/
 
 `build.py` concatenates an ordered list of fragments per artifact, behind each artifact's frontmatter file. Several fragments feed more than one artifact:
 
-- **Pipe:** `_prelude`, `identity`, `state`, `turns`, `thinking`, `media`, `emit`, `composer`, `composer_watch`, `askuser`, `gateway`, `writer`, `models`, `history`, `slash_prompts`, `pipe`.
-- **Status Action:** `_prelude`, `identity`, `state`, `turns`, `thinking`, `gateway`, `emit`, `composer`, `action`. It reuses the Pipe's connection code verbatim, so its numbers come from the same logic as the Pipe's status line.
+- **Pipe:** `_prelude`, `identity`, `state`, `owui_runs`, `turns`, `thinking`, `media`, `emit`, `composer`, `composer_watch`, `askuser`, `gateway`, `writer`, `models`, `history`, `slash_prompts`, `pipe`.
+- **Status Action:** `_prelude`, `identity`, `state`, `owui_runs`, `turns`, `thinking`, `gateway`, `emit`, `composer`, `action`. It reuses the Pipe's connection code verbatim, so its numbers come from the same logic as the Pipe's status line.
 
 Build commands and the drift guard: [Development](./development.md#building-the-artifacts).
 

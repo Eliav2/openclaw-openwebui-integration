@@ -385,14 +385,14 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
     try:
         from open_webui.models.chat_messages import ChatMessages
         from open_webui.models.chats import Chats
-        from open_webui.tasks import list_task_ids_by_item_id, tasks
         from starlette.requests import Request
 
         if not await ChatMessages.has_queued_message(chat_id, reply_id):
             return
         # A request still running in the chat answers them itself when it ends
         # (middleware.py background_tasks_handler): after it, only what it left.
-        for task_id in await list_task_ids_by_item_id(getattr(getattr(app, "state", None), "redis", None), chat_id):
+        tasks = _owui_local_runs()
+        for task_id in await _owui_run_ids_by_chat(getattr(getattr(app, "state", None), "redis", None), chat_id):
             task = tasks.get(task_id)
             if task is not None and not task.done() and task is not asyncio.current_task():
                 await asyncio.wait({task})

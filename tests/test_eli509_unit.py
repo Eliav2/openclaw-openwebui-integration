@@ -370,7 +370,7 @@ class HandoverTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StopTaskAdapterTests(unittest.TestCase):
-    """`open_webui.tasks.stop_task` is Open WebUI's: used only with the shape it has had."""
+    """Open WebUI's `stop_task` (`stop_run` from 0.14.0) is used only with the shape it has had."""
 
     def test_the_signature_of_0_13_2_to_0_13_4_is_used(self):
         # backend/open_webui/tasks.py:311 at v0.13.2, v0.13.3 and v0.13.4 alike.
@@ -392,7 +392,7 @@ class StopTaskAdapterTests(unittest.TestCase):
             with self.subTest(fn=fn), mock.patch.object(ocp, "pipe_log") as log:
                 _stop_task_module(self, stop_task=fn)
                 self.assertIsNone(ocp._owui_stop_task())
-                self.assertIn("stop_task", log.call_args[0][0])
+                self.assertIn("stop_run", log.call_args[0][0])
                 ocp._STOP_TASK.clear()
 
 
@@ -548,7 +548,7 @@ class AutoSendOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(owui.calls, [])
 
 
-class SentFromAPageTests(unittest.TestCase):
+class SentFromAPageTests(unittest.IsolatedAsyncioTestCase):
     """Only a message a chat page sends gets the handover: an API client's request waits behind
     the run as before (E2E oldest: test_messages_waiting_behind_a_run_go_to_the_agent_as_one_turn)."""
 
@@ -561,18 +561,18 @@ class SentFromAPageTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_the_users_live_page_socket_is_a_page(self):
-        self.assertIs(ocp._sent_from_a_page({"session_id": "sid-page"}, "user-1"), True)
+    async def test_the_users_live_page_socket_is_a_page(self):
+        self.assertIs(await ocp._sent_from_a_page({"session_id": "sid-page"}, "user-1"), True)
 
-    def test_a_made_up_session_id_is_an_api_client(self):
-        self.assertIs(ocp._sent_from_a_page({"session_id": "e2e-1234"}, "user-1"), False)
+    async def test_a_made_up_session_id_is_an_api_client(self):
+        self.assertIs(await ocp._sent_from_a_page({"session_id": "e2e-1234"}, "user-1"), False)
 
-    def test_another_users_socket_is_not_this_users_page(self):
-        self.assertIs(ocp._sent_from_a_page({"session_id": "sid-page"}, "user-2"), False)
+    async def test_another_users_socket_is_not_this_users_page(self):
+        self.assertIs(await ocp._sent_from_a_page({"session_id": "sid-page"}, "user-2"), False)
 
-    def test_no_session_id_is_an_api_client(self):
-        self.assertIs(ocp._sent_from_a_page({}, "user-1"), False)
-        self.assertIs(ocp._sent_from_a_page(None, "user-1"), False)
+    async def test_no_session_id_is_an_api_client(self):
+        self.assertIs(await ocp._sent_from_a_page({}, "user-1"), False)
+        self.assertIs(await ocp._sent_from_a_page(None, "user-1"), False)
 
 
 class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
