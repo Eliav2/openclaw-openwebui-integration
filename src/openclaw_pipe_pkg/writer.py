@@ -1932,7 +1932,7 @@ class _TurnWriter:
             pipe_log(f"  turn writer: chat.history for the resume failed: {ex!r}")
             return None, 0, INTERNAL_UNKNOWN
         messages = (hist or {}).get("messages") or []
-        for m in messages:
+        for at, m in enumerate(messages):
             run = _history_user_run_id(m)
             if not run or not (run in self.runs or run_message_id(
                     self.session_key, self.chat_id, run, messages) == self.message_id):
@@ -1953,6 +1953,11 @@ class _TurnWriter:
             if text.lstrip().startswith(RESUME_DIRECTIVE_PREFIX):
                 continue
             if text.strip() or attachments:
+                if internal == INTERNAL_UNKNOWN:
+                    # claude-cli keeps the bare prompt here and the block on its imported copy after it.
+                    copy = next((c for c in messages[at + 1:] if _copy_of(c, m)), None)
+                    if copy is not None:
+                        internal = _sent_internal((_history_item(copy) or {}).get("text", ""))
                 return text, attachments, internal
         return None, 0, INTERNAL_UNKNOWN
 

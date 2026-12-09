@@ -5088,8 +5088,11 @@ class _GatewayConnection:
             if previous["task"] is not None:
                 previous["task"].cancel()
             previous["resolved"].set()
+            # A mark counts only with the messages it describes: an already-sent run parks none.
+            internal = _merged_internal(
+                previous.get("internal") if previous["carried"] or previous["attachments"] else None,
+                internal if carried or attachments else None)
             carried = list(previous["carried"]) + list(carried)
-            internal = _merged_internal(previous.get("internal"), internal)
             attachments = list(previous["attachments"]) + list(attachments or [])
             waiting = list(previous["waiting"]) + [
                 r for r in (waiting or []) if r not in previous["waiting"]]

@@ -8628,8 +8628,11 @@ class _GatewayConnection:
             if previous["task"] is not None:
                 previous["task"].cancel()
             previous["resolved"].set()
+            # A mark counts only with the messages it describes: an already-sent run parks none.
+            internal = _merged_internal(
+                previous.get("internal") if previous["carried"] or previous["attachments"] else None,
+                internal if carried or attachments else None)
             carried = list(previous["carried"]) + list(carried)
-            internal = _merged_internal(previous.get("internal"), internal)
             attachments = list(previous["attachments"]) + list(attachments or [])
             waiting = list(previous["waiting"]) + [
                 r for r in (waiting or []) if r not in previous["waiting"]]
@@ -12884,7 +12887,7 @@ class _TurnWriter:
             pipe_log(f"  turn writer: chat.history for the resume failed: {ex!r}")
             return None, 0, INTERNAL_UNKNOWN
         messages = (hist or {}).get("messages") or []
-        for m in messages:
+        for at, m in enumerate(messages):
             run = _history_user_run_id(m)
             if not run or not (run in self.runs or run_message_id(
                     self.session_key, self.chat_id, run, messages) == self.message_id):
@@ -12905,6 +12908,11 @@ class _TurnWriter:
             if text.lstrip().startswith(RESUME_DIRECTIVE_PREFIX):
                 continue
             if text.strip() or attachments:
+                if internal == INTERNAL_UNKNOWN:
+                    # claude-cli keeps the bare prompt here and the block on its imported copy after it.
+                    copy = next((c for c in messages[at + 1:] if _copy_of(c, m)), None)
+                    if copy is not None:
+                        internal = _sent_internal((_history_item(copy) or {}).get("text", ""))
                 return text, attachments, internal
         return None, 0, INTERNAL_UNKNOWN
 
@@ -20077,14 +20085,16 @@ class Pipe:
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
                    __task__=None, __task_body__=None, _initial_visible_text="",
-                   _send_texts=None, _waiting=None, _send_attachments=None, _turn=None):
+                   _send_texts=None, _waiting=None, _send_attachments=None, _turn=None,
+                   _send_internal=None):
         """One reply: a cancel or close at any point hands what it still owes to
         the next message (`park_cancelled_turn`). `_pipe_turn` parks for itself
         while streaming; this catches every other point. OWUI ends a reply by
         cancelling its task or closing the generator.
 
         `_send_texts`, `_waiting`, `_send_attachments`: carried-over messages to
-        send instead of this request's text. `_turn`: the reply's state, kept by a caller that
+        send instead of this request's text, and `_send_internal` their mark (`_internal_type`): the request's
+        own meta does not describe messages carried in from another one. `_turn`: the reply's state, kept by a caller that
         needs to know how it ended (a kept message run again, `_pending_run`).
         """
         turn = _turn if _turn is not None else _TurnState(waiting=list(_waiting or []))
@@ -20122,6 +20132,7 @@ class Pipe:
                 __task_body__=__task_body__,
                 _initial_visible_text=_initial_visible_text,
                 _send_texts=_send_texts, _send_attachments=_send_attachments, turn=turn,
+                _send_internal=_send_internal,
             )) as turn_gen:
                 async for item in turn_gen:
                     yield item
@@ -20156,7 +20167,7 @@ class Pipe:
     async def _pipe_turn(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
                    __task__=None, __task_body__=None, _initial_visible_text="",
-                   _send_texts=None, _send_attachments=None, turn=None):
+                   _send_texts=None, _send_attachments=None, turn=None, _send_internal=None):
         """One reply over the shared persistent WS connection.
         `_initial_visible_text` seeds the snapshot for the thinking-rejection
         retry, so its note persists on reload.
@@ -20164,7 +20175,7 @@ class Pipe:
         state = _PipeTurn(
             self, body, __event_emitter__, __event_call__, __user__, __metadata__,
             __request__, __task__, __task_body__, _initial_visible_text, _send_texts, turn,
-            _send_attachments)
+            _send_attachments, _send_internal)
         async with contextlib.aclosing(state.run()) as items:
             async for item in items:
                 yield item
@@ -20179,7 +20190,7 @@ class _PipeTurn:
 
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
-                 _initial_visible_text, _send_texts, turn, _send_attachments=None):
+                 _initial_visible_text, _send_texts, turn, _send_attachments=None, _send_internal=None):
         # The agent was told an unanswered secret never came (once per reply).
         self.secret_not_received_sent = False
         self.pipe = pipe
@@ -20197,6 +20208,7 @@ class _PipeTurn:
         self._initial_visible_text = _initial_visible_text
         self._send_texts = _send_texts
         self._send_attachments = _send_attachments
+        self._send_internal = _send_internal
         self.turn = turn
         self.ended = False
         self._our_run_id = None
@@ -20309,6 +20321,9 @@ class _PipeTurn:
         # A message Open WebUI marks internal is no one's typed words: the agent is told so (ELI-593).
         # A meta that could not be read is "unknown": never claimed as typed.
         self.internal_type = _internal_type(user_turn_meta)
+        if self._send_texts is not None:
+            # Carried messages keep the mark they came with (a thinking retry, an adopted run's continuation).
+            self.internal_type = _merged_internal(self.internal_type, self._send_internal)
         if self.turn is not None:
             self.turn.internal = self.internal_type
         if (user_turn_meta or {}).get(ROW_META_MARK):
@@ -21855,7 +21870,7 @@ class _PipeTurn:
                 __task__=self.__task__, __task_body__=self.__task_body__,
                 _initial_visible_text=self.visible_message_text,
                 _send_texts=send_texts, _waiting=waiting,
-                _send_attachments=send_attachments,
+                _send_attachments=send_attachments, _send_internal=self.internal_type,
                 _turn=_TurnState(waiting=list(waiting or []), parent=self.turn),
             )) as continuation:
                 async for item in continuation:
@@ -21973,7 +21988,7 @@ class _PipeTurn:
                     __task__=self.__task__, __task_body__=self.__task_body__,
                     _initial_visible_text=self.visible_message_text,
                     _send_texts=self.sent_texts,
-                    _send_attachments=self.sent_attachments,
+                    _send_attachments=self.sent_attachments, _send_internal=self.internal_type,
                     _turn=_TurnState(parent=self.turn),
                 )) as retry:
                     async for item in retry:

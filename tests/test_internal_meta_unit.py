@@ -50,7 +50,7 @@ class TurnReadsTheUserTurnsMetaTests(unittest.IsolatedAsyncioTestCase):
     """The request's user turn is read once, before the send: an internal row marks the turn, and the
     turn's sends (the message and a resume of it) carry the mark."""
 
-    async def _prepare(self, meta_of_user_turn):
+    async def _prepare(self, meta_of_user_turn, send_texts=(), send_internal=None):
         async def emitter(event):
             pass
 
@@ -64,7 +64,8 @@ class TurnReadsTheUserTurnsMetaTests(unittest.IsolatedAsyncioTestCase):
             openclaw_pipe.Pipe(), {"model": "openclaw_gateway.main",
                                    "messages": [{"role": "user", "content": "hi"}]}, emitter, None, None,
             {"chat_id": "chat-1", "user_id": OWNER, "user_message_id": "u-1", "message_id": "reply-1"},
-            None, None, None, "", [], None)
+            None, None, None, "", list(send_texts) if send_texts is not None else None, None,
+            _send_internal=send_internal)
         with mock.patch("openclaw_pipe._get_gateway_connection", get_conn), \
                 mock.patch("openclaw_pipe._owui_history_rows", lambda chat_id: Rows()), \
                 mock.patch("openclaw_pipe._start_file_server", lambda: None), \
@@ -84,6 +85,28 @@ class TurnReadsTheUserTurnsMetaTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(turn.internal_type)
         turn.owui_origin_chat_id, turn.owui_origin_user_id, turn.session_key = "chat-1", OWNER, "k"
         self.assertNotIn("internal", block(turn._chat_send_params(message="hi", idempotency_key="i1")))
+
+    async def test_carried_messages_keep_their_mark_in_a_recursive_send(self):
+        """CodeRabbit on #460: a thinking retry or an adopted run's continuation sends carried messages again from
+        a typed request. They keep the mark they came with; the request's own meta does not describe them."""
+        turn = await self._prepare({}, send_texts=["relayed", "typed"], send_internal="message")
+        self.assertEqual(turn.internal_type, "message")
+        turn = await self._prepare({"internal": True, "type": "timer"}, send_texts=["x"], send_internal=None)
+        self.assertEqual(turn.internal_type, "timer", "the request's own mark still counts")
+        turn = await self._prepare({}, send_texts=["typed"], send_internal=None)
+        self.assertIsNone(turn.internal_type)
+
+    def test_every_recursive_send_passes_the_mark_on(self):
+        import ast
+        import pathlib
+        tree = ast.parse(pathlib.Path(openclaw_pipe.__file__).with_name("src").joinpath(
+            "openclaw_pipe_pkg", "pipe.py").read_text())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                 and getattr(n.func, "attr", None) == "_pipe_impl"
+                 and any(k.arg == "_send_texts" for k in n.keywords)]
+        self.assertTrue(calls)
+        for c in calls:
+            self.assertIn("_send_internal", [k.arg for k in c.keywords], ast.unparse(c)[:120])
 
     async def test_no_message_rows_sends_the_message_unmarked(self):
         """Open WebUI before 0.13.5 keeps no message rows: the read gives no meta and the message goes as before."""
@@ -195,6 +218,24 @@ class ProvenanceTravelsWithTheMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(openclaw_pipe._merged_internal(claimed["internal"], None), "message",
                          "carried into a typed reply's send: that send is marked internal, never typed")
 
+    async def test_a_park_with_no_messages_lends_no_mark(self):
+        """CodeRabbit on #460: an already-sent relayed run parks nothing to send; a typed message parked over it
+        is claimed typed. Two parks that both carry messages still merge."""
+        conn = openclaw_pipe._GatewayConnection(lambda: None)
+
+        async def noop(*a):
+            pass
+        conn.abort, conn.send_stop = noop, noop
+        conn._abort_cancelled_run = noop
+        conn.park_cancelled_turn("k", "run-relayed", None, [], 5, send_stop=False, internal="message")
+        conn.park_cancelled_turn("k", None, None, ["typed"], 5, send_stop=False, internal=None)
+        claimed = await conn.claim_cancelled_turn("k")
+        self.assertEqual(claimed["carried"], ["typed"])
+        self.assertIsNone(claimed["internal"])
+        conn.park_cancelled_turn("k", None, None, ["relayed"], 5, send_stop=False, internal="message")
+        conn.park_cancelled_turn("k", None, None, ["typed"], 5, send_stop=False, internal=None)
+        self.assertEqual((await conn.claim_cancelled_turn("k"))["internal"], "message")
+
 
 class WriterResumeCarriesTheMarkTests(unittest.IsolatedAsyncioTestCase):
     """The turn writer's own resume (after a restart or a usage limit) quotes the send M answers. It carries the
@@ -203,14 +244,15 @@ class WriterResumeCarriesTheMarkTests(unittest.IsolatedAsyncioTestCase):
 
     RUN = "r1"
 
-    async def _resume(self, stored_text, request=None):
+    async def _resume(self, stored_text, request=None, messages=None):
         from test_pipe_unit import _TurnWriter
         conn = openclaw_pipe._GatewayConnection(lambda: None)
 
         async def session_history(key, limit=None):
             if stored_text is None:
                 raise ConnectionError("closing")
-            return {"messages": [{"role": "user", "idempotencyKey": f"{self.RUN}:user", "content": stored_text}]}
+            return {"messages": messages or [
+                {"role": "user", "idempotencyKey": f"{self.RUN}:user", "content": stored_text}]}
         conn.session_history = session_history
         w = _TurnWriter(conn, session_key="k", chat_id="chat-1", user_id=OWNER, run_id=self.RUN, message_id="m1")
         w.request = request
@@ -251,6 +293,32 @@ class WriterResumeCarriesTheMarkTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_request_the_pipe_handed_over_still_reads_the_mark(self):
         got, _ = await self._resume(self.stored("relayed", internal="message"), request="relayed")
         self.assertEqual(got["internal_type"], "message")
+
+    def claude_cli(self, prompt, internal=None):
+        """claude-cli's layout (tests/fixtures/test_fixture_eli94_ask_rebuild.json): the keyed record holds the
+        bare prompt, its unkeyed imported copy right after it holds the block."""
+        return [{"role": "user", "idempotencyKey": f"{self.RUN}:user", "content": prompt},
+                {"role": "user", "content": self.stored(prompt, internal=internal)},
+                {"role": "assistant", "content": [{"type": "text", "text": "on it"}]}]
+
+    async def test_claude_cli_a_typed_send_is_resumed_unmarked(self):
+        """CodeRabbit on #460: the block is on the imported copy, not the keyed record."""
+        got, _ = await self._resume("", messages=self.claude_cli("please do it"))
+        self.assertNotIn("internal", got)
+
+    async def test_claude_cli_a_relayed_send_is_resumed_marked(self):
+        got, _ = await self._resume("", messages=self.claude_cli("relayed", internal="message"))
+        self.assertEqual((got["internal"], got["internal_type"]), (True, "message"))
+
+    async def test_the_real_claude_cli_fixture_reads_typed(self):
+        import pathlib
+        fixture = json.loads(pathlib.Path(__file__).with_name("fixtures").joinpath(
+            "test_fixture_eli94_ask_rebuild.json").read_text())
+        messages = fixture.get("messages") or fixture["history"]["messages"]
+        first = next(m for m in messages if m.get("role") == "user")
+        self.RUN = first["idempotencyKey"][:-len(":user")]
+        got, _ = await self._resume("", messages=messages)
+        self.assertNotIn("internal", got)
 
     async def test_a_send_with_no_block_is_never_claimed_as_typed(self):
         got, _ = await self._resume("please do it")
