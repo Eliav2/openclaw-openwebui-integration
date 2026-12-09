@@ -760,6 +760,35 @@ def hides_cron_run_output(version) -> bool:
     return bool(m) and tuple(int(g) for g in m.groups()) >= (2026, 11, 5)
 
 
+# 2026.12.6 admits its startup resume of a cut run only with the original requester's saved sign-in
+# (operator-run-recovery-D3-rHMlF.mjs admitQueuedSource, "requester-source-unavailable"), which a Pipe run's
+# queued source never holds (seen with shared-token and with device-token auth). The refusal is only logged.
+RESUME_REFUSED_FROM = (2026, 12, 6)
+
+
+def refuses_a_pipe_resume(version) -> bool:
+    """True for a Gateway whose startup resume refuses a Pipe run a restart or crash cut, telling no client: a
+    reply no recovery took over in the grace is resumed by the Pipe, a new send with the user's current
+    permissions, as the refusal asks. Unknown versions count as older."""
+    return _version_at_least(version, RESUME_REFUSED_FROM)
+
+
+# 2026.12.6 names a cron run in its session's row like any other run (agent-runner-run-CT09X9Lb.mjs:5059
+# `preserveSessionActivity`, where 2026.12.5 set `projectSessionActive: false`).
+CRON_RUN_IN_ROW_FROM = (2026, 12, 6)
+
+
+# The `lane` a run's lifecycle event names near its end (before its terminal event) when it executes a cron
+# job; an ordinary run names its own ("main"). Seen on 2026.12.5 and 2026.12.6.
+CRON_RUN_LANE = "cron-nested"
+
+
+def names_cron_run_in_row(version) -> bool:
+    """True for a Gateway whose session row shows a hidden cron run as active, then as last: the row no
+    longer tells it from an ordinary run, the heard or listed cron run does. Unknown versions count as older."""
+    return _version_at_least(version, CRON_RUN_IN_ROW_FROM)
+
+
 def cron_execution_id(job: str, start_ms) -> str:
     """The Gateway's id of one cron job run (run-id-Be9gQ-r9.mjs createCronExecutionId)."""
     return f"cron:{job}:{int(start_ms)}"

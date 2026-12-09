@@ -1610,11 +1610,18 @@ CRASH_RECOVERY_RETIRED_IN = (2026, 11, 5)
 # chat.history (rule F; docs/gateway/restart-recovery.md "Root session left unfinished in a pending
 # crash-recovery interval receives the same single resume input").
 CRASH_RESUMED_AGAIN_IN = (2026, 11, 10)
+# 2026.12.6 refuses that resume for a Pipe run ("The original requester's sign-in was not saved", only in the
+# Gateway's log): after its grace the Pipe resumes the reply itself, a send with a user turn (`-resume-` key).
+CRASH_RESUME_REFUSED_IN = (2026, 12, 6)
 
 
 def _gateway_recovers_a_crash() -> bool:
     v = _openclaw_version()
     return v < CRASH_RECOVERY_RETIRED_IN or v >= CRASH_RESUMED_AGAIN_IN
+
+
+def _pipe_resumes_a_crash() -> bool:
+    return _openclaw_version() >= CRASH_RESUME_REFUSED_IN
 
 
 def _recovery_has_a_user_turn() -> bool:
@@ -1990,7 +1997,7 @@ def test_a_guest_run_continued_after_a_gateway_crash_stays_without_owner_rights(
             turns = _user_turns(key)
         except AssertionError:
             return False   # chat.history refuses until the restarted Gateway's agent is up
-        if _recovery_has_a_user_turn() and len(turns) < 2:
+        if (_recovery_has_a_user_turn() or _pipe_resumes_a_crash()) and len(turns) < 2:
             return False
         msg = _chat_messages(guest_token, chat_id).get(aid) or {}
         if _gateway_recovers_a_crash() and not _recovery_has_a_user_turn() and "slow-30" not in (msg.get("content") or ""):
@@ -2005,6 +2012,11 @@ def test_a_guest_run_continued_after_a_gateway_crash_stays_without_owner_rights(
         # Precondition: something continued the run after the crash (the
         # Gateway's recovery or the pipe's resume), so its turn is checked too.
         assert len(turns) >= 2, f"no turn after the crash, nothing to check: {turns}\n{_down_state(guest_token, chat_id, key)}"
+    elif _pipe_resumes_a_crash():
+        # The Pipe's resume, sent for the guest: its own turn, keyed to the reply it continues.
+        assert len(turns) == 2 and "-resume-" in turns[1][0], f"the Pipe's resume of the refused crash: {turns}"
+        assert "slow-30" in (_chat_messages(guest_token, chat_id).get(aid) or {}).get("content", ""), \
+            f"nothing continued the run: {_down_state(guest_token, chat_id, key)}"
     elif _gateway_recovers_a_crash():
         # 2026.11.10+: the resume input is hidden, so the continued run has no turn here: it is in M.
         assert len(turns) == 1, f"the hidden resume of a crash has no user turn: {turns}"

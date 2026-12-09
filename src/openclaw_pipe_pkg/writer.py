@@ -3033,6 +3033,18 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
                 # No recovery run came: end M as cut off (a recovery run would have taken it over).
                 if writer is not None and writer.run_id == run and not writer.closed:
                     writer.awaiting_row = False
+                    if refuses_a_pipe_resume(conn.gateway_version) and writer.resumes < MAX_TURN_RESUMES:
+                        pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
+                                 f"{GATEWAY_RECOVERY_GRACE_S} s: the Pipe resumes it")
+                        writer.resumes += 1
+                        # A send refused before keeps its key: it may have been taken in.
+                        retry = dict(writer.resume_args) if writer.pending_resume else {}
+                        writer.pending_resume = True
+                        await writer._send_resume(**retry)
+                        if writer.pending_resume:
+                            # Refused: a hello may send it first, else the next grace tries again.
+                            spawn_background(_give_up_on_recovery(pump))
+                        continue
                     pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
                              f"{GATEWAY_RECOVERY_GRACE_S} s: ends as cut off")
                     await writer.finalize(ui_text("gateway_lost_run", writer.lang))
@@ -3104,7 +3116,11 @@ async def _runs_hidden(conn: "_GatewayConnection", sess: str, run: str,
     `lastRunId` once over. The chat's reply can still show active when the
     cron run's first event comes (its settle follows): a row naming that run
     tells; an active row naming none does not. Nor does a row sampled before
-    the run's first event at `at_ms` (a cached row keeps its `snapshotAt`)."""
+    the run's first event at `at_ms` (a cached row keeps its `snapshotAt`).
+    From 2026.12.6 the row names a hidden cron run too; what tells is whether
+    the run's start kept the session's activity, None until its start's row came."""
+    if names_cron_run_in_row(conn.gateway_version):
+        return conn.run_kept_session_activity(sess, run)
     try:
         row = (await conn.send_request("sessions.describe", {"key": sess}, timeout=10)).get("session") or {}
     except Exception as ex:
@@ -3133,11 +3149,43 @@ async def _hidden_cron_run(conn: "_GatewayConnection", sess: str, run: str, pump
         while hidden is None:
             held.append(await pump.queue.get())
             hidden = await _runs_hidden(conn, sess, run, pump.cron_at)
+            if hidden is None and names_cron_run_in_row(conn.gateway_version):
+                # Its start's row never came (a reconnect): text it streams says it is ordinary (a
+                # cron run streams none), else its lane does, before its end.
+                lane = _event_lane(held[-1])
+                if _streams_text(held[-1]):
+                    hidden = False
+                elif lane is not None:
+                    hidden = lane == CRON_RUN_LANE
+                elif _ends_the_kind_wait(held[-1]):
+                    # Neither came (its events were lost): the cron run it would execute decides.
+                    hidden = True
         return await _cron_run_of(conn, sess, run, pump.cron_at) if hidden else None
     finally:
         rest = [pump.queue.get_nowait() for _ in range(pump.queue.qsize())]
         for item in held + rest:
             pump.queue.put_nowait(item)
+
+
+def _streams_text(item: tuple) -> bool:
+    """An assistant text event: a hidden cron run sends none (only its tool events stream)."""
+    kind, payload = item
+    return (kind == _PUMP_EVENT and isinstance(payload, dict) and payload.get("stream") == _STREAM_ASSISTANT
+            and bool((payload.get("data") or {}).get("delta") or (payload.get("data") or {}).get("text")))
+
+
+def _event_lane(item: tuple) -> str | None:
+    """The lane a run's event names (`CRON_RUN_LANE` for a cron execution), else None."""
+    kind, payload = item
+    lane = payload.get("lane") if kind == _PUMP_EVENT and isinstance(payload, dict) else None
+    return lane if isinstance(lane, str) and lane else None
+
+
+def _ends_the_kind_wait(item: tuple) -> bool:
+    """A pump item after which no row will tell a run's kind: its terminal event, or the session's settle."""
+    kind, payload = item
+    return kind == _PUMP_SETTLED or (kind == _PUMP_EVENT and isinstance(payload, dict)
+                                     and _is_terminal_event(payload))
 
 
 async def _running_cron_jobs(conn: "_GatewayConnection", sess: str, run: str, at_ms: float) -> list:

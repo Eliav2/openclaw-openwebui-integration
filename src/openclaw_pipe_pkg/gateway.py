@@ -724,6 +724,7 @@ _ROW_MARKER_TYPE = "_pipe_row"
 # The reply ends there; the rest goes to the steered message's reply.
 _STEERED_MARKER_TYPE = "_pipe_steered"
 _STEERED_MESSAGES_KEPT = 2000  # steered messages remembered per connection
+_RUN_STARTS_KEPT = 2000  # runs' lifecycle-start rows remembered per connection (`run_kept_session_activity`)
 # Turn pump queue items (`writer._turn_pump_loop`).
 _PUMP_EVENT = "event"
 _PUMP_STEERED_IN = "steered_in"
@@ -731,7 +732,9 @@ _PUMP_GAVE_UP = "gave_up"
 _PUMP_SETTLED = "settled"  # the session went idle: its row
 _CHAT_FINAL = "final"
 _PHASE_END = "end"
+_PHASE_START = "start"
 _STREAM_LIFECYCLE = "lifecycle"
+_STREAM_ASSISTANT = "assistant"  # a run's text deltas
 _DISPOSITION_SILENT = "silent"  # `terminalReply.disposition` of a run that ended with a silent reply
 
 
@@ -2031,6 +2034,8 @@ class _GatewayConnection:
         self._wake_turns_bound: dict = {}  # session_key -> wake turn keys given a message
         # session_key -> [{job, start, end}] cron runs heard (`note_cron_event`)
         self._cron_runs: dict = {}
+        # (session_key, run id) -> whether its lifecycle start left the row's `updatedAt` as it was
+        self._run_starts: dict = {}
         self._turn_resolve_lock = asyncio.Lock()
         self._frame_seq: int | None = None
         self._stop_notice_seen = False  # `shutdown` without restartExpectedMs on this socket
@@ -2438,6 +2443,8 @@ class _GatewayConnection:
                 self.row_to_consumers(key, payload)
             if payload.get("hasActiveRun") is False:
                 self._drop_unfollowed_runs(key)
+        if key and payload.get("phase") == _PHASE_START and payload.get("runId"):
+            self._note_run_start(key, payload)
         if key and payload.get("phase") == "message":
             # A rewrite, not an append: no `session.message` follows.
             self.message_rewrites[key] = self.message_rewrites.get(key, 0) + 1
@@ -2605,6 +2612,23 @@ class _GatewayConnection:
             if run["start"] <= at_ms and (run["end"] is None or at_ms <= run["end"]):
                 return run
         return None
+
+    def _note_run_start(self, session_key: str, row: dict) -> None:
+        """A run's lifecycle start stamps the row's `updatedAt` with its `startedAt`, except for a run that
+        keeps the session's activity: from 2026.12.6 a cron execution
+        (session-event-payload-s4VtA7DK.mjs buildGatewaySessionSnapshot: `preserveSessionActivity`)."""
+        started, updated = row.get("startedAt"), row.get("updatedAt")
+        if not (isinstance(started, (int, float)) and isinstance(updated, (int, float))):
+            return
+        self._run_starts[(session_key, row["runId"])] = updated != started
+        if len(self._run_starts) > _RUN_STARTS_KEPT:
+            for stale in list(self._run_starts)[:_RUN_STARTS_KEPT // 2]:
+                del self._run_starts[stale]
+
+    def run_kept_session_activity(self, session_key: str, run_id: str) -> bool | None:
+        """Whether the run's start left the session's activity as it was (a cron execution, 2026.12.6+);
+        None until its start's row came."""
+        return self._run_starts.get((session_key, run_id))
 
     def note_session_id(self, session_key: str, session_id) -> None:
         if session_key and isinstance(session_id, str) and session_id:
