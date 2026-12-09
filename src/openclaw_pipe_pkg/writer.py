@@ -3033,6 +3033,13 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
                 # No recovery run came: end M as cut off (a recovery run would have taken it over).
                 if writer is not None and writer.run_id == run and not writer.closed:
                     writer.awaiting_row = False
+                    if refuses_a_pipe_resume(conn.gateway_version) and writer.resumes < MAX_TURN_RESUMES:
+                        pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
+                                 f"{GATEWAY_RECOVERY_GRACE_S} s: the Pipe resumes it")
+                        writer.resumes += 1
+                        writer.pending_resume = True
+                        await writer._send_resume()
+                        continue
                     pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
                              f"{GATEWAY_RECOVERY_GRACE_S} s: ends as cut off")
                     await writer.finalize(ui_text("gateway_lost_run", writer.lang))

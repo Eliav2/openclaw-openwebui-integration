@@ -14035,6 +14035,37 @@ class GatewayTenRecoveryRoutingTests(_RoutingCase):
         self.assertNotIn("did not continue it", m.get("content", ""))
         self.assertIn("Found it.", m.get("content", ""), "the recovery run wrote into M")
 
+    async def test_on_12_6_the_pipe_resumes_a_crash_the_gateway_refused_after_the_grace(self):
+        """2026.12.6 refuses its startup resume of a Pipe run (operator-run-recovery-D3-rHMlF.mjs
+        admitQueuedSource: "requester-source-unavailable") and says so only in its own log. The
+        refusal asks for a new message with current permissions: after the grace the Pipe sends
+        its resume, and the resumed run writes into M."""
+        self.crash("2026.12.6")
+        sends = []
+
+        async def run_request(conn, method, params, **kw):
+            sends.append((method, params))
+            return {}
+        with mock.patch.object(openclaw_pipe, "GATEWAY_RECOVERY_GRACE_S", 0.05), \
+                mock.patch.object(openclaw_pipe, "_run_request", run_request):
+            await self.restarted("2026.12.6", {})
+            await asyncio.sleep(0.2)
+            await self.spin()
+        mid = turn_message_id(self.key, self.RUN, self.CHAT)
+        self.assertEqual([m for m, _ in sends], [openclaw_pipe.RUN_SEND], sends)
+        self.assertIsNot(self.owui.msgs()[mid].get("done"), True, "the resume goes on: M stays open")
+        resume = sends[0][1]["idempotencyKey"]
+        self.assertIn("-resume-", resume, "keyed to the message it continues")
+        _turn_route_now(self.conn, self.ev(resume, _delta(" Found it.")))
+        _turn_route_now(self.conn, self.ev(resume, {"state": "final"}))
+        self.conn._on_sessions_changed({"sessionKey": self.key, "hasActiveRun": False, "status": "done",
+                                        "lastRunId": resume, "reason": "chat.run.settled"})
+        await self.spin()
+        m = self.owui.msgs()[mid]
+        self.assertIs(m.get("done"), True)
+        self.assertIn("Found it.", m.get("content", ""))
+        self.assertNotIn("did not continue it", m.get("content", ""))
+
     async def test_on_11_3_the_message_waits_for_the_recovery_with_no_grace(self):
         self.crash("2026.11.3")
         with mock.patch.object(openclaw_pipe, "GATEWAY_RECOVERY_GRACE_S", 0.05):

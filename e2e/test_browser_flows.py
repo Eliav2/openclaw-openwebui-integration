@@ -1384,6 +1384,17 @@ def _open_status(page) -> None:
     page.wait_for_selector("#openclaw-status-modal-root", timeout=30_000)
 
 
+# The Pipe's channel judge (`sessions.companion.ask`) asks this. From OpenClaw 2026.12.6 a stack with no
+# utility model has the session's model answer it, so its request carries the thread's new messages too.
+CHANNEL_JUDGE_ASK = "Reply exactly YES or NO"
+
+
+def _turn_requests(marker: str) -> list:
+    """The model requests of the runs whose messages carry `marker`, not the channel judge's."""
+    return [r for r in _fake_llm_requests()
+            if marker in json.dumps(r["request"]) and CHANNEL_JUDGE_ASK not in json.dumps(r["request"])]
+
+
 def _fake_llm_requests() -> list:
     """The scripted model's request log (the stack's E2E_FAKE_LLM_LOG)."""
     # The fake model may be writing its next line right now: a last line without its newline is
@@ -2857,7 +2868,7 @@ def test_an_owners_stop_in_a_followed_thread_aborts_the_threads_own_running_turn
         post(f"E2E_HOLD {hold_token}", root)
 
         def held_requests():
-            return [r for r in _fake_llm_requests() if hold_token in json.dumps(r["request"])]
+            return _turn_requests(hold_token)
         capture.poll(held_requests, bool, "the model's request for the held follow-up")
         assert held_requests()[0]["reply"].get("tool") == "exec", held_requests()[0]["reply"]
         assert [t for t in _to_model(hold_token) if "You follow this channel thread" in t]

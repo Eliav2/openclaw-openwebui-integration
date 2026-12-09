@@ -1424,6 +1424,19 @@ def hides_cron_run_output(version) -> bool:
     return bool(m) and tuple(int(g) for g in m.groups()) >= (2026, 11, 5)
 
 
+# 2026.12.6 admits its startup resume of a cut run only with the original requester's saved sign-in
+# (operator-run-recovery-D3-rHMlF.mjs admitQueuedSource, "requester-source-unavailable"), which a Pipe run's
+# queued source never holds (seen with shared-token and with device-token auth). The refusal is only logged.
+RESUME_REFUSED_FROM = (2026, 12, 6)
+
+
+def refuses_a_pipe_resume(version) -> bool:
+    """True for a Gateway whose startup resume refuses a Pipe run a restart or crash cut, telling no client: a
+    reply no recovery took over in the grace is resumed by the Pipe, a new send with the user's current
+    permissions, as the refusal asks. Unknown versions count as older."""
+    return _version_at_least(version, RESUME_REFUSED_FROM)
+
+
 # 2026.12.6 names a cron run in its session's row like any other run (agent-runner-run-CT09X9Lb.mjs:5059
 # `preserveSessionActivity`, where 2026.12.5 set `projectSessionActive: false`).
 CRON_RUN_IN_ROW_FROM = (2026, 12, 6)
@@ -13999,6 +14012,13 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
                 # No recovery run came: end M as cut off (a recovery run would have taken it over).
                 if writer is not None and writer.run_id == run and not writer.closed:
                     writer.awaiting_row = False
+                    if refuses_a_pipe_resume(conn.gateway_version) and writer.resumes < MAX_TURN_RESUMES:
+                        pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
+                                 f"{GATEWAY_RECOVERY_GRACE_S} s: the Pipe resumes it")
+                        writer.resumes += 1
+                        writer.pending_resume = True
+                        await writer._send_resume()
+                        continue
                     pipe_log(f"  turn writer: {writer.message_id[:8]}... no recovery came in "
                              f"{GATEWAY_RECOVERY_GRACE_S} s: ends as cut off")
                     await writer.finalize(ui_text("gateway_lost_run", writer.lang))
