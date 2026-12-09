@@ -20309,6 +20309,47 @@ class CronResultTurnTests(_RoutingCase):
         self.assertNotIn(self.message_of(), self.new_messages())
         self.assertIn(turn_message_id(self.key, other, self.CHAT), self.new_messages())
 
+    async def test_a_cron_run_its_row_names_is_still_the_cron_run(self):
+        """2026.12.6 names a cron run in its session's row like any other run
+        (agent-runner-run-CT09X9Lb.mjs:5059 `preserveSessionActivity`, where 2026.12.5
+        set `projectSessionActive: false`): active while it runs, last once over.
+        Its prompt and reply stay hidden from chat.history, so the row no longer
+        tells it from an ordinary run. Events in the order 2026.12.6 sent them on CI."""
+        self.conn.gateway_version = "2026.12.6"
+        self.cron("started")
+        self.row = {"status": "running", "hasActiveRun": True, "activeRunIds": [self.RUN],
+                    "lastRunId": "r-earlier"}
+        self.hidden_run(self.RUN, self.START)
+        await self.spin()
+        self.history = {"messages": [self.result("E2E_WAKE_CHAT")]}
+        self.conn._on_session_message({"sessionKey": self.key, "message": self.result("E2E_WAKE_CHAT")})
+        self.row = {"status": "done", "hasActiveRun": False, "activeRunIds": [], "lastRunId": self.RUN}
+        _turn_settled(self.conn, self.key, self.row)
+        await self.spin()
+        self.cron("finished", durationMs=554)
+        await self.spin()
+        msgs = self.new_messages()
+        self.assertEqual(list(msgs), [self.message_of()], msgs)
+        m = msgs[self.message_of()]
+        self.assertEqual((m["content"].strip(), m["done"]), ("E2E_WAKE_CHAT", True))
+
+    async def test_an_ordinary_run_its_row_names_stays_ordinary_with_no_cron_job(self):
+        """2026.12.6: with no cron job into the session, a run that is not the
+        Pipe's (here a child's announce) is an ordinary run, though the row no
+        longer tells."""
+        self.conn.gateway_version = "2026.12.6"
+        other = "0d0d0d0d-0000-4000-8000-00000000000d"
+        self.row = {"status": "running", "hasActiveRun": True, "activeRunIds": [other], "lastRunId": "r-earlier"}
+        _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 700, **_delta("ORDINARY_TEXT")}))
+        await self.spin()
+        self.row = {"status": "done", "hasActiveRun": False, "activeRunIds": [], "lastRunId": other}
+        self.history = _turn_history(run=other)
+        _turn_route_now(self.conn, self.ev(other, {"ts": self.START + 900, "state": "final"}))
+        _turn_settled(self.conn, self.key, self.row)
+        await self.spin()
+        self.assertIn(turn_message_id(self.key, other, self.CHAT), self.new_messages())
+        self.assertEqual(self.conn._cron_runs.get(self.key) or [], [])
+
     async def test_the_settle_of_the_chats_earlier_reply_does_not_end_a_cron_message(self):
         """The session's idle row is about its visible runs: the hidden cron
         run goes on, and what it streams after lands in its message."""

@@ -3104,7 +3104,11 @@ async def _runs_hidden(conn: "_GatewayConnection", sess: str, run: str,
     `lastRunId` once over. The chat's reply can still show active when the
     cron run's first event comes (its settle follows): a row naming that run
     tells; an active row naming none does not. Nor does a row sampled before
-    the run's first event at `at_ms` (a cached row keeps its `snapshotAt`)."""
+    the run's first event at `at_ms` (a cached row keeps its `snapshotAt`).
+    From 2026.12.6 the row names a hidden cron run too: True, and the cron run
+    it would execute decides (`_cron_run_of`)."""
+    if names_cron_run_in_row(conn.gateway_version):
+        return True
     try:
         row = (await conn.send_request("sessions.describe", {"key": sess}, timeout=10)).get("session") or {}
     except Exception as ex:

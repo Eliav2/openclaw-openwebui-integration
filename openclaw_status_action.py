@@ -1418,6 +1418,17 @@ def hides_cron_run_output(version) -> bool:
     return bool(m) and tuple(int(g) for g in m.groups()) >= (2026, 11, 5)
 
 
+# 2026.12.6 names a cron run in its session's row like any other run (agent-runner-run-CT09X9Lb.mjs:5059
+# `preserveSessionActivity`, where 2026.12.5 set `projectSessionActive: false`).
+CRON_RUN_IN_ROW_FROM = (2026, 12, 6)
+
+
+def names_cron_run_in_row(version) -> bool:
+    """True for a Gateway whose session row shows a hidden cron run as active, then as last: the row no
+    longer tells it from an ordinary run, the heard or listed cron run does. Unknown versions count as older."""
+    return _version_at_least(version, CRON_RUN_IN_ROW_FROM)
+
+
 def cron_execution_id(job: str, start_ms) -> str:
     """The Gateway's id of one cron job run (run-id-Be9gQ-r9.mjs createCronExecutionId)."""
     return f"cron:{job}:{int(start_ms)}"
