@@ -9744,8 +9744,9 @@ def _subagent_row(row, task_text=None, latest=None):
         "error": _subagent_error(run_error, row.get("lastRunError")),
         "childSessionKey": row["key"],
         "startedAt": row.get("startedAt"),
-        # No end time kept: stop at the last update.
-        "endedAt": row.get("endedAt") or (None if live else row.get("updatedAt")),
+        # Live: none, though the row can carry its run's end before its status says so. No end
+        # time kept: stop at the last update.
+        "endedAt": None if live else (row.get("endedAt") or row.get("updatedAt")),
     }
 
 
