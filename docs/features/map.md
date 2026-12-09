@@ -26,9 +26,9 @@ Under the map, the stops as a list, in order:
 - Each with the place the geocoder matched, the agent's note when it gave one, and a **Copy** button for the coordinates. The page has no links: the coordinates are for pasting into your own maps app.
 - A stop the geocoder could not find is named under the list instead of being dropped silently.
 
-<img src="../img/map-stops-light.png" alt="The end of the stop list: stop 7, São Jorge Castle, with its note, matched address, coordinates and a Copy button; stop 8, Miradouro da Senhora do Monte, whose button reads Copied; under them, Not placed: Tia Rosa's fado room (not found), and the map data credits" width="320">
+<img src="../img/map-stops-light.png" alt="The end of the reply: stop 8, Miradouro da Senhora do Monte, with its note, matched address and coordinates, its button reading Copied; under it Not placed: Tia Rosa's fado room (not found), and the map data credits; below the map's page, the agent's words, its map call folded as one line, and its answer referring to the stops by number" width="320">
 
-_The end of the stop list: stop 8 just copied, and the one stop the geocoder could not place._
+_The end of the map: stop 8 just copied and the one stop the geocoder could not place, then the agent's words under the map._
 
 Without WebGL, or when the map tiles cannot load, a drawing of the stops and the routes stays in place of the map, and the list under it works as before:
 
