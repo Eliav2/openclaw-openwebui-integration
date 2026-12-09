@@ -409,6 +409,30 @@ _INBOUND_META_RE = re.compile(
     r"\A\s*[A-Z][^\n]{0,80}\(untrusted metadata\):[ \t]*\n```[^\n]*\n.*?\n```[ \t]*(?:\n+|\Z)", re.S)
 
 
+# The Pipe's own block among them (`_owui_chat_send_params`), its JSON in group 1.
+_PIPE_META_RE = re.compile(r"\A\s*Conversation info \(untrusted metadata\):[ \t]*\n```[^\n]*\n(.*?)\n```", re.S)
+
+
+def _sent_internal(text: str) -> str | None:
+    """The mark (`_internal_type`) the Pipe's block in front of a stored user turn carries: None for a typed
+    send, else its type. INTERNAL_UNKNOWN without a block to read: never claimed as typed (ELI-593)."""
+    while True:
+        m = _INBOUND_META_RE.match(text or "")
+        if not m:
+            return INTERNAL_UNKNOWN
+        block = _PIPE_META_RE.match(m.group(0))
+        try:
+            meta = json.loads(block.group(1)) if block else None
+        except ValueError:
+            meta = None
+        if isinstance(meta, dict) and meta.get("source") == OWUI_SOURCE:
+            if meta.get("internal") is not True:
+                return None
+            kind = meta.get("internal_type")
+            return kind if isinstance(kind, str) else ""
+        text = text[m.end():]
+
+
 def _strip_inbound_meta(text: str) -> str:
     """`text` without the metadata blocks in front of it."""
     while True:
@@ -1242,6 +1266,8 @@ class _TurnWriter:
         self.request: str | None = None  # the user's message M answers, quoted by a resume
         self.request_attachments = 0    # its images or files, which a resume cannot carry
         self.request_read = False       # read from the transcript (a limit resume reads it once)
+        self.request_internal: str | None = None   # its mark (`_internal_type`), read with it (ELI-593)
+        self.request_internal_read = False
         self.awaiting_row = False       # kept open for a Gateway recovery
         self.holds_for_resume = False   # a run with no turn may be its resume (rule F): `end` waits for the verdict
         self.held_end: tuple | None = None   # the row an `end` held back meanwhile, replayed if the run is not its resume
@@ -1911,16 +1937,17 @@ class _TurnWriter:
         if self.pending_resume and not self.closed:
             await self._send_resume(**self.resume_args)
 
-    async def _run_request(self) -> tuple[str | None, int]:
-        """(text, attachments) of the user's message M answers: the first
-        non-resume user turn naming M. (None, 0) when unreadable."""
+    async def _run_request(self) -> tuple[str | None, int, str | None]:
+        """(text, attachments, mark) of the user's message M answers: the first non-resume user turn naming M.
+        The mark is the one its send carried (`_sent_internal`), so a send that carried several messages, an
+        internal one among them, stays marked. (None, 0, INTERNAL_UNKNOWN) when unreadable."""
         try:
             hist = await self.conn.session_history(self.session_key, limit=RUN_HISTORY_LIMIT)
         except Exception as ex:
             pipe_log(f"  turn writer: chat.history for the resume failed: {ex!r}")
-            return None, 0
+            return None, 0, INTERNAL_UNKNOWN
         messages = (hist or {}).get("messages") or []
-        for m in messages:
+        for at, m in enumerate(messages):
             run = _history_user_run_id(m)
             if not run or not (run in self.runs or run_message_id(
                     self.session_key, self.chat_id, run, messages) == self.message_id):
@@ -1932,6 +1959,7 @@ class _TurnWriter:
             text = content if isinstance(content, str) else "".join(
                 str(b.get("text") or "") for b in blocks
                 if isinstance(b, dict) and b.get("type") == "text")
+            internal = _sent_internal(text)
             text = _strip_inbound_meta(text)
             # The Gateway stores an Open WebUI image turn's images in `__openclaw.media`.
             media = (m.get("__openclaw") or {}).get("media")
@@ -1940,8 +1968,13 @@ class _TurnWriter:
             if text.lstrip().startswith(RESUME_DIRECTIVE_PREFIX):
                 continue
             if text.strip() or attachments:
-                return text, attachments
-        return None, 0
+                if internal == INTERNAL_UNKNOWN:
+                    # claude-cli keeps the bare prompt here and the block on its imported copy after it.
+                    copy = next((c for c in messages[at + 1:] if _copy_of(c, m)), None)
+                    if copy is not None:
+                        internal = _sent_internal((_history_item(copy) or {}).get("text", ""))
+                return text, attachments, internal
+        return None, 0, INTERNAL_UNKNOWN
 
     def _limit_parkable(self) -> bool:
         """A reply of a saved chat's message, which a usage limit may park: the
@@ -1990,11 +2023,16 @@ class _TurnWriter:
 
     async def _send_resume(self, limit: bool = False, key: str | None = None) -> None:
         """`limit`: the resume after a usage limit (ELI-556), else after a restart."""
-        if (not self.request and not self.request_attachments) or (limit and not self.request_read):
-            # A limit park saved the text only: its attachments are read here (ELI-556).
-            text, self.request_attachments = await self._run_request()
-            self.request = self.request or text
-            self.request_read = True
+        need_text = (not self.request and not self.request_attachments) or (limit and not self.request_read)
+        if need_text or not self.request_internal_read:
+            # The quoted send's mark is read with it, also for a request the Pipe handed over (ELI-593).
+            text, attachments, self.request_internal = await self._run_request()
+            self.request_internal_read = True
+            if need_text:
+                # A limit park saved the text only: its attachments are read here (ELI-556).
+                self.request_attachments = attachments
+                self.request = self.request or text
+                self.request_read = True
         if limit:
             directive = _limit_resume_directive(self.request, self.request_attachments,
                                                 self.renderer.visible_text)
@@ -2006,7 +2044,7 @@ class _TurnWriter:
             resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
                 session_key=self.session_key, message=directive, idempotency_key=key,
                 owui_chat_id=self.chat_id, owui_user_id=self.user_id,
-                thinking=self.thinking), timeout=30)
+                thinking=self.thinking, internal=self.request_internal), timeout=30)
         except Exception as ex:
             pipe_log(f"  turn writer: resume refused ({ex}); sending it on the next hello")
             # Sent again as this resume: a limit one keeps its directive and its key.

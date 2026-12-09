@@ -437,7 +437,7 @@ class FireTests(_LimitCase):
 
     async def test_an_image_the_resume_cannot_carry_is_named(self):
         async def run_request():
-            return "", 1
+            return "", 1, None
         with mock.patch.object(_TurnWriter, "_run_request", lambda self: run_request()):
             await ocp._limit_fire(self.conn, self.state, self.rec(user_message_id="q1", user_ts=90, text=""))
         (params,) = self.sent

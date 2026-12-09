@@ -525,6 +525,21 @@ def _model_runtime(model_key, state_dir: str = ""):
                  if isinstance(m, dict) and m.get("key") == key), None)
 
 
+
+def _merged_internal(a: str | None, b: str | None) -> str | None:
+    """The provenance of one send that carries messages of provenance `a` and `b`: typed only when both are typed;
+    else internal (fail closed: a relayed message must never pass as typed), with the type when they agree."""
+    if a is None and b is None:
+        return None
+    if a is None or b is None or a == b:
+        return a if b is None else b
+    return "mixed"
+
+
+# The `source` of the Pipe's Conversation info block: the message came through Open WebUI.
+OWUI_SOURCE = "openwebui"
+
+
 def _owui_chat_send_params(
     session_key: str,
     message: str,
@@ -533,7 +548,10 @@ def _owui_chat_send_params(
     owui_user_id: str | None,
     attachments: list | None = None,
     thinking: str | None = None,
+    internal: str | None = None,
 ) -> dict:
+    """`internal`: the user turn's type when Open WebUI marks it internal (`_internal_type`; "" for none),
+    stated in the metadata block so a gate reading it knows the user did not type it (ELI-593)."""
     params = dict(
         sessionKey=session_key,
         message=message,
@@ -547,17 +565,26 @@ def _owui_chat_send_params(
     if owui_chat_id:
         metadata = {
             "chat_id": owui_chat_id,
-            "source": "openwebui",
+            "source": OWUI_SOURCE,
         }
         if owui_user_id and owui_user_id != "unknown":
             metadata["user_id"] = owui_user_id
-        params["systemProvenanceReceipt"] = "\n".join([
-            "Conversation info (untrusted metadata):",
-            "```json",
-            json.dumps(metadata, ensure_ascii=False, indent=2),
-            "```",
-        ])
+        if internal is not None:
+            metadata["internal"] = True
+            if internal:
+                metadata["internal_type"] = internal
+        params["systemProvenanceReceipt"] = _provenance_receipt(metadata)
     return params
+
+
+def _provenance_receipt(metadata: dict) -> str:
+    """The Conversation info block the Gateway puts in front of the message (`systemProvenanceReceipt`)."""
+    return "\n".join([
+        "Conversation info (untrusted metadata):",
+        "```json",
+        json.dumps(metadata, ensure_ascii=False, indent=2),
+        "```",
+    ])
 
 
 def _resolved_model_key(patch_resp: dict) -> str | None:
@@ -3298,7 +3325,7 @@ class _GatewayConnection:
                             reply: dict | None = None,
                             waiting: list | None = None,
                             attachments: list | None = None,
-                            on_stop=None) -> None:
+                            on_stop=None, internal: str | None = None) -> None:
         """Park a cancelled reply's unfinished business for the next message.
 
         OWUI cancels the same way for Stop and Send now, so the turn is parked
@@ -3325,6 +3352,10 @@ class _GatewayConnection:
             if previous["task"] is not None:
                 previous["task"].cancel()
             previous["resolved"].set()
+            # A mark counts only with the messages it describes: an already-sent run parks none.
+            internal = _merged_internal(
+                previous.get("internal") if previous["carried"] or previous["attachments"] else None,
+                internal if carried or attachments else None)
             carried = list(previous["carried"]) + list(carried)
             attachments = list(previous["attachments"]) + list(attachments or [])
             waiting = list(previous["waiting"]) + [
@@ -3347,7 +3378,7 @@ class _GatewayConnection:
             self.unregister_run_target(session_key, run_id)
             self.mark_delivered_live(session_key, run_id)
 
-        entry = {"run_id": run_id, "queue": queue, "carried": list(carried),
+        entry = {"run_id": run_id, "queue": queue, "carried": list(carried), "internal": internal,
                  "attachments": list(attachments or []),
                  "send_stop": send_stop, "task": None,
                  "resolved": asyncio.Event(), "run_text": run_text, "reply": reply,
@@ -3500,7 +3531,7 @@ class _GatewayConnection:
                 "carried": list(entry["carried"]),
                 "attachments": list(entry["attachments"]),
                 "waiting": list(entry["waiting"]),
-                "run_text": entry.get("run_text")}
+                "run_text": entry.get("run_text"), "internal": entry.get("internal")}
 
     def seed_run_renderer(self, session_key: str, run_id: str,
                           queue: asyncio.Queue,

@@ -93,6 +93,10 @@ def _channel_id_of(chat_id) -> "str | None":
     return None
 
 
+# The mark of a follow-up turn, which quotes a channel thread's messages (ELI-593).
+INTERNAL_CHANNEL = "channel"
+
+
 def _channel_session_key(agent_id: str, channel_id: str, root_id: str) -> str:
     return f"agent:{agent_id}:openwebui:channel:{channel_id}:thread:{root_id}"
 
@@ -329,10 +333,12 @@ async def _channel_judge(conn, session_key: str, tail: str, *, owner: bool,
 
 
 async def _channel_run(conn, session_key: str, message: str, idempotency_key: str,
-                       *, owner: bool, still_needed=None, immediate: bool = False) -> "tuple[str, str | None]":
+                       *, owner: bool, still_needed=None, immediate: bool = False,
+                       receipt: str | None = None) -> "tuple[str, str | None]":
     """Run one follow-up turn: ("started", text), or ("taken" | "covered" |
     "failed", None). `immediate` (a `/stop`, which has to reach the run going on): no send lock, no wait
-    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`."""
+    for the thread to be idle, and the wait for the reply is bounded by `_CHANNEL_STOP_REPLY_S`.
+    `receipt`: the Conversation info block the send carries (`_provenance_receipt`)."""
     # A send into a running turn is merged into it and never ends, so wait for
     # the session's run under the send lock first.
     async with (contextlib.nullcontext() if immediate else conn.send_section(session_key)):
@@ -348,9 +354,10 @@ async def _channel_run(conn, session_key: str, message: str, idempotency_key: st
         queue = conn.register_consumer(session_key, idempotency_key)
         run_id = idempotency_key
         try:
-            resp = await _run_request(conn, RUN_SEND, dict(
-                sessionKey=session_key, message=message, idempotencyKey=idempotency_key),
-                timeout=30, owner=owner)
+            params = dict(sessionKey=session_key, message=message, idempotencyKey=idempotency_key)
+            if receipt:
+                params["systemProvenanceReceipt"] = receipt
+            resp = await _run_request(conn, RUN_SEND, params, timeout=30, owner=owner)
         except Exception as ex:
             conn.unregister_consumer(session_key, run_id, queue=queue)
             pipe_log(f"[channels] follow-up send failed: {ex}")
@@ -558,8 +565,11 @@ async def _channel_follow_up(conn, valves, state_dir: str, root: str, thread: di
                                                  still_needed=still_needed, mark=mark, post=post)
     limit = int(getattr(valves, "CHANNEL_CONTEXT_LIMIT", 50) or 50)
     text = _channel_block(since, names, limit, "Thread messages since your last turn") + "\n\n" + _CHANNEL_FOLLOW_NOTE
+    # The thread's messages are quoted, not one user's typed words: marked internal (ELI-593).
+    receipt = _provenance_receipt({"channel_id": channel_id, "source": OWUI_SOURCE,
+                                   "internal": True, "internal_type": INTERNAL_CHANNEL})
     status, final = await _channel_run(conn, key, text, f"chanfollow-{newest['id']}", owner=owner,
-                                       still_needed=still_needed)
+                                       still_needed=still_needed, receipt=receipt)
     if status in ("taken", "covered"):
         mark(judged=newest["created_at"])
         return status

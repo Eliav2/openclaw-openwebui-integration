@@ -3,6 +3,7 @@
 turn content, the watcher, its judge and one claim per message."""
 
 import asyncio
+import json
 import os
 import tempfile
 import time
@@ -546,6 +547,7 @@ class OwnerCommandTests(ChannelCase):
         self.assertEqual(restricted.methods(), ["chat.send"], "the judge was asked")
         send = dict(restricted.requests)["chat.send"]
         self.assertEqual(send["message"], "/think high")
+        self.assertNotIn("systemProvenanceReceipt", send, "the owner typed the command")
         self.assertEqual(send["idempotencyKey"], "chanfollow-c")
         self.assertEqual(send["sessionKey"], _channel_session_key("main", CID, ROOT))
         (channel_id, root, user, model_id, _name, text), = self.posted
@@ -768,6 +770,18 @@ class FollowUpTests(ChannelCase):
         self.assertEqual(send["sessionKey"], _channel_session_key("main", CID, ROOT))
         self.assertIn(f"Bob ({BOB}): and for 4 people?", send["message"])
         self.assertEqual(self.state()["threads"][ROOT]["cursor"], 10 * S)
+
+    async def test_the_follow_up_says_it_quotes_the_thread_not_a_typed_message(self):
+        """ELI-593 (W8 on #460): the turn quotes several people's messages, so its block says internal, whichever
+        connection sends it (the restricted one moves the block into the message)."""
+        conn = FakeRunConn("started", [final("ok")], companion="YES")
+        await self.follow_up(conn)
+        send = dict(conn.requests)["chat.send"]
+        block = send.get("systemProvenanceReceipt") or send["message"]
+        self.assertTrue(block.startswith("Conversation info (untrusted metadata):\n```json\n"), block[:80])
+        meta = json.loads(block.split("```json\n", 1)[1].split("\n```", 1)[0])
+        self.assertEqual((meta["internal"], meta["internal_type"], meta["channel_id"]),
+                         (True, openclaw_pipe.INTERNAL_CHANNEL, CID))
 
     async def test_judge_no_runs_nothing_and_keeps_the_message_for_the_next_turn(self):
         conn = FakeRunConn("started", [final("never")], companion="NO")

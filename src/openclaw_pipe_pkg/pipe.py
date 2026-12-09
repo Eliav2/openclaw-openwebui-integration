@@ -479,6 +479,9 @@ class _TurnState:
     note_only: bool = False
     embeds: list = field(default_factory=list)   # the whole `embeds` this reply last sent: a continuation keeps them
     limit_parked: bool = False
+    # The provenance of `unsent` (`_internal_type`): None typed, else the internal type; kept when it is
+    # parked, carried or handed on, so a message never changes provenance with its owner (ELI-593).
+    internal: str | None = None
     parent: object = None   # the outer reply's state, for a reply run again inside it
 
 
@@ -1052,14 +1055,16 @@ class Pipe:
     async def _pipe_impl(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
                    __task__=None, __task_body__=None, _initial_visible_text="",
-                   _send_texts=None, _waiting=None, _send_attachments=None, _turn=None):
+                   _send_texts=None, _waiting=None, _send_attachments=None, _turn=None,
+                   _send_internal=None):
         """One reply: a cancel or close at any point hands what it still owes to
         the next message (`park_cancelled_turn`). `_pipe_turn` parks for itself
         while streaming; this catches every other point. OWUI ends a reply by
         cancelling its task or closing the generator.
 
         `_send_texts`, `_waiting`, `_send_attachments`: carried-over messages to
-        send instead of this request's text. `_turn`: the reply's state, kept by a caller that
+        send instead of this request's text, and `_send_internal` their mark (`_internal_type`): the request's
+        own meta does not describe messages carried in from another one. `_turn`: the reply's state, kept by a caller that
         needs to know how it ended (a kept message run again, `_pending_run`).
         """
         turn = _turn if _turn is not None else _TurnState(waiting=list(_waiting or []))
@@ -1097,6 +1102,7 @@ class Pipe:
                 __task_body__=__task_body__,
                 _initial_visible_text=_initial_visible_text,
                 _send_texts=_send_texts, _send_attachments=_send_attachments, turn=turn,
+                _send_internal=_send_internal,
             )) as turn_gen:
                 async for item in turn_gen:
                     yield item
@@ -1116,7 +1122,7 @@ class Pipe:
                 turn.conn.park_cancelled_turn(
                     turn.session_key, turn.run_id, turn.queue, turn.unsent,
                     float(getattr(self.valves, "INTERRUPT_GRACE_SECONDS", 0) or 0),
-                    attachments=turn.attachments,
+                    attachments=turn.attachments, internal=turn.internal,
                     send_stop=self.valves.SEND_STOP_ON_CANCEL,
                     run_text=turn.run_text,
                     settle=functools.partial(
@@ -1131,7 +1137,7 @@ class Pipe:
     async def _pipe_turn(self, body, __event_emitter__, __event_call__=None,
                    __user__=None, __metadata__=None, __request__=None,
                    __task__=None, __task_body__=None, _initial_visible_text="",
-                   _send_texts=None, _send_attachments=None, turn=None):
+                   _send_texts=None, _send_attachments=None, turn=None, _send_internal=None):
         """One reply over the shared persistent WS connection.
         `_initial_visible_text` seeds the snapshot for the thinking-rejection
         retry, so its note persists on reload.
@@ -1139,7 +1145,7 @@ class Pipe:
         state = _PipeTurn(
             self, body, __event_emitter__, __event_call__, __user__, __metadata__,
             __request__, __task__, __task_body__, _initial_visible_text, _send_texts, turn,
-            _send_attachments)
+            _send_attachments, _send_internal)
         async with contextlib.aclosing(state.run()) as items:
             async for item in items:
                 yield item
@@ -1149,9 +1155,12 @@ class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
 
+    # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
+    internal_type: str | None = None
+
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
-                 _initial_visible_text, _send_texts, turn, _send_attachments=None):
+                 _initial_visible_text, _send_texts, turn, _send_attachments=None, _send_internal=None):
         # The agent was told an unanswered secret never came (once per reply).
         self.secret_not_received_sent = False
         self.pipe = pipe
@@ -1169,6 +1178,7 @@ class _PipeTurn:
         self._initial_visible_text = _initial_visible_text
         self._send_texts = _send_texts
         self._send_attachments = _send_attachments
+        self._send_internal = _send_internal
         self.turn = turn
         self.ended = False
         self._our_run_id = None
@@ -1210,6 +1220,11 @@ class _PipeTurn:
                     await self.save_final_statuses()
                 finally:
                     _secret_asker_leave(self)
+
+    def _chat_send_params(self, **kw) -> dict:
+        """This turn's `chat.send` params: its session and chat, and the user turn's internal mark."""
+        return _owui_chat_send_params(session_key=self.session_key, owui_chat_id=self.owui_origin_chat_id,
+                                      owui_user_id=self.owui_origin_user_id, internal=self.internal_type, **kw)
 
     async def prepare(self):
         """The message, connection, session key, a cancelled run to take over,
@@ -1272,7 +1287,16 @@ class _PipeTurn:
         # Regenerate of a reply to another session's message (ELI-589): its user turn is the Pipe's
         # inter-session row. The session already has that message; sending the row again would give
         # the agent another chat's words as this user's. Nothing is sent; the reply says why.
-        if await _answers_an_inter_session_row(self.__metadata__ or {}):
+        user_turn_meta = await _user_turn_meta(self.__metadata__ or {})
+        # A message Open WebUI marks internal is no one's typed words: the agent is told so (ELI-593).
+        # A meta that could not be read is "unknown": never claimed as typed.
+        self.internal_type = _internal_type(user_turn_meta)
+        if self._send_texts is not None:
+            # Carried messages keep the mark they came with (a thinking retry, an adopted run's continuation).
+            self.internal_type = _merged_internal(self.internal_type, self._send_internal)
+        if self.turn is not None:
+            self.turn.internal = self.internal_type
+        if (user_turn_meta or {}).get(ROW_META_MARK):
             pipe_log("Regenerate of a reply to another session's message: nothing sent to the agent")
             yield REGENERATE_ROW_NOTE
             self.ended = True
@@ -1386,6 +1410,7 @@ class _PipeTurn:
 
         if self.turn is None:
             self.turn = _TurnState()
+        self.turn.internal = self.internal_type
         self.turn.conn = self.conn
         self.turn.session_key = self.session_key
         self.turn.chat_id = self.owui_origin_chat_id
@@ -1465,6 +1490,8 @@ class _PipeTurn:
             self.turn.waiting = claimed.get("waiting", []) + self.turn.waiting
             if claimed["carried"]:
                 self.turn.unsent = claimed["carried"] + self.turn.unsent
+                # One send carries both: it is typed only when both were (fail closed).
+                self.internal_type = self.turn.internal = _merged_internal(claimed.get("internal"), self.internal_type)
                 self.turn.attachments = claimed.get("attachments", []) + self.turn.attachments
                 pipe_log(
                     f"  carrying {len(claimed['carried'])} unsent message(s) "
@@ -1725,6 +1752,9 @@ class _PipeTurn:
         later = next((w for w in reversed(waiters) if w.turn.reply["message_id"] != mine), None)
         if later is None or any(w.requested_thinking != self.requested_thinking for w in waiters):
             return False
+        # A relayed message and a typed one never go as one send: each keeps its provenance (ELI-593).
+        if later.internal_type != self.internal_type:
+            return False
         at_text = getattr(later, "handed_texts", 0)
         at_image = getattr(later, "handed_images", 0)
         later.turn.unsent[at_text:at_text] = self.turn.unsent
@@ -1845,13 +1875,10 @@ class _PipeTurn:
             # the turn writer, which would take over the message mid-stream.
             self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
             self.conn.sent_settings[self.session_key] = (self.model_override, self.requested_thinking)
-            send_params = _owui_chat_send_params(
-                session_key=self.session_key,
+            send_params = self._chat_send_params(
                 message=_with_system_note(self.system_note,
                                           "\n\n".join(t for t in self.turn.unsent if t)),
                 idempotency_key=idempotency_key,
-                owui_chat_id=self.owui_origin_chat_id,
-                owui_user_id=self.owui_origin_user_id,
                 attachments=_numbered_attachments(
                     self.turn.attachments, combined=len(self.turn.unsent) > 1),
                 thinking=self.resolved_thinking,
@@ -2516,6 +2543,7 @@ class _PipeTurn:
         self.turn.parked = True
         self.conn.park_cancelled_turn(
             self.session_key, self.our_run_id, self.queue, self.turn.unsent, grace_s,
+            internal=self.turn.internal,
             send_stop=self.pipe.valves.SEND_STOP_ON_CANCEL,
             attachments=self.turn.attachments,
             run_text={"received": self.renderer.received,
@@ -2812,7 +2840,7 @@ class _PipeTurn:
                 __task__=self.__task__, __task_body__=self.__task_body__,
                 _initial_visible_text=self.visible_message_text,
                 _send_texts=send_texts, _waiting=waiting,
-                _send_attachments=send_attachments,
+                _send_attachments=send_attachments, _send_internal=self.internal_type,
                 _turn=_TurnState(waiting=list(waiting or []), parent=self.turn),
             )) as continuation:
                 async for item in continuation:
@@ -2930,7 +2958,7 @@ class _PipeTurn:
                     __task__=self.__task__, __task_body__=self.__task_body__,
                     _initial_visible_text=self.visible_message_text,
                     _send_texts=self.sent_texts,
-                    _send_attachments=self.sent_attachments,
+                    _send_attachments=self.sent_attachments, _send_internal=self.internal_type,
                     _turn=_TurnState(parent=self.turn),
                 )) as retry:
                     async for item in retry:
@@ -3047,11 +3075,10 @@ class _PipeTurn:
             key = f"msg-{self.chat_id}-resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
-                resp = await _run_request(self.conn, RUN_SEND, _owui_chat_send_params(
-                    session_key=self.session_key, message=_with_system_note(
+                resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(
+                    message=_with_system_note(
                         self.system_note, _resume_directive(self.visible_message_text, self.text)),
-                    idempotency_key=key, owui_chat_id=self.owui_origin_chat_id,
-                    owui_user_id=self.owui_origin_user_id, thinking=self.resolved_thinking), timeout=30)
+                    idempotency_key=key, thinking=self.resolved_thinking), timeout=30)
             except Exception as ex:
                 # The Gateway is closing: its next hello reads the row again.
                 self.conn.unregister_consumer(self.session_key, key, queue=resume_queue)
