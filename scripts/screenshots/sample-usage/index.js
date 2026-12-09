@@ -20,9 +20,12 @@
 // - A `deploy_release` tool that a `before_tool_call` hook holds for a plugin
 //   approval, as a plugin guards a sensitive action, for the approval card.
 // - A `map` tool and its `map.get` method, standing in for the Gateway plugin
-//   `map` (gateway-plugins/map in the openclaw-workspace repo): every call
-//   answers with the map in MAP_FILE, which that plugin made from real
-//   lookups, so the map scenes need no geocoder or router on the runner.
+//   `map` (gateway-plugins/map in the openclaw-workspace repo): every call,
+//   whatever its arguments, answers with the one map in MAP_FILE, which that
+//   plugin made from real lookups, so the map scenes need no geocoder or
+//   router on the runner. `map.get` serves that map by its id; any other id
+//   gets {ok: false, error}, as the plugin's store answers an unknown id (the
+//   plugin also refuses an id that is not 16 hex characters; this does not).
 import { readFileSync } from "node:fs";
 import { emitAgentEvent } from "openclaw/plugin-sdk/agent-harness-runtime";
 

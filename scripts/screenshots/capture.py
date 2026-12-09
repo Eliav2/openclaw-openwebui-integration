@@ -635,7 +635,7 @@ MAP_ASK = "Plan two days in Lisbon on foot, with a map"
 MAP_DONE = "send me its street"
 MAP_FRAME = ".chat-assistant iframe"
 MAP_STOPS = 8              # the stops the map plugin placed (a ninth was not found)
-MAP_STOPS_SHOWN = 2        # the last stops in the map-stops shot
+MAP_STOPS_SHOWN = 1        # the last stops in the map-stops shot, above the agent's words
 MAP_TILES_HOST = "tiles.openfreemap.org"
 MAP_WAIT_MS = 60_000       # the MapLibre script, the style and the tiles, loaded live
 MAP_CLIP_MARGIN_PX = 8
@@ -1727,17 +1727,24 @@ class Scenes:
             "x": 0, "y": top["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
             "height": bottom["y"] + bottom["height"] - top["y"] + 2 * MAP_CLIP_MARGIN_PX})
 
-        # The last stops, the Copy of the last one tapped, the stop the geocoder could not place.
+        # The last stops, the stop the geocoder could not place, and under the map's page the agent's
+        # words (Open WebUI shows a message's embeds before its text); the Copy of the last stop tapped.
+        words = f"""() => {{
+          const p = [...{LAST_ASSISTANT}.querySelectorAll('p')].find(e => e.textContent.includes({json.dumps(MAP_DONE)}));
+          return p ? p.getBoundingClientRect().bottom : null;
+        }}"""
+        assert page.evaluate(words) is not None, "the agent's words are not under the map"
+        scroll_chat(page, page.evaluate(words) + MAP_COMPOSER_GAP_PX - composer_top(page))
         stops = frame.locator("li.stop")
         last = stops.nth(stops.count() - 1)
+        first = stops.nth(stops.count() - MAP_STOPS_SHOWN).bounding_box()
+        top, bottom = first["y"] - MAP_CLIP_MARGIN_PX, page.evaluate(words) + MAP_CLIP_MARGIN_PX
+        nav = page.evaluate("() => { const n = document.querySelector('nav'); return n ? n.getBoundingClientRect().bottom : 0; }")
+        assert top >= nav, f"the last stops and the agent's words do not fit between the top bar and the composer ({top:.0f} < {nav:.0f})"
         last.locator("button.copy").tap()
         last.locator("button.copy", has_text="Copied").wait_for(timeout=5_000)
         coords = last.locator("button.copy").get_attribute("data-coords")
-        first = stops.nth(stops.count() - MAP_STOPS_SHOWN).bounding_box()
-        foot = frame.locator(".foot").bounding_box()
-        self.s.shot(page, "map-stops", clip={
-            "x": 0, "y": first["y"] - MAP_CLIP_MARGIN_PX, "width": PHONE["viewport"]["width"],
-            "height": foot["y"] + foot["height"] - first["y"] + 2 * MAP_CLIP_MARGIN_PX})
+        self.s.shot(page, "map-stops", clip={"x": 0, "y": top, "width": PHONE["viewport"]["width"], "height": bottom - top})
         pasted = page.evaluate("() => navigator.clipboard.readText()")
         print(f"  clipboard after Copy: {pasted!r}", flush=True)
         assert pasted == coords, f"Copy put {pasted!r} on the clipboard, not {coords!r}"

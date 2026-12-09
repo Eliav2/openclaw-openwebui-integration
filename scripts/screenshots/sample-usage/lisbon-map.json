@@ -1,5 +1,5 @@
 {
- "_comment": "A map exactly as the real Gateway plugin `map` (gateway-plugins/map in the openclaw-workspace repo) made it on 2026-12-09 from `input`: its buildMap() with live Photon and OSRM lookups. `result` is what the agent's tool call returns, `geometry` what map.get returns. The screenshot stack serves it with no network for the lookups (index.js); the browser still loads MapLibre and the OpenFreeMap tiles live.",
+ "_comment": "The output of the real Gateway plugin `map` (gateway-plugins/map in the openclaw-workspace repo, commit e42304cb) for `input`, made on 2026-12-09 by calling its lib/map.js buildMap() with its own geocode() and route() against the live Photon, Nominatim and OSRM servers, and its own map id (randomBytes(MAP_ID_BYTES)). Two things differ from the plugin running in a Gateway: the User-Agent names this repository instead of the plugin's default contact, and the lookup cache was in memory. Nothing in `result` or `geometry` was edited by hand. `result` is what the agent's tool call returns, `geometry` what map.get returns. The screenshot stack serves it with no geocoding or routing (index.js); the browser still loads MapLibre and the OpenFreeMap tiles live.",
  "input": {
   "title": "Lisbon, two days on foot",
   "stops": [
@@ -58,7 +58,7 @@
   }
  },
  "result": {
-  "mapId": "5a1b0c2d3e4f6071",
+  "mapId": "2fbb26765449d404",
   "title": "Lisbon, two days on foot",
   "stops": [
    {
