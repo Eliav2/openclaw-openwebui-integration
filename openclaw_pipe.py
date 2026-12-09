@@ -10339,6 +10339,10 @@ class MapSpec(TypedDict):
 MAP_TOOL_NAME = "map"
 MAP_GET_METHOD = "map.get"
 MAP_GET_TIMEOUT_S = 5
+# While a reply streams, a map that cannot be fetched is asked again at most this many times, this far
+# apart (every ask can cost MAP_GET_TIMEOUT_S, and the stream waits for it); the reply's end asks once more.
+MAP_STREAM_TRIES = 3
+MAP_RETRY_S = 15
 _MAP_ID_RE = re.compile(r'"mapId"\s*:\s*"([0-9a-f]{16})"')
 
 MAPLIBRE_VERSION = "5.6.0"
@@ -10368,11 +10372,13 @@ _SVG_WIDTH, _SVG_HEIGHT, _SVG_PAD = 600, 340, 34
 _SVG_MAX_ROUTE_POINTS = 400
 _SVG_STOP_RADIUS = 20
 _SVG_STOP_FONT = 22
+_MAX_LAT, _MAX_LON = 90, 180
 _POLYLINE_FACTOR = 100000
 _POLYLINE_CHUNK_BITS = 5
 _POLYLINE_CHUNK_MASK = 0x1F
 _POLYLINE_CONTINUE = 0x20
 _POLYLINE_OFFSET = 63
+_POLYLINE_MAX_CHAR = 126   # the last printable ASCII character: the encoding's alphabet is 63..126
 _SECONDS_PER_MINUTE = 60
 _MINUTES_PER_HOUR = 60
 _METERS_PER_KM = 1000
@@ -10430,6 +10436,69 @@ def _map_ids(output) -> list[str]:
         if found and found.group(1) not in ids:
             ids.append(found.group(1))
     return ids
+
+
+def _map_now() -> float:
+    return time.monotonic()
+
+
+def _number(value) -> float | None:
+    """`value` as a finite number, or None: the tool's output is data, never markup."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _on_the_globe(lat: float, lon: float) -> bool:
+    return -_MAX_LAT <= lat <= _MAX_LAT and -_MAX_LON <= lon <= _MAX_LON
+
+
+def _clean_stop(stop) -> dict | None:
+    """A stop with numbers for `n`, `lat` and `lon` (in range) and text for the rest, or None."""
+    if not isinstance(stop, dict):
+        return None
+    n, lat, lon = _number(stop.get("n")), _number(stop.get("lat")), _number(stop.get("lon"))
+    if n is None or lat is None or lon is None or not _on_the_globe(lat, lon):
+        return None
+    out = {"n": int(n), "lat": lat, "lon": lon, "label": str(stop.get("label") or "")}
+    for key in ("group", "note", "place"):
+        if stop.get(key) not in (None, ""):
+            out[key] = str(stop[key])
+    return out
+
+
+def _clean_route(route) -> dict | None:
+    """A route whose polyline decodes to points on the globe, else None (the stops stay)."""
+    if not isinstance(route, dict) or not isinstance(route.get("polyline"), str) or not route["polyline"]:
+        return None
+    if any(not (_POLYLINE_OFFSET <= ord(c) <= _POLYLINE_MAX_CHAR) for c in route["polyline"]):
+        return None
+    try:
+        points = _decode_polyline(route["polyline"])
+    except (IndexError, ValueError):
+        return None
+    if not points or not all(_on_the_globe(lat, lon) for lat, lon in points):
+        return None
+    out = {"polyline": route["polyline"], "mode": str(route.get("mode") or ""),
+           "distanceM": _number(route.get("distanceM")) or 0.0, "durationS": _number(route.get("durationS")) or 0.0}
+    if route.get("group") not in (None, ""):
+        out["group"] = str(route["group"])
+    return out
+
+
+def _clean_geo(geo) -> dict:
+    """The `map.get` reply with only what is safe to put in the page."""
+    geo = geo if isinstance(geo, dict) else {}
+    unresolved = [{"label": str(u.get("label") or ""), "reason": str(u.get("reason") or "")}
+                  for u in geo.get("unresolved") or [] if isinstance(u, dict)]
+    return {"title": str(geo.get("title") or ""),
+            "stops": [c for c in map(_clean_stop, geo.get("stops") or []) if c],
+            "routes": [c for c in map(_clean_route, geo.get("routes") or []) if c],
+            "unresolved": unresolved}
 
 
 def _distance_text(meters: float) -> str:
@@ -10618,10 +10687,12 @@ _MAP_PAGE_JS = """
 """
 
 
-def _map_html(geo: MapGeometry) -> str:
-    """The reply's map as one self-contained page, from a `map.get` reply."""
-    stops, routes = geo.get("stops") or [], geo.get("routes") or []
-    unresolved = geo.get("unresolved") or []
+def _map_html(geo: MapGeometry, map_id: str | None = None) -> str:
+    """The reply's map as one self-contained page, from a `map.get` reply. The page names its map
+    (`map_id`), so a message's embeds can tell an older page of the same map from another map."""
+    geo = _clean_geo(geo)
+    stops, routes = geo["stops"], geo["routes"]
+    unresolved = geo["unresolved"]
     esc = html.escape
     groups = list(dict.fromkeys(s["group"] for s in stops if s.get("group")))
     colored = [{**s, "color": _map_color(stops, s.get("group"))} for s in stops]
@@ -10653,6 +10724,7 @@ def _map_html(geo: MapGeometry) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f'{f"""<meta name="openclaw-map" content="{esc(map_id)}">""" if map_id else ""}'
         f'<link rel="stylesheet" href="{MAPLIBRE_CSS_URL}" integrity="{MAPLIBRE_CSS_SRI}" crossorigin="anonymous">'
         f'<style>{_MAP_PAGE_CSS.replace("__HEIGHT__", str(MAP_HEIGHT_PX))}</style></head><body>'
         f'<h1>{esc(geo.get("title") or "Map")}</h1>'
@@ -10667,12 +10739,30 @@ def _map_html(geo: MapGeometry) -> str:
         f'<script>{js}</script></body></html>')
 
 
+_MAP_PAGE_ID_RE = re.compile(r'<meta name="openclaw-map" content="([0-9a-f]{16})">')
+
+
+def _page_map_id(page) -> str | None:
+    found = _MAP_PAGE_ID_RE.search(page) if isinstance(page, str) else None
+    return found.group(1) if found else None
+
+
 def _merge_embeds(saved, pages: list[str]) -> list[str]:
     """What a message's `embeds` holds after a write: the embeds it already had (a live view, a map
-    the Gateway no longer has), then the pages not among them. A tab replaces its list with an
-    event's, so a write and an event carry this whole list."""
+    the Gateway no longer has), then the pages not among them. A page of a map the message already
+    shows (by its id: an upgrade changes the text, not the map) takes that page's place. A tab
+    replaces its list with an event's, so a write and an event carry this whole list."""
     kept = [e for e in saved or [] if isinstance(e, str)]
-    return kept + [p for p in pages if p not in kept]
+    for page in pages:
+        if page in kept:
+            continue
+        map_id = _page_map_id(page)
+        at = next((i for i, e in enumerate(kept) if map_id and _page_map_id(e) == map_id), None)
+        if at is None:
+            kept.append(page)
+        else:
+            kept[at] = page
+    return kept
 
 
 async def _embed_fields(conn, output: list, saved) -> dict:
@@ -10681,17 +10771,26 @@ async def _embed_fields(conn, output: list, saved) -> dict:
     return {"embeds": _merge_embeds(saved, pages)} if pages else {}
 
 
-async def _map_embeds(conn, output, seen: dict) -> list[str]:
+async def _map_embeds(conn, output, seen: dict, failed: dict | None = None, final: bool = True) -> list[str]:
     """One page per map the reply made. `seen` (map id -> page, or None for a map the
-    Gateway no longer has) makes a map cost one request however often this runs."""
+    Gateway no longer has) makes a map cost one request however often this runs. While a reply
+    streams (`final=False`) a map that failed (`failed`: id -> tries, time) is asked again at most
+    MAP_STREAM_TRIES times, MAP_RETRY_S apart; the reply's end (`final`) always asks once more."""
     ids = _map_ids(output)
     for map_id in ids:
         if map_id in seen:
             continue
+        if not final and failed is not None:
+            tries, at = failed.get(map_id, (0, 0.0))
+            if tries >= MAP_STREAM_TRIES or (tries and _map_now() - at < MAP_RETRY_S):
+                continue
         try:
             reply = await conn.send_request(MAP_GET_METHOD, {"mapId": map_id}, timeout=MAP_GET_TIMEOUT_S)
-            seen[map_id] = _map_html(reply) if (reply or {}).get("ok") and reply.get("stops") else None
+            page = _map_html(reply, map_id) if (reply or {}).get("ok") and _clean_geo(reply)["stops"] else None
+            seen[map_id] = page
         except Exception as ex:
+            if failed is not None:
+                failed[map_id] = (failed.get(map_id, (0, 0.0))[0] + 1, _map_now())
             pipe_log(f"  map: {map_id} not fetched: {ex!r}")
     return [seen[i] for i in ids if seen.get(i)]
 
@@ -12052,6 +12151,7 @@ class _TurnWriter:
         # The reply's maps: page by map id, and the ids open tabs were shown (`_show_maps`).
         self._map_seen: dict = {}
         self._maps_shown: set[str] = set()
+        self._map_failed: dict = {}   # map id -> (tries, time) of the `map.get` that failed while streaming
         self._emit = None
         self._done = asyncio.Event()
         # A running push of M never lands after its final one (`_push_running`).
@@ -12245,40 +12345,48 @@ class _TurnWriter:
             self.handover_owed = False
             await self._persist(done=False, output=output, text=text)
 
-    async def _saved_embeds(self) -> list:
-        """The `embeds` M holds in the DB: a live view, or a map from before a takeover."""
+    async def _saved_embeds(self) -> list | None:
+        """The `embeds` M holds in the DB: a live view, or a map from before a takeover. None when
+        the read failed: that is not an empty list, and a write built on it would drop what M holds."""
         from open_webui.models.chats import Chats
         try:
             saved = await Chats.get_message_by_id_and_message_id(self.chat_id, self.message_id) or {}
         except Exception as ex:
             pipe_log(f"  turn writer: reading M's embeds failed: {ex!r}")
-            return []
+            return None
         return saved.get("embeds") or []
 
     def _map_pages(self, output: list) -> list[str]:
         """The pages of the maps in `output` that were fetched."""
         return [self._map_seen[i] for i in _map_ids(output) if self._map_seen.get(i)]
 
-    async def _embed_list(self, output: list) -> list[str]:
-        """M's whole `embeds`: what it holds, then this reply's map pages."""
-        return _merge_embeds(await self._saved_embeds(), self._map_pages(output))
+    async def _embed_list(self, output: list) -> list[str] | None:
+        """M's whole `embeds`: what it holds, then this reply's map pages. None when M's could not be read."""
+        saved = await self._saved_embeds()
+        return None if saved is None else _merge_embeds(saved, self._map_pages(output))
 
     async def _show_maps(self) -> None:
         """Fetch the reply's maps; when one is new, show open tabs the whole list and save it in M,
         so a reload mid-reply shows it too. A tab replaces its `embeds` with an event's, and
-        update_db=False means Open WebUI saves nothing of the event. A failure leaves the map new,
-        for the next event to try again."""
-        await _map_embeds(self.conn, self.renderer.output, self._map_seen)
+        update_db=False means Open WebUI saves nothing of the event. A failure (the fetch, the read
+        of M's embeds, the emit, a save that returns None) leaves the map new, for the next event
+        to try again; the fetch is retried a bounded number of times while the reply streams."""
+        await _map_embeds(self.conn, self.renderer.output, self._map_seen, self._map_failed, final=False)
         ids = [i for i in _map_ids(self.renderer.output) if self._map_seen.get(i)]
         if all(i in self._maps_shown for i in ids):
             return
         try:
             embeds = await self._embed_list(self.renderer.output)
+            if embeds is None:
+                return
             emit = await self._emitter()
             async with self._emit_lock:
                 await emit({"type": "embeds", "data": {"embeds": embeds, "replace": True}})
             async with self.conn._chat_write_lock(self.chat_id):
-                await _owui_upsert_message(self.chat_id, self.message_id, {"embeds": embeds})
+                # Open WebUI returns None silently when the write fails.
+                if await _owui_upsert_message(self.chat_id, self.message_id, {"embeds": embeds}) is None:
+                    pipe_log(f"  turn writer: map embed of {self.message_id[:8]}... not saved by Open WebUI")
+                    return
         except Exception as ex:
             pipe_log(f"  turn writer: map embed of {self.message_id[:8]}... failed: {ex!r}")
             return
@@ -12376,7 +12484,9 @@ class _TurnWriter:
         if status_history is not None:
             message["statusHistory"] = status_history
         if self._map_pages(message["output"]):
-            message["embeds"] = await self._embed_list(message["output"])
+            embeds = await self._embed_list(message["output"])
+            if embeds is not None:     # an unread M keeps the embeds it has: the write leaves the field out
+                message["embeds"] = embeds
         try:
             row = await _owui_upsert_message(self.chat_id, self.message_id, message)
         except Exception as ex:
@@ -12463,6 +12573,9 @@ class _TurnWriter:
             return
         message = {**self._claim["messages"][self.message_id],
                    "content": text, "output": output, "done": True, "statusHistory": status_history}
+        pages = self._map_pages(output)
+        if pages:   # the list the final push built: a tab replaces its embeds with the one it is sent
+            message["embeds"] = _merge_embeds(message.get("embeds"), pages)
         try:
             # Idle first: a late tab holds the load's task ids, and while it does it
             # keeps its own copy of a reply over a pushed one (0.13.5 mergeChatMessages).
@@ -14902,6 +15015,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if run_id:
             conn.mark_delivered_live(session_key, run_id)
     if output is not None:
+        if fields.get("embeds"):   # a tab replaces its embeds with an event's: the whole list, once saved
+            await _relay_emit_event(chat.user_id, chat_id, stub_id,
+                                    {"type": "embeds", "data": {"embeds": fields["embeds"], "replace": True}})
         await _relay_emit_event(chat.user_id, chat_id, stub_id,
                                 {"type": "chat:completion", "data": {"output": output}})
     await _relay_emit_event(chat.user_id, chat_id, stub_id,
@@ -19221,6 +19337,7 @@ class _TurnState:
     run_text: dict | None = None
     parked: bool = False
     note_only: bool = False
+    embeds: list = field(default_factory=list)   # the whole `embeds` this reply last sent: a continuation keeps them
     limit_parked: bool = False
     parent: object = None   # the outer reply's state, for a reply run again inside it
 
@@ -20737,6 +20854,7 @@ class _PipeTurn:
         self.images_made = 0
         # The reply's maps: page by map id, and the ids the chat was shown (`show_maps`).
         self.map_pages: dict = {}
+        self.map_failed: dict = {}   # map id -> (tries, time) of a failed `map.get` (bounded while streaming)
         self.live_view_embed: str | None = None
         self.maps_shown: set[str] = set()
         # Paths the reply named: the Gateway stores each as an image block after
@@ -20924,7 +21042,7 @@ class _PipeTurn:
                         yield chunk
                     async for chunk in self.close_open_cards():
                         yield chunk
-                    await self.show_maps()
+                    await self.show_maps(final=True)
 
         finally:
             if all(live_key) and _live_replies().get(live_key) is self.renderer:
@@ -22078,14 +22196,14 @@ class _PipeTurn:
         else:
             self.conn.continue_run_target(self.session_key, self.our_run_id, answer_res.new_run_id)
 
-    async def show_maps(self):
+    async def show_maps(self, final: bool = False):
         """Embed the reply's maps once each. The chat replaces its embeds list with an
         event's, so the event carries the whole list; with Open WebUI's own emitter it also
         saves it, so a reload shows the map. A map that could not be fetched is tried again
         by the next call (the reply's end makes the last one)."""
         if not self.__event_emitter__:
             return
-        await _map_embeds(self.conn, self.renderer.output, self.map_pages)
+        await _map_embeds(self.conn, self.renderer.output, self.map_pages, self.map_failed, final=final)
         ids = [i for i in _map_ids(self.renderer.output) if self.map_pages.get(i)]
         if all(i in self.maps_shown for i in ids):
             return
@@ -22095,12 +22213,19 @@ class _PipeTurn:
     async def emit_embeds(self) -> bool:
         """The reply's whole `embeds` (the live view, then its maps) to the chat."""
         pages = [self.map_pages[i] for i in _map_ids(self.renderer.output) if self.map_pages.get(i)]
-        embeds = ([self.live_view_embed] if self.live_view_embed else []) + pages
+        # A continuation of a reply (a Send now takeover starts another turn for the same message)
+        # carries the maps of the turn before it: the chat replaces the whole list.
+        outer = getattr(self.turn, "parent", None)
+        while outer is not None and not outer.embeds:
+            outer = outer.parent
+        embeds = _merge_embeds(getattr(outer, "embeds", None),
+                               ([self.live_view_embed] if self.live_view_embed else []) + pages)
         try:
             await self.__event_emitter__({"type": "embeds", "data": {"embeds": embeds, "replace": True}})
         except Exception as ex:
             pipe_log(f"  embeds failed: {ex!r}")
             return False
+        self.turn.embeds = embeds
         return True
 
     async def maybe_show_live_view(self, tool_name, args):

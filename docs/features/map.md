@@ -21,6 +21,10 @@ The agent calls the `map` tool. The Gateway plugin looks the stops up (Photon, t
 
 The map is drawn with MapLibre on OpenFreeMap tiles, loaded from a CDN with a pinned version and an integrity hash.
 
+### What other services see
+
+The map page is opened by the reader's browser, which asks two services for the map itself: `cdnjs.cloudflare.com` for the MapLibre script and stylesheet, and `tiles.openfreemap.org` for the style, fonts and tiles. They see the reader's IP address and browser, and the tiles name the area on screen. The Gateway host's own lookups (Photon, Nominatim, OSRM) see the places the agent asked for. The page makes no other request: the stop list, the copy buttons and the drawing need none, so without network the drawing and the list stay.
+
 ## Set up
 
 1. Add the plugin to the Gateway: `gateway-plugins/map` of the [workspace repository](https://github.com/Eliav2/openclaw-workspace), listed in `plugins.load.paths` and enabled in `plugins.entries.map`.

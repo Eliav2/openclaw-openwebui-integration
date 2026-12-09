@@ -1243,6 +1243,7 @@ class _TurnWriter:
         # The reply's maps: page by map id, and the ids open tabs were shown (`_show_maps`).
         self._map_seen: dict = {}
         self._maps_shown: set[str] = set()
+        self._map_failed: dict = {}   # map id -> (tries, time) of the `map.get` that failed while streaming
         self._emit = None
         self._done = asyncio.Event()
         # A running push of M never lands after its final one (`_push_running`).
@@ -1436,40 +1437,48 @@ class _TurnWriter:
             self.handover_owed = False
             await self._persist(done=False, output=output, text=text)
 
-    async def _saved_embeds(self) -> list:
-        """The `embeds` M holds in the DB: a live view, or a map from before a takeover."""
+    async def _saved_embeds(self) -> list | None:
+        """The `embeds` M holds in the DB: a live view, or a map from before a takeover. None when
+        the read failed: that is not an empty list, and a write built on it would drop what M holds."""
         from open_webui.models.chats import Chats
         try:
             saved = await Chats.get_message_by_id_and_message_id(self.chat_id, self.message_id) or {}
         except Exception as ex:
             pipe_log(f"  turn writer: reading M's embeds failed: {ex!r}")
-            return []
+            return None
         return saved.get("embeds") or []
 
     def _map_pages(self, output: list) -> list[str]:
         """The pages of the maps in `output` that were fetched."""
         return [self._map_seen[i] for i in _map_ids(output) if self._map_seen.get(i)]
 
-    async def _embed_list(self, output: list) -> list[str]:
-        """M's whole `embeds`: what it holds, then this reply's map pages."""
-        return _merge_embeds(await self._saved_embeds(), self._map_pages(output))
+    async def _embed_list(self, output: list) -> list[str] | None:
+        """M's whole `embeds`: what it holds, then this reply's map pages. None when M's could not be read."""
+        saved = await self._saved_embeds()
+        return None if saved is None else _merge_embeds(saved, self._map_pages(output))
 
     async def _show_maps(self) -> None:
         """Fetch the reply's maps; when one is new, show open tabs the whole list and save it in M,
         so a reload mid-reply shows it too. A tab replaces its `embeds` with an event's, and
-        update_db=False means Open WebUI saves nothing of the event. A failure leaves the map new,
-        for the next event to try again."""
-        await _map_embeds(self.conn, self.renderer.output, self._map_seen)
+        update_db=False means Open WebUI saves nothing of the event. A failure (the fetch, the read
+        of M's embeds, the emit, a save that returns None) leaves the map new, for the next event
+        to try again; the fetch is retried a bounded number of times while the reply streams."""
+        await _map_embeds(self.conn, self.renderer.output, self._map_seen, self._map_failed, final=False)
         ids = [i for i in _map_ids(self.renderer.output) if self._map_seen.get(i)]
         if all(i in self._maps_shown for i in ids):
             return
         try:
             embeds = await self._embed_list(self.renderer.output)
+            if embeds is None:
+                return
             emit = await self._emitter()
             async with self._emit_lock:
                 await emit({"type": "embeds", "data": {"embeds": embeds, "replace": True}})
             async with self.conn._chat_write_lock(self.chat_id):
-                await _owui_upsert_message(self.chat_id, self.message_id, {"embeds": embeds})
+                # Open WebUI returns None silently when the write fails.
+                if await _owui_upsert_message(self.chat_id, self.message_id, {"embeds": embeds}) is None:
+                    pipe_log(f"  turn writer: map embed of {self.message_id[:8]}... not saved by Open WebUI")
+                    return
         except Exception as ex:
             pipe_log(f"  turn writer: map embed of {self.message_id[:8]}... failed: {ex!r}")
             return
@@ -1567,7 +1576,9 @@ class _TurnWriter:
         if status_history is not None:
             message["statusHistory"] = status_history
         if self._map_pages(message["output"]):
-            message["embeds"] = await self._embed_list(message["output"])
+            embeds = await self._embed_list(message["output"])
+            if embeds is not None:     # an unread M keeps the embeds it has: the write leaves the field out
+                message["embeds"] = embeds
         try:
             row = await _owui_upsert_message(self.chat_id, self.message_id, message)
         except Exception as ex:
@@ -1654,6 +1665,9 @@ class _TurnWriter:
             return
         message = {**self._claim["messages"][self.message_id],
                    "content": text, "output": output, "done": True, "statusHistory": status_history}
+        pages = self._map_pages(output)
+        if pages:   # the list the final push built: a tab replaces its embeds with the one it is sent
+            message["embeds"] = _merge_embeds(message.get("embeds"), pages)
         try:
             # Idle first: a late tab holds the load's task ids, and while it does it
             # keeps its own copy of a reply over a pushed one (0.13.5 mergeChatMessages).
@@ -4093,6 +4107,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if run_id:
             conn.mark_delivered_live(session_key, run_id)
     if output is not None:
+        if fields.get("embeds"):   # a tab replaces its embeds with an event's: the whole list, once saved
+            await _relay_emit_event(chat.user_id, chat_id, stub_id,
+                                    {"type": "embeds", "data": {"embeds": fields["embeds"], "replace": True}})
         await _relay_emit_event(chat.user_id, chat_id, stub_id,
                                 {"type": "chat:completion", "data": {"output": output}})
     await _relay_emit_event(chat.user_id, chat_id, stub_id,

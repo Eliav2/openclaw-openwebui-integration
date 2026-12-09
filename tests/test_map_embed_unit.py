@@ -453,3 +453,271 @@ class InlineReplyTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit on #390 and W8's nits (2026-12-09)
+# ---------------------------------------------------------------------------
+import itertools  # noqa: E402
+
+
+class BoundedRetryTests(unittest.IsolatedAsyncioTestCase):
+    """A timed-out `map.get` cost 5 s on every streamed event, serially: 200 deltas, ~1000 s."""
+
+    def out(self):
+        return card("map", "c1", result_text())
+
+    async def test_a_map_that_keeps_failing_is_asked_a_bounded_number_of_times_while_the_reply_streams(self):
+        conn = FakeConn({MAP_ID: asyncio.TimeoutError()})
+        seen, failed = {}, {}
+        with mock.patch.object(ocp, "_map_now", side_effect=itertools.count(0, 1000)):
+            for _ in range(50):
+                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+        self.assertEqual(len(conn.calls), ocp.MAP_STREAM_TRIES)
+
+    async def test_the_reply_end_still_makes_one_last_try(self):
+        conn = FakeConn({MAP_ID: asyncio.TimeoutError()})
+        seen, failed = {}, {}
+        with mock.patch.object(ocp, "_map_now", side_effect=itertools.count(0, 1000)):
+            for _ in range(10):
+                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+            before = len(conn.calls)
+            conn.replies[MAP_ID] = geometry()
+            pages = await ocp._map_embeds(conn, self.out(), seen, failed)
+        self.assertEqual(len(conn.calls), before + 1)
+        self.assertEqual(len(pages), 1)
+
+    async def test_a_retry_waits_for_its_interval(self):
+        conn = FakeConn({MAP_ID: asyncio.TimeoutError()})
+        seen, failed = {}, {}
+        with mock.patch.object(ocp, "_map_now", return_value=100.0):
+            for _ in range(5):
+                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+        self.assertEqual(len(conn.calls), 1)
+
+    async def test_the_writer_streaming_a_failing_map_asks_a_bounded_number_of_times(self):
+        w = WriterTests.writer(self, card("map", "c1", result_text()), seen={})
+        w.conn.send_request = mock.AsyncMock(side_effect=asyncio.TimeoutError())
+        w._emit = mock.AsyncMock()
+        with mock.patch.object(ocp, "_map_now", side_effect=itertools.count(0, 1000)):
+            for _ in range(50):
+                await w._show_maps()
+        self.assertEqual(w.conn.send_request.await_count, ocp.MAP_STREAM_TRIES)
+
+
+class WriterEmbedSafetyTests(unittest.IsolatedAsyncioTestCase):
+    writer = WriterTests.writer
+
+    async def test_a_failed_embed_read_is_not_an_empty_list(self):
+        """Expired map A is in M; the read of M fails; new map B must not replace the list with [B]."""
+        w = self.writer(card("map", "c1", result_text()), seen={})
+        w.conn.send_request = mock.AsyncMock(return_value=geometry())
+        w._saved_embeds = mock.AsyncMock(return_value=None)       # the read failed
+        w._emit = mock.AsyncMock()
+        upsert = mock.AsyncMock(return_value={"id": "m1"})
+        with mock.patch.object(ocp, "_owui_upsert_message", upsert):
+            await w._show_maps()
+            upsert.assert_not_awaited()
+            w._emit.assert_not_awaited()
+            w._saved_embeds.return_value = ["<old map A>"]          # the read works next time
+            await w._show_maps()
+        (_c, _m, fields), _ = upsert.call_args
+        self.assertEqual(fields["embeds"][0], "<old map A>")
+        self.assertEqual(len(fields["embeds"]), 2)
+
+    async def test_the_saved_embeds_read_says_none_when_it_fails(self):
+        w = self.writer(card("map", "c1", result_text()))
+        w._saved_embeds = types.MethodType(ocp._TurnWriter._saved_embeds, w)
+
+        class Chats:
+            @staticmethod
+            async def get_message_by_id_and_message_id(chat_id, message_id):
+                raise RuntimeError("db gone")
+        mod = types.ModuleType("open_webui.models.chats")
+        mod.Chats = Chats
+        with mock.patch.dict("sys.modules", {"open_webui.models.chats": mod}):
+            self.assertIsNone(await w._saved_embeds())
+
+    async def test_a_write_whose_embed_read_failed_leaves_embeds_out_instead_of_overwriting(self):
+        saved = []
+
+        async def upsert(chat_id, message_id, fields):
+            saved.append(fields)
+            return {"id": message_id}
+        w = self.writer(card("map", "c1", result_text()))
+        w._saved_embeds = mock.AsyncMock(return_value=None)
+        with mock.patch.object(ocp, "_owui_upsert_message", upsert):
+            await w._persist(done=True)
+        self.assertNotIn("embeds", saved[0])
+
+    async def test_a_save_that_returns_none_leaves_the_map_to_try_again(self):
+        w = self.writer(card("map", "c1", result_text()), seen={})
+        w.conn.send_request = mock.AsyncMock(return_value=geometry())
+        w._saved_embeds = mock.AsyncMock(return_value=[])
+        w._emit = mock.AsyncMock()
+        upsert = mock.AsyncMock(side_effect=[None, {"id": "m1"}])
+        with mock.patch.object(ocp, "_owui_upsert_message", upsert):
+            await w._show_maps()
+            await w._show_maps()
+            await w._show_maps()
+        self.assertEqual(upsert.await_count, 2)
+
+    async def test_the_delayed_resend_sends_the_embed_list_the_final_push_built(self):
+        pushed = []
+
+        async def introduce(chat_id, user_id, patch, *rest):
+            pushed.append(patch)
+        w = self.writer(card("map", "c1", result_text()))
+        w._claim = {"messages": {"m1": {"id": "m1", "embeds": ["<live view>"]}}, "parent": "p1", "how": "new"}
+        w._emit = mock.AsyncMock()
+        with mock.patch.object(ocp, "FINAL_RESEND_DELAY_S", 0), \
+                mock.patch.object(ocp, "_owui_chat_has_task", mock.AsyncMock(return_value=False)), \
+                mock.patch.object(ocp, "_introduce_turn_message", introduce):
+            await w._resend_final("text", w.renderer.output, [])
+        self.assertEqual(pushed[0]["m1"]["embeds"], ["<live view>", "<html>map</html>"])
+
+
+class ContinuationEmbedsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_continuation_keeps_the_maps_of_the_turn_it_continues(self):
+        sent = []
+
+        async def emit(event):
+            sent.append(event)
+        parent = ocp._TurnState()
+        parent.embeds = ["<map A>"]
+        fake = types.SimpleNamespace(
+            renderer=types.SimpleNamespace(output=card("map", "c2", result_text("fedcba9876543210"))),
+            map_pages={"fedcba9876543210": "<map B>"}, live_view_embed=None,
+            turn=ocp._TurnState(parent=parent), __event_emitter__=emit)
+        self.assertTrue(await ocp._PipeTurn.emit_embeds(fake))
+        self.assertEqual(sent[0]["data"]["embeds"], ["<map A>", "<map B>"])
+        self.assertEqual(fake.turn.embeds, ["<map A>", "<map B>"])
+
+    async def test_a_turn_without_a_parent_sends_its_own_list_only(self):
+        sent = []
+
+        async def emit(event):
+            sent.append(event)
+        fake = types.SimpleNamespace(
+            renderer=types.SimpleNamespace(output=card("map", "c1", result_text())),
+            map_pages={MAP_ID: "<map A>"}, live_view_embed="https://live",
+            turn=ocp._TurnState(), __event_emitter__=emit)
+        await ocp._PipeTurn.emit_embeds(fake)
+        self.assertEqual(sent[0]["data"]["embeds"], ["https://live", "<map A>"])
+
+
+class RecoveredStubEmbedTests(unittest.IsolatedAsyncioTestCase):
+    USER, CHAT, STUB, RUN = (T.OrphanStubReconcileTests.USER, T.OrphanStubReconcileTests.CHAT,
+                             T.OrphanStubReconcileTests.STUB, T.OrphanStubReconcileTests.RUN)
+    setUp = T.OrphanStubReconcileTests.setUp
+    _stub = T.OrphanStubReconcileTests._stub
+    _emits = T.OrphanStubReconcileTests._emits
+    _spin = T.OrphanStubReconcileTests._spin
+
+    async def test_a_recovered_reply_with_a_map_sends_the_embed_to_the_open_chat_after_saving_it(self):
+        history = T._turn_history()
+        for m in history["messages"]:
+            for block in m.get("content") if isinstance(m.get("content"), list) else []:
+                if block.get("name") == "Bash":
+                    block["name"] = "map"
+                if block.get("type") == "tool_result":
+                    block["content"] = [{"type": "text", "text": result_text()}]
+        self.history, self.active = history, False
+        plain = self.conn.send_request
+
+        async def send_request(method, params, timeout=10):
+            if method == "map.get":
+                return geometry()
+            return await plain(method, params, timeout)
+        self.conn.send_request = send_request
+        await ocp._reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual(len(self._stub()["embeds"]), 1)
+        (event,) = self._emits("embeds")
+        self.assertEqual(event["data"]["embeds"], self._stub()["embeds"])
+        self.assertTrue(event["data"]["replace"])
+
+
+class MapPageSafetyTests(unittest.TestCase):
+    def html(self, **over):
+        return ocp._map_html(geometry(**over))
+
+    def test_a_number_from_tool_output_cannot_carry_markup(self):
+        stops = [dict(STOPS[0], n="1</text><script>alert(1)</script>"),
+                 dict(STOPS[1], lat="1);alert(2);(", lon="2"),
+                 dict(STOPS[1], n="3", lat="34.99", lon="135.78", label="Kept")]
+        h = self.html(stops=stops, routes=[])
+        self.assertNotIn("alert(1)", h)
+        self.assertNotIn("alert(2)", h)
+        self.assertIn("Kept", h)
+
+    def test_a_stop_without_usable_coordinates_is_left_out_not_fatal(self):
+        h = self.html(stops=[dict(STOPS[0], lat=None), dict(STOPS[1], lon="north")], routes=[])
+        self.assertEqual(h.count('class="stop"'), 0)
+
+    def test_numeric_strings_are_numbers_in_the_data(self):
+        h = self.html(stops=[dict(STOPS[0], n="1", lat="34.9671", lon="135.7727")], routes=[])
+        data = json.loads(re.search(r'id="data">(.*?)</script>', h, re.S).group(1))
+        self.assertEqual(data["stops"][0]["n"], 1)
+        self.assertEqual(data["stops"][0]["lat"], 34.9671)
+
+    def test_a_malformed_route_polyline_does_not_drop_the_map(self):
+        for bad in ("x", "\x01\x02", "", 5):
+            with self.subTest(bad=bad):
+                route = dict(geometry()["routes"][0], polyline=bad)
+                h = self.html(routes=[route])
+                self.assertIn("Fushimi Inari", h)
+                self.assertEqual(h.count('class="stop"'), 2)
+                data = json.loads(re.search(r'id="data">(.*?)</script>', h, re.S).group(1))
+                self.assertEqual(data["routes"], [])
+
+    def test_route_numbers_from_tool_output_are_numbers(self):
+        route = dict(geometry()["routes"][0], distanceM="<b>x</b>", durationS=None)
+        h = self.html(routes=[route])
+        self.assertNotIn("<b>x</b>", h)
+
+
+class EmbedIdentityTests(unittest.TestCase):
+    def test_a_map_page_names_its_map_id(self):
+        self.assertIn(MAP_ID, ocp._map_html(geometry(), MAP_ID))
+
+    def test_an_upgraded_page_of_the_same_map_replaces_the_old_one_instead_of_adding_a_second(self):
+        old = ocp._map_html(geometry(title="old"), MAP_ID)
+        new = ocp._map_html(geometry(title="new"), MAP_ID)
+        self.assertNotEqual(old, new)
+        self.assertEqual(ocp._merge_embeds(["https://live", old], [new]), ["https://live", new])
+
+    def test_another_map_is_added(self):
+        a = ocp._map_html(geometry(), MAP_ID)
+        b = ocp._map_html(geometry(), "fedcba9876543210")
+        self.assertEqual(ocp._merge_embeds([a], [b]), [a, b])
+
+    def test_pages_without_an_id_still_dedupe_by_text(self):
+        self.assertEqual(ocp._merge_embeds(["<p>"], ["<p>", "<q>"]), ["<p>", "<q>"])
+
+    def test_map_embeds_builds_pages_with_their_ids(self):
+        conn = FakeConn({MAP_ID: geometry()})
+        pages = asyncio.run(ocp._map_embeds(conn, card("map", "c1", result_text()), {}))
+        self.assertIn(MAP_ID, pages[0])
+
+
+class MapGetScopeTests(unittest.TestCase):
+    """W8: can a guest's (restricted) connection call `map.get`? The plugin declares `operator.read` for it
+    (gateway-plugins/map/index.js); a plugin method defaults to `operator.write`. The restricted connection
+    holds both, so it is admitted either way. The Pipe asks on the turn's own connection regardless: the
+    reply writer and the inline reply both call `_map_embeds(self.conn, ...)`."""
+
+    def test_the_restricted_connection_holds_the_scope_map_get_declares_and_the_default_one(self):
+        self.assertIn("operator.read", ocp.RESTRICTED_SCOPES)
+        self.assertIn("operator.write", ocp.RESTRICTED_SCOPES)
+        self.assertNotIn("operator.admin", ocp.RESTRICTED_SCOPES)
+
+    async def _asked_on(self, writer):
+        writer.conn.send_request = mock.AsyncMock(return_value=geometry())
+        writer._emit = mock.AsyncMock()
+        with mock.patch.object(ocp, "_owui_upsert_message", mock.AsyncMock(return_value={"id": "m1"})):
+            await writer._show_maps()
+        return writer.conn.send_request.await_args.args[0]
+
+    def test_the_writer_asks_on_its_own_connection(self):
+        w = WriterTests.writer(self, card("map", "c1", result_text()), seen={})
+        self.assertEqual(asyncio.run(self._asked_on(w)), "map.get")
