@@ -49,11 +49,13 @@ def _strings(path: str, pattern: str) -> list:
     """The module-level constants and functions of a Python file whose names match: a function
     that builds markup (the map page's `_map_html`) shows on screen as much as a constant does."""
     with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
+        text = fh.read()
+    tree = ast.parse(text)
     found = []
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and fnmatch.fnmatchcase(node.name, pattern):
-            found.append(ast.unparse(node))
+            # Its source as written: ast.unparse prints f-strings differently from one Python to the next.
+            found.append(ast.get_source_segment(text, node))
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         for t in targets:
