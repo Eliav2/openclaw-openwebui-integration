@@ -12,7 +12,8 @@
 //
 // And `map`, a stand-in for the Gateway plugin of the same name (gateway-plugins/map in the
 // openclaw-workspace repo): it answers every call with one fixed map and serves it on `map.get`,
-// so the Pipe's map embed is tested with no network.
+// so the Pipe's map embed is tested with no network. Like the real plugin, `map.get` serves the
+// map only to a session whose run called the tool, named in `sessionKey` (ELI-616).
 //
 // And `e2e_guarded`, a tool whose every call asks for a plugin approval (a
 // `before_tool_call` hook's `requireApproval`), the way a plugin guards a
@@ -66,19 +67,25 @@ export default {
         return { content: [{ type: "text", text }] };
       },
     });
-    api.registerTool({
-      name: "map",
-      description: "Test-only: shows a fixed map of Kyoto.",
-      parameters: { type: "object", properties: { stops: { type: "array" } } },
-      async execute() {
-        const { title, stops, unresolved, routes } = E2E_MAP;
-        const result = { mapId: E2E_MAP_ID, title, stops, routes: routes.map(({ polyline, ...r }) => r), unresolved, note: "shown" };
-        return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
-      },
-    });
+    const mapSessions = new Set();
+    api.registerTool(
+      (ctx) => ({
+        name: "map",
+        description: "Test-only: shows a fixed map of Kyoto.",
+        parameters: { type: "object", properties: { stops: { type: "array" } } },
+        async execute() {
+          if (ctx?.sessionKey) mapSessions.add(ctx.sessionKey);
+          const { title, stops, unresolved, routes } = E2E_MAP;
+          const result = { mapId: E2E_MAP_ID, title, stops, routes: routes.map(({ polyline, ...r }) => r), unresolved, note: "shown" };
+          return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+        },
+      }),
+      { name: "map" },
+    );
     api.registerGatewayMethod(
       "map.get",
-      ({ params, respond }) => respond(true, params?.mapId === E2E_MAP_ID ? E2E_MAP : { ok: false, error: "unknown or expired map id" }),
+      ({ params, respond }) => respond(true, params?.mapId === E2E_MAP_ID && mapSessions.has(params?.sessionKey)
+        ? E2E_MAP : { ok: false, error: "unknown or expired map id" }),
       { scope: "operator.read" },
     );
     api.registerTool({
