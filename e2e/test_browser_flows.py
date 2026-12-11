@@ -2053,6 +2053,50 @@ def test_a_reply_the_agent_starts_streams_into_the_open_tab_and_asks_there(page,
     assert _replies(page)[-1]["text"].count("Which color?") <= 1, _replies(page)[-1]["text"]
 
 
+def test_a_message_sent_from_a_page_that_missed_a_delivery_goes_after_it(page, token):
+    """Another session's message lands in the chat while the open page still
+    shows the old end (it missed the write, as a phone in the background
+    does). The user's next message goes after that message's reply, not
+    beside it: one branch, no 2/2, and the page shows the delivery above the
+    new message with no reload."""
+    capture.new_chat(page)
+    capture.send(page, "E2E_ECHO: BROWSER_FORK_FIRST")
+    _wait(page, _turn_over("BROWSER_FORK_FIRST"), "the first reply")
+    chat_id = _chat_id(page)
+    chat = capture.api("GET", f"/api/v1/chats/{chat_id}", token=token)["chat"]
+    messages = chat["history"]["messages"]
+    leaf = chat["history"]["currentId"]
+    delivery, noted = str(uuid.uuid4()), str(uuid.uuid4())
+    now = int(time.time())
+    messages[delivery] = {"id": delivery, "parentId": leaf, "childrenIds": [noted], "role": "user",
+                          "content": "BROWSER_FORK_DELIVERY", "timestamp": now,
+                          "meta": {"internal": True, "type": "message"}, "models": chat.get("models")}
+    messages[noted] = {"id": noted, "parentId": delivery, "childrenIds": [], "role": "assistant",
+                       "content": "BROWSER_FORK_NOTED", "done": True, "timestamp": now,
+                       "model": messages[leaf].get("model")}
+    messages[leaf]["childrenIds"] = [*messages[leaf].get("childrenIds", []), delivery]
+    chat["history"]["currentId"] = noted
+    # Written the way another session's sender writes it, with no event: the page does not know.
+    capture.api("POST", f"/api/v1/chats/{chat_id}", {"chat": chat}, token=token)
+    noted_shown = "() => document.body.innerText.includes('BROWSER_FORK_NOTED')"
+    assert not page.evaluate(noted_shown), "the page loaded the delivery: nothing stale to send from"
+
+    _type_and_send(page, "E2E_ECHO: BROWSER_FORK_SECOND")
+    second_done = _reply_js(-1, "r.done && r.text.includes('BROWSER_FORK_SECOND')")
+    _wait(page, f"() => ({STOP_GONE})() && ({second_done})()", "the reply to the message sent from the stale page")
+    _wait(page, noted_shown, "the delivery's reply above the new message, with no reload", 30_000)
+
+    saved = capture.api("GET", f"/api/v1/chats/{chat_id}", token=token)["chat"]["history"]["messages"]
+    mine = [m for m in saved.values() if m.get("role") == "user" and "BROWSER_FORK_SECOND" in (m.get("content") or "")]
+    assert len(mine) == 1 and mine[0]["parentId"] == noted, \
+        f"the message is not after the delivery: {[(m['id'], m.get('parentId')) for m in mine]}"
+    beside = [mid for mid, m in saved.items() if m.get("parentId") == leaf]
+    assert beside == [delivery], f"two branches under the old end: {beside}"
+    _reload(page)
+    _wait(page, f"() => ({noted_shown})() && {_user_message_js('BROWSER_FORK_SECOND')}",
+          "the delivery and the new message on one branch after a reload", 60_000)
+
+
 def test_stop_on_a_reply_the_agent_starts_stops_its_run(page, token):
     """Stop on a reply the agent started (a cron wake, ELI-192) in the open
     tab: the message ends, and so does the run. Before, the run went on to

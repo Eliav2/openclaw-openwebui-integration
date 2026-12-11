@@ -17703,6 +17703,106 @@ def _internal_type(meta) -> str | None:
     return kind if isinstance(kind, str) else ""
 
 
+# ---------------------------------------------------------------------------
+# A message sent from a page that missed a delivery (ELI-604)
+# ---------------------------------------------------------------------------
+# Another session's message, or a reply the agent started, goes under the chat's leaf while the user's
+# page can still show the old one (a phone in the background misses the page's events). The page then
+# sends with the old leaf as parent, and Open WebUI stores it there (`insert_chat_turn` keeps the page's
+# parentId): two branches, "2/2", and the agent is told the user switched branch. The message goes to
+# the end of the newer branch instead, as Open WebUI's own queue does for a running reply.
+
+# Open WebUI's event that makes the user's open tabs load the chat again.
+CHAT_RELOAD_EVENT = "chat:reload"
+
+
+def _written_for_the_user(message: dict) -> bool:
+    """A message no one typed in this chat: a reply the agent started, or a message Open WebUI marks
+    internal (another session's message row, a `send_message` row). An Edit's original is typed."""
+    if message.get("role") == _ASSISTANT_ROLE:
+        return True
+    return message.get("role") == _USER_ROLE and (message.get("meta") or {}).get("internal") is True
+
+
+async def _chain_stale_send_now(chat_id: str, user_id: str, reply_id: str) -> str | None:
+    """Move user message `user_id` to the end of the branch written beside it before it, under the chat's
+    row lock; its new parent, or None when it stays. Only a message whose replies have not started moves
+    (never a regenerate), and only after a branch no one typed (never an Edit's)."""
+    from open_webui.models.chats import Chats
+    from open_webui.models.chat_messages import ChatMessages
+
+    async with Chats._chat_transaction(chat_id) as (db, chat):
+        if chat is None:
+            return None
+        msgs = (await _owui_locked_history(db, chat, [user_id])).get("messages") or {}
+        message = msgs.get(user_id) or {}
+        parent_id = message.get("parentId")
+        if message.get("role") != _USER_ROLE or not parent_id:
+            return None
+        reply_ids = list(message.get("childrenIds") or [])
+        # Before Open WebUI 0.13.5 any read is the whole chat: only these ids are looked at.
+        loaded = ((await _owui_locked_history(db, chat, reply_ids)).get("messages") or {}) if reply_ids else {}
+        replies = [loaded.get(c) or {} for c in reply_ids]
+        if reply_id not in reply_ids or any(r.get("done") is True or r.get("content") for r in replies):
+            return None
+        siblings = [c for c in ((await _owui_locked_history(db, chat, [parent_id])).get("messages") or {})
+                    .get(parent_id, {}).get("childrenIds") or [] if c != user_id]
+        if not siblings:
+            return None
+        sibling_rows = (await _owui_locked_history(db, chat, siblings)).get("messages") or {}
+        newest = max(siblings, key=lambda c: (sibling_rows.get(c) or {}).get("timestamp") or 0)
+        before = sibling_rows.get(newest) or {}
+        if not _written_for_the_user(before) or (before.get("timestamp") or 0) > (message.get("timestamp") or 0):
+            return None
+        history = await _owui_locked_history(db, chat)
+        msgs = history.setdefault("messages", {})
+        leaf_id = _deepest_leaf_id(msgs, newest)
+        if not leaf_id or leaf_id == user_id or user_id not in msgs or leaf_id not in msgs:
+            return None
+        old_parent, leaf = msgs.get(parent_id) or {}, msgs[leaf_id]
+        changed = {
+            user_id: {**msgs[user_id], "parentId": leaf_id},
+            leaf_id: {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), user_id]},
+        }
+        if parent_id in msgs:
+            changed[parent_id] = {**old_parent, "childrenIds": [
+                c for c in old_parent.get("childrenIds") or [] if c != user_id]}
+        msgs.update(changed)
+        _owui_keep_locked_history(chat, history)
+        chat.updated_at = int(time.time())
+        # Open WebUI before 0.13.5 keeps message rows beside the blob too, and reads a parent from them first.
+        for mid, m in changed.items():
+            await ChatMessages.upsert_message(mid, chat_id, m.get("user_id") or chat.user_id, m, db=db)
+        return leaf_id
+
+
+async def _chain_stale_send(metadata: dict, emit) -> None:
+    """A user turn's message that a stale page sent beside a newer branch goes after it; the page reloads
+    to show it there, and `metadata`'s user message names its new parent, so the agent is not told of a
+    branch switch. A failed check leaves the message where it is and the turn goes on."""
+    chat_id, user_id, reply_id = (metadata.get(k) for k in ("chat_id", "user_message_id", "message_id"))
+    if not (chat_id and user_id and reply_id) or _is_temporary_chat(str(chat_id)):
+        return
+    async def move_and_tell() -> None:
+        # One shielded step: a cancel (Stop, Send now) never leaves a moved message the page does not know of.
+        try:
+            parent = await _chain_stale_send_now(chat_id, user_id, reply_id)
+        except Exception as ex:
+            pipe_log(f"[history] chat {chat_id[:8]}: could not check where message {user_id[:8]} belongs: {ex!r}")
+            return
+        if not parent:
+            return
+        if isinstance(metadata.get("user_message"), dict):
+            metadata["user_message"]["parentId"] = parent
+        pipe_log(f"[history] chat {chat_id[:8]}: message {user_id[:8]} was sent beside a newer branch; "
+                 f"moved after {parent[:8]}")
+        if emit:
+            with contextlib.suppress(Exception):
+                await emit({"type": CHAT_RELOAD_EVENT})
+
+    await _uncancellable(move_and_tell())
+
+
 # --- filecontext -----------------------------------------------------------
 
 # File context sent once per session (ELI-379).
@@ -20460,6 +20560,9 @@ class _PipeTurn:
             yield REGENERATE_ROW_NOTE
             self.ended = True
             return
+        if self._send_texts is None and not self.__task__:
+            # A page that had not loaded a delivery sent this message beside it: it goes after it (ELI-604).
+            await _chain_stale_send(self.__metadata__ or {}, self.__event_emitter__)
 
         # OWUI sends content as a string, or as blocks when an image is attached.
         raw_content = messages[-1]["content"] if messages else ""

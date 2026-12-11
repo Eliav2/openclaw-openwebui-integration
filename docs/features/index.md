@@ -62,7 +62,7 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 - [**Cron jobs and `sessions_send`**](./agent-turns.md#where-these-replies-come-from): a reply the agent starts lands in your chat as a normal reply, live, with tool cards, and no message from you
 - [**Messages from another session**](./agent-turns.md#messages-from-another-session): the message another session sent with `sessions_send` shows above its reply as a row you can open, with a link to the sending chat for owners
 - [**Sub-agent results**](./agent-turns.md#sub-agent-results): a finished sub-agent's result reaches the chat through its parent's reply, or as a Sub-agent card when the parent stays silent
-- [**Open tabs update live**](./agent-turns.md#what-you-see): the reply appears in an open tab without a reload, and Stop works on it
+- [**Open tabs update live**](./agent-turns.md#what-you-see): the reply appears in an open tab without a reload, and Stop works on it; a message sent from a tab that missed it goes after it, never into a second branch
 - [**`chat.finished` for every reply**](./agent-turns.md#telling-other-functions-a-reply-finished): the Pipe can publish Open WebUI's `chat.finished` event when an OpenClaw reply is saved (not for a stopped reply or one that is only the Pipe's note), agent turns included, for push notifiers, webhooks and notification targets
 
 ## Reliability

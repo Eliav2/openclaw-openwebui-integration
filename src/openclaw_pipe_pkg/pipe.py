@@ -1301,6 +1301,9 @@ class _PipeTurn:
             yield REGENERATE_ROW_NOTE
             self.ended = True
             return
+        if self._send_texts is None and not self.__task__:
+            # A page that had not loaded a delivery sent this message beside it: it goes after it (ELI-604).
+            await _chain_stale_send(self.__metadata__ or {}, self.__event_emitter__)
 
         # OWUI sends content as a string, or as blocks when an image is attached.
         raw_content = messages[-1]["content"] if messages else ""
