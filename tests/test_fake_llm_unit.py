@@ -3,6 +3,7 @@
 
 import importlib.util
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +100,21 @@ class HoldWhileWriting(unittest.TestCase):
                                                  user("E2E_ECHO: A"), user("E2E_ECHO: B")], "tools": TOOLS})
         self.assertEqual(plan["text"], "B")
 
+
+    def test_it_waits_for_its_file_with_a_log_path_given_as_dot_slash(self):
+        """e2e/start_stack.sh can pass E2E_LOG_DIR as `./e2e-logs` (#477 review)."""
+        self.addCleanup(setattr, fake_llm, "LOG_PATH", fake_llm.LOG_PATH)
+        fake_llm.LOG_PATH = "./e2e-logs/fake-llm.jsonl"
+        polls = []
+        with unittest.mock.patch.object(fake_llm.os.path, "exists", side_effect=[False, True]), \
+                unittest.mock.patch.object(fake_llm.time, "sleep"):
+            fake_llm._wait_for_file(fake_llm.hold_file("tok123"), lambda: polls.append(1))
+        self.assertEqual(polls, [1])
+
+    def test_it_waits_for_no_file_outside_its_log_directory(self):
+        polls = []
+        fake_llm._wait_for_file("/etc/../tmp/x", lambda: polls.append(1))
+        self.assertEqual(polls, [])
 
     def test_the_notice_that_a_held_command_ended_is_answered_with_silence(self):
         notice = ("[OpenClaw exec completion]\nExec completed (fresh-tr, code 0, 1m1s):\ne2e-hold-released\n\n"
