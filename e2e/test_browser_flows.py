@@ -63,13 +63,6 @@ def _steer_pending_js(index: int) -> str:
     return f"() => {_message_text_js(index)}.includes({json.dumps(STEER_PENDING)})"
 
 
-def _ran_its_command(message: dict) -> bool:
-    """The held run's reply as saved at its end on a steering Gateway: its
-    command's result is in (the run's `E2E_HOLD_END` never comes, as the
-    run answers the steered message instead)."""
-    return any(i.get("type") == "function_call_output" for i in message.get("output") or [])
-
-
 @pytest.fixture(scope="module")
 def token():
     return capture.signin()
@@ -1004,7 +997,7 @@ def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole
     before the save are held, and answered with it only once the reply is
     saved whole. The tab shows the whole reply, done, without another reload.
 
-    The run waits on a file (E2E_HOLD) until the tab's GETs are held, so they
+    The run waits on a file (E2E_HOLD_WRITE) until the tab's GETs are held, so they
     are answered from before the save by construction, not by a timing window
     that a fast run could close (review on #244). The tab makes two: its load,
     and the refresh it makes once Open WebUI has put it in the chat's room.
@@ -1016,12 +1009,13 @@ def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole
     hold_token = f"across{os.getpid()}_{len(_fake_llm_requests())}"
     # e2e/fake_llm.py hold_file
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
-    # Steered, the new message ends the running reply at the command's end
-    # (its result is in only once it is saved whole).
-    run, shown_whole, whole = "function_call_output", "View Result from exec", _ran_its_command
+    # Held while the model writes: from OpenClaw 2026.12.7 the new message would cut
+    # a running tool short, ending the reply before the GETs are held. Steered, it
+    # ends the running reply where its writing ends (its end is in only once saved whole).
+    run = shown_whole = "E2E_HOLD_END"
     capture.new_chat(page)
-    capture.send(page, f"E2E_HOLD {hold_token}")
-    _wait(page, _reply_js(0, "r.text.includes('exec') && !r.done"), "the reply running its command")
+    capture.send(page, f"E2E_HOLD_WRITE {hold_token}")
+    _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "the reply being written")
     other = page.context.new_page()
     chat_get = f"**/api/v1/chats/{_chat_id(page)}"
     held, holding = [], [True]
@@ -1051,7 +1045,7 @@ def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole
         assert all(run not in response.text() for _, response in held), \
             "a held chat GET already had the whole reply"
         open(gate, "w").close()
-        _saved_whole(page, token, run, whole)
+        _saved_whole(page, token, run)
         holding[0] = False
         # A GET that came in after the gate opened may have read the saved
         # reply: it is held back until the tab shows the whole reply without it.
@@ -1127,11 +1121,13 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
     words = [f"BROWSER_JOIN_{w}_{os.getpid()}" for w in ("A", "B", "C")]
     asked = len(_fake_llm_requests())
     hold_token = f"join{os.getpid()}_{asked}"
-    # e2e/fake_llm.py hold_file: the run goes on until the test lets it end.
+    # e2e/fake_llm.py hold_file: the run goes on until the test lets it end. It is held
+    # while the model writes: from OpenClaw 2026.12.7 the first message would cut a
+    # running tool short and be answered alone.
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
     capture.new_chat(page)
-    capture.send(page, f"E2E_HOLD {hold_token}")
-    _wait(page, _reply_js(0, "r.text.includes('exec') && !r.done"), "the reply running its command")
+    capture.send(page, f"E2E_HOLD_WRITE {hold_token}")
+    _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "the reply being written")
     tabs = []
     try:
         for word in words:
@@ -1168,7 +1164,7 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
               f"reply {index} answering {word} or saying where it went", 60_000)
         assert "Queued: waiting" not in page.evaluate(f"() => {_message_text_js(index)}")
     shown = (_user_texts(page), [r["text"] for r in _replies(page)])
-    _saved_whole(page, token, "E2E_HOLD_END", _ran_its_command)
+    _saved_whole(page, token, "E2E_HOLD_END")
     _reload(page)
     _wait(page, _reply_js(-1, "all.length === 4 && all.every(a => a.done)"), "the four replies after a reload", 60_000)
     assert (_user_texts(page), [r["text"] for r in _replies(page)]) == shown, "the chat changed on a reload"
@@ -1241,8 +1237,10 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
         send_now.wait_for(timeout=30_000)
         send_now.click()
         _wait(page, f"() => {_user_message_js('BROWSER_CORRECTION')}", "the correction in the chat")
-        _wait(page, _steer_pending_js(1),
-              "the correction waiting for the run to take it in")
+        # From OpenClaw 2026.12.7 the correction cuts the command short and is answered
+        # at once, so its waiting line can come and go between two looks.
+        _wait(page, f"() => ({_steer_pending_js(1)})() || {_message_text_js(1)}.includes('BROWSER_CORRECTION')",
+              "the correction waiting for the run to take it in, or answered")
     finally:
         open(hold, "w").close()
         capture.pipe_valves(token, **old)

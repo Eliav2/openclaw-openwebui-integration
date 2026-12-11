@@ -3,6 +3,7 @@
 
 import importlib.util
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +82,46 @@ class EchoOfSteeredMessages(unittest.TestCase):
 
     def test_one_echo_is_still_echoed_whole(self):
         self.assertEqual(self.echo(user("E2E_ECHO: שלום 🙂 <b>x</b>")), "שלום 🙂 <b>x</b>")
+
+
+class HoldWhileWriting(unittest.TestCase):
+    """E2E_HOLD_WRITE holds the run in the model's reply, not in a tool: from OpenClaw 2026.12.7
+    a steered message cuts a running tool short, so only a held reply lets messages pile up."""
+
+    def test_the_reply_holds_on_its_file_and_calls_no_tool(self):
+        plan = fake_llm.plan_reply({"messages": [user("E2E_HOLD_WRITE tok123")], "tools": TOOLS})
+        self.assertEqual(plan["text"], "E2E_HOLD_START E2E_HOLD_END")
+        self.assertEqual(plan["hold"], fake_llm.hold_file("tok123"))
+        self.assertNotIn("tool", plan)
+
+    def test_the_messages_steered_in_after_it_are_answered_with_the_newest_echo(self):
+        plan = fake_llm.plan_reply({"messages": [user("E2E_HOLD_WRITE tok123"),
+                                                 {"role": "assistant", "content": "E2E_HOLD_START E2E_HOLD_END"},
+                                                 user("E2E_ECHO: A"), user("E2E_ECHO: B")], "tools": TOOLS})
+        self.assertEqual(plan["text"], "B")
+
+
+    def test_it_waits_for_its_file_with_a_log_path_given_as_dot_slash(self):
+        """e2e/start_stack.sh can pass E2E_LOG_DIR as `./e2e-logs` (#477 review)."""
+        self.addCleanup(setattr, fake_llm, "LOG_PATH", fake_llm.LOG_PATH)
+        fake_llm.LOG_PATH = "./e2e-logs/fake-llm.jsonl"
+        polls = []
+        with unittest.mock.patch.object(fake_llm.os.path, "exists", side_effect=[False, True]), \
+                unittest.mock.patch.object(fake_llm.time, "sleep"):
+            fake_llm._wait_for_file(fake_llm.hold_file("tok123"), lambda: polls.append(1))
+        self.assertEqual(polls, [1])
+
+    def test_it_waits_for_no_file_outside_its_log_directory(self):
+        polls = []
+        fake_llm._wait_for_file("/etc/../tmp/x", lambda: polls.append(1))
+        self.assertEqual(polls, [])
+
+    def test_the_notice_that_a_held_command_ended_is_answered_with_silence(self):
+        notice = ("[OpenClaw exec completion]\nExec completed (fresh-tr, code 0, 1m1s):\ne2e-hold-released\n\n"
+                  "If no user-facing update is needed, reply NO_REPLY only.")
+        plan = fake_llm.plan_reply({"messages": [user("E2E_ECHO: A"), {"role": "assistant", "content": "A"},
+                                                 user(notice)], "tools": TOOLS})
+        self.assertEqual(plan["text"], "NO_REPLY")
 
 
 if __name__ == "__main__":

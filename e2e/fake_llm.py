@@ -74,10 +74,17 @@ and only a core set is sent as real schemas.
   the foreground until the file `hold-TOKEN` next to $FAKE_LLM_LOG exists
   (90 s at most), then replies `E2E_HOLD_END`: a run that goes on until the
   test lets it end, or stops it.
+  From OpenClaw 2026.12.7 a message steered in while the command runs moves it
+  to the background; the Gateway's notice that it ended (`e2e-hold-released`)
+  gets `NO_REPLY`.
 * `E2E_TAKEOVER TOKEN`                  -> says `E2E_TAKEOVER_START` and runs
   `exec` printing TAKEOVER_LINK (a takeover page's link), then runs `exec` in
   the foreground until the file `hold-TOKEN` exists (90 s at most), then
   replies `E2E_TAKEOVER_END` (ELI-318).
+* `E2E_HOLD_WRITE TOKEN`                -> says `E2E_HOLD_START`, then holds its
+  reply (empty chunks) until the file `hold-TOKEN` exists (90 s at most), then
+  ends it with `E2E_HOLD_END`: a run held while the model writes, with no tool
+  a steered message could cut short (OpenClaw 2026.12.7 cuts one).
 * `E2E_HOLD_QUIET TOKEN`                -> `E2E_HOLD TOKEN` with no text before the
   command: a reply stopped while it runs has no text (ELI-512).
 * `E2E_HOLD_SPAWN TOKEN`                -> `E2E_HOLD TOKEN`, then, once the file
@@ -222,6 +229,10 @@ BG_EXEC_COMMAND = "sleep 25; echo e2e-bg-done"
 BG_EXEC_TITLE = "E2E background sleep"
 _HOLD = re.compile(r"E2E_HOLD ([A-Za-z0-9_]{3,})")
 _HOLD_QUIET = re.compile(r"E2E_HOLD_QUIET ([A-Za-z0-9_]{3,})")
+_HOLD_WRITE = re.compile(r"E2E_HOLD_WRITE ([A-Za-z0-9_]{3,})")
+# How often E2E_HOLD_WRITE looks for its file, and how long it waits at most.
+HOLD_POLL_S = 0.2
+HOLD_MAX_S = 90
 _TAKEOVER = re.compile(r"E2E_TAKEOVER ([A-Za-z0-9_]{3,})")
 # E2E_TAKEOVER's link: what the stack's CONTROL_LINK_PATTERN matches (ELI-318).
 TAKEOVER_LINK = "https://takeover.e2e.invalid/control/E2eTakeoverSession0001"
@@ -568,6 +579,9 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
                 return {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
             return {"text": say, **call} if say else call
         return {"text": "E2E_TAKEOVER_END"}
+    m = _HOLD_WRITE.search(user_text)
+    if m:
+        return {"text": "E2E_HOLD_START E2E_HOLD_END", "hold": hold_file(m.group(1))}
     m = _HOLD_QUIET.search(user_text)
     if m:
         # E2E_HOLD with no text before the command: a stop leaves a reply with
@@ -592,6 +606,11 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
             return {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
         return {"text": "E2E_HOLD_START", **call}
 
+    if "e2e-hold-released" in user_text:
+        # From OpenClaw 2026.12.7 a held command a steered message cut short ends in
+        # the background, and the Gateway wakes the agent with its output: routine
+        # output, which the notice asks the model to answer with NO_REPLY.
+        return {"text": "NO_REPLY"}
     if "e2e-bg-done" in user_text:
         # The run the Gateway starts when E2E_BG_EXEC's command ends (ELI-215).
         return {"text": "E2E_BG_NOTICED"}
@@ -761,6 +780,18 @@ def _usage(body: dict, plan: dict) -> dict:
     return {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
 
 
+def _wait_for_file(path: str, tick=lambda: None) -> None:
+    """Until `path` exists (HOLD_MAX_S at most), calling `tick` each poll. Only a
+    file next to the request log is waited for: `path` comes from a request."""
+    path = os.path.normpath(path)
+    if not path.startswith(os.path.normpath(hold_file(""))):
+        return
+    deadline = time.time() + HOLD_MAX_S
+    while not os.path.exists(path) and time.time() < deadline:
+        tick()
+        time.sleep(HOLD_POLL_S)
+
+
 def _chunks(text: str) -> list[str]:
     words = text.split(" ")
     return [w if i == 0 else " " + w for i, w in enumerate(words)]
@@ -832,6 +863,8 @@ class Handler(BaseHTTPRequestHandler):
             finish = "stop"
 
         if not body.get("stream"):
+            if plan.get("hold"):
+                _wait_for_file(plan["hold"])
             self._json(200, {"id": cid, "object": "chat.completion", "created": created,
                              "model": model, "usage": usage,
                              "choices": [{"index": 0, "message": message,
@@ -855,8 +888,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         emit({"role": "assistant", "content": ""})
-        for piece in _chunks(plan["text"]) if plan.get("text") else []:
+        for i, piece in enumerate(_chunks(plan["text"]) if plan.get("text") else []):
             emit({"content": piece})
+            if i == 0 and plan.get("hold"):
+                # E2E_HOLD_WRITE: the reply stays open after its first word.
+                _wait_for_file(plan["hold"], lambda: emit({"content": ""}))
             time.sleep(plan.get("delay", 0.02))
         if "tool" in plan:
             call = message["tool_calls"][0]

@@ -63,6 +63,8 @@ Always on.
 
 A tool call that fails gets Open WebUI's red X in place of the green check, and its card renamed to `<name> ❌`, the moment the result arrives, on any card, not only the last one. The mark is part of the saved message, so it is still there after a reload. The expanded output opens with a `❌ tool call failed` line, so the reason is visible once you open the card.
 
+A tool your message cut short is not a failure: from OpenClaw 2026.12.7 a message you send while the agent waits on a command or a wait ends that wait (a command goes on in the background), and its card gets the green check, with the Gateway's "Interrupted by a new message." at the end of its output. See [Messages sent while the agent works](./reliability.md#messages-sent-while-the-agent-works).
+
 A tool that was announced but never returned, because the run was cancelled or crashed, is closed at the end of the reply with "(no result -- the run ended first)". When the run was cut by a restart and will continue, the note reads "(interrupted -- the reply continues when the run resumes)" instead. A card left spinning forever looks exactly like a hung UI, so it is never left that way.
 
 Always on.
