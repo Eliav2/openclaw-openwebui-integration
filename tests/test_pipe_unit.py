@@ -20291,6 +20291,26 @@ class CronResultTurnTests(_RoutingCase):
         self.assertTrue(m["content"].rstrip().endswith("E2E_HOLD_END"), m["content"])
         self.assertIs(m["done"], True)
 
+    async def test_a_claude_cli_cron_runs_closing_text_and_its_result_show_once(self):
+        """ELI-617: a claude-cli run ends with one assistant event carrying its whole final text
+        (agent-runner-run-DoNSIXeS.mjs `cliAssistantItemId`), a hidden cron run's too. The result
+        repeats that text: M shows it once, not the two run together."""
+        reply = "The old backup still takes 555GB on C:. Delete it?"
+        self.cron("started")
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 800, **_tool("start", tcid="toolu_1")}))
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 850, **_tool("result", tcid="toolu_1")}))
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 880, "stream": "assistant", "data": {
+            "itemId": f"cli-assistant:{self.RUN}", "text": reply}}))
+        await self.spin()
+        self.hidden_run(self.RUN, self.START)
+        self.history = {"messages": [self.result(reply)]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        m = self.new_messages()[self.message_of()]
+        self.assertEqual((m["content"].count(reply), m["done"]), (1, True), m["content"])
+        texts = [i["content"][0]["text"] for i in m["output"] if i.get("type") == "message"]
+        self.assertEqual([t.strip() for t in texts], [reply], m["output"])
+
     async def test_a_pipe_note_in_a_cron_run_stays_beside_its_result(self):
         """A guest's secret request in a wake is cancelled with a Pipe note
         (ELI-229); the note has no Gateway time, and the result keeps it."""

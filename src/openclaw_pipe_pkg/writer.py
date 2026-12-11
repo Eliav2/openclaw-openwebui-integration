@@ -1859,7 +1859,14 @@ class _TurnWriter:
         if result is None or self.cron_adopted:
             return False
         await self._restore_shown()
+        # A claude-cli run ends with one assistant event holding its whole final text, a hidden cron
+        # run's too (ELI-617): the result repeats it, so text M already holds is not added again.
+        # Compared with every space dropped, as `_history_events` compares a closer.
+        said = ["".join(t.split()) for t in (self.renderer.received, self.renderer.text) if t]
         for ev in _history_events([result]):
+            delta = "".join(str((ev.get("data") or {}).get("delta") or "").split())
+            if ev.get("stream") == _STREAM_ASSISTANT and delta and any(delta in s for s in said):
+                continue
             self.renderer.feed(ev)
         self.cron_adopted = True
         return True
