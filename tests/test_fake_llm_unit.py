@@ -83,5 +83,22 @@ class EchoOfSteeredMessages(unittest.TestCase):
         self.assertEqual(self.echo(user("E2E_ECHO: שלום 🙂 <b>x</b>")), "שלום 🙂 <b>x</b>")
 
 
+class HoldWhileWriting(unittest.TestCase):
+    """E2E_HOLD_WRITE holds the run in the model's reply, not in a tool: from OpenClaw 2026.12.7
+    a steered message cuts a running tool short, so only a held reply lets messages pile up."""
+
+    def test_the_reply_holds_on_its_file_and_calls_no_tool(self):
+        plan = fake_llm.plan_reply({"messages": [user("E2E_HOLD_WRITE tok123")], "tools": TOOLS})
+        self.assertEqual(plan["text"], "E2E_HOLD_START E2E_HOLD_END")
+        self.assertEqual(plan["hold"], fake_llm.hold_file("tok123"))
+        self.assertNotIn("tool", plan)
+
+    def test_the_messages_steered_in_after_it_are_answered_with_the_newest_echo(self):
+        plan = fake_llm.plan_reply({"messages": [user("E2E_HOLD_WRITE tok123"),
+                                                 {"role": "assistant", "content": "E2E_HOLD_START E2E_HOLD_END"},
+                                                 user("E2E_ECHO: A"), user("E2E_ECHO: B")], "tools": TOOLS})
+        self.assertEqual(plan["text"], "B")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17422,6 +17422,28 @@ class ToolCardOutputTextTests(_TurnCase):
                      self._renderer_card(err, is_error=True)):
             self.assertEqual(card, f"{TOOL_ERROR_MARK} tool call failed\n\nls: cannot access 'x'")
 
+    # OpenClaw 2026.12.7: a message steered in while a foreground command runs
+    # moves the command to the background; the result says isError (CI run 48631550363).
+    INTERRUPTED = {"content": [{"type": "text", "text": "Command still running (session fresh-trail:6fa89dfd836a, "
+                                                        "pid 4695), times out in 29m59s."},
+                               {"type": "text", "text": "Interrupted by a new message."}],
+                   "details": {"status": "interrupted", "reason": "user_steer",
+                               "partialResult": {"status": "running"}}}
+
+    async def test_a_tool_a_steered_message_cut_short_is_not_marked_failed(self):
+        shown = "Command still running (session fresh-trail:6fa89dfd836a, pid 4695), times out in 29m59s.\n" \
+                "Interrupted by a new message."
+        for card in (await self._inline_card(self.INTERRUPTED, is_error=True),
+                     self._renderer_card(self.INTERRUPTED, is_error=True),
+                     # A reload reads the transcript's content, without its details.
+                     self._renderer_card(self.INTERRUPTED["content"], is_error=True)):
+            self.assertEqual(card, shown)
+        r = _TurnRenderer()
+        r.feed({"stream": "tool", "data": {"phase": "result", "name": "exec", "toolCallId": "t1",
+                                           "result": self.INTERRUPTED, "isError": True}})
+        self.assertEqual(r.output[0]["name"], "exec")
+        self.assertEqual(r.output[0]["status"], "completed")
+
 
 class _InlineReply:
     """A pipe reply with a scripted Gateway (`NoDroppedMessagesTests`)."""

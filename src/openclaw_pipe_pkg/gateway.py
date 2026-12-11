@@ -1031,6 +1031,10 @@ def _tool_result_text(result) -> str:
 
 
 TOOL_ERROR_MARK = "❌"
+# From OpenClaw 2026.12.7 a message steered into the run cuts short the tool the
+# agent waits on (a foreground command goes on in the background, a wait ends)
+# and adds this line to its result, which says isError though nothing failed.
+TOOL_INTERRUPTED_BY_MESSAGE = "Interrupted by a new message."
 # What a call the run ended without answering shows as its output.
 TOOL_NO_RESULT_NOTE = "(no result -- the run ended first)"
 
@@ -1732,7 +1736,8 @@ class _TurnRenderer:
                 if deferred:
                     name, args_str = deferred
                     result_str = _deferred_call_result_text(result_str)
-                failed = data.get("isError") is True
+                failed = (data.get("isError") is True
+                          and not result_str.rstrip().endswith(TOOL_INTERRUPTED_BY_MESSAGE))
                 acknowledgment = _yield_acknowledgment(name, result_str, failed)
                 if acknowledgment is not None:
                     self.yielded = acknowledgment

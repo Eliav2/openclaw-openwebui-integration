@@ -909,6 +909,10 @@ def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
     msgs = _chat_messages(token, chat_id)
     assert msgs[aside]["content"].strip() == word, msgs[aside]["content"]
     assert msgs[held]["content"].strip() == "E2E_HOLD_START", msgs[held]["content"]
+    # From OpenClaw 2026.12.7 the message cuts the held command short (it goes on in the
+    # background): its card says so, and nothing failed.
+    cards = [o for o in msgs[held].get("output") or [] if o.get("type") == "function_call"]
+    assert cards and not [o for o in cards if o.get("status") == "failed" or "❌" in (o.get("name") or "")], cards
     statuses = json.dumps([msgs[r].get("statusHistory") for r in (held, aside)])
     assert "Queued: waiting" not in statuses, statuses
     # Inside the held run: the model call that carries the message also
@@ -1246,9 +1250,11 @@ def test_messages_waiting_behind_a_run_go_to_the_agent_as_one_turn(token):
     words = [f"E2E_JOIN_{w}_{uuid.uuid4().hex[:6]}" for w in ("A", "B", "C")]
     key = _session_key(token, chat_id)
     hold_token = f"join{uuid.uuid4().hex[:8]}"
-    # e2e/fake_llm.py hold_file: the run goes on until the test lets it end.
+    # e2e/fake_llm.py hold_file: the run goes on until the test lets it end. It is held
+    # while the model writes: from OpenClaw 2026.12.7 the first message would cut a
+    # running tool short and be answered alone.
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
-    _post_turn(token, chat_id, f"E2E_HOLD {hold_token}")
+    _post_turn(token, chat_id, f"E2E_HOLD_WRITE {hold_token}")
     try:
         _until("the held run", lambda: _gw("sessions.describe", {"key": key})
                .get("session", {}).get("hasActiveRun"), timeout_s=60, every_s=0.5)
