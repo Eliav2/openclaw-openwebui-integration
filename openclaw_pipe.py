@@ -6149,43 +6149,10 @@ TOOL_LABEL_TITLE_MAX = 48
 SPAWN_CARD_PREFIX = "🤖"  # a spawn card's name already says what it is (`_tool_card_view`)
 
 
-# Tools Open WebUI has an agent view for (ELI-609), by lowercased name: the ACP `kind` it reads
-# from a card's `provider_data` and the `rawInput` key it reads, with the call arguments that
-# carry that value, in order. Open WebUI's `fetch` without a `url` is a web search.
-AGENT_VIEW_KIND_COMMAND, AGENT_VIEW_KIND_READ = "execute", "read"
-AGENT_VIEW_KIND_SEARCH, AGENT_VIEW_KIND_FETCH = "search", "fetch"
-_COMMAND_VIEW = (AGENT_VIEW_KIND_COMMAND, "command", ("command",))
-_READ_VIEW = (AGENT_VIEW_KIND_READ, "path", ("path", "file_path"))
-_SEARCH_VIEW = (AGENT_VIEW_KIND_SEARCH, "pattern", ("pattern",))
-_WEB_SEARCH_VIEW = (AGENT_VIEW_KIND_FETCH, "query", ("query",))
-_FETCH_VIEW = (AGENT_VIEW_KIND_FETCH, "url", ("url",))
-AGENT_VIEW_TOOLS = {
-    "exec": _COMMAND_VIEW, "bash": _COMMAND_VIEW, "read": _READ_VIEW,
-    "grep": _SEARCH_VIEW, "glob": _SEARCH_VIEW,
-    "web_search": _WEB_SEARCH_VIEW, "websearch": _WEB_SEARCH_VIEW,
-    "web_fetch": _FETCH_VIEW, "webfetch": _FETCH_VIEW,
-}
-
-
-def _agent_view_data(name: str, args_str: str) -> dict | None:
-    """The `provider_data` that makes Open WebUI draw a card of tool `name` as its agent view
-    (`agentViews.ts`): a command and its output, a read, a search or a fetch in a scrollable
-    code block. None for a tool it has no view for, or a call without the argument it shows."""
-    view = AGENT_VIEW_TOOLS.get(name.lower())
-    if view is None:
-        return None
-    kind, key, arg_keys = view
-    args = _json_object(args_str)
-    value = next((args[k] for k in arg_keys if isinstance(args.get(k), str) and args[k].strip()), None)
-    return {"kind": kind, "rawInput": {key: value}} if value is not None else None
-
-
 def _tool_card_labels(name: str, args_str: str, lang: str) -> dict | None:
     """Open WebUI's `display_labels` for a card of tool `name`: what the header says while it
     runs and once done, in `lang` (ELI-512). The item's `name` stays the tool's own. None
-    when the label would be just the name (English, untitled): the card stays as it was.
-    A card Open WebUI draws as its agent view (`_agent_view_data`) is headed by Open WebUI
-    ("Ran df -h"); its labels still head a group of cards, and every card before 0.13.4."""
+    when the label would be just the name (English, untitled): the card stays as it was."""
     if not name or name.startswith(SPAWN_CARD_PREFIX):
         return None
     args = _json_object(args_str)
@@ -6281,9 +6248,7 @@ def _tool_call_started_event(name: str, tool_call_id: str, args_str: str,
     `call_id` is deliberately absent: OWUI replaces an added item sharing
     either with one it holds, so the matching `function_call_output` would
     replace this item. Consumers read `call_id or id`.
-    `provider_data` makes Open WebUI draw it as its agent view (`_agent_view_data`).
     """
-    view = _agent_view_data(name.replace(f" {TOOL_ERROR_MARK}", ""), args_str)
     return {
         "type": "response.output_item.added",
         "output_index": _OUTPUT_APPEND_INDEX,
@@ -6294,7 +6259,6 @@ def _tool_call_started_event(name: str, tool_call_id: str, args_str: str,
             "arguments": args_str[:3000],
             "status": "in_progress",
             **({"display_labels": labels} if labels else {}),
-            **({"provider_data": view} if view else {}),
         },
     }
 
