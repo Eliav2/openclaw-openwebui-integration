@@ -74,6 +74,9 @@ and only a core set is sent as real schemas.
   the foreground until the file `hold-TOKEN` next to $FAKE_LLM_LOG exists
   (90 s at most), then replies `E2E_HOLD_END`: a run that goes on until the
   test lets it end, or stops it.
+  From OpenClaw 2026.12.7 a message steered in while the command runs moves it
+  to the background; the Gateway's notice that it ended (`e2e-hold-released`)
+  gets `NO_REPLY`.
 * `E2E_TAKEOVER TOKEN`                  -> says `E2E_TAKEOVER_START` and runs
   `exec` printing TAKEOVER_LINK (a takeover page's link), then runs `exec` in
   the foreground until the file `hold-TOKEN` exists (90 s at most), then
@@ -603,6 +606,11 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
             return {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
         return {"text": "E2E_HOLD_START", **call}
 
+    if "e2e-hold-released" in user_text:
+        # From OpenClaw 2026.12.7 a held command a steered message cut short ends in
+        # the background, and the Gateway wakes the agent with its output: routine
+        # output, which the notice asks the model to answer with NO_REPLY.
+        return {"text": "NO_REPLY"}
     if "e2e-bg-done" in user_text:
         # The run the Gateway starts when E2E_BG_EXEC's command ends (ELI-215).
         return {"text": "E2E_BG_NOTICED"}

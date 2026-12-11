@@ -100,5 +100,13 @@ class HoldWhileWriting(unittest.TestCase):
         self.assertEqual(plan["text"], "B")
 
 
+    def test_the_notice_that_a_held_command_ended_is_answered_with_silence(self):
+        notice = ("[OpenClaw exec completion]\nExec completed (fresh-tr, code 0, 1m1s):\ne2e-hold-released\n\n"
+                  "If no user-facing update is needed, reply NO_REPLY only.")
+        plan = fake_llm.plan_reply({"messages": [user("E2E_ECHO: A"), {"role": "assistant", "content": "A"},
+                                                 user(notice)], "tools": TOOLS})
+        self.assertEqual(plan["text"], "NO_REPLY")
+
+
 if __name__ == "__main__":
     unittest.main()
