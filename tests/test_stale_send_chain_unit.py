@@ -8,6 +8,7 @@ the end of the newer branch when its turn starts, and tells the page to reload."
 import copy
 import sys
 import unittest
+from unittest import mock
 
 import test_pipe_unit  # noqa: F401  (installs the module stubs openclaw_pipe needs)
 from test_owui_rows_history_unit import CHAT, OLD_TS, RowsOwui
@@ -166,6 +167,44 @@ class ChainTurnTests(unittest.IsolatedAsyncioTestCase):
         await openclaw_pipe._chain_stale_send(metadata, self.emit)
         self.assertEqual(metadata["user_message"]["parentId"], "a1")
         self.assertEqual(self.events, [])
+
+
+class TurnChecksItsMessageTests(unittest.IsolatedAsyncioTestCase):
+    """A user's request checks its message before anything is sent; a carried send (a retry, an adopted
+    run's continuation) is no new message and does not."""
+
+    async def _prepare(self, send_texts=None):
+        calls = []
+
+        async def emitter(event):
+            pass
+
+        async def get_conn(valves_getter):
+            raise openclaw_pipe.GatewayError("stop at the connection")
+
+        async def chain(metadata, emit):
+            calls.append((metadata.get("user_message_id"), emit))
+
+        metadata = {"chat_id": CHAT, "user_id": "u1", "user_message_id": "u2", "message_id": "a2"}
+        turn = openclaw_pipe._PipeTurn(
+            openclaw_pipe.Pipe(), {"model": "openclaw_gateway.main",
+                                   "messages": [{"role": "user", "content": "hi"}]}, emitter, None, None,
+            metadata, None, None, None, "", send_texts, None)
+        with mock.patch("openclaw_pipe._chain_stale_send", chain), \
+                mock.patch("openclaw_pipe._user_turn_meta", mock.AsyncMock(return_value={})), \
+                mock.patch("openclaw_pipe._get_gateway_connection", get_conn), \
+                mock.patch("openclaw_pipe._start_file_server", lambda: None), \
+                mock.patch("openclaw_pipe._ensure_orphan_reconcile", lambda *a: None):
+            [_ async for _ in turn.prepare()]
+        return calls, emitter
+
+    async def test_a_users_request_checks_its_message(self):
+        calls, emitter = await self._prepare()
+        self.assertEqual(calls, [("u2", emitter)])
+
+    async def test_a_carried_send_does_not(self):
+        calls, _ = await self._prepare(send_texts=["again"])
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

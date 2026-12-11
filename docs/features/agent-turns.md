@@ -21,6 +21,8 @@ The message appears with the run's first tool call or first real text. A run tha
 
 Two such replies in a row chain one after the other in the order they started. They never become 1/2 and 2/2 variants of one message.
 
+A message you send from a tab that has not shown such a reply yet (a phone in the background misses it until you look) goes after that reply too, not beside it: the tab loads the chat again and shows the reply, then your message, on one branch. The agent is not told you switched branch. This holds for a message another session sent and for any reply the agent started; a message you edit still makes a branch of its own.
+
 The design behind this is in [Agent turns](../design/agent-turns.md).
 
 ## Where these replies come from
