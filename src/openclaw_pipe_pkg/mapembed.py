@@ -444,14 +444,16 @@ def _merge_embeds(saved, pages: list[str]) -> list[str]:
     return kept
 
 
-async def _embed_fields(conn, output: list, saved) -> dict:
-    """`embeds` for a message rebuilt from the transcript, or nothing when it has no map."""
-    pages = await _map_embeds(conn, output, {})
+async def _embed_fields(conn, session_key: str, output: list, saved) -> dict:
+    """`embeds` for a message rebuilt from the transcript of `session_key`, or nothing when it has no map."""
+    pages = await _map_embeds(conn, session_key, output, {})
     return {"embeds": _merge_embeds(saved, pages)} if pages else {}
 
 
-async def _map_embeds(conn, output, seen: dict, failed: dict | None = None, final: bool = True) -> list[str]:
-    """One page per map the reply made. `seen` (map id -> page, or None for a map the
+async def _map_embeds(conn, session_key: str, output, seen: dict, failed: dict | None = None,
+                      final: bool = True) -> list[str]:
+    """One page per map the reply made. `session_key` is the session whose run made the maps: the
+    plugin serves a map only to that session, so a leaked map id reads nothing (ELI-616). `seen` (map id -> page, or None for a map the
     Gateway no longer has) makes a map cost one request however often this runs. While a reply
     streams (`final=False`) a map that failed (`failed`: id -> tries, time) is asked again at most
     MAP_STREAM_TRIES times, MAP_RETRY_S apart; the reply's end (`final`) always asks once more."""
@@ -464,7 +466,8 @@ async def _map_embeds(conn, output, seen: dict, failed: dict | None = None, fina
             if tries >= MAP_STREAM_TRIES or (tries and _map_now() - at < MAP_RETRY_S):
                 continue
         try:
-            reply = await conn.send_request(MAP_GET_METHOD, {"mapId": map_id}, timeout=MAP_GET_TIMEOUT_S)
+            reply = await conn.send_request(MAP_GET_METHOD, {"mapId": map_id, "sessionKey": session_key},
+                                            timeout=MAP_GET_TIMEOUT_S)
             page = _map_html(reply, map_id) if (reply or {}).get("ok") and _clean_geo(reply)["stops"] else None
             seen[map_id] = page
         except Exception as ex:

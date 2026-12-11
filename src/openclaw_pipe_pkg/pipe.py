@@ -3374,7 +3374,7 @@ class _PipeTurn:
         by the next call (the reply's end makes the last one)."""
         if not self.__event_emitter__:
             return
-        await _map_embeds(self.conn, self.renderer.output, self.map_pages, self.map_failed, final=final)
+        await _map_embeds(self.conn, self.session_key, self.renderer.output, self.map_pages, self.map_failed, final=final)
         ids = [i for i in _map_ids(self.renderer.output) if self.map_pages.get(i)]
         if all(i in self.maps_shown for i in ids):
             return

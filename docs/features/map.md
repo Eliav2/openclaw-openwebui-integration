@@ -40,7 +40,7 @@ The map stays in the chat: a reload, or opening the chat on another device, show
 
 ## How it works
 
-The agent calls the `map` tool. The Gateway plugin looks the stops up (Photon, then Nominatim), routes them only when asked (OSRM on routing.openstreetmap.de), and answers with a map id and the stops. The Pipe reads the whole map from the plugin's `map.get` method and writes it into the reply as one embedded page. All the services are free and need no key; the plugin keeps to their usage policies: one request per second per host, a User-Agent that names a contact, and a cache.
+The agent calls the `map` tool. The Gateway plugin looks the stops up (Photon, then Nominatim), routes them only when asked (OSRM on routing.openstreetmap.de), and answers with a map id and the stops. The Pipe reads the whole map from the plugin's `map.get` method, naming the chat's session, and writes it into the reply as one embedded page. The plugin gives a map only to the session whose reply made it, so a map id seen elsewhere (a shared chat, a log) shows nothing to another chat. All the services are free and need no key; the plugin keeps to their usage policies: one request per second per host, a User-Agent that names a contact, and a cache.
 
 The map is drawn with MapLibre on OpenFreeMap tiles, loaded from a CDN with a pinned version and an integrity hash.
 
