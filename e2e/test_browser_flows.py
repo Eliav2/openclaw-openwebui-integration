@@ -106,7 +106,8 @@ RECORD_TEXTS = """(() => {
       add(window.__seenBy[m.id] = window.__seenBy[m.id] || [], t);
       const rows = [...a.querySelectorAll('[role=button]')].map(b => b.innerText.trim());
       if (rows.length) add(window.__cardsBy[m.id] = window.__cardsBy[m.id] || [], JSON.stringify(
-        {rows, running: a.querySelectorAll('[role=button] .shimmer').length, text: t}));
+        {rows, running: a.querySelectorAll('[role=button] .shimmer').length,
+         failed: a.querySelectorAll('[role=button] .text-red-500').length, text: t}));
     }
     const d = document.getElementById('openclaw-status-modal-root');
     add(window.__dialog, d && d.innerText.trim());
@@ -587,7 +588,7 @@ def test_a_reply_stopped_before_any_text_says_stopped(page, token):
     capture.new_chat(page)
     try:
         capture.send(page, f"E2E_HOLD_QUIET {hold_token}")
-        _wait(page, _reply_js(0, "r.text.includes('exec') && !r.done"), "the reply running its command")
+        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
         page.locator('button[aria-label="Stop"]').click()
         _wait(page, f"() => ({STOP_GONE})() && ({_reply_js(0, 'r.done')})()", "the stopped reply, done")
         # In the reply's body, not only its "Stopped" status row.
@@ -636,12 +637,14 @@ def test_a_hebrew_stopped_card_keeps_its_hebrew_label(page, token):
         he = ctx.new_page()
         capture.new_chat(he)
         capture.send(he, f"E2E_HOLD_QUIET {hold_token}")
-        _wait(he, _reply_js(0, "!r.done && r.text.includes('מריץ פקודה')"), "the running card in Hebrew")
+        # From AGENT_VIEWS the card is Open WebUI's command view, headed by its own Hebrew words.
+        running, ran = ("מריץ את", "הורץ") if _agent_views() else ("מריץ פקודה", "הריץ פקודה")
+        _wait(he, _reply_js(0, f"!r.done && r.text.includes({json.dumps(running)})"), "the running card in Hebrew")
         he.locator(f'button[aria-label="{HEBREW_STOP}"]').click()
         _wait(he, _body_text_js(0, "נעצר."), "נעצר. in the reply's body")
-        _wait(he, _reply_js(0, "r.text.includes('הריץ פקודה')"), "the stopped card's Hebrew label")
+        _wait(he, _reply_js(0, f"r.text.includes({json.dumps(ran)})"), "the stopped card's Hebrew label")
         _reload(he)
-        _wait(he, _reply_js(0, "r.text.includes('הריץ פקודה')"), "the Hebrew label after a reload", 60_000)
+        _wait(he, _reply_js(0, f"r.text.includes({json.dumps(ran)})"), "the Hebrew label after a reload", 60_000)
     finally:
         open(gate, "w").close()
         ctx.close()
@@ -1184,7 +1187,7 @@ def test_stop_after_send_now_stops_the_run(page, token):
     capture.new_chat(page)
     try:
         capture.send(page, f"E2E_HOLD {hold_token}")
-        _wait(page, _reply_js(0, "r.text.includes('exec') && !r.done"), "the reply running its command")
+        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
         _type_and_send(page, "E2E_ECHO: BROWSER_STOP_AFTER_SEND_NOW")
         # Steered, the new message's reply waits for the run to take it in.
         _wait(page, _steer_pending_js(1),
@@ -1231,7 +1234,7 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
     try:
         capture.new_chat(page)
         capture.send(page, f"E2E_HOLD {hold_token}")
-        _wait(page, _reply_js(0, "r.text.includes('exec') && !r.done"), "the reply running its command")
+        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
         _type_and_send(page, "E2E_ECHO: BROWSER_CORRECTION")
         send_now = page.locator('button[aria-label="Send now"]').first
         send_now.wait_for(timeout=30_000)
@@ -1324,12 +1327,14 @@ def _cards(page, message_id: str) -> list:
     return [json.loads(c) for c in page.evaluate("(id) => (window.__cardsBy || {})[id] || []", message_id)]
 
 
-def _open_card(page, reply: int, row: str) -> str:
-    """Open the reply's card whose row reads `row`; its text once open."""
+def _open_card(page, reply: int, row: str, opened: str = "output") -> str:
+    """Open the reply's card whose row reads `row`; its text once open, which shows `opened`
+    (Open WebUI's "Output" heading, which an agent view has none of)."""
     card = page.locator(".chat-assistant").nth(reply).locator("[role=button]", has_text=row).first
     card.click()
     _wait(page, f"""() => [...document.querySelectorAll('.chat-assistant')].at({reply})
-                     .innerText.toLowerCase().includes('output')""", f"the {row!r} card open", 10_000)
+                     .innerText.toLowerCase().includes({json.dumps(opened.lower())})""",
+          f"the {row!r} card open", 10_000)
     return page.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at({reply}).innerText")
 
 
@@ -1340,40 +1345,68 @@ _CARD_ICONS_JS = """() => [...[...document.querySelectorAll('.chat-assistant')][
     })"""
 
 
+# E2E_CARDS's two cards as their rows read once done: by the tool's name, or from AGENT_VIEWS by
+# what they did (e2e/fake_llm.py CARDS_MISSING_FILE, CARDS_SLOW_COMMAND).
+CARDS_ROWS = ["View Result from read ❌", "View Result from exec"]
+CARDS_VIEW_ROWS = ["Read e2e-cards-missing.txt", "Ran sleep 6; echo e2e-cards-slept"]
+# An opened command view: the `$ command` line and the output under it, in one block that scrolls
+# (ToolCallDisplay's `max-h-80 overflow-y-auto` <pre>).
+OPEN_COMMAND_VIEW_JS = """() => {
+  const pre = [...[...document.querySelectorAll('.chat-assistant')][0].querySelectorAll('pre')]
+    .find(p => p.innerText.startsWith('$ sleep 6'));
+  if (!pre) return null;
+  const css = getComputedStyle(pre);
+  return {text: pre.innerText, overflowY: css.overflowY, maxHeight: css.maxHeight};
+}"""
+
+
 def test_tool_cards_show_running_failed_and_done(page):
-    """Tool cards: a failed call shows ❌ as soon as it fails; a long call
+    """Tool cards: a failed call shows ❌ (and the red X) as soon as it fails; a long call
     shows running, below the text the reply wrote before it, then done; each
     opens to its input and output; the same after a reload. The scripted
-    model reads a file that is not there, then runs `sleep 6`."""
+    model reads a file that is not there, then runs `sleep 6`. From AGENT_VIEWS the exec
+    card is Open WebUI's command view: "Running sleep 6..." then "Ran sleep 6...", opened to
+    `$ sleep 6...` and its output in one scrollable block (ELI-609)."""
+    views = _agent_views()
+    exec_word, done_rows = ("sleep 6", CARDS_VIEW_ROWS) if views else ("exec", CARDS_ROWS)
     capture.new_chat(page)
     capture.send(page, "E2E_CARDS")
     _wait(page, _turn_over("E2E_CARDS_END"), "the reply's end")
     reply = _replies(page)[0]
     states = _cards(page, reply["id"])
     shown = [(s["rows"], s["running"]) for s in states]
-    running = [s for s in states if s["running"] and any(r.startswith("Preparing exec") for r in s["rows"])]
+    running_row = "Running sleep 6" if views else "Preparing exec"
+    running = [s for s in states if s["running"] and any(r.startswith(running_row) for r in s["rows"])]
     assert running, f"the exec card never showed running: {shown}"
     for s in states:
         t = s["text"]
-        if "E2E_CARDS_MID" in t and "exec" in t:
-            assert t.index("E2E_CARDS_MID") < t.index("exec"), (
+        if "E2E_CARDS_MID" in t and exec_word in t:
+            assert t.index("E2E_CARDS_MID") < t.index(exec_word), (
                 f"a card showed above the text written before it: {t[-160:]!r}")
-    failed_live = [s for s in states if "E2E_CARDS_END" not in s["text"] and any("read ❌" in r for r in s["rows"])]
-    assert failed_live, f"the failed read never showed ❌ while the reply ran: {shown}"
+    failed_live = [s for s in states if "E2E_CARDS_END" not in s["text"] and s["failed"]
+                   and (views or any("read ❌" in r for r in s["rows"]))]
+    assert failed_live, f"the failed read never showed failed while the reply ran: {shown}"
     final = states[-1]
-    assert final["rows"] == ["View Result from read ❌", "View Result from exec"] and not final["running"], shown[-1]
+    assert final["rows"] == done_rows and not final["running"], shown[-1]
     # The failed card has the red X, the other the green check (ELI-278).
     assert page.evaluate(_CARD_ICONS_JS) == ["red", "green"], page.evaluate(_CARD_ICONS_JS)
 
-    assert "e2e-cards-slept" in _open_card(page, 0, "View Result from exec")
-    assert "tool call failed" in _open_card(page, 0, "View Result from read")
+    if views:
+        assert "e2e-cards-slept" in _open_card(page, 0, done_rows[1], opened="$ sleep 6")
+        block = page.evaluate(OPEN_COMMAND_VIEW_JS)
+        assert block and "e2e-cards-slept" in block["text"], block
+        assert block["overflowY"] == "auto" and block["maxHeight"] != "none", block
+        assert "tool call failed" in _open_card(page, 0, done_rows[0], opened="tool call failed")
+    else:
+        assert "e2e-cards-slept" in _open_card(page, 0, done_rows[1])
+        assert "tool call failed" in _open_card(page, 0, "View Result from read")
 
     _reload(page)
     _wait(page, _reply_js(0, "r.done && r.text.includes('E2E_CARDS_END')"), "the reply after a reload", 60_000)
     rows = page.evaluate("() => [...document.querySelectorAll('.chat-assistant')][0]"
                          ".querySelectorAll('[role=button]').length")
     text = _replies(page)[0]["text"]
-    assert rows == 2 and "read ❌" in text and "View Result from exec" in text, text[-200:]
+    assert rows == 2 and all(r in text for r in done_rows), text[-200:]
     assert page.evaluate(_CARD_ICONS_JS) == ["red", "green"], page.evaluate(_CARD_ICONS_JS)
 
 
@@ -1710,12 +1743,25 @@ UNFOCUSED_CHAT_LOAD = (0, 13, 1)
 # The Open WebUI release whose chat load is one GET, with no tags request after
 # it, and whose tab joins the chat's room (and refreshes) only once it is answered.
 SINGLE_GET_CHAT_LOAD = (0, 13, 5)
+# The Open WebUI release that draws a card the Pipe gives `provider_data` as its agent view
+# (ELI-609): an exec card's row reads "Running <command>" / "Ran <command>", not the tool's name,
+# and opens to the command and its output in a scrollable block.
+AGENT_VIEWS = (0, 13, 4)
+# How every E2E_HOLD command starts (e2e/fake_llm.py), so its card's row shows it from AGENT_VIEWS.
+HOLD_COMMAND_HEAD = "for i in $(seq 450)"
+# A `_reply_js` predicate: the reply runs its E2E_HOLD command, its card named by the tool or the command.
+RUNNING_HOLD = f"(r.text.includes('exec') || r.text.includes({json.dumps(HOLD_COMMAND_HEAD)})) && !r.done"
 
 
 @functools.cache
 def _owui_version() -> tuple:
     """Open WebUI's version, as (major, minor, patch)."""
     return tuple(int(n) for n in re.findall(r"\d+", capture.api("GET", "/api/version")["version"])[:3])
+
+
+def _agent_views() -> bool:
+    """Whether this Open WebUI draws exec and read cards as its agent views (AGENT_VIEWS)."""
+    return _owui_version() >= AGENT_VIEWS
 
 
 def _session_user_texts(key: str) -> list:
