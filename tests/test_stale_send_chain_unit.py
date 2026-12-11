@@ -113,6 +113,7 @@ class ChainBlobTests(unittest.IsolatedAsyncioTestCase):
         for mid, m in msgs.items():
             m["childrenIds"] = _children(msgs, mid)
         self.owui.chat.chat["history"] = {"currentId": "a2", "messages": msgs}
+        self.owui.rows = copy.deepcopy(msgs)
 
     async def test_the_blob_gets_one_branch(self):
         self.assertEqual(await openclaw_pipe._chain_stale_send_now(CHAT, "u2", "a2"), "ad")
@@ -121,6 +122,13 @@ class ChainBlobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(msgs["a1"]["childrenIds"], ["d1"])
         self.assertEqual(msgs["ad"]["childrenIds"], ["u2"])
         self.assertEqual(self.owui.chat.chat["history"]["currentId"], "a2")
+
+    async def test_the_message_rows_kept_beside_the_blob_move_too(self):
+        """Open WebUI 0.13.2 to 0.13.4 also keep message rows, and read a parent from them first."""
+        await openclaw_pipe._chain_stale_send_now(CHAT, "u2", "a2")
+        self.assertEqual(self.owui.rows["u2"]["parentId"], "ad")
+        self.assertEqual(self.owui.rows["ad"]["childrenIds"], ["u2"])
+        self.assertEqual(self.owui.rows["a1"]["childrenIds"], ["d1"])
 
 
 class ChainTurnTests(unittest.IsolatedAsyncioTestCase):
@@ -142,6 +150,28 @@ class ChainTurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_page_reloads_and_the_turn_sees_the_new_parent(self):
         metadata = self.metadata()
         await openclaw_pipe._chain_stale_send(metadata, self.emit)
+        self.assertEqual(metadata["user_message"]["parentId"], "ad")
+        self.assertEqual(self.events, [{"type": "chat:reload"}])
+
+    async def test_a_cancel_during_the_move_still_reloads_the_page(self):
+        """Stop or Send now while the message moves: the move ends, and the page still learns of it."""
+        import asyncio
+        moved = asyncio.Event()
+        real = openclaw_pipe._chain_stale_send_now
+
+        async def slow_move(*args):
+            parent = await real(*args)
+            moved.set()
+            await asyncio.sleep(0.05)
+            return parent
+        metadata = self.metadata()
+        with mock.patch("openclaw_pipe._chain_stale_send_now", slow_move):
+            task = asyncio.ensure_future(openclaw_pipe._chain_stale_send(metadata, self.emit))
+            await moved.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(self.owui.rows["u2"]["parentId"], "ad")
         self.assertEqual(metadata["user_message"]["parentId"], "ad")
         self.assertEqual(self.events, [{"type": "chat:reload"}])
 

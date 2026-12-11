@@ -930,9 +930,9 @@ async def _chain_stale_send_now(chat_id: str, user_id: str, reply_id: str) -> st
         msgs.update(changed)
         _owui_keep_locked_history(chat, history)
         chat.updated_at = int(time.time())
-        if _owui_history_in_rows():
-            for mid, m in changed.items():
-                await ChatMessages.upsert_message(mid, chat_id, m.get("user_id") or chat.user_id, m, db=db)
+        # Open WebUI before 0.13.5 keeps message rows beside the blob too, and reads a parent from them first.
+        for mid, m in changed.items():
+            await ChatMessages.upsert_message(mid, chat_id, m.get("user_id") or chat.user_id, m, db=db)
         return leaf_id
 
 
@@ -943,18 +943,22 @@ async def _chain_stale_send(metadata: dict, emit) -> None:
     chat_id, user_id, reply_id = (metadata.get(k) for k in ("chat_id", "user_message_id", "message_id"))
     if not (chat_id and user_id and reply_id) or _is_temporary_chat(str(chat_id)):
         return
-    try:
-        parent = await _uncancellable(_chain_stale_send_now(chat_id, user_id, reply_id))
-    except Exception as ex:
-        pipe_log(f"[history] chat {chat_id[:8]}: could not check where message {user_id[:8]} belongs: {ex!r}")
-        return
-    if not parent:
-        return
-    if isinstance(metadata.get("user_message"), dict):
-        metadata["user_message"]["parentId"] = parent
-    pipe_log(f"[history] chat {chat_id[:8]}: message {user_id[:8]} was sent beside a newer branch; "
-             f"moved after {parent[:8]}")
-    if emit:
-        with contextlib.suppress(Exception):
-            await emit({"type": CHAT_RELOAD_EVENT})
+    async def move_and_tell() -> None:
+        # One shielded step: a cancel (Stop, Send now) never leaves a moved message the page does not know of.
+        try:
+            parent = await _chain_stale_send_now(chat_id, user_id, reply_id)
+        except Exception as ex:
+            pipe_log(f"[history] chat {chat_id[:8]}: could not check where message {user_id[:8]} belongs: {ex!r}")
+            return
+        if not parent:
+            return
+        if isinstance(metadata.get("user_message"), dict):
+            metadata["user_message"]["parentId"] = parent
+        pipe_log(f"[history] chat {chat_id[:8]}: message {user_id[:8]} was sent beside a newer branch; "
+                 f"moved after {parent[:8]}")
+        if emit:
+            with contextlib.suppress(Exception):
+                await emit({"type": CHAT_RELOAD_EVENT})
+
+    await _uncancellable(move_and_tell())
 
