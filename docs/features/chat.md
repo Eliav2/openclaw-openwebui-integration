@@ -35,9 +35,25 @@ Always on.
 
 Tool calls are sent as Responses-API output items, so Open WebUI draws them with its own two-phase tool card: a spinner while the tool runs, the result when it finishes. Nothing is hand-rolled HTML, so the cards match the rest of the UI and survive a reload.
 
-A card's header says what the call does, in your [interface language](#status-lines-in-your-language): in English, the tool's name plus the title the agent gave the call ("exec: Check disk space"; a call with no title shows the bare name, as before); in Hebrew, plain words ("הריץ פקודה" for a command, "חיפש ברשת" for a web search). The label replaces Open WebUI's "View Result from" header; the tool's own name stays in the English label and in the saved card, which the [Status dialog](./status.md) and the Pipe read. A sub-agent's card keeps its own name (see [Sub-agent cards](#sub-agent-cards)). These headers need Open WebUI 0.13.1 or later, the first release that reads a card's labels; on older releases every card shows the tool's name, as before (see [Versions](../versions.md)). Open WebUI heads two or more cards in a row with their labels when any card has one, and with "Explored" and the tools' names when none does, so the Pipe keeps a group's labels only when every card in it says what it did in words: a Hebrew group reads "הריץ פקודה, חיפש ברשת", and an English group with a titled call reads "Explored ToolSearch, exec" like any other (the title stays in the call's arguments). A titled call on its own keeps its "exec: title" header.
+A card's header says what the call does, in your [interface language](#status-lines-in-your-language): in English, the tool's name plus the title the agent gave the call ("exec: Check disk space"; a call with no title shows the bare name, as before); in Hebrew, plain words ("הריץ פקודה" for a command, "חיפש ברשת" for a web search). The label replaces Open WebUI's "View Result from" header; the tool's own name stays in the English label and in the saved card, which the [Status dialog](./status.md) and the Pipe read. A sub-agent's card keeps its own name (see [Sub-agent cards](#sub-agent-cards)). These headers need Open WebUI 0.13.1 or later, the first release that reads a card's labels; on older releases every card shows the tool's name, as before (see [Versions](../versions.md)). Open WebUI heads two or more cards in a row with their labels when any card has one, and with "Explored" and the tools' names when none does, so the Pipe keeps a group's labels only when every card in it says what it did in words: a Hebrew group reads "הריץ פקודה, חיפש ברשת", and an English group with a titled call reads "Explored ToolSearch, exec" like any other (the title stays in the call's arguments). A titled call on its own keeps its "exec: title" header. From Open WebUI 0.13.4 a command card is headed by its command instead (see [Commands and their output](#commands-and-their-output)).
 
 Expand a card to see the arguments the agent passed and the result it got back. Arguments are capped at 3000 characters and results at 8000, so one huge tool result cannot bury the conversation.
+
+### Commands and their output
+
+<img src="../img/command-view-light.png" alt="A reply with its command card opened: a dollar sign and the git log command, then the files each commit changed, in a block that scrolls inside the card" width="320">
+
+On Open WebUI 0.13.4 and later, a command card is drawn the way Open WebUI draws its own coding agents' calls. Its header says what ran ("Ran git status", "הורץ git status" in Hebrew), and opened it shows `$ ` and the command, then its output, in one code block that scrolls on its own when the output is long, so a big listing no longer pushes the rest of the reply down. The same goes for the agent's other common tools, each with Open WebUI's own header:
+
+| Tool | Header | Opened |
+| --- | --- | --- |
+| `exec`, `Bash` | Ran *the command's first line* | `$ command` and its output |
+| `read`, `Read` | Read *the file's name* | the file's text |
+| `grep`, `Grep`, `Glob` | Searched for *the pattern* | the matches |
+| `web_search`, `WebSearch` | Searched the web for *the query* | the results |
+| `web_fetch`, `WebFetch` | Fetched *the address* | the page's text |
+
+Two or more of them in a row are headed by what they did together ("Ran 2 commands, Read 1 file"); in Hebrew, by the cards' own Hebrew labels, as above. Any other tool keeps the card described above. On Open WebUI older than 0.13.4 every card is that card (see [Versions](../versions.md)).
 
 <img src="../img/demos/tool-cards.gif" alt="Two tool cards in a reply: each spins while its command runs and turns into a finished card, then the first is opened to its command and output" width="800">
 
@@ -61,7 +77,7 @@ Always on.
 
 <img src="../img/demos/failed-tool.gif" alt="A reply where the read of a missing deploy script fails and its card is marked failed, the build runs and finishes, then the failed card is opened to its path and error" width="800">
 
-A tool call that fails gets Open WebUI's red X in place of the green check, and its card renamed to `<name> ❌`, the moment the result arrives, on any card, not only the last one. The mark is part of the saved message, so it is still there after a reload. The expanded output opens with a `❌ tool call failed` line, so the reason is visible once you open the card.
+A tool call that fails gets Open WebUI's red X in place of the green check, and its card renamed to `<name> ❌`, the moment the result arrives, on any card, not only the last one. A [command or a read](#commands-and-their-output) that fails keeps Open WebUI's own header ("Read deploy.sh") with the red X. The mark is part of the saved message, so it is still there after a reload. The expanded output opens with a `❌ tool call failed` line, so the reason is visible once you open the card.
 
 A tool that was announced but never returned, because the run was cancelled or crashed, is closed at the end of the reply with "(no result -- the run ended first)". When the run was cut by a restart and will continue, the note reads "(interrupted -- the reply continues when the run resumes)" instead. A card left spinning forever looks exactly like a hung UI, so it is never left that way.
 

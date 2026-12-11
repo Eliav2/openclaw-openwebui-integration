@@ -83,17 +83,31 @@ def signin() -> str:
     return got["token"]
 
 
+# Where Open WebUI keeps its task models' config: 0.14.0 moved it from tasks to system_model
+# (tasks is a to-do list there, and its /config path answers with the web page).
+TASK_CONFIG_BASES = ("/api/v1/system_model", "/api/v1/tasks")
+
+
+def _json_or_none(token: str, path: str):
+    """`api` GET, or None when the path answers with no JSON (a route this release lacks)."""
+    try:
+        return api("GET", path, token=token)
+    except (RuntimeError, json.JSONDecodeError):
+        return None
+
+
 def quiet_background_tasks(token: str) -> None:
     """Open WebUI's own title, tag and follow-up generation would send their
     prompts through the Pipe to the scripted model; turn them off, and the
     Pipe's auto-title too. Chat titles are set by hand per scene."""
-    cfg = api("GET", "/api/v1/tasks/config", token=token)
+    base = next(b for b in TASK_CONFIG_BASES if isinstance(_json_or_none(token, f"{b}/config"), dict))
+    cfg = api("GET", f"{base}/config", token=token)
     for key in ("ENABLE_TITLE_GENERATION", "ENABLE_TAGS_GENERATION",
                 "ENABLE_FOLLOW_UP_GENERATION", "ENABLE_AUTOCOMPLETE_GENERATION",
                 "ENABLE_SEARCH_QUERY_GENERATION", "ENABLE_RETRIEVAL_QUERY_GENERATION"):
         if key in cfg:
             cfg[key] = False
-    api("POST", "/api/v1/tasks/config/update", cfg, token)
+    api("POST", f"{base}/config/update", cfg, token)
     fid = "openclaw_gateway"
     valves = api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
     valves["AUTO_TITLE"] = False
