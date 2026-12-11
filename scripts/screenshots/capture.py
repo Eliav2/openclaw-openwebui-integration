@@ -83,17 +83,31 @@ def signin() -> str:
     return got["token"]
 
 
+# Where Open WebUI keeps its task models' config: 0.14.0 moved it from tasks to system_model
+# (tasks is a to-do list there, and its /config path answers with the web page).
+TASK_CONFIG_BASES = ("/api/v1/system_model", "/api/v1/tasks")
+
+
+def _json_or_none(token: str, path: str):
+    """`api` GET, or None when the path answers with no JSON (a route this release lacks)."""
+    try:
+        return api("GET", path, token=token)
+    except (RuntimeError, json.JSONDecodeError):
+        return None
+
+
 def quiet_background_tasks(token: str) -> None:
     """Open WebUI's own title, tag and follow-up generation would send their
     prompts through the Pipe to the scripted model; turn them off, and the
     Pipe's auto-title too. Chat titles are set by hand per scene."""
-    cfg = api("GET", "/api/v1/tasks/config", token=token)
+    base = next(b for b in TASK_CONFIG_BASES if isinstance(_json_or_none(token, f"{b}/config"), dict))
+    cfg = api("GET", f"{base}/config", token=token)
     for key in ("ENABLE_TITLE_GENERATION", "ENABLE_TAGS_GENERATION",
                 "ENABLE_FOLLOW_UP_GENERATION", "ENABLE_AUTOCOMPLETE_GENERATION",
                 "ENABLE_SEARCH_QUERY_GENERATION", "ENABLE_RETRIEVAL_QUERY_GENERATION"):
         if key in cfg:
             cfg[key] = False
-    api("POST", "/api/v1/tasks/config/update", cfg, token)
+    api("POST", f"{base}/config/update", cfg, token)
     fid = "openclaw_gateway"
     valves = api("GET", f"/api/v1/functions/id/{fid}/valves", token=token) or {}
     valves["AUTO_TITLE"] = False
@@ -493,6 +507,16 @@ def wait_js(page: Page, js: str, what: str, timeout_ms: int = TURN_TIMEOUT_MS) -
 
 # The first Open WebUI with internal message rows (the inter-session-row scene).
 MESSAGE_ROWS_FROM = (0, 13, 5)
+# The first Open WebUI that draws an exec card as its command view (the command-view scenes, ELI-609).
+AGENT_VIEWS_FROM = (0, 13, 4)
+# The command-view scenes' exec (scenes.json): its output, under its command, once the card is open.
+COMMAND_VIEW_OUTPUT = "src/forecast/cache.py"
+
+
+def owui_version() -> tuple:
+    """Open WebUI's version, as (major, minor, patch); () when it does not say."""
+    version = str((api("GET", "/api/version") or {}).get("version") or "")
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
 LAST_ASSISTANT = "[...document.querySelectorAll('.chat-assistant')].pop()"
 # The last reply, between the top bar and the composer, as a shot's clip.
 LAST_REPLY_CLIP = f"""() => {{
@@ -528,11 +552,12 @@ TOOL_OUTPUT_ITEM = "function_call_output"   # the saved result of a tool call in
 def opened_card_clip(message_js: str) -> str:
     """Just the message's first card, opened, centred in the viewport and
     below the chat's sticky header (an element shot puts the header over
-    its top)."""
+    its top). Opened, a card shows its Output, or from Open WebUI 0.13.4 an
+    exec card its command view's block (a <pre>)."""
     return f"""() => {{
       const btn = {message_js}.querySelector('[role=button]');
       let card = btn;
-      while (card.parentElement && !/output/i.test(card.innerText)) card = card.parentElement;
+      while (card.parentElement && !/output/i.test(card.innerText) && !card.querySelector('pre')) card = card.parentElement;
       card.scrollIntoView({{block: 'center'}});
       const r = card.getBoundingClientRect();
       const nav = document.querySelector('nav');
@@ -826,7 +851,7 @@ class Scenes:
         wait_js(page, f"() => {{ const s = ({CARDS_STATE})(); return s && s.done >= 3; }}", "three finished cards")
         wait_reply_finished(page, "the saved reply", copy=False)
         page.locator(".chat-assistant").last.locator("[role=button]").first.click()
-        wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && /output/i.test(a.innerText) && a.innerText.includes('git log'); }}",
+        wait_js(page, f"() => {{ const a = {LAST_ASSISTANT}; return a && /output|\\$ cd/i.test(a.innerText) && a.innerText.includes('git log'); }}",
                 "the opened card's input and output")
         self.s.shot(page, "tool-card-expanded", clip_js=opened_card_clip(LAST_ASSISTANT),
                     text_selector=".chat-assistant >> nth=-1")
@@ -1257,6 +1282,27 @@ class Scenes:
             self.s.shot(page, "inter-session-row")
         finally:
             pipe_valves(self.token, **old)
+
+    def command_view(self, page: Page, name: str, ask: str, answer: str, copy: bool = True) -> None:
+        """ELI-609: a reply's exec card opened as Open WebUI's command view: `$ command` and its
+        output in one block that scrolls, the reply's text around it. Open WebUI draws it from
+        0.13.4: on an older image (the pinned one) the scene is skipped, so a default run passes;
+        record it with the workflow's owui_image set to 0.13.5 or later. The same scene on a
+        branch without the Pipe's change is the Before: the card opens to its unbounded output.
+        `copy=False` in a Hebrew Open WebUI, whose Copy button has a Hebrew name."""
+        if owui_version() < AGENT_VIEWS_FROM:
+            print(f"  skipped {name}: this Open WebUI has no agent views "
+                  f"(needs {'.'.join(map(str, AGENT_VIEWS_FROM))})", flush=True)
+            return
+        new_chat(page)
+        chat = send(page, ask)
+        wait_js(page, last_text_has(answer), "the reply's answer")
+        wait_reply_finished(page, "the reply finished", copy=copy)
+        wait_api(self.token, chat, answer, tool_results=1)
+        page.locator(".chat-assistant").last.locator("[role=button]").first.click()
+        wait_js(page, last_text_has(COMMAND_VIEW_OUTPUT), "the opened card's output")
+        park_mouse(page)
+        self.s.shot(page, name, selector=".chat-assistant >> nth=-1")
 
     def media_turn(self, page: Page) -> None:
         """A cron reply with a MEDIA image followed by text. Replies the agent
@@ -1936,7 +1982,15 @@ def main(argv=None) -> int:
             shooter.run("background-agent-waiting", scenes.background_agent, page)
             hpage = signed_in_page(browser, token, PHONE, ui_locale="he-IL")
             shooter.run("hebrew-status", scenes.hebrew_status, hpage)
+            shooter.run("command-view-hebrew", scenes.command_view, hpage, "command-view-hebrew",
+                        "אילו קבצים השתנו בכל קומיט?", "שבעה קומיטים", False)
             hpage.context.close()
+            shooter.run("command-view", scenes.command_view, page, "command-view",
+                        "Which files changed in each commit?", "Seven commits")
+            cvpage = signed_in_page(browser, token, DESKTOP)
+            shooter.run("command-view-desktop", scenes.command_view, cvpage, "command-view-desktop",
+                        "Which files changed in each commit?", "Seven commits")
+            cvpage.context.close()
             shooter.run("model-picker", scenes.model_picker, page)
             shooter.run("claude-login-prompts", scenes.claude_login_prompts, page)
             shooter.run("slash-commands", scenes.slash_commands, page)

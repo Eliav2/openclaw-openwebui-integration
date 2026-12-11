@@ -719,6 +719,41 @@
           "delay": 0.02
         }
       ]
+    },
+    {
+      "_comment": "ELI-609: one exec whose output is longer than the card's block, opened in the command-view shots (English, then Hebrew).",
+      "match": "Which files changed in each commit?",
+      "steps": [
+        {
+          "say": "Listing the files each commit touched.",
+          "tool": "exec",
+          "args": {
+            "command": "cd forecast && git log --stat --format='%h %ad %s' --date=short",
+            "title": "Files changed per commit"
+          }
+        },
+        {
+          "say": "Seven commits. Most of the work is in src/forecast: the hourly strip, the cache and the units fix; the last two only touch the README and the changelog.",
+          "delay": 0.02
+        }
+      ]
+    },
+    {
+      "match": "אילו קבצים השתנו בכל קומיט?",
+      "steps": [
+        {
+          "say": "בודק אילו קבצים כל קומיט שינה.",
+          "tool": "exec",
+          "args": {
+            "command": "cd forecast && git log --stat --format='%h %ad %s' --date=short",
+            "title": "קבצים לפי קומיט"
+          }
+        },
+        {
+          "say": "שבעה קומיטים. רוב העבודה ב-src/forecast: פס השעות, המטמון ותיקון היחידות; שני האחרונים נוגעים רק ב-README וביומן השינויים.",
+          "delay": 0.02
+        }
+      ]
     }
   ]
 }
