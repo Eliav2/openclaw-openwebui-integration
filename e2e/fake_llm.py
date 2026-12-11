@@ -781,7 +781,11 @@ def _usage(body: dict, plan: dict) -> dict:
 
 
 def _wait_for_file(path: str, tick=lambda: None) -> None:
-    """Until `path` exists (HOLD_MAX_S at most), calling `tick` each poll."""
+    """Until `path` exists (HOLD_MAX_S at most), calling `tick` each poll. Only a
+    file next to the request log is waited for: `path` comes from a request."""
+    path = os.path.normpath(path)
+    if not path.startswith(hold_file("")):
+        return
     deadline = time.time() + HOLD_MAX_S
     while not os.path.exists(path) and time.time() < deadline:
         tick()
