@@ -1237,8 +1237,10 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
         send_now.wait_for(timeout=30_000)
         send_now.click()
         _wait(page, f"() => {_user_message_js('BROWSER_CORRECTION')}", "the correction in the chat")
-        _wait(page, _steer_pending_js(1),
-              "the correction waiting for the run to take it in")
+        # From OpenClaw 2026.12.7 the correction cuts the command short and is answered
+        # at once, so its waiting line can come and go between two looks.
+        _wait(page, f"() => ({_steer_pending_js(1)})() || {_message_text_js(1)}.includes('BROWSER_CORRECTION')",
+              "the correction waiting for the run to take it in, or answered")
     finally:
         open(hold, "w").close()
         capture.pipe_valves(token, **old)
