@@ -20311,6 +20311,21 @@ class CronResultTurnTests(_RoutingCase):
         texts = [i["content"][0]["text"] for i in m["output"] if i.get("type") == "message"]
         self.assertEqual([t.strip() for t in texts], [reply], m["output"])
 
+    async def test_a_result_other_than_the_text_m_ends_with_is_still_shown(self):
+        """Review on #476: only a result equal to M's last text is held back; one M's text merely
+        contains (`OK` after `Checked BOOK`) is shown."""
+        self.cron("started")
+        _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 880, "stream": "assistant", "data": {
+            "itemId": f"cli-assistant:{self.RUN}", "text": "Checked BOOK"}}))
+        await self.spin()
+        self.hidden_run(self.RUN, self.START)
+        self.history = {"messages": [self.result("OK")]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        m = self.new_messages()[self.message_of()]
+        self.assertTrue(m["content"].startswith("Checked BOOK"), m["content"])
+        self.assertTrue(m["content"].rstrip().endswith("OK") and m["content"].strip() != "Checked BOOK", m["content"])
+
     async def test_a_pipe_note_in_a_cron_run_stays_beside_its_result(self):
         """A guest's secret request in a wake is cancelled with a Pipe note
         (ELI-229); the note has no Gateway time, and the result keeps it."""
