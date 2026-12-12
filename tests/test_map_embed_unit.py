@@ -19,6 +19,8 @@ import openclaw_pipe as ocp  # noqa: E402
 import test_pipe_unit as T  # noqa: E402
 
 MAP_ID = "0123456789abcdef"
+# The chat's session: `map.get` serves a map only to the session whose run made it (ELI-616).
+SESSION = "agent:main:openwebui-u1-c1"
 STOPS = [
     {"n": 1, "label": "Fushimi Inari", "lat": 34.9671, "lon": 135.7727, "group": "Day 1", "place": "Fushimi Inari Taisha, Kyoto"},
     {"n": 2, "label": "Kiyomizu-dera", "lat": 34.9949, "lon": 135.785, "group": "Day 1", "note": "Go early"},
@@ -202,12 +204,12 @@ class EmbedListTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fields_for_a_rebuilt_reply_carry_its_map_and_what_was_saved(self):
         conn = FakeConn({MAP_ID: geometry()})
-        fields = await ocp._embed_fields(conn, card("map", "c1", result_text()), ["https://live"])
+        fields = await ocp._embed_fields(conn, SESSION, card("map", "c1", result_text()), ["https://live"])
         self.assertEqual(fields["embeds"][0], "https://live")
         self.assertEqual(len(fields["embeds"]), 2)
 
     async def test_no_map_no_fields(self):
-        self.assertEqual(await ocp._embed_fields(FakeConn({}), card("exec", "c1", "x"), ["https://live"]), {})
+        self.assertEqual(await ocp._embed_fields(FakeConn({}), SESSION, card("exec", "c1", "x"), ["https://live"]), {})
 
 
 class FakeConn:
@@ -224,7 +226,7 @@ class FakeConn:
 
 class MapEmbedsTests(unittest.TestCase):
     def run_embeds(self, conn, output, seen=None):
-        return asyncio.run(ocp._map_embeds(conn, output, seen if seen is not None else {}))
+        return asyncio.run(ocp._map_embeds(conn, SESSION, output, seen if seen is not None else {}))
 
     def test_a_map_is_fetched_once_and_built_once(self):
         conn = FakeConn({MAP_ID: geometry()})
@@ -234,7 +236,7 @@ class MapEmbedsTests(unittest.TestCase):
         again = self.run_embeds(conn, out, seen)
         self.assertEqual(len(first), 1)
         self.assertEqual(first, again)
-        self.assertEqual(conn.calls, [("map.get", {"mapId": MAP_ID})])
+        self.assertEqual(conn.calls, [("map.get", {"mapId": MAP_ID, "sessionKey": SESSION})])
 
     def test_an_expired_map_gives_no_embed(self):
         conn = FakeConn({MAP_ID: {"ok": False, "error": "unknown or expired map id"}})
@@ -421,7 +423,8 @@ class InlineReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(data["replace"])
         self.assertEqual(len(data["embeds"]), 1)
         self.assertIn("Fushimi Inari", data["embeds"][0])
-        self.assertEqual(self.requests, [("map.get", {"mapId": MAP_ID})])
+        self.assertEqual(self.requests, [("map.get", {"mapId": MAP_ID,
+                                                      "sessionKey": ocp._owui_session_key("main", self.USER, self.CHAT)})])
 
     async def test_a_map_the_gateway_could_not_give_at_first_is_added_when_the_reply_ends(self):
         answers = [RuntimeError("busy"), geometry()]
@@ -477,7 +480,7 @@ class BoundedRetryTests(unittest.IsolatedAsyncioTestCase):
         seen, failed = {}, {}
         with mock.patch.object(ocp, "_map_now", side_effect=itertools.count(0, 1000)):
             for _ in range(50):
-                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+                await ocp._map_embeds(conn, SESSION, self.out(), seen, failed, final=False)
         self.assertEqual(len(conn.calls), ocp.MAP_STREAM_TRIES)
 
     async def test_the_reply_end_still_makes_one_last_try(self):
@@ -485,10 +488,10 @@ class BoundedRetryTests(unittest.IsolatedAsyncioTestCase):
         seen, failed = {}, {}
         with mock.patch.object(ocp, "_map_now", side_effect=itertools.count(0, 1000)):
             for _ in range(10):
-                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+                await ocp._map_embeds(conn, SESSION, self.out(), seen, failed, final=False)
             before = len(conn.calls)
             conn.replies[MAP_ID] = geometry()
-            pages = await ocp._map_embeds(conn, self.out(), seen, failed)
+            pages = await ocp._map_embeds(conn, SESSION, self.out(), seen, failed)
         self.assertEqual(len(conn.calls), before + 1)
         self.assertEqual(len(pages), 1)
 
@@ -497,7 +500,7 @@ class BoundedRetryTests(unittest.IsolatedAsyncioTestCase):
         seen, failed = {}, {}
         with mock.patch.object(ocp, "_map_now", return_value=100.0):
             for _ in range(5):
-                await ocp._map_embeds(conn, self.out(), seen, failed, final=False)
+                await ocp._map_embeds(conn, SESSION, self.out(), seen, failed, final=False)
         self.assertEqual(len(conn.calls), 1)
 
     async def test_the_writer_streaming_a_failing_map_asks_a_bounded_number_of_times(self):
@@ -630,13 +633,17 @@ class RecoveredStubEmbedTests(unittest.IsolatedAsyncioTestCase):
         self.history, self.active = history, False
         plain = self.conn.send_request
 
+        asked = []
+
         async def send_request(method, params, timeout=10):
             if method == "map.get":
+                asked.append(params)
                 return geometry()
             return await plain(method, params, timeout)
         self.conn.send_request = send_request
         await ocp._reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
         self.assertEqual(len(self._stub()["embeds"]), 1)
+        self.assertEqual(asked, [{"mapId": MAP_ID, "sessionKey": ocp._owui_session_key("main", self.USER, self.CHAT)}])
         (event,) = self._emits("embeds")
         self.assertEqual(event["data"]["embeds"], self._stub()["embeds"])
         self.assertTrue(event["data"]["replace"])
@@ -701,7 +708,7 @@ class EmbedIdentityTests(unittest.TestCase):
 
     def test_map_embeds_builds_pages_with_their_ids(self):
         conn = FakeConn({MAP_ID: geometry()})
-        pages = asyncio.run(ocp._map_embeds(conn, card("map", "c1", result_text()), {}))
+        pages = asyncio.run(ocp._map_embeds(conn, SESSION, card("map", "c1", result_text()), {}))
         self.assertIn(MAP_ID, pages[0])
 
 
@@ -726,3 +733,9 @@ class MapGetScopeTests(unittest.TestCase):
     def test_the_writer_asks_on_its_own_connection(self):
         w = WriterTests.writer(self, card("map", "c1", result_text()), seen={})
         self.assertEqual(asyncio.run(self._asked_on(w)), "map.get")
+
+    def test_the_writer_names_its_session(self):
+        """ELI-616: the plugin serves a map only to the session that made it."""
+        w = WriterTests.writer(self, card("map", "c1", result_text()), seen={})
+        asyncio.run(self._asked_on(w))
+        self.assertEqual(w.conn.send_request.await_args.args[1], {"mapId": MAP_ID, "sessionKey": "agent:main:owui-u-c"})

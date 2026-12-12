@@ -1009,7 +1009,7 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
                 # Open WebUI 0.13.4 no Send now ends this reply with the note first).
                 part._append_text(ui_text("sent_with_next", lang))
             text, output = part.text.strip(), part.finished_output()
-            maps = await _embed_fields(conn, output, message.get("embeds"))
+            maps = await _embed_fields(conn, session_key, output, message.get("embeds"))
             async with conn._chat_write_lock(ref["chat_id"]):
                 await _owui_upsert_message(ref["chat_id"], ref["message_id"],
                                            {"content": text, "output": output, "done": True, **maps})
@@ -1522,7 +1522,7 @@ class _TurnWriter:
         update_db=False means Open WebUI saves nothing of the event. A failure (the fetch, the read
         of M's embeds, the emit, a save that returns None) leaves the map new, for the next event
         to try again; the fetch is retried a bounded number of times while the reply streams."""
-        await _map_embeds(self.conn, self.renderer.output, self._map_seen, self._map_failed, final=False)
+        await _map_embeds(self.conn, self.session_key, self.renderer.output, self._map_seen, self._map_failed, final=False)
         ids = [i for i in _map_ids(self.renderer.output) if self._map_seen.get(i)]
         if all(i in self._maps_shown for i in ids):
             return
@@ -1667,7 +1667,7 @@ class _TurnWriter:
         lines = [] if stopped else await _build_usage_status_lines(
             self.conn, self.session_key, run_usage=run_usage, with_context=with_context)
         # Before the lock: a map the stream never reached (a rebuilt reply) is fetched here.
-        await _map_embeds(self.conn, output, self._map_seen)
+        await _map_embeds(self.conn, self.session_key, output, self._map_seen)
         async with self.conn._chat_write_lock(self.chat_id):
             try:
                 saved = await Chats.get_message_by_id_and_message_id(self.chat_id, self.message_id) or {}
@@ -4202,7 +4202,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             output = rendered.finished_output()
             text = rendered.text.strip()
             fields.update(content=text, output=output,
-                          **await _embed_fields(conn, output, stub.get("embeds")))
+                          **await _embed_fields(conn, session_key, output, stub.get("embeds")))
     elif not has_content:
         rendered = _TurnRenderer()
         rendered._add_text(ui_text("orphan_stub", ui_lang_of(chat.user_id)))
@@ -4463,7 +4463,7 @@ async def _reconcile_chat_ended_runs(conn: "_GatewayConnection", session_key: st
             runs=runs, messages=messages, rendered=rendered)
         if not output:
             continue
-        maps = await _embed_fields(conn, output, None)
+        maps = await _embed_fields(conn, session_key, output, None)
         async with conn._chat_write_lock(chat_id):
             chat = await Chats.get_chat_by_id(chat_id)
             msgs = ((chat.chat or {}).get("history") or {}).get("messages") or {} if chat else {}
