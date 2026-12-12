@@ -141,6 +141,11 @@ def _tool_command(args_str) -> str:
     return command if isinstance(command, str) else ""
 
 
+# The fast browser path (projects/fastbrowse: `cc_fastbrowse.sh`, a `claude -p` that drives a tab of the managed
+# browser) is a browser use whatever LIVE_VIEW_TOOLS says: a command running it, as the script or as `fastbrowse`.
+_FASTBROWSE_COMMAND = re.compile(r"(?:^|[\s/])(?:cc_)?fastbrowse(?:\.sh)?(?=\s|$)", re.I)
+
+
 def _live_view_url(valves, *, chat_id, message_id, user_id, email, tool_name, args_str):
     """The live view embed URL for a call that really drives a browser, or None.
     Only the tool name and the commands are matched, and only an http(s) URL is
@@ -158,7 +163,9 @@ def _live_view_url(valves, *, chat_id, message_id, user_id, email, tool_name, ar
     except re.error:
         return None
     command = _tool_command(args_str)
-    if not any(tools.search(c) for c in [tool_name or "", *(_command_segments(command) if command else [])]):
+    segments = _command_segments(command) if command else []
+    if not any(tools.search(c) for c in [tool_name or "", *segments]) \
+            and not any(_FASTBROWSE_COMMAND.search(c) for c in segments):
         return None
     return template.replace("{chat_id}", chat_id).replace("{message_id}", message_id)
 
