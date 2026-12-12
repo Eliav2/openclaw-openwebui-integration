@@ -1316,13 +1316,7 @@ class OwuiTaskNoopTests(unittest.TestCase):
     """image_prompt_generation and function_calling are no-ops; moa_response_generation is not."""
 
     def _noop_task_values(self):
-        source = inspect.getsource(openclaw_pipe._PipeTurn)
-        m = re.search(
-            r"if self\.__task__ and self\.__task__ in \(\s*((?:\"[a-z_]+\",?\s*)+)\)",
-            source,
-        )
-        self.assertIsNotNone(m, "could not find the __task__ no-op tuple")
-        return set(re.findall(r'"([a-z_]+)"', m.group(1)))
+        return openclaw_pipe._OWUI_SKIPPED_TASKS
 
     def test_original_six_still_noop(self):
         values = self._noop_task_values()
@@ -1340,6 +1334,10 @@ class OwuiTaskNoopTests(unittest.TestCase):
         values = self._noop_task_values()
         self.assertIn("image_prompt_generation", values)
         self.assertIn("function_calling", values)
+
+    def test_context_compaction_is_noop(self):
+        # A full agent run on a summary of the whole chat, ahead of the real message.
+        self.assertIn("context_compaction", self._noop_task_values())
 
     def test_moa_response_generation_still_gets_a_full_agent_turn(self):
         values = self._noop_task_values()
