@@ -27,6 +27,17 @@ class LiveViewUrlTests(unittest.TestCase):
     def test_the_ids_go_into_the_url(self):
         self.assertEqual(live_view_url(), f"https://replay.example/embed?chat={CHAT}&message={MSG}")
 
+    def test_a_command_running_fastbrowse_embeds_and_a_plain_exec_does_not(self):
+        for cmd in ("/config/.openclaw/workspace/projects/fastbrowse/cc_fastbrowse.sh 'open the page'",
+                    "bash projects/fastbrowse/cc_fastbrowse.sh task", "cd /tmp && ./cc_fastbrowse.sh x",
+                    "fastbrowse https://example.org"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(live_view_url("exec", json.dumps({"command": cmd})),
+                                 f"https://replay.example/embed?chat={CHAT}&message={MSG}")
+        for cmd in ("ls projects/fastbrowse/", "cat projects/fastbrowse/README.md", 'echo "run fastbrowse later"', "ls"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(live_view_url("exec", json.dumps({"command": cmd})))
+
     def test_browser_use_by_tool_or_by_command(self):
         for tool, args in (("browser", "{}"), ("exec", '{"command": "google-chrome --headless --screenshot https://x"}'),
                            ("Bash", '{"command": "npx playwright test"}'),
