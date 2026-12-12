@@ -87,7 +87,7 @@ class ReconnectKeepsTheNameTests(unittest.TestCase):
     async def _reap_serving_then_drop(conn):
         """A new load retires `conn` while it serves a run; then its socket drops."""
         conn.register_consumer("agent:main:openwebui-u-c", "run-1")
-        modules = owui_modules(_openclaw_gateway_connection_v1=conn)
+        modules = owui_modules(**{openclaw_pipe._PIPE_CONN_SLOT: conn})
         with mock.patch.dict("sys.modules", modules), mock.patch("openclaw_pipe._gateway_connection", None):
             await openclaw_pipe._reap_stale_gateway_connection()
         assert conn._retired and conn._serving(), "the retired connection still serves its run"

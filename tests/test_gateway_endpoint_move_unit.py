@@ -209,13 +209,13 @@ class RestrictedConnectionTests(_Endpoints):
 class StatusActionConnectionTests(_Endpoints):
 
     async def test_the_action_connection_follows_the_valve(self):
-        first, source = await action._get_action_connection(lambda: self.valves)
+        first, source = await action._get_action_connection(lambda: self.valves, "openclaw_gateway")
         self.conns.append(first)
         self.assertEqual(source, "action-own")
-        again, _ = await action._get_action_connection(lambda: self.valves)
+        again, _ = await action._get_action_connection(lambda: self.valves, "openclaw_gateway")
         self.assertIs(again, first)
         self.valves.GATEWAY_URL = "gateway.lan:18789"
-        second, _ = await action._get_action_connection(lambda: self.valves)
+        second, _ = await action._get_action_connection(lambda: self.valves, "openclaw_gateway")
         self.conns.append(second)
         self.assertIsNot(second, first)
         self.assertEqual(self.dialled[-1], ("gateway.lan", 18789, False))

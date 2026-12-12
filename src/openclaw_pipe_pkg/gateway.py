@@ -4509,12 +4509,25 @@ def _function_module_prefix(module_name: str) -> str:
     return module_name
 
 
+# Open WebUI loads a Function as the module `function_<id>_<32 hex>`.
+_FUNCTION_MODULE_HEAD = "function_"
+
+
+def _conn_slot(function_id: str) -> str:
+    """The attribute on OWUI's socket module holding this function's connection."""
+    return f"{_STALE_CONN_ATTR}_{function_id}"
+
+
+# A redeploy changes the module's load suffix but keeps its function ID.
+_PIPE_CONN_SLOT = _conn_slot(_function_module_prefix(__name__).removeprefix(_FUNCTION_MODULE_HEAD))
+
+
 def _orphaned_gateway_connections(current) -> list:
     """Live `_GatewayConnection`s of OLDER loads of this Function, found on
     the heap: the stash names only the previous one."""
     import gc
     prefix = _function_module_prefix(__name__)
-    if not prefix.startswith("function_"):
+    if not prefix.startswith(_FUNCTION_MODULE_HEAD):
         return []
     found = []
     for obj in gc.get_objects():
@@ -4621,7 +4634,7 @@ async def _reap_stale_gateway_connection() -> None:
     except Exception:
         return
     stale_conns = []
-    stale = getattr(_owui_socket_main, _STALE_CONN_ATTR, None)
+    stale = getattr(_owui_socket_main, _PIPE_CONN_SLOT, None)
     if stale is not None and stale is not _gateway_connection:
         stale_conns.append(stale)
     try:
@@ -4647,7 +4660,7 @@ def _remember_gateway_connection(conn: _GatewayConnection) -> None:
         import open_webui.socket.main as _owui_socket_main
     except Exception:
         return
-    setattr(_owui_socket_main, _STALE_CONN_ATTR, conn)
+    setattr(_owui_socket_main, _PIPE_CONN_SLOT, conn)
 
 
 async def _replace_moved_connection(old: _GatewayConnection, make) -> _GatewayConnection:
