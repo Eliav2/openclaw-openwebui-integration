@@ -1198,9 +1198,23 @@ class Scenes:
         try:
             new_chat(page)
             box = page.locator("#chat-input")
-            box.click()
-            page.keyboard.type("/claude", delay=40)
-            wait_js(page, "() => document.body.innerText.includes('Claude login: status')", "the prompts in the / menu", 30_000)
+            # The menu itself (a "Prompts" heading and its rows), not the Activity feed that also names the prompts.
+            # A new chat's composer is rewritten once shortly after the page loads and takes an open menu with it
+            # (as it takes a typed key, COMPOSER_TYPE_ATTEMPTS): type again until the menu stays.
+            menu_open = ("() => [...document.querySelectorAll('div')].some((d) => d.innerText.startsWith('Prompts')"
+                         " && d.innerText.includes('Claude login: status'))")
+            for attempt in range(COMPOSER_TYPE_ATTEMPTS):
+                box.click()
+                page.keyboard.type("/claude", delay=40)
+                try:
+                    wait_js(page, menu_open, "the prompts in the / menu", 8_000)
+                    break
+                except TimeoutError:
+                    if attempt == COMPOSER_TYPE_ATTEMPTS - 1:
+                        raise
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    page.wait_for_timeout(1_000)
             # The menu and the composer under it, not the empty page around them.
             clip = """() => {
               const box = document.getElementById('message-input-container').getBoundingClientRect();
@@ -1679,6 +1693,16 @@ class Scenes:
     QUEUED = ("Is staging on the same commit?", "How long did the last rebuild take?",
               "Post the summary in the forecast channel when done.")
 
+    def _wait_saved(self, chat_id: str, done, what: str, seconds: int) -> None:
+        """Poll the chat as Open WebUI stored it until `done((role, content) pairs)` holds."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            msgs = api("GET", f"/api/v1/chats/{chat_id}", token=self.token)["chat"]["history"]["messages"]
+            if done([(m.get("role"), m.get("content") or "") for m in msgs.values()]):
+                return
+            time.sleep(2)
+        raise TimeoutError(f"waiting for {what}")
+
     def _queued_together(self, page: Page, name: str) -> None:
         """Three messages sent from other tabs while the rebuild runs: they
         wait behind it and go to the agent as one turn. The first two
@@ -1698,19 +1722,21 @@ class Scenes:
                 other.locator("#chat-input").click()
                 other.keyboard.type(text, delay=5)
                 other.locator("#send-message-button").click()
-                wait_js(page, f"() => [...document.querySelectorAll('.user-message')]"
-                              f".some(m => m.innerText.includes({json.dumps(text)}))", f"{text!r} in the chat")
-            wait_js(page, last_text_has("the summary is in the forecast channel"),
-                    "the answer to all three", 180_000)
-            wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
-                          "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
-                    "the answer finished", 60_000)
+                # Open WebUI 0.14.0 does not show a message sent from another tab in this one until it is loaded
+                # again, so what is waited for is what was stored, then the page is loaded again below.
+                self._wait_saved(chat, lambda saved: any(role == "user" and text in body for role, body in saved),
+                                 f"{text!r} stored in the chat", 60)
+            self._wait_saved(chat, lambda saved: any(role == "assistant" and "the summary is in the forecast channel" in body
+                                                     for role, body in saved), "the answer to all three", 180)
         finally:
             for other in tabs:
                 other.close()
         page.reload()
         page.wait_for_selector("#chat-input", timeout=60_000)
         wait_js(page, last_text_has("the summary is in the forecast channel"), "the answer after a reload", 60_000)
+        wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
+                      "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
+                "the answer finished", 60_000)
         # The rebuild runs 20 s: a tab slow enough to send after it ended
         # gets a reply of its own, which is not this scene. The first two
         # replies are saved when the session settles, which can be after the
