@@ -8,7 +8,7 @@ Applies to: Pipe, Action
 
 | | Minimum | Tested in CI |
 |---|---|---|
-| Open WebUI | 0.12.4 | 0.13.2 |
+| Open WebUI | 0.12.4 | 0.14.0 |
 | OpenClaw Gateway | 2026.10.10 | 2026.10.10 |
 | Python inside Open WebUI (what Open WebUI ships) | 3.11 | 3.11 and 3.12 |
 | Python for `install.py` | 3.10 | 3.10 to 3.13 |

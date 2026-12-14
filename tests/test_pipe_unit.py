@@ -13728,11 +13728,17 @@ class IntentHookStopIconTests(unittest.TestCase):
     FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
                            "test_fixture_owui_stop_button.json")
 
+    @staticmethod
+    def _is_composer_stop(template: str) -> bool:
+        """The round icon button: `bg-white` up to 0.13, `bg-base-0` from 0.14.0, with the SVG path."""
+        return "<path" in template and re.match(r'<button class="bg-[^"]*rounded-full', template) is not None
+
     def test_the_hook_matches_the_composer_stop_icon(self):
         marker = re.search(r"STOP_ICON = '([^']+)'", openclaw_pipe._INTENT_HOOK_JS).group(1)
         templates = [t["template"] for t in json.load(open(self.FIXTURE))["templates"]]
-        composer = [t for t in templates if "<path" in t and t.startswith("<button class=\"bg-white")]
-        self.assertEqual(len(composer), 2, "the composer's Stop button, both input variants")
+        composer = [t for t in templates if self._is_composer_stop(t)]
+        # 0.13: two (one per input variant); 0.14.0 renamed the grays to `base-N` and keeps one shared button
+        self.assertGreaterEqual(len(composer), 1, "the composer's Stop button")
         for t in composer:
             self.assertIn(f'd="{marker}', t)
 
@@ -13765,7 +13771,7 @@ class IntentHookStopIconTests(unittest.TestCase):
             console.log(JSON.stringify({ intent: window.__ocIntents['chat-1'].kind }));
         """)
         tpl = next(t["template"] for t in json.load(open(self.FIXTURE))["templates"]
-                   if t["template"].startswith("<button class=\"bg-white"))
+                   if self._is_composer_stop(t["template"]))
         d = re.search(r' d="([^"]+)"', tpl).group(1)
         out = subprocess.run([node, "-e", script, openclaw_pipe._INTENT_HOOK_JS, d],
                              capture_output=True, text=True, timeout=30)
