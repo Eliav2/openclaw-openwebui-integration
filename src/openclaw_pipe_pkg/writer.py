@@ -304,6 +304,12 @@ async def _finished_message(chat_id: str, message_id: str):
     return await ChatMessages.get_message_by_id(f"{chat_id}-{message_id}")
 
 
+def _chat_finished_event(events):
+    """Open WebUI's definition of "a chat response finished": `CHAT_FINISHED` up to 0.13.5, renamed
+    `CHAT_RESPONSE_COMPLETED` (event `chat.response_completed`) in 0.14.0."""
+    return getattr(events, "CHAT_RESPONSE_COMPLETED", None) or events.CHAT_FINISHED
+
+
 async def _publish_chat_finished(chat_id: str, message_id: str, user_id: str,
                                  text: str | None = None) -> None:
     """Publish `chat.finished` for a reply saved whole, shaped like the
@@ -338,7 +344,7 @@ async def _publish_chat_finished(chat_id: str, message_id: str, user_id: str,
         request = Request({"type": "http", "app": app, "method": "POST", "path": "/",
                            "headers": [], "query_string": b""})
         await publish_event(
-            request, EVENTS.CHAT_FINISHED,
+            request, _chat_finished_event(EVENTS),
             actor=user or {"id": user_id}, subject_id=chat_id, subject_type="chat",
             source=CHAT_FINISHED_SOURCE,
             data={"user_id": user_id, "chat_id": chat_id, "message_id": message_id,

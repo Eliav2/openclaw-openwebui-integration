@@ -9581,7 +9581,14 @@ class PublishChatFinishedTests(unittest.IsolatedAsyncioTestCase):
     """`_publish_chat_finished`: the event shaped as Open WebUI's `publish_chat_finished_event`,
     through `publish_event`, for a saved chat's finished message only."""
 
+    # Open WebUI up to 0.13.5 names the definition CHAT_FINISHED.
+    EVENTS = types.SimpleNamespace(CHAT_FINISHED="chat.finished")
+    EVENT_NAME = "chat.finished"
+
     async def asyncSetUp(self):
+        # Process-wide state of the claim, so each test (and the 0.14.0 copy of them) starts clean.
+        openclaw_pipe._chat_finished_redis_error_logged = False
+        openclaw_pipe._chat_finished_claims_local.clear()
         self.app = types.SimpleNamespace(state=types.SimpleNamespace(redis=None))
         self.calls = []
         self.message = {"id": "m1", "model": "openclaw_gateway.main", "done": True, "content": "saved text"}
@@ -9643,8 +9650,7 @@ class PublishChatFinishedTests(unittest.IsolatedAsyncioTestCase):
             "open_webui.socket": mod("open_webui.socket"), "open_webui.socket.main": mod("open_webui.socket.main"),
             "open_webui.tasks": mod("open_webui.tasks", list_task_ids_by_item_id=list_task_ids_by_item_id),
             "open_webui.models.chat_messages": mod("open_webui.models.chat_messages", ChatMessages=ChatMessages),
-            "open_webui.events": mod("open_webui.events", publish_event=publish_event,
-                                     EVENTS=types.SimpleNamespace(CHAT_FINISHED="chat.finished")),
+            "open_webui.events": mod("open_webui.events", publish_event=publish_event, EVENTS=self.EVENTS),
             "open_webui.models": mod("open_webui.models"),
             "open_webui.models.chats": mod("open_webui.models.chats", Chats=Chats),
             "open_webui.models.users": mod("open_webui.models.users", Users=Users),
@@ -9681,6 +9687,13 @@ class PublishChatFinishedTests(unittest.IsolatedAsyncioTestCase):
                     hashes.get(key, {}).pop(f, None)
         self.redis_hashes = hashes
         test.app.state.redis = Redis()
+
+    async def test_the_event_is_the_one_this_open_webui_names(self):
+        for shape, events, name in (("0.13.5", types.SimpleNamespace(CHAT_FINISHED="chat.finished"), "chat.finished"),
+                                    ("0.14.0", types.SimpleNamespace(CHAT_RESPONSE_COMPLETED="chat.response_completed"),
+                                     "chat.response_completed")):
+            with self.subTest(shape=shape):
+                self.assertEqual(openclaw_pipe._chat_finished_event(events), name)
 
     async def test_a_reply_is_published_once(self):
         """Open WebUI can call the Pipe twice for one reply; the first publish claims it (#273),
@@ -9761,7 +9774,7 @@ class PublishChatFinishedTests(unittest.IsolatedAsyncioTestCase):
         await openclaw_pipe._publish_chat_finished("c1", "m1", "u1", "the reply")
         (request, event, kw), = self.calls
         self.assertIs(request.app, self.app, "the sinks and event functions read request.app")
-        self.assertEqual(event, "chat.finished")
+        self.assertEqual(event, self.EVENT_NAME)
         self.assertEqual(kw["source"], "openclaw-pipe")
         self.assertEqual((kw["subject_id"], kw["subject_type"], kw["message"]), ("c1", "chat", "Trip plan"))
         self.assertEqual(kw["actor"]["id"], "u1")
@@ -9799,6 +9812,18 @@ def _tool(phase, tcid="t1", name="Bash", result="ok"):
         data["result"] = result
     return {"stream": "tool", "data": data}
 
+
+
+class PublishChatFinishedOnOpenWebUI014Tests(PublishChatFinishedTests):
+    """The same publish tests on Open WebUI 0.14.0, where CHAT_FINISHED is CHAT_RESPONSE_COMPLETED
+    (`chat.response_completed`): before, the lookup of EVENTS.CHAT_FINISHED raised and no push went out."""
+    EVENTS = types.SimpleNamespace(CHAT_RESPONSE_COMPLETED="chat.response_completed")
+    EVENT_NAME = "chat.response_completed"
+
+    async def test_the_event_published_is_the_renamed_one(self):
+        self.live_tasks["c1"] = ["task-1"]
+        await openclaw_pipe._publish_chat_finished("c1", "m1", "u1", "the reply")
+        self.assertEqual([c[1] for c in self.calls], ["chat.response_completed"])
 
 class TurnWriterLoadAcrossTheSaveTests(_TurnWriterCase):
     """ELI-340: a tab loading across M's final save can show M cut. The end saves M whole, drops

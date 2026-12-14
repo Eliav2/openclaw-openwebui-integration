@@ -387,6 +387,79 @@ def test_persisted_chat_keeps_the_reply(token):
     assert "E2E_PERSIST_OK" in (msg.get("content") or ""), json.dumps(msg)[:1500]
 
 
+EVENT_PROBE_ID = "e2e_event_probe"
+# An Open WebUI event function that records the events it is given in its own valves (what the push function does
+# with them is not the point here: that the Pipe's `chat finished` reaches an event function at all, on every
+# Open WebUI this suite runs against).
+EVENT_PROBE = '''"""
+title: E2E event probe
+"""
+import asyncio
+import inspect
+
+from pydantic import BaseModel
+
+_WRITE = asyncio.Lock()   # the valves are read, extended and written back: one dispatch at a time
+
+
+class Event:
+    class Valves(BaseModel):
+        seen: list = []
+
+    def __init__(self):
+        self.valves = self.Valves()
+
+    async def event(self, event: dict, __id__: str = "", **kwargs):
+        from open_webui.models.functions import Functions
+
+        async def maybe(value):
+            return await value if inspect.isawaitable(value) else value
+
+        if event.get("source") != "openclaw-pipe":   # Open WebUI's own completion event runs at the same time
+            return
+        data = event.get("data") or {}
+        async with _WRITE:
+            current = await maybe(Functions.get_function_valves_by_id(__id__)) or {}
+            seen = list(current.get("seen") or [])
+            seen.append({"event": event.get("event"), "source": event.get("source"), "chat_id": data.get("chat_id"),
+                         "message_id": data.get("message_id")})
+            await maybe(Functions.update_function_valves_by_id(__id__, {"seen": seen}))
+'''
+
+
+def test_the_pipe_publishes_its_finished_reply_to_an_event_function(token):
+    """PUBLISH_CHAT_FINISHED: once a reply is saved the Pipe publishes Open WebUI's "chat response finished" event
+    (`chat.finished` up to 0.13.5, `chat.response_completed` from 0.14.0, where the enum member was renamed) with
+    `source: openclaw-pipe`, and an event function gets it. The push notifications ride on this."""
+    valves = _request("GET", f"/api/v1/functions/id/{PIPE_FUNCTION_ID}/valves", token=token)[1] or {}
+    try:
+        _request("POST", f"/api/v1/functions/id/{PIPE_FUNCTION_ID}/valves/update",
+                 {**valves, "PUBLISH_CHAT_FINISHED": True}, token)
+        existing = [f.get("id") for f in _request("GET", "/api/v1/functions/", token=token)[1] or []]
+        if EVENT_PROBE_ID in existing:
+            _request("DELETE", f"/api/v1/functions/id/{EVENT_PROBE_ID}/delete", token=token)
+        status, body = _request("POST", "/api/v1/functions/create", {
+            "id": EVENT_PROBE_ID, "name": EVENT_PROBE_ID, "meta": {"description": EVENT_PROBE_ID},
+            "content": EVENT_PROBE}, token)
+        assert status == 200, (status, body)
+        try:
+            if not body.get("is_active"):
+                _request("POST", f"/api/v1/functions/id/{EVENT_PROBE_ID}/toggle", token=token)
+            chat_id, msg = _chat_turn(token, "Respond with exactly: E2E_PUBLISH_OK")
+            names = ("chat.finished", "chat.response_completed")
+
+            def published():
+                seen = (_request("GET", f"/api/v1/functions/id/{EVENT_PROBE_ID}/valves", token=token)[1] or {}).get("seen") or []
+                return [e for e in seen if e.get("chat_id") == chat_id and e.get("source") == "openclaw-pipe"
+                        and e.get("event") in names]
+            _until("the Pipe's finished event reaches the event function", published, timeout_s=60, every_s=1)
+            assert len(published()) == 1, published()
+        finally:
+            _request("DELETE", f"/api/v1/functions/id/{EVENT_PROBE_ID}/delete", token=token)
+    finally:
+        _request("POST", f"/api/v1/functions/id/{PIPE_FUNCTION_ID}/valves/update", valves, token)
+
+
 def test_the_first_reply_in_a_new_chat_ends_with_the_usage_line(token):
     """A new chat's first reply ends with its context line, as every later one
     does. OpenClaw 2026.10 writes a session's first totals to its row just

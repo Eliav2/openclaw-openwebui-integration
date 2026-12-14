@@ -46,6 +46,7 @@ SHARDS = {
         f"{E2E}::test_the_second_exchange_titles_the_chat",
         f"{E2E}::test_every_reply_keeps_its_parent_in_the_db",
         f"{E2E}::test_persisted_chat_keeps_the_reply",
+        f"{E2E}::test_the_pipe_publishes_its_finished_reply_to_an_event_function",
         f"{E2E}::test_the_first_reply_in_a_new_chat_ends_with_the_usage_line",
         f"{E2E}::test_tool_call_persists_as_a_native_tool_card",
         f"{E2E}::test_a_chat_read_as_a_reply_ends_shows_its_tool_cards",
