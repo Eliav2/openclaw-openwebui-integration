@@ -57,6 +57,7 @@ Each row is the full end-to-end suite on one pair, on GitHub's runners. The suit
 | 0.13.2 | pass (on OpenClaw 2026.10.10) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/42592174456) |
 | 0.13.4 | pass (on OpenClaw 2026.11.7) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/46099106134) |
 | 0.13.5 | pass (on OpenClaw 2026.11.7) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/46099103683) |
+| 0.14.0 | pass (on OpenClaw 2026.10.10) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/49270435846) |
 
 ### OpenClaw, with Open WebUI 0.12.0 (before the 2026.10.10 minimum)
 
@@ -69,7 +70,7 @@ Measured while older Gateways were supported. The Pipe now refuses to send to an
 | 2026.9.3 | pass | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/39173684021) |
 | 2026.10.3 | pass | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/38641695395) |
 | 2026.10.5 | pass | | the non-blocking "E2E oldest" lane, until the minimum moved to 2026.10.10 |
-| 2026.10.10 | pass (on Open WebUI 0.13.2) | | every pull request that can change runtime behaviour ([first run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/41675560751)) |
+| 2026.10.10 | pass (on Open WebUI 0.14.0) | | every pull request that can change runtime behaviour ([first run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/41675560751)) |
 
 ## Keeping this page true
 

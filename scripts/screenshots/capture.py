@@ -546,6 +546,9 @@ GOAL_ANSWER = "Goal set: the hourly view on staging"
 STEER_RELEASE = (2026, 10, 10)
 STEER_PENDING = "it reads it at its next step"
 QUEUED_NOTE = "Queued"
+ROLE_USER = "user"
+ROLE_ASSISTANT = "assistant"
+QUEUED_SUMMARY = "the summary is in the forecast channel"   # the last of the three queued messages is answered
 TOOL_OUTPUT_ITEM = "function_call_output"   # the saved result of a tool call in a reply's output
 
 
@@ -1724,9 +1727,9 @@ class Scenes:
                 other.locator("#send-message-button").click()
                 # Open WebUI 0.14.0 does not show a message sent from another tab in this one until it is loaded
                 # again, so what is waited for is what was stored, then the page is loaded again below.
-                self._wait_saved(chat, lambda saved: any(role == "user" and text in body for role, body in saved),
+                self._wait_saved(chat, lambda saved: any(role == ROLE_USER and text in body for role, body in saved),
                                  f"{text!r} stored in the chat", 60)
-            self._wait_saved(chat, lambda saved: any(role == "assistant" and "the summary is in the forecast channel" in body
+            self._wait_saved(chat, lambda saved: any(role == ROLE_ASSISTANT and QUEUED_SUMMARY in body
                                                      for role, body in saved), "the answer to all three", 180)
         finally:
             for other in tabs:

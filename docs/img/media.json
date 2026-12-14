@@ -32,93 +32,93 @@
   },
   "files": {
     "agent-turn-light.png": {
-      "sha": "f88fdd1ac1038e89",
+      "sha": "55d6aa3708aec7ac",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "background-agent-waiting-light.png": {
-      "sha": "c932e4b2a60e80f3",
+      "sha": "eae5f4441e477b6a",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "channel-thread-light.png": {
-      "sha": "fa79f2727ac50b81",
+      "sha": "8071325dcfd0539b",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "chat-titles-light.png": {
-      "sha": "a6fb1eb6064a0f40",
+      "sha": "07170c598955fd64",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "claude-login-prompts-light.png": {
-      "sha": "b71b99630b3c8b0b",
+      "sha": "82457a26c311e015",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "command-view-light.png": {
-      "sha": "8ff99f89ad2d870e",
+      "sha": "43101a7e8f3fe6c7",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "compact-before-light.png": {
       "sha": "71a9c3dc5505ec1b",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "compaction-note-light.png": {
-      "sha": "8eb325e472c4c9e8",
+      "sha": "7a770957491a31fc",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "composer-status-light.png": {
-      "sha": "6cb576cfbb5d5650",
+      "sha": "6d821a21180987cf",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/failed-tool.gif": {
-      "sha": "4c6df8da3027ae5a",
+      "sha": "df072638f8cf9b1d",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/failed-tool.mp4": {
-      "sha": "cc0f0e37af2ed305",
+      "sha": "0fa18331d35aac03",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/failed-tool.webm": {
-      "sha": "a4e876c3a1b7f6f9",
+      "sha": "937fcbf36c8dfa7b",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/hero.gif": {
-      "sha": "5956e34f5ac07f57",
+      "sha": "fcdd72bf5c207d25",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/hero.mp4": {
-      "sha": "1fdc32707f17b352",
+      "sha": "ba20d744c1f7b187",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/hero.webm": {
-      "sha": "611afaef77e9d3b0",
+      "sha": "ac4e94f256d73e35",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/live-browser.gif": {
@@ -143,198 +143,198 @@
       "manual": true
     },
     "demos/question-card.gif": {
-      "sha": "b2e80693ed3d25f0",
+      "sha": "c180101015e3d82f",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/question-card.mp4": {
-      "sha": "03cd12fab4ae78ed",
+      "sha": "6d28aa885955bbee",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/question-card.webm": {
-      "sha": "684d91771016daaa",
+      "sha": "c6d4a1ad1b69a09a",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/reload-mid-reply.gif": {
-      "sha": "125ff8b2731ded58",
+      "sha": "07700b76ad0aafd3",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/reload-mid-reply.mp4": {
-      "sha": "59cf1aff693ae4b6",
+      "sha": "035e146ef462efae",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/reload-mid-reply.webm": {
-      "sha": "95ac5c2c422d41bc",
+      "sha": "731263fc62045d1d",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/send-now.gif": {
-      "sha": "24978284900bfcd5",
+      "sha": "93e15322b61af152",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/send-now.mp4": {
-      "sha": "b319ccf2d27bf5a8",
+      "sha": "0854e82526e4a039",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/send-now.webm": {
-      "sha": "a4e276948575c169",
+      "sha": "69bd55195a5adb03",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/sent-mid-run.gif": {
-      "sha": "7c3c3f660f7ce23f",
+      "sha": "31c9137b94d4f495",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/sent-mid-run.mp4": {
-      "sha": "0a7ed6dad7ad1f35",
+      "sha": "964208949fb5aa74",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/sent-mid-run.webm": {
-      "sha": "d70e752c1d044c67",
+      "sha": "33acc7f1c304ddae",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/status-dialog.gif": {
-      "sha": "ad8ebe3e005b7ed4",
+      "sha": "b85a1d1a9bb9db17",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "demos/status-dialog.mp4": {
-      "sha": "aa66421706633c0f",
+      "sha": "6901eea385ed657e",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "demos/status-dialog.webm": {
-      "sha": "a736a9d7041e6ad2",
+      "sha": "b3790d92f77c918a",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "demos/stop.gif": {
-      "sha": "bdae84c8a54d43c9",
+      "sha": "87c5b28a7130b6c9",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/stop.mp4": {
-      "sha": "7dd98b1e6fad3bb6",
+      "sha": "428883999e43b175",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/stop.webm": {
-      "sha": "c799cf464378a48a",
+      "sha": "7f6d14a24094d0ea",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/streaming.gif": {
-      "sha": "97b153ac35485fcc",
+      "sha": "da3ada61a4750a27",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/streaming.mp4": {
-      "sha": "77e9d1932bc6b324",
+      "sha": "cb7ea014574d5705",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/streaming.webm": {
-      "sha": "4b3fd20add0c97f2",
+      "sha": "c1a396a9cf360d1d",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tile-question.gif": {
-      "sha": "d3acedf637fab0fd",
+      "sha": "a6b28a540188848b",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tile-sub-agents.gif": {
-      "sha": "4f5eba80af9fbea3",
+      "sha": "44df817d67b1a370",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tile-tool-cards.gif": {
-      "sha": "7dcd7bc532c0449c",
+      "sha": "bcbc3e32accb5a79",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tool-cards.gif": {
-      "sha": "3354cdc3309a1231",
+      "sha": "f264f6714ed41395",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tool-cards.mp4": {
-      "sha": "e29b2ad4d4edc8f7",
+      "sha": "0ead3b395254bcc2",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "demos/tool-cards.webm": {
-      "sha": "daec9ded52e39175",
+      "sha": "4d6f104f21c578b3",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "error-message-light.png": {
-      "sha": "26819d2c0a5f99ca",
+      "sha": "c0a1e38aeb433049",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "first-reply-light.png": {
-      "sha": "e9a6e5854cdec8b0",
+      "sha": "cd9f644341204713",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "hebrew-status-light.png": {
-      "sha": "31e9aad8d664ba01",
+      "sha": "ac582bcf7dbdb1aa",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "image-input-light.png": {
-      "sha": "f8fcca2b791f2512",
+      "sha": "c867a79093eba237",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "inter-session-row-light.png": {
-      "sha": "51e4a75b13d49435",
+      "sha": "154ca86d23552433",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "live-view-light.png": {
@@ -347,200 +347,200 @@
     "map-drawing-light.png": {
       "sha": "986c911988669cf2",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "map": "12438ea59a73aae5"
       }
     },
     "map-reply-light.png": {
-      "sha": "c67c8eaafc2576e0",
+      "sha": "c6170c1f2d06cfb8",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "map": "12438ea59a73aae5"
       }
     },
     "map-stops-light.png": {
-      "sha": "056a4532f968d6d8",
+      "sha": "8a3ea4edc49a10c5",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "map": "12438ea59a73aae5"
       }
     },
     "map-two-fingers-light.png": {
       "sha": "cd524497839b5e7f",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "map": "12438ea59a73aae5"
       }
     },
     "media-turn-light.png": {
-      "sha": "ece7c67c34c4128b",
+      "sha": "5ab439c6b302ab6b",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "model-picker-light.png": {
-      "sha": "7cbe2e7c178ec717",
+      "sha": "cf26b76018ea7da9",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "plugin-approval-light.png": {
-      "sha": "ba74a872be6195f5",
+      "sha": "7a8b87f9e29a6567",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "question-card-light.png": {
-      "sha": "3f363b545b6262cd",
+      "sha": "79868e7cb87bd60a",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "queued-together-light.png": {
-      "sha": "fffb18e98a135e7b",
+      "sha": "ec96cfddd092e952",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "secret-request-light.png": {
-      "sha": "eae35406a81f675d",
+      "sha": "30c5c681662b3c40",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "slash-commands-light.png": {
-      "sha": "d7241655366f5f33",
+      "sha": "373dd08b530bce44",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "social-preview.png": {
-      "sha": "c9d0d4dd195d5d8f",
+      "sha": "7243d0ad095225c2",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "spawn-card-light.png": {
-      "sha": "5dd23ae90b90d4c8",
+      "sha": "3b315583cbecd6b1",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "status-dialog-background-light.png": {
-      "sha": "63ab62bce937d1e6",
+      "sha": "04a3528ddf37eede",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-dialog-folded-light.png": {
-      "sha": "235a741d2816ce0e",
+      "sha": "84efe520a2f43130",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-dialog-light.png": {
-      "sha": "78b3318c86dbd494",
+      "sha": "747e3113a68f0216",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-dialog-loading-light.png": {
-      "sha": "79eaf5316c1e0238",
+      "sha": "e6510a1609035f9f",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-dialog-scheduled-light.png": {
-      "sha": "7d5276047a9083ba",
+      "sha": "f180c915a59d22f2",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-dialog-scrolled-light.png": {
-      "sha": "2b23810e5435a5c7",
+      "sha": "3c001989d464ac02",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "status-subagents-retry-light.png": {
       "sha": "a3ad1cf7f95b6e89",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "subagent-drawer-light.png": {
-      "sha": "f3fc8547e4acb7ac",
+      "sha": "d4656c1db7cd7ddd",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "subagent-result-light.png": {
-      "sha": "d10ed43d9d46e3c0",
+      "sha": "20fbdf969c854aa3",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "thinking-block-light.png": {
-      "sha": "4637c420841b591c",
+      "sha": "edf4cab4e0502903",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "thinking-level-light.png": {
-      "sha": "eeadd84d02d95e9d",
+      "sha": "b4f0f07a035445d4",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "tile-question.jpg": {
-      "sha": "c137cea31cb6c843",
+      "sha": "346db0d83c47a90c",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "tile-status-dialog.jpg": {
-      "sha": "03f45cc5057e49af",
+      "sha": "a366f3c958a6ff1a",
       "groups": {
-        "chrome": "38189d18ec7bb1f3",
+        "chrome": "67f3eabdb571b33a",
         "status": "d7321dadb2a7accc"
       }
     },
     "tile-sub-agents.jpg": {
-      "sha": "7450b4992accb57f",
+      "sha": "369e07fe217beb34",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "tile-tool-cards.jpg": {
-      "sha": "9b0235fee83a81bb",
+      "sha": "beaec9b848421949",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "toolbar-button-light.png": {
       "sha": "b3a4f5357cb411a4",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "usage-goal-light.png": {
-      "sha": "3e6f3a507c2fe82f",
+      "sha": "3de78541f9293f05",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     },
     "valves-light.png": {
-      "sha": "e54507d31fcb0ddb",
+      "sha": "146dbba22a5ec943",
       "groups": {
-        "chrome": "38189d18ec7bb1f3"
+        "chrome": "67f3eabdb571b33a"
       }
     }
   }
