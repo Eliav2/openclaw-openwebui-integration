@@ -735,6 +735,17 @@ def ask_to_map_clip(page: Page, frame) -> dict:
     return {"x": 0, "y": top, "width": page.viewport_size["width"], "height": bottom - top}
 
 
+
+def system_model_config_path(token: str) -> str:
+    """The task-model settings (title, follow-up, tags...): `/api/v1/system_model/config` from Open WebUI 0.14.0,
+    which gave `/api/v1/tasks` to its new Tasks feature; `/api/v1/tasks/config` before."""
+    try:
+        if isinstance(api("GET", "/api/v1/system_model/config", token=token), dict):
+            return "/api/v1/system_model/config"
+    except (ValueError, RuntimeError):
+        pass
+    return "/api/v1/tasks/config"
+
 class Shooter:
     def __init__(self, out: str, only: set | None):
         self.out, self.only = out, only
@@ -1171,7 +1182,8 @@ class Scenes:
 
     def model_picker(self, page: Page) -> None:
         new_chat(page)
-        page.locator("button[id^=model-selector-][id$=-button], button[aria-label*='model' i]").first.click()
+        # 0.14.0 also has a "Model controls" button in the composer: take the selector's own (id, or "Selected model")
+        page.locator("button[id^=model-selector-][id$=-button], button[aria-label^='Selected model']").first.click()
         wait_js(page, "() => document.body.innerText.includes('Claude Sonnet 5.5')", "the open model list", 30_000)
         self.s.shot(page, "model-picker")
         page.keyboard.press("Escape")
@@ -1538,8 +1550,9 @@ class Scenes:
         """Two messages in one chat; the Pipe's auto-title names it after the
         second, and the phone header shows the title."""
         old = pipe_valves(self.token, AUTO_TITLE=True)
-        tasks = api("GET", "/api/v1/tasks/config", token=self.token)
-        api("POST", "/api/v1/tasks/config/update", {**tasks, "ENABLE_FOLLOW_UP_GENERATION": True}, self.token)
+        config_path = system_model_config_path(self.token)
+        tasks = api("GET", config_path, token=self.token)
+        api("POST", f"{config_path}/update", {**tasks, "ENABLE_FOLLOW_UP_GENERATION": True}, self.token)
         try:
             new_chat(page)
             chat = send(page, "Help me plan the hourly view release.")
@@ -1553,7 +1566,7 @@ class Scenes:
                 time.sleep(2)
         finally:
             pipe_valves(self.token, **old)
-            api("POST", "/api/v1/tasks/config/update", tasks, self.token)
+            api("POST", f"{config_path}/update", tasks, self.token)
         page.goto(f"{BASE}/c/{chat}")
         wait_js(page, "() => document.body.innerText.includes('Hourly view release plan')", "the title on screen", 30_000)
         wait_reply_finished(page, "the saved reply", copy=False)
