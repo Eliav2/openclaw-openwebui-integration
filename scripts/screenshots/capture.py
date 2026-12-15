@@ -1725,12 +1725,13 @@ class Scenes:
                 other.locator("#chat-input").click()
                 other.keyboard.type(text, delay=5)
                 other.locator("#send-message-button").click()
-                # Open WebUI 0.14.0 does not show a message sent from another tab in this one until it is loaded
-                # again, so what is waited for is what was stored, then the page is loaded again below.
-                self._wait_saved(chat, lambda saved: any(role == ROLE_USER and text in body for role, body in saved),
-                                 f"{text!r} stored in the chat", 60)
-            self._wait_saved(chat, lambda saved: any(role == ROLE_ASSISTANT and QUEUED_SUMMARY in body
-                                                     for role, body in saved), "the answer to all three", 180)
+                wait_js(page, f"() => [...document.querySelectorAll('.user-message')]"
+                              f".some(m => m.innerText.includes({json.dumps(text)}))", f"{text!r} in the chat")
+            wait_js(page, last_text_has("the summary is in the forecast channel"),
+                    "the answer to all three", 180_000)
+            wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
+                          "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
+                    "the answer finished", 60_000)
         finally:
             for other in tabs:
                 other.close()
