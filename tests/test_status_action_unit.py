@@ -13,7 +13,7 @@ from unittest import mock
 
 import conftest  # noqa: F401  (imports real pydantic before the stubs can shadow it)
 
-from _test_helpers import action_gateway, RecordingEmitter, run_page  # noqa: E402
+from _test_helpers import action_gateway, owui_modules, RecordingEmitter, run_page  # noqa: E402
 from _test_stubs import install_stubs  # noqa: E402
 
 install_stubs()
@@ -25,7 +25,9 @@ from openclaw_status_action import (  # noqa: E402
     _control_ui_session_url,
     _drawer_run_items,
     _get_action_connection,
+    _known_action_connection,
     _owui_session_key,
+    _parse_gateway_url,
     _render_context_fill_js,
     _render_drawer_fill_js,
     _render_drawer_open_js,
@@ -413,22 +415,57 @@ class ElapsedTickTests(unittest.TestCase):
 
 class GetActionConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_reuses_pipe_connection_when_stashed(self):
-        fake_conn = mock.AsyncMock()
-        fake_conn.endpoint_moved = mock.Mock(return_value=False)
-        fake_conn.cron_epoch, fake_conn.cron_revision = "pipe", 0
-        fake_module = types.SimpleNamespace(_openclaw_gateway_connection_v1=fake_conn)
-        # `import open_webui.socket.main` needs the parent packages stubbed
-        # too, or it silently takes the fallback path.
-        stub_modules = {
-            "open_webui": types.ModuleType("open_webui"),
-            "open_webui.socket": types.ModuleType("open_webui.socket"),
-            "open_webui.socket.main": fake_module,
-        }
+        fake_conn = self._pipe_conn()
+        stub_modules = owui_modules(_openclaw_gateway_connection_v1_openclaw_gateway=fake_conn)
         with mock.patch.dict(sys.modules, stub_modules):
-            conn, source = await _get_action_connection(lambda: None)
+            conn, source = await _get_action_connection(lambda: None, "openclaw_gateway")
         self.assertIs(conn, fake_conn)
         self.assertEqual(source, "pipe")
         fake_conn.ensure_connected.assert_awaited_once()
+
+    @staticmethod
+    def _pipe_conn():
+        conn = mock.AsyncMock()
+        conn.endpoint_moved = mock.Mock(return_value=False)
+        conn.cron_epoch, conn.cron_revision = "pipe", 0
+        return conn
+
+    async def test_compact_checks_the_clicked_models_copy_on_a_shared_gateway(self):
+        other = self._pipe_conn()
+        mine = self._pipe_conn()
+        action = Action()
+        other._endpoint = mine._endpoint = _parse_gateway_url(action.valves.GATEWAY_URL)
+        other.active_run_id_for_session = mock.Mock(return_value=None)
+        mine.active_run_id_for_session = mock.Mock(return_value="run-b")
+        stub_modules = owui_modules(
+            _openclaw_gateway_connection_v1_a_other=other,
+            _openclaw_gateway_connection_v1_b_mine=mine,
+        )
+        with mock.patch.dict(sys.modules, stub_modules):
+            result = await action.action(
+                {"mode": "compact", "model": "b_mine.default", "chat_id": "c1"},
+                __user__={"id": "u1"}, __event_emitter__=RecordingEmitter(),
+            )
+        self.assertEqual(result["detail"], "session busy")
+        mine.active_run_id_for_session.assert_called_once_with("agent:main:openwebui-u1-c1")
+        mine.send_request.assert_not_awaited()
+        other.ensure_connected.assert_not_awaited()
+
+    async def test_ignores_the_retired_bare_slot_left_by_an_upgrade(self):
+        retired = self._pipe_conn()
+        retired._retired = True
+        live = self._pipe_conn()
+        stub_modules = owui_modules(
+            _openclaw_gateway_connection_v1=retired,
+            _openclaw_gateway_connection_v1_openclaw_gateway=live,
+        )
+        with mock.patch.dict(sys.modules, stub_modules):
+            conn, source = await _get_action_connection(lambda: None, "openclaw_gateway")
+            self.assertIs(_known_action_connection("openclaw_gateway"), live)
+            self.assertIsNone(_known_action_connection("missing"))
+        self.assertIs(conn, live)
+        self.assertEqual(source, "pipe")
+        retired.ensure_connected.assert_not_awaited()
 
     async def test_an_older_pipe_connection_is_not_reused(self):
         """A Pipe deployed before this Action has no cron revision: the
@@ -438,18 +475,14 @@ class GetActionConnectionTests(unittest.IsolatedAsyncioTestCase):
         old = mock.AsyncMock(spec=["ensure_connected", "endpoint_moved", "send_request"])
         old.endpoint_moved = mock.Mock(return_value=False)
         old.ensure_connected = mock.AsyncMock()
-        stub_modules = {
-            "open_webui": types.ModuleType("open_webui"),
-            "open_webui.socket": types.ModuleType("open_webui.socket"),
-            "open_webui.socket.main": types.SimpleNamespace(_openclaw_gateway_connection_v1=old),
-        }
+        stub_modules = owui_modules(_openclaw_gateway_connection_v1_openclaw_gateway=old)
         mod._action_fallback_connection = None
         own = mock.AsyncMock()
         try:
             with mock.patch.dict(sys.modules, stub_modules), \
                  mock.patch("openclaw_status_action._GatewayConnection", return_value=own):
-                conn, source = await _get_action_connection(lambda: None)
-                self.assertIs(mod._known_action_connection(), own)   # what the follow waits on
+                conn, source = await _get_action_connection(lambda: None, "openclaw_gateway")
+                self.assertIs(_known_action_connection("openclaw_gateway"), own)
         finally:
             mod._action_fallback_connection = None
         self.assertIs(conn, own)
@@ -462,7 +495,7 @@ class GetActionConnectionTests(unittest.IsolatedAsyncioTestCase):
         mod._action_fallback_connection = None
         fake_conn = mock.AsyncMock()
         with mock.patch("openclaw_status_action._GatewayConnection", return_value=fake_conn):
-            conn, source = await _get_action_connection(lambda: None)
+            conn, source = await _get_action_connection(lambda: None, "openclaw_gateway")
         self.assertIs(conn, fake_conn)
         self.assertEqual(source, "action-own")
         fake_conn.ensure_connected.assert_awaited_once()
@@ -598,7 +631,7 @@ class ActionOwnConnectionWritesNothingTests(unittest.IsolatedAsyncioTestCase):
                  mock.patch.object(mod, "spawn_background", spawn), \
                  mock.patch.object(mod, "pipe_log", logs.append):
                 conn, source = await _get_action_connection(
-                    lambda: types.SimpleNamespace(AGENT_ID="main"))
+                    lambda: types.SimpleNamespace(AGENT_ID="main"), "openclaw_gateway")
                 await conn._event_loop_task
                 await settle_background()
         finally:
@@ -686,7 +719,8 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
         fake_conn = mock.AsyncMock()
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
 
-        async def fake_get_connection(_valves_getter):
+        async def fake_get_connection(_valves_getter, function_id):
+            self.assertEqual(function_id, "x")
             # The open was emitted before the connection was fetched.
             self.assertEqual(len(emitted), 1)
             self.assertEqual(emitted[0]["type"], "execute")

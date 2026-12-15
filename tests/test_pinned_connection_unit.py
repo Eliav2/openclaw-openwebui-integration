@@ -72,7 +72,7 @@ class PinnedConnectionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
 
     async def _reap(self):
-        with mock.patch.dict("sys.modules", owui_modules(_openclaw_gateway_connection_v1=self.conn)):
+        with mock.patch.dict("sys.modules", owui_modules(**{ocp._PIPE_CONN_SLOT: self.conn})):
             await ocp._reap_stale_gateway_connection()
         self.assertTrue(self.conn._retired and self.conn._serving(), "it still serves its run")
 
@@ -161,7 +161,7 @@ class PinnedSocketDropsMidReplyTests(unittest.IsolatedAsyncioTestCase):
         self.loop_task = self.old._event_loop_task = asyncio.ensure_future(self.old._event_loop())
         self.addCleanup(self.loop_task.cancel)
         self.queue = self.old.register_consumer(OWUI_KEY, OWUI_RUN)    # the reply the old load streams
-        with mock.patch.dict("sys.modules", owui_modules(_openclaw_gateway_connection_v1=self.old)):
+        with mock.patch.dict("sys.modules", owui_modules(**{ocp._PIPE_CONN_SLOT: self.old})):
             await ocp._reap_stale_gateway_connection()
         self.event = {"sessionKey": OWUI_KEY, "runId": OWUI_RUN, "stream": "assistant", "data": {"delta": "more"}}
         self.spawned = []
@@ -219,6 +219,23 @@ class PreRetireBuildTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(old.disconnects, 1)
         with self.assertRaises(ocp.GatewayError):
             await old.ensure_connected()
+
+
+class ConnectionSlotTests(unittest.TestCase):
+    """One stash slot per Pipe function id: a second copy of the Pipe must not
+    retire the first copy's connection as an older deploy."""
+
+    def test_each_function_id_gets_its_own_slot(self):
+        first = ocp._conn_slot("openclaw_gateway")
+        second = ocp._conn_slot("openclaw_second")
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, f"{ocp._STALE_CONN_ATTR}_openclaw_gateway")
+
+    def test_a_redeploy_of_the_same_function_finds_its_slot(self):
+        first = ocp._function_module_prefix("function_openclaw_gateway_" + "a" * 32)
+        second = ocp._function_module_prefix("function_openclaw_gateway_" + "b" * 32)
+        self.assertEqual(first, "function_openclaw_gateway")
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":

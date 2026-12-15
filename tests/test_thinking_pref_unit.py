@@ -247,10 +247,10 @@ class DialogTests(_Case):
         self.assertEqual(res["status"], "ok")
         self.assertEqual(o.writes, [{KEY: {"thinking_default": "high"}}])
 
-    async def test_the_section_reads_the_pipes_key_for_a_workspace_model(self):
-        o = self.owui(settings={KEY: {"thinking_default": "low"}}, models={"forecast-assistant": "openclaw_gateway.default"})
+    async def test_the_section_reads_the_resolved_pipes_key(self):
+        o = self.owui(settings={KEY: {"thinking_default": "low"}})
         emitted = RecordingEmitter()
-        await action.Action()._fill_thinking({"model": "forecast-assistant"}, o.user(), lambda code: emitted({"code": code}))
+        await action.Action()._fill_thinking("openclaw_gateway", o.user(), lambda code: emitted({"code": code}))
         self.assertIn('"current": "low"', emitted.events[0]["code"])
 
     async def test_the_default_level_is_saved_as_default(self):
