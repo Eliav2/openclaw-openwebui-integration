@@ -372,6 +372,25 @@ def _results_after(turn: list, user_index: int) -> int:
     return sum(1 for m in turn[at:] if m.get("role") == "tool")
 
 
+# A compaction's summary request, in the wording of each OpenClaw generation: up to 2026.12.8 the prompt carried "summarization"; from 2026.12.9
+# (openclaw/openclaw#213437, `Write the context checkpoint for this session now.`) the Gateway asks for a checkpoint. Both are recognised, so the
+# oldest supported release and `latest` run the same scenarios (compat watch #481).
+SUMMARY_REQUEST_MARKERS = ("summarization", "Write the context checkpoint for this session now.")
+CHECKPOINT_REQUEST_MARKER = SUMMARY_REQUEST_MARKERS[1]
+# The new compaction rejects a summary that lacks one of these `## ` headings (checkpoint.ts CHECKPOINT_SECTIONS: summary_failed otherwise).
+CHECKPOINT_SECTIONS = ("Goal", "Pending asks", "In progress", "Next", "Done", "Decisions", "Constraints", "Exact identifiers", "Unverified")
+
+
+def is_summary_request(messages) -> bool:
+    """True for a compaction's summary request (either wording)."""
+    return any(marker in json.dumps(m.get("content")) for m in messages or [] for marker in SUMMARY_REQUEST_MARKERS)
+
+
+def checkpoint_text() -> str:
+    """A reply the checkpoint-style compaction accepts: every section heading, `(none)` under each."""
+    return "\n\n".join(f"## {name}\n(none)" for name in CHECKPOINT_SECTIONS)
+
+
 def plan_reply(body: dict) -> dict:
     """Return {"text": str}, {"tool": name, "args"?: dict}, or both (text, then
     the call) for one request."""
@@ -384,9 +403,11 @@ def plan_reply(body: dict) -> dict:
         return {"text": "NO" if "E2E_ASIDE" in new else "YES"}
     # A compaction's summary request for a chat that carries E2E_COMPACT_FAIL:
     # the model refuses it, so the Gateway's compaction fails (ELI-209).
-    if (any("summarization" in json.dumps(m.get("content")) for m in messages)
-            and "E2E_COMPACT_FAIL" in json.dumps(messages)):
+    if is_summary_request(messages) and "E2E_COMPACT_FAIL" in json.dumps(messages):
         return {"http_error": 400, "text": "E2E_COMPACT_REFUSED"}
+    # The checkpoint-style summary request (2026.12.9+) wants the checkpoint's headings back; anything else fails the compaction as summary_failed.
+    if any(CHECKPOINT_REQUEST_MARKER in json.dumps(m.get("content")) for m in messages):
+        return {"text": checkpoint_text()}
     # The current turn is the run of user messages after the last assistant
     # reply: the Gateway appends its own context block as a separate user
     # message after the real one, so the last user message alone is not it.

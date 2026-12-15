@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "scr
 import capture  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
+import fake_llm  # noqa: E402
 import gateway_ctl  # noqa: E402
 
 TURN_MS = 120_000
@@ -1455,7 +1456,7 @@ def test_the_status_dialog_compacts_the_chat(page):
     _wait(page, f"""() => (window.__dialog || []).some(t => t.includes('Compacting'))
                      && ({numbers})()""", "Compacting…, then the numbers again")
     summaries = [r for r in _fake_llm_requests()
-                 if any("summarization" in json.dumps(m.get("content")) for m in r["request"].get("messages") or [])
+                 if fake_llm.is_summary_request(r["request"].get("messages"))
                  and nonce in json.dumps(r["request"])]
     assert summaries, "no summary request for this chat reached the model: the session was not compacted"
     page.keyboard.press("Escape")
