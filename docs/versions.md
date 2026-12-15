@@ -57,7 +57,7 @@ Each row is the full end-to-end suite on one pair, on GitHub's runners. The suit
 | 0.13.2 | pass (on OpenClaw 2026.10.10) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/42592174456) |
 | 0.13.4 | pass (on OpenClaw 2026.11.7) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/46099106134) |
 | 0.13.5 | pass (on OpenClaw 2026.11.7) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/46099103683) |
-| 0.14.0 | pass (on OpenClaw 2026.10.10) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/49270435846) |
+| 0.14.0 | pass (on OpenClaw 2026.10.10) | | [run](https://github.com/Eliav2/openclaw-openwebui-integration/actions/runs/49284421258) |
 
 ### OpenClaw, with Open WebUI 0.12.0 (before the 2026.10.10 minimum)
 
