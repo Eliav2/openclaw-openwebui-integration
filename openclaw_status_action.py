@@ -5123,11 +5123,23 @@ class _GatewayConnection:
                               timeout: float = 10) -> dict:
         """Recent messages, normalized by `_transcript_roles` and
         `_transcript_commit_order`."""
-        hist = await self.send_request(
-            "chat.history",
-            dict(sessionKey=session_key, limit=limit, maxChars=max_chars),
-            timeout=timeout
-        )
+        # 2026-12-15 11:39Z and 12:10Z: right after a turn the Gateway can answer UNAVAILABLE "session history is rebuilding; retry shortly"
+        # (retryable, retryAfterMs 250: a failed transcript reconcile), and the one read the reply makes at its end failed with it: "run images:
+        # chat.history failed", the run's stored image blocks never shown. Sent again as the refusal asks, for HISTORY_RETRY_WAIT_S.
+        deadline = time.monotonic() + HISTORY_RETRY_WAIT_S
+        while True:
+            try:
+                hist = await self.send_request(
+                    "chat.history",
+                    dict(sessionKey=session_key, limit=limit, maxChars=max_chars),
+                    timeout=timeout
+                )
+                break
+            except GatewayError as ex:
+                retry_ms = _retryable_refusal_retry_ms(ex)
+                if retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
+                    raise
+                await asyncio.sleep(retry_ms / 1000)
         if isinstance(hist, dict) and isinstance(hist.get("messages"), list):
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
@@ -6681,6 +6693,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
 STARTUP_REFUSAL_CODE = "agent-database-inspection-pending"
 STARTUP_REFUSAL_WAIT_S = 300
 RETRYABLE_REFUSAL_WAIT_S = 30
+# How long a `chat.history` read refused as retryable is sent again (the Gateway rebuilds the history in a few seconds).
+HISTORY_RETRY_WAIT_S = 8
 # Wait for a restarting Gateway that refuses connections.
 GATEWAY_DOWN_WAIT_S = 120
 GATEWAY_REFUSED_CODE = "connection-refused"
