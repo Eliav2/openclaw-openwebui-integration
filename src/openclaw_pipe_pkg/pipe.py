@@ -14,6 +14,27 @@ _APPROVAL_HOOKS = (plugin_approval_requested, plugin_approval_resolved)
 # Slash commands mirrored into Open WebUI's Prompts (slash_prompts.py).
 _SLASH_PROMPTS_HOOK = _slash_prompts_on_metadata_changed
 
+# Skip OWUI background tasks. image_prompt_generation and function_calling
+# have a silent OWUI fallback for an empty answer; moa_response_generation
+# does not, so it is not skipped.
+# context_compaction (Open WebUI 0.12+, when its context compaction is on)
+# runs before the user's message is forwarded: passed through, it is a full
+# agent run on a summary prompt of the whole chat, the real message waits
+# behind it, and its answer lands in a hidden request. OpenClaw keeps and
+# compacts its own session history, and the Pipe never forwards Open WebUI's
+# whole history, so the summary is never used.
+_OWUI_SKIPPED_TASKS = frozenset({
+    "title_generation",
+    "tags_generation",
+    "follow_up_generation",
+    "emoji_generation",
+    "autocomplete_generation",
+    "query_generation",
+    "image_prompt_generation",
+    "function_calling",
+    "context_compaction",
+})
+
 
 def _session_active_from_signals(describe_status, list_has_active_run) -> bool:
     """A session has a run if `sessions.describe` says a run state or
@@ -1253,19 +1274,7 @@ class _PipeTurn:
         # (model key, ladder) last filed: the queue wait probes every 1.5 s.
         self._ladder_recorded = None
 
-        # Skip OWUI background tasks. image_prompt_generation and
-        # function_calling have a silent OWUI fallback for an empty answer;
-        # moa_response_generation does not, so it is not skipped.
-        if self.__task__ and self.__task__ in (
-            "title_generation",
-            "tags_generation",
-            "follow_up_generation",
-            "emoji_generation",
-            "autocomplete_generation",
-            "query_generation",
-            "image_prompt_generation",
-            "function_calling",
-        ):
+        if self.__task__ in _OWUI_SKIPPED_TASKS:
             pipe_log(f"Skipping OWUI background task: {self.__task__}")
             self.ended = True
             return
