@@ -182,6 +182,7 @@ SHARDS = {
         f"{BROWSER}::test_a_tab_that_loads_the_chat_as_the_agent_starts_a_reply_shows_it",
         f"{BROWSER}::test_an_attached_image_reaches_the_agent",
         f"{BROWSER}::test_at_phone_width_the_status_button_fits_and_opens_the_dialog",
+        f"{BROWSER}::test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_status_is_asked",
         f"{BROWSER}::test_the_generated_title_shows_in_the_open_tab",
         f"{BROWSER}::test_a_title_the_user_chose_stays",
         f"{BROWSER}::test_an_edited_message_reaches_the_agent_as_an_edit",
