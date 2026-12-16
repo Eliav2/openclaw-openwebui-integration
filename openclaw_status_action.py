@@ -5123,11 +5123,23 @@ class _GatewayConnection:
                               timeout: float = 10) -> dict:
         """Recent messages, normalized by `_transcript_roles` and
         `_transcript_commit_order`."""
-        hist = await self.send_request(
-            "chat.history",
-            dict(sessionKey=session_key, limit=limit, maxChars=max_chars),
-            timeout=timeout
-        )
+        # 2026-12-15 11:39Z and 12:10Z: right after a turn the Gateway can answer UNAVAILABLE "session history is rebuilding; retry shortly"
+        # (retryable, retryAfterMs 250: a failed transcript reconcile), and the one read the reply makes at its end failed with it: "run images:
+        # chat.history failed", the run's stored image blocks never shown. Sent again as the refusal asks, for HISTORY_RETRY_WAIT_S.
+        deadline = time.monotonic() + HISTORY_RETRY_WAIT_S
+        while True:
+            try:
+                hist = await self.send_request(
+                    "chat.history",
+                    dict(sessionKey=session_key, limit=limit, maxChars=max_chars),
+                    timeout=timeout
+                )
+                break
+            except GatewayError as ex:
+                retry_ms = _retryable_refusal_retry_ms(ex)
+                if retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
+                    raise
+                await asyncio.sleep(retry_ms / 1000)
         if isinstance(hist, dict) and isinstance(hist.get("messages"), list):
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
@@ -6681,6 +6693,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
 STARTUP_REFUSAL_CODE = "agent-database-inspection-pending"
 STARTUP_REFUSAL_WAIT_S = 300
 RETRYABLE_REFUSAL_WAIT_S = 30
+# How long a `chat.history` read refused as retryable is sent again (the Gateway rebuilds the history in a few seconds).
+HISTORY_RETRY_WAIT_S = 8
 # Wait for a restarting Gateway that refuses connections.
 GATEWAY_DOWN_WAIT_S = 120
 GATEWAY_REFUSED_CODE = "connection-refused"
@@ -7222,7 +7236,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "14"
+_COMPOSER_BUTTON_VERSION = "15"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -7258,6 +7272,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   // A chat that is not OpenClaw is looked at again after this long (its model
   // can be switched); an OpenClaw chat stays OpenClaw for the page lifetime.
   const NEGATIVE_TTL_MS = 600000;
+  // The Action's light lookup of a chat's models and target message (action.py CHAT_INFO_MODE).
+  const CHAT_INFO_MODE = 'chat-info';
   // Re-inserting the button more often than this means something keeps
   // removing it (a layout this snippet does not understand): give up.
   const LOOP_LIMIT = 20;
@@ -7278,6 +7294,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     cache: {},
     // chat id -> its model, from the deliveries.
     models: {},
+    // An OpenClaw model of the Pipe's, to address the Action's chat-info lookup with (ELI-628).
+    dispatchModel: null,
     inflight: {},
     observer: null,
     timer: null,
@@ -7309,6 +7327,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
       if (typeof p === 'string' && p && state.prefixes.indexOf(p) === -1) state.prefixes.push(p);
     });
     if (cfg.sessionId) state.sessionId = cfg.sessionId;
+    if (typeof cfg.dispatchModel === 'string' && cfg.dispatchModel) state.dispatchModel = cfg.dispatchModel;
     // A delivery names the chat it was sent for, and is only ever sent for
     // an OpenClaw chat, so that chat needs no lookup.
     if (typeof cfg.chatId === 'string' && cfg.chatId) {
@@ -7335,32 +7354,13 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     return typeof id === 'string' && state.prefixes.some(function (p) { return id.indexOf(p) === 0; });
   }
 
-  function chatModel(chat) {
-    const c = (chat && chat.chat) || {};
-    const candidates = Array.isArray(c.models) ? c.models.slice() : [];
-    const h = c.history || {};
-    const cur = h.messages && h.currentId ? h.messages[h.currentId] : null;
-    if (cur && cur.model) candidates.push(cur.model);
+  // The chat's OpenClaw model, from the Action's chat-info answer.
+  function chatModel(info) {
+    const candidates = (info && Array.isArray(info.models)) ? info.models : [];
     for (let i = 0; i < candidates.length; i++) {
       if (isOpenclawModel(candidates[i])) return candidates[i];
     }
     return null;
-  }
-
-  // Latest user message on the current branch, else the current leaf. The
-  // Action's dialog events target this id, and a user message never streams,
-  // so a dialog opened mid-reply cannot race the reply's own updates.
-  function targetMessageId(chat) {
-    const h = ((chat && chat.chat) || {}).history || {};
-    const msgs = h.messages || {};
-    let id = h.currentId;
-    for (let i = 0; id && i < 500; i++) {
-      const m = msgs[id];
-      if (!m) break;
-      if (m.role === 'user') return id;
-      id = m.parentId;
-    }
-    return h.currentId || null;
   }
 
   // The message a toolbar button belongs to: Open WebUI renders each message
@@ -7410,15 +7410,19 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   // The model a reply was written by, from its avatar: Open WebUI renders it
   // as `/models/model/profile/image?id=<model id>` inside the message.
-  function modelOfMessage(el) {
+  function avatarModelOf(el) {
     const img = el && el.querySelector('img[src*="/models/model/profile/image?id="]');
     if (!img) return null;
     try {
-      const id = new URL(img.getAttribute('src'), location.origin).searchParams.get('id');
-      return isOpenclawModel(id) ? id : null;
+      return new URL(img.getAttribute('src'), location.origin).searchParams.get('id');
     } catch (e) {
       return null;
     }
+  }
+
+  function modelOfMessage(el) {
+    const id = avatarModelOf(el);
+    return isOpenclawModel(id) ? id : null;
   }
 
   // The newest reply's model on screen.
@@ -7437,22 +7441,46 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     return { model: model, chat_id: chatId, id: messageId, session_id: state.sessionId || 'openclaw-composer' };
   }
 
-  function fetchChat(chatId) {
-    return fetch('/api/v1/chats/' + encodeURIComponent(chatId), {
-      headers: { 'Authorization': 'Bearer ' + token() },
+  // The chat's models and the message the dialog targets, asked of the Action
+  // (mode chat-info: a few hundred bytes), never of Open WebUI's chat read:
+  // that is the whole chat, megabytes for a long one (ELI-628). The Action is
+  // addressed with an OpenClaw model of the Pipe's, whatever the chat's.
+  function chatInfo(chatId) {
+    const model = state.models[chatId] || state.dispatchModel
+      || (state.prefixes.length ? state.prefixes[0] + 'default' : null);
+    if (!model) return Promise.reject(new Error('no OpenClaw model to ask'));
+    return fetch('/api/chat/actions/' + CFG.actionId, {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: CHAT_INFO_MODE, model: model, chat_id: chatId, id: CHAT_INFO_MODE,
+                             session_id: state.sessionId || 'openclaw-composer', page_id: state.pageId }),
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
+    }).then(function (info) {
+      if (!info || info.status !== 'ok') throw new Error((info && info.detail) || 'no chat info');
+      return info;
     });
+  }
+
+  // The body when the chat-info lookup itself failed (a network blip, a 5xx): Status still opens, through our own small POST
+  // (the Action reads the chat server-side). Never Open WebUI's native handler: it uploads every message of the chat
+  // (open-webui#32658), what ELI-628 removed. null when the page knows no model or message to address it with.
+  function fallbackBody(chatId, messageId) {
+    const model = state.models[chatId] || state.dispatchModel
+      || (state.prefixes.length ? state.prefixes[0] + 'default' : null);
+    messageId = messageId || latestUserMessageId();
+    if (!model || !messageId) return null;
+    return { model: model, chat_id: chatId, id: messageId, session_id: state.sessionId || 'openclaw-composer' };
   }
 
   function classify(chatId) {
     if (state.inflight[chatId]) return;
     state.inflight[chatId] = true;
-    fetchChat(chatId).then(function (chat) {
+    chatInfo(chatId).then(function (info) {
       const prev = state.cache[chatId];
       if (prev && prev.vouched) return;
-      state.cache[chatId] = { ok: !!chatModel(chat), at: Date.now() };
+      state.cache[chatId] = { ok: !!chatModel(info), at: Date.now() };
     }, function () {
       const prev = state.cache[chatId];
       if (prev && prev.vouched) return;
@@ -7484,16 +7512,15 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   // The POST body the Status Action receives. Same shape as the dialog's own
   // Compact button, minus `mode`, so the Action takes its normal status path.
-  function actionBody(chatId, chat) {
-    let model = chatModel(chat);
-    const c = (chat && chat.chat) || {};
+  function actionBody(chatId, info, messageId) {
+    let model = chatModel(info);
     const entry = state.cache[chatId];
-    if (!model && entry && entry.vouched && Array.isArray(c.models) && typeof c.models[0] === 'string') {
+    if (!model && entry && entry.vouched && info && Array.isArray(info.models) && typeof info.models[0] === 'string') {
       // A workspace model built on an OpenClaw model: its id has none of the
       // Pipe's prefixes, but the Pipe itself vouched for this chat.
-      model = c.models[0];
+      model = info.models[0];
     }
-    const messageId = targetMessageId(chat);
+    messageId = messageId || (info && info.messageId);
     if (!model || !messageId) return null;
     return {
       model: model,
@@ -7510,8 +7537,13 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     state.busy = true;
     btn.style.opacity = '0.6';
     const known = bodyFromPage(chatId, latestUserMessageId(), latestReplyModel());
-    (known ? Promise.resolve(known) : fetchChat(chatId).then(function (chat) {
-      return actionBody(chatId, chat);
+    (known ? Promise.resolve(known) : chatInfo(chatId).then(function (info) {
+      return actionBody(chatId, info);
+    }, function (err) {
+      const body = fallbackBody(chatId, null);
+      if (!body) throw err;
+      console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
+      return body;
     })).then(function (body) {
       if (!body) throw new Error('this chat has no OpenClaw message yet');
       return postAction(body);
@@ -7526,18 +7558,46 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
   // Capture phase, so it runs before Open WebUI's own click handler on the
   // button and can stop it.
+  let passThrough = false;
   function onToolbarClick(e) {
     const btn = e.target && e.target.closest && e.target.closest('button[aria-label="OpenClaw Status"]');
     const chatId = btn ? currentChatId() : null;
     const message = btn ? btn.closest('[id^="message-"]') : null;
-    const body = chatId ? bodyFromPage(chatId, messageIdOf(btn), modelOfMessage(message)) : null;
-    if (!body) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    postAction(body).catch(function (err) {
+    if (!chatId || passThrough) return;
+    const body = bodyFromPage(chatId, messageIdOf(btn), modelOfMessage(message));
+    const failed = function (err) {
       console.warn('[openclaw-composer] status failed', err);
       toast('OpenClaw status: ' + ((err && err.message) || err));
-    });
+    };
+    if (body) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      postAction(body).catch(failed);
+      return;
+    }
+    // The page does not know the model (no delivery for this chat yet, no avatar
+    // of ours). Another model's message, or a chat already known not to be ours,
+    // is Open WebUI's. Otherwise ask the Action, not the chat: Open WebUI's own
+    // handler uploads every message of the chat (open-webui#32658), ELI-628.
+    const known = state.cache[chatId];
+    const avatar = avatarModelOf(message);
+    if ((avatar && !isOpenclawModel(avatar)) || (known && !known.ok)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    chatInfo(chatId).then(function (info) {
+      const own = actionBody(chatId, info, messageIdOf(btn));
+      if (own) return postAction(own);
+      // Not an OpenClaw chat after all: Open WebUI's handler, as if we had not been here.
+      state.cache[chatId] = { ok: false, at: Date.now() };
+      passThrough = true;
+      try { btn.click(); } finally { passThrough = false; }
+    }, function (err) {
+      // The lookup failed, not the Status request: open Status from what the page knows. Not the native handler (see fallbackBody).
+      const own = fallbackBody(chatId, messageIdOf(btn));
+      if (!own) throw err;
+      console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
+      return postAction(own);
+    }).catch(failed);
   }
 
   function makeButton() {
@@ -7821,8 +7881,37 @@ def _composer_model_prefixes(model_id=None, own_id=None) -> list:
     return prefixes
 
 
+CHAT_INFO_MODE = "chat-info"   # the Action's light lookup for the composer script (ELI-628)
+_CHAT_INFO_WALK = 500   # a parent loop in a damaged history ends the walk
+_CHAT_INFO_USER_ROLE = "user"
+
+
+def _composer_chat_info(chat) -> dict:
+    """What the composer script needs of a chat, without it downloading the chat: its model ids (the chat's own, then the
+    current message's) and the message the Status dialog targets, the latest user message on the current branch, else the
+    leaf (the walk the page script used to make over the whole chat)."""
+    c = chat if isinstance(chat, dict) else {}
+    history = c.get("history") if isinstance(c.get("history"), dict) else {}
+    messages = history.get("messages") if isinstance(history.get("messages"), dict) else {}
+    leaf = history.get("currentId")
+    models = [m for m in (c.get("models") if isinstance(c.get("models"), list) else []) if isinstance(m, str)]
+    current = messages.get(leaf) if leaf else None
+    if isinstance(current, dict) and isinstance(current.get("model"), str) and current["model"]:
+        models.append(current["model"])
+    target, cursor = leaf, leaf
+    for _ in range(_CHAT_INFO_WALK):
+        message = messages.get(cursor) if cursor else None
+        if not isinstance(message, dict):
+            break
+        if message.get("role") == _CHAT_INFO_USER_ROLE:
+            target = cursor
+            break
+        cursor = message.get("parentId")
+    return {"status": "ok", "models": models, "messageId": target or None}
+
+
 def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=None,
-                               chat_model=None) -> str:
+                               chat_model=None, dispatch_model=None) -> str:
     """The snippet with its config as one JSON literal, `<` escaped so it
     cannot close a script tag. `chat_model` is sent only with `chat_id`."""
     config = {
@@ -7832,6 +7921,7 @@ def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=
         "sessionId": session_id if isinstance(session_id, str) and session_id else None,
         "chatId": chat_id if isinstance(chat_id, str) and chat_id else None,
         "chatModel": chat_model if chat_id and isinstance(chat_model, str) and chat_model else None,
+        "dispatchModel": dispatch_model if isinstance(dispatch_model, str) and dispatch_model else None,
         "thinkingChipLabel": _COMPOSER_THINKING_CHIP_LABEL,
     }
     payload = json.dumps(config).replace("<", "\\u003c")
@@ -7849,6 +7939,7 @@ async def _emit_composer_button(__event_emitter__, *, session_id=None, model_id=
             model_prefixes=model_prefixes or _composer_model_prefixes(model_id),
             chat_id=chat_id,
             chat_model=chat_model,
+            dispatch_model=chat_model or model_id,
         )
         await __event_emitter__({"type": "execute", "data": {"code": code}})
         return True
@@ -11096,6 +11187,8 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
+        if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
+            return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)
@@ -11136,6 +11229,16 @@ class Action:
                 chat_id=body.get("chat_id") if ours else None,
                 chat_model=model if ours else None,
             )
+
+    async def _chat_info(self, body: dict, __user__):
+        """The composer script's lookup (ELI-628): the chat's model ids and the message the dialog targets, read here
+        where the chat is, instead of the page downloading it whole. Only the user's own chat."""
+        user_id = (__user__ or {}).get("id")
+        chat_id = body.get("chat_id")
+        chat = await _load_owui_chat(chat_id, user_id) if user_id and isinstance(chat_id, str) and chat_id else None
+        if chat is None:
+            return {"status": "error", "detail": "no such chat"}
+        return _composer_chat_info(chat)
 
     async def _save_thinking_default(self, body: dict, __user__):
         """The dialog's Thinking level: a known level, saved in the user's own settings (thinking.py)."""

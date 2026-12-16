@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "scr
 import capture  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
+import fake_llm  # noqa: E402
 import gateway_ctl  # noqa: E402
 
 TURN_MS = 120_000
@@ -1455,7 +1456,7 @@ def test_the_status_dialog_compacts_the_chat(page):
     _wait(page, f"""() => (window.__dialog || []).some(t => t.includes('Compacting'))
                      && ({numbers})()""", "Compacting…, then the numbers again")
     summaries = [r for r in _fake_llm_requests()
-                 if any("summarization" in json.dumps(m.get("content")) for m in r["request"].get("messages") or [])
+                 if fake_llm.is_summary_request(r["request"].get("messages"))
                  and nonce in json.dumps(r["request"])]
     assert summaries, "no summary request for this chat reached the model: the session was not compacted"
     page.keyboard.press("Escape")
@@ -2326,6 +2327,88 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
             assert fits == "ok", f"{what}: {fits}"
     finally:
         phone.context.close()
+
+
+# ELI-628: what a long chat costs the script's own requests. The page's fetches are logged (url, bytes sent, bytes of the
+# answer the page gets), so a test can see what the click or the navigation asked of the network.
+MAX_REQUEST_BYTES = 50 * 1024
+BIG_CHAT_BYTES = 4 * 1024 * 1024
+OWUI_OWN_CHAT_READS = 2
+NET_LOG_JS = """() => { if (window.ocE2eNet) return; const log = [], f = window.fetch;
+    window.ocE2eNet = {log, pending: 0};
+    window.fetch = function (input, init) {
+        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+        let mode = null;   // the Action's mode (the body's), so a request is told from another of the same path
+        try { mode = JSON.parse(init.body).mode || null; } catch (_) {}
+        const e = {path: url.pathname + url.search, method: (init && init.method) || 'GET', mode: mode,
+                   sent: init && typeof init.body === 'string' ? init.body.length : 0, bytes: null};
+        log.push(e); window.ocE2eNet.pending++;
+        const p = f.apply(this, arguments);
+        p.then(async (r) => {
+            try { const rd = r.clone().body?.getReader(); let n = 0;
+                  while (rd) { const {done, value} = await rd.read(); if (done) break; n += value.length; } e.bytes = n; }
+            catch (_) {} finally { window.ocE2eNet.pending--; } }, () => { window.ocE2eNet.pending--; });
+        return p; };
+}"""
+
+
+def _big_openclaw_chat(token: str, size: int = BIG_CHAT_BYTES, per: int = 40_000) -> str:
+    """A saved OpenClaw chat of `size` bytes in many messages: a chat that has gone on for months (one huge message would
+    stall the page's rendering, which is not what a long chat is)."""
+    text = ("The forecast service keeps a rolling window of readings. " * (per // 55 + 1))[:per]
+    msgs, prev, last = {}, None, None
+    for _ in range(max(1, size // (2 * per))):
+        user, reply = str(uuid.uuid4()), str(uuid.uuid4())
+        msgs[user] = {"id": user, "role": "user", "content": "hi " + text[:per // 10], "parentId": prev, "childrenIds": [reply]}
+        msgs[reply] = {"id": reply, "role": "assistant", "content": text, "parentId": user, "childrenIds": [],
+                       "model": capture.MODEL, "done": True}
+        if prev:
+            msgs[prev]["childrenIds"] = [user]
+        prev = last = reply
+    return capture.api("POST", "/api/v1/chats/new", {"chat": {
+        "title": "Long chat", "models": [capture.MODEL], "history": {"messages": msgs, "currentId": last},
+        "messages": list(msgs.values())}}, token)["id"]
+
+
+def test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_status_is_asked(page, token):
+    """ELI-628: the composer script looked at every chat it was not delivered for by reading the whole chat (megabytes
+    for a long one, on every move to a chat in the page), and fell back to the whole chat for the dialog's request.
+    It asks the Action for the few bytes it needs: Open WebUI's own read of the chat is the only one, and the click
+    sends and receives a few hundred bytes."""
+    small = _big_openclaw_chat(token, size=2_000)
+    big = _big_openclaw_chat(token)
+    phone = capture.signed_in_page(page.context.browser, token, capture.SMALL_PHONE)
+    try:
+        phone.goto(f"{capture.BASE}/c/{small}")
+        phone.wait_for_selector(STATUS_BUTTON, timeout=60_000)   # the script is on the page, delivered for this chat
+        phone.evaluate(NET_LOG_JS)
+        # Another chat, in the page (as the sidebar does): the script has not been delivered for it.
+        phone.evaluate("""(id) => { const a = document.createElement('a'); a.href = '/c/' + id; a.id = 'e2e-go';
+            document.body.appendChild(a); a.click(); }""", big)
+        phone.wait_for_function(f"() => location.pathname === '/c/{big}'", timeout=60_000)
+        phone.wait_for_selector(STATUS_BUTTON, timeout=60_000)
+        phone.wait_for_function("() => window.ocE2eNet.pending === 0", timeout=120_000)
+        reads = [e for e in phone.evaluate("() => window.ocE2eNet.log")
+                 if e["method"] == "GET" and e["path"].split("?")[0] == f"/api/v1/chats/{big}"]
+        # Open WebUI's own two: opening the chat, and its refresh once it joined the chat's room.
+        assert len(reads) <= OWUI_OWN_CHAT_READS, f"the script read the chat as well: {reads}"
+        phone.evaluate("() => { window.ocE2eNet.log.length = 0; }")
+        phone.locator(STATUS_BUTTON).tap()
+        phone.wait_for_selector("#openclaw-status-modal-root", timeout=60_000)
+        # The dialog's initial Status request (no `mode`) is answered. Its Scheduled long-poll stays pending, so "nothing
+        # pending" never comes, and another section's answer (a `mode`) is not it.
+        phone.wait_for_function("""() => window.ocE2eNet.log.some(
+            (e) => e.path.startsWith('/api/chat/actions/') && e.method === 'POST' && !e.mode && e.bytes !== null)""",
+            timeout=120_000)
+        log = phone.evaluate("() => window.ocE2eNet.log")
+        # Paths and what was sent: every request, pending ones too. What came back: the answered ones.
+        assert not [e for e in log if e["path"].split("?")[0] == f"/api/v1/chats/{big}"], log
+        assert [e for e in log if e["sent"] > MAX_REQUEST_BYTES] == [], log
+        assert [e for e in log if (e["bytes"] or 0) > MAX_REQUEST_BYTES] == [], log
+    finally:
+        phone.context.close()
+        for chat in (small, big):
+            capture.api("DELETE", f"/api/v1/chats/{chat}", token=token)
 
 
 FOLDER_TABS_SINCE = (0, 13, 5)   # the release with the folder view API this test sets its tabs up with

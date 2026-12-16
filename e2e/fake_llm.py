@@ -372,6 +372,36 @@ def _results_after(turn: list, user_index: int) -> int:
     return sum(1 for m in turn[at:] if m.get("role") == "tool")
 
 
+# A compaction's summary request, in the wording of each OpenClaw generation: up to 2026.12.8 the prompt carried "summarization"; from 2026.12.9
+# (openclaw/openclaw#213437, `Write the context checkpoint for this session now.`) the Gateway asks for a checkpoint. Both are recognised, so the
+# oldest supported release and `latest` run the same scenarios (compat watch #481).
+SUMMARY_REQUEST_MARKERS = ("summarization", "Write the context checkpoint for this session now.")
+CHECKPOINT_REQUEST_MARKER = SUMMARY_REQUEST_MARKERS[1]
+# The new compaction rejects a summary that lacks one of these `## ` headings (checkpoint.ts CHECKPOINT_SECTIONS: summary_failed otherwise).
+CHECKPOINT_SECTIONS = ("Goal", "Pending asks", "In progress", "Next", "Done", "Decisions", "Constraints", "Exact identifiers", "Unverified")
+
+
+def is_summary_request(messages) -> bool:
+    """True for a compaction's summary request (either wording)."""
+    return any(marker in json.dumps(m.get("content")) for m in messages or [] for marker in SUMMARY_REQUEST_MARKERS)
+
+
+def checkpoint_text() -> str:
+    """A reply the checkpoint-style compaction accepts: every section heading, `(none)` under each."""
+    return "\n\n".join(f"## {name}\n(none)" for name in CHECKPOINT_SECTIONS)
+
+
+RUNTIME_CONTEXT_PREFIX = "OpenClaw runtime context"
+RUNTIME_CONTEXT_FOOTER = "End OpenClaw runtime context."
+
+
+def is_runtime_context_message(text: str) -> bool:
+    """The Gateway's per-turn runtime-context carrier (a user message of its own, `OpenClaw runtime context ...`), not something a person wrote.
+    It starts with the header and ends with the footer, so a person's text that only begins like it is not one."""
+    t = text.strip()
+    return t.startswith(RUNTIME_CONTEXT_PREFIX) and t.endswith(RUNTIME_CONTEXT_FOOTER)
+
+
 def plan_reply(body: dict) -> dict:
     """Return {"text": str}, {"tool": name, "args"?: dict}, or both (text, then
     the call) for one request."""
@@ -384,9 +414,11 @@ def plan_reply(body: dict) -> dict:
         return {"text": "NO" if "E2E_ASIDE" in new else "YES"}
     # A compaction's summary request for a chat that carries E2E_COMPACT_FAIL:
     # the model refuses it, so the Gateway's compaction fails (ELI-209).
-    if (any("summarization" in json.dumps(m.get("content")) for m in messages)
-            and "E2E_COMPACT_FAIL" in json.dumps(messages)):
+    if is_summary_request(messages) and "E2E_COMPACT_FAIL" in json.dumps(messages):
         return {"http_error": 400, "text": "E2E_COMPACT_REFUSED"}
+    # The checkpoint-style summary request (2026.12.9+) wants the checkpoint's headings back; anything else fails the compaction as summary_failed.
+    if any(CHECKPOINT_REQUEST_MARKER in json.dumps(m.get("content")) for m in messages):
+        return {"text": checkpoint_text()}
     # The current turn is the run of user messages after the last assistant
     # reply: the Gateway appends its own context block as a separate user
     # message after the real one, so the last user message alone is not it.
@@ -441,10 +473,13 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
 
     asked = messages[last_assistant] if last_assistant >= 0 else {}
     if "needs input:" in _text_of(asked.get("content")):
-        # The answer is the first user message's last paragraph: the agent
+        # The answer is the user's own message's last paragraph: the agent
         # puts "[date] Conversation info (untrusted metadata): ```json ...```"
-        # before it, and its runtime context follows as a separate message.
-        first = next((_text_of(m.get("content")) for m in turn if m.get("role") == "user"), "")
+        # before it. Its runtime context is a separate user message: after the
+        # user's up to 2026.12.11, BEFORE it from 2026.12.12 (compat watch #487),
+        # so the context message is skipped rather than the first one taken.
+        first = next((t for t in (_text_of(m.get("content")) for m in turn if m.get("role") == "user")
+                      if not is_runtime_context_message(t)), "")
         answer = " ".join(first.strip().split("\n\n")[-1].split())
         return {"text": f"E2E_ANSWERED {answer} {ANSWER_END}"}
     if "E2E_WAKE_ASK" in user_text:
