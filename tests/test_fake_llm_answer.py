@@ -35,3 +35,11 @@ def test_the_context_message_is_recognised_and_a_person_who_mentions_it_is_not()
     assert fake_llm.is_runtime_context_message(CTX["content"])
     assert not fake_llm.is_runtime_context_message(ME["content"])
     assert not fake_llm.is_runtime_context_message("my OpenClaw runtime context is fine")
+
+
+def test_a_person_whose_words_start_like_the_context_message_is_still_answered():
+    """The carrier is the block that starts with the header AND ends with its footer; a person's text with only the header is an answer."""
+    typed = {"role": "user", "content": "OpenClaw runtime context: Green"}
+    assert not fake_llm.is_runtime_context_message(typed["content"])
+    assert echo(CTX, typed) == "E2E_ANSWERED OpenClaw runtime context: Green E2E_ANSWER_END"
+    assert fake_llm.is_runtime_context_message(CTX["content"] + "\n")

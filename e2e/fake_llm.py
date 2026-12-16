@@ -392,11 +392,14 @@ def checkpoint_text() -> str:
 
 
 RUNTIME_CONTEXT_PREFIX = "OpenClaw runtime context"
+RUNTIME_CONTEXT_FOOTER = "End OpenClaw runtime context."
 
 
 def is_runtime_context_message(text: str) -> bool:
-    """The Gateway's per-turn runtime-context carrier (a user message of its own, `OpenClaw runtime context ...`), not something a person wrote."""
-    return text.lstrip().startswith(RUNTIME_CONTEXT_PREFIX)
+    """The Gateway's per-turn runtime-context carrier (a user message of its own, `OpenClaw runtime context ...`), not something a person wrote.
+    It starts with the header and ends with the footer, so a person's text that only begins like it is not one."""
+    t = text.strip()
+    return t.startswith(RUNTIME_CONTEXT_PREFIX) and t.endswith(RUNTIME_CONTEXT_FOOTER)
 
 
 def plan_reply(body: dict) -> dict:
