@@ -1181,14 +1181,20 @@ def test_stop_after_send_now_stops_the_run(page, token):
     Stop cancels both, and both ask the page which button it was; the first
     to ask took the answer, so the run went on and filled the stopped reply
     later. The scripted run waits for a file this test writes only after
-    checking that the run is over."""
+    checking that the run is over.
+
+    The run is held while the model writes, not in a tool (#491): from OpenClaw
+    2026.12.7 a message steered in while a command runs can move the command to
+    the background and be answered at once, so its waiting line may come and go
+    between two looks and nothing is left for Stop (1 in 3 runs on 12.12 and
+    12.13 alike, measured)."""
     hold_token = f"sn{os.getpid()}_{len(_fake_llm_requests())}"
     # e2e/fake_llm.py hold_file
     hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
     capture.new_chat(page)
     try:
-        capture.send(page, f"E2E_HOLD {hold_token}")
-        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
+        capture.send(page, f"E2E_HOLD_WRITE {hold_token}")
+        _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "the reply being written")
         _type_and_send(page, "E2E_ECHO: BROWSER_STOP_AFTER_SEND_NOW")
         # Steered, the new message's reply waits for the run to take it in.
         _wait(page, _steer_pending_js(1),
@@ -1205,8 +1211,25 @@ def test_stop_after_send_now_stops_the_run(page, token):
     finally:
         open(hold, "w").close()
     assert not active, "the run went on after Stop: the session still had a running run"
-    history = capture.gateway_call("chat.history", {"sessionKey": key, "limit": 50})
-    assert "E2E_HOLD_END" not in json.dumps(history.get("messages")), "the stopped run still answered"
+    # Neither the stopped run nor the stopped message may have an assistant reply, at the Gateway or saved in
+    # the chat (CodeRabbit on #492): not only what the page shows. Waited on state: both replies done on the
+    # page and saved done, so their Stop is persisted before the saved chat is read.
+    _wait(page, _reply_js(-1, "all.length >= 2 && all.every(a => a.done)"), "both stopped replies done", 60_000)
+    deadline = time.monotonic() + 60
+    while True:
+        saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
+        ours = [m for m in saved.values() if m.get("role") == "assistant"]
+        if len(ours) >= 2 and all(m.get("done") is True for m in ours):
+            break
+        assert time.monotonic() < deadline, f"the stopped replies were not saved done: {[m.get('done') for m in ours]}"
+        time.sleep(0.5)
+    history = capture.gateway_call("chat.history", {"sessionKey": key, "limit": 50}).get("messages") or []
+    answers = [json.dumps(m.get("content")) for m in history if m.get("role") == "assistant"]
+    assert not any("E2E_HOLD_END" in a for a in answers), "the stopped run still answered"
+    assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a for a in answers), "the stopped message was answered at the Gateway"
+    saved_answers = [str(m.get("content")) for m in ours]
+    assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a or "E2E_HOLD_END" in a for a in saved_answers), \
+        f"a stopped reply was saved with an answer: {saved_answers}"
     os.remove(hold)
 
 
