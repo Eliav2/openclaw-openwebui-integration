@@ -546,6 +546,9 @@ GOAL_ANSWER = "Goal set: the hourly view on staging"
 STEER_RELEASE = (2026, 10, 10)
 STEER_PENDING = "it reads it at its next step"
 QUEUED_NOTE = "Queued"
+ROLE_USER = "user"
+ROLE_ASSISTANT = "assistant"
+QUEUED_SUMMARY = "the summary is in the forecast channel"   # the last of the three queued messages is answered
 TOOL_OUTPUT_ITEM = "function_call_output"   # the saved result of a tool call in a reply's output
 
 
@@ -734,6 +737,17 @@ def ask_to_map_clip(page: Page, frame) -> dict:
     assert bottom <= composer_top(page), f"the question and the map do not fit above the composer ({bottom:.0f} px)"
     return {"x": 0, "y": top, "width": page.viewport_size["width"], "height": bottom - top}
 
+
+
+def system_model_config_path(token: str) -> str:
+    """The task-model settings (title, follow-up, tags...): `/api/v1/system_model/config` from Open WebUI 0.14.0,
+    which gave `/api/v1/tasks` to its new Tasks feature; `/api/v1/tasks/config` before."""
+    try:
+        if isinstance(api("GET", "/api/v1/system_model/config", token=token), dict):
+            return "/api/v1/system_model/config"
+    except (ValueError, RuntimeError):
+        pass
+    return "/api/v1/tasks/config"
 
 class Shooter:
     def __init__(self, out: str, only: set | None):
@@ -1171,7 +1185,8 @@ class Scenes:
 
     def model_picker(self, page: Page) -> None:
         new_chat(page)
-        page.locator("button[id^=model-selector-][id$=-button], button[aria-label*='model' i]").first.click()
+        # 0.14.0 also has a "Model controls" button in the composer: take the selector's own (id, or "Selected model")
+        page.locator("button[id^=model-selector-][id$=-button], button[aria-label^='Selected model']").first.click()
         wait_js(page, "() => document.body.innerText.includes('Claude Sonnet 5.5')", "the open model list", 30_000)
         self.s.shot(page, "model-picker")
         page.keyboard.press("Escape")
@@ -1186,9 +1201,23 @@ class Scenes:
         try:
             new_chat(page)
             box = page.locator("#chat-input")
-            box.click()
-            page.keyboard.type("/claude", delay=40)
-            wait_js(page, "() => document.body.innerText.includes('Claude login: status')", "the prompts in the / menu", 30_000)
+            # The menu itself (a "Prompts" heading and its rows), not the Activity feed that also names the prompts.
+            # A new chat's composer is rewritten once shortly after the page loads and takes an open menu with it
+            # (as it takes a typed key, COMPOSER_TYPE_ATTEMPTS): type again until the menu stays.
+            menu_open = ("() => [...document.querySelectorAll('div')].some((d) => d.innerText.startsWith('Prompts')"
+                         " && d.innerText.includes('Claude login: status'))")
+            for attempt in range(COMPOSER_TYPE_ATTEMPTS):
+                box.click()
+                page.keyboard.type("/claude", delay=40)
+                try:
+                    wait_js(page, menu_open, "the prompts in the / menu", 8_000)
+                    break
+                except TimeoutError:
+                    if attempt == COMPOSER_TYPE_ATTEMPTS - 1:
+                        raise
+                    page.keyboard.press("Control+A")
+                    page.keyboard.press("Backspace")
+                    page.wait_for_timeout(1_000)
             # The menu and the composer under it, not the empty page around them.
             clip = """() => {
               const box = document.getElementById('message-input-container').getBoundingClientRect();
@@ -1538,8 +1567,9 @@ class Scenes:
         """Two messages in one chat; the Pipe's auto-title names it after the
         second, and the phone header shows the title."""
         old = pipe_valves(self.token, AUTO_TITLE=True)
-        tasks = api("GET", "/api/v1/tasks/config", token=self.token)
-        api("POST", "/api/v1/tasks/config/update", {**tasks, "ENABLE_FOLLOW_UP_GENERATION": True}, self.token)
+        config_path = system_model_config_path(self.token)
+        tasks = api("GET", config_path, token=self.token)
+        api("POST", f"{config_path}/update", {**tasks, "ENABLE_FOLLOW_UP_GENERATION": True}, self.token)
         try:
             new_chat(page)
             chat = send(page, "Help me plan the hourly view release.")
@@ -1553,7 +1583,7 @@ class Scenes:
                 time.sleep(2)
         finally:
             pipe_valves(self.token, **old)
-            api("POST", "/api/v1/tasks/config/update", tasks, self.token)
+            api("POST", f"{config_path}/update", tasks, self.token)
         page.goto(f"{BASE}/c/{chat}")
         wait_js(page, "() => document.body.innerText.includes('Hourly view release plan')", "the title on screen", 30_000)
         wait_reply_finished(page, "the saved reply", copy=False)
@@ -1666,6 +1696,16 @@ class Scenes:
     QUEUED = ("Is staging on the same commit?", "How long did the last rebuild take?",
               "Post the summary in the forecast channel when done.")
 
+    def _wait_saved(self, chat_id: str, done, what: str, seconds: int) -> None:
+        """Poll the chat as Open WebUI stored it until `done((role, content) pairs)` holds."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            msgs = api("GET", f"/api/v1/chats/{chat_id}", token=self.token)["chat"]["history"]["messages"]
+            if done([(m.get("role"), m.get("content") or "") for m in msgs.values()]):
+                return
+            time.sleep(2)
+        raise TimeoutError(f"waiting for {what}")
+
     def _queued_together(self, page: Page, name: str) -> None:
         """Three messages sent from other tabs while the rebuild runs: they
         wait behind it and go to the agent as one turn. The first two
@@ -1685,19 +1725,22 @@ class Scenes:
                 other.locator("#chat-input").click()
                 other.keyboard.type(text, delay=5)
                 other.locator("#send-message-button").click()
-                wait_js(page, f"() => [...document.querySelectorAll('.user-message')]"
-                              f".some(m => m.innerText.includes({json.dumps(text)}))", f"{text!r} in the chat")
-            wait_js(page, last_text_has("the summary is in the forecast channel"),
-                    "the answer to all three", 180_000)
-            wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
-                          "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
-                    "the answer finished", 60_000)
+                # This tab's own reply (the rebuild) is running, so (Open WebUI 0.13.4 and later, Chat.svelte
+                # mergeChatMessages) it shows another tab's message only once that reply ends: wait on what is
+                # stored instead, then load the page again below.
+                self._wait_saved(chat, lambda saved: any(role == ROLE_USER and text in body for role, body in saved),
+                                 f"{text!r} stored in the chat", 60)
+            self._wait_saved(chat, lambda saved: any(role == ROLE_ASSISTANT and QUEUED_SUMMARY in body
+                                                     for role, body in saved), "the answer to all three", 180)
         finally:
             for other in tabs:
                 other.close()
         page.reload()
         page.wait_for_selector("#chat-input", timeout=60_000)
         wait_js(page, last_text_has("the summary is in the forecast channel"), "the answer after a reload", 60_000)
+        wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
+                      "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
+                "the answer finished", 60_000)
         # The rebuild runs 20 s: a tab slow enough to send after it ended
         # gets a reply of its own, which is not this scene. The first two
         # replies are saved when the session settles, which can be after the
