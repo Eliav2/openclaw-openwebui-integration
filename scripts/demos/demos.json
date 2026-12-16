@@ -344,7 +344,7 @@
         },
         {
           "do": "wait",
-          "js": "() => /output/i.test([...document.querySelectorAll('.chat-assistant')].pop().innerText)"
+          "js": "() => { const t = [...document.querySelectorAll('.chat-assistant')].pop().innerText; return /output/i.test(t) || /^\\$ cd forecast/m.test(t); }"
         },
         {
           "do": "park"

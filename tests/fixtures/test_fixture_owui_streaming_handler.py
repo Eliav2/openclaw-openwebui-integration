@@ -1,47 +1,16 @@
-"""Verbatim extraction of Open WebUI 0.13.0's
-`handle_responses_streaming_event` (`open_webui/utils/response.py`),
-used only to pin our event-emitting tests to OWUI's actual behavior instead of
-our belief about it (see ELI-75: a docstring-inferred belief about this exact
-function was wrong for months).
+"""Verbatim extraction of Open WebUI 0.14.0's
+`handle_responses_streaming_event` (`open_webui/utils/response.py`), the
+copy for the next release; the tests run the pinned release's copy
+(`test_fixture_owui_streaming_handler.py`), whose docstring has the history.
+Extracted 2026-12-08 from the v0.14.0 tag (`scripts/check_owui_fixture.py
+--ref v0.14.0 --print-upstream`). Change since 0.13.x:
+- 0.14.0: `response.content_part.added` treats an item whose
+  `content` is null like one with no `content` (vLLM opens reasoning items
+  with content null). The Pipe sends no Responses events of its own, so this
+  changes nothing it emits.
 
-Re-extracted 2026-10-11 from the running 0.12.0 container
-(`docker exec app_4d14bf22_openwebui cat
-/app/backend/open_webui/utils/middleware.py`, byte-identical to the v0.12.0
-git tag). Re-checked 2026-10-17 against 0.12.2 and 0.12.3 (the 0.12.3 PyPI
-wheel's `utils/response.py`, byte-identical to the v0.12.3 tag): 0.12.3 moved
-the function from `middleware.py` to `response.py`, with no change in its
-code (AST-equal, `scripts/check_owui_fixture.py`). Re-checked 2026-10-25
-against the v0.12.4 tag: AST-equal again; and against v0.12.5. Re-extracted
-2026-11-03 from the v0.13.0 tag (`scripts/check_owui_fixture.py --ref v0.13.0
---print-upstream`). Changes since the previous 0.11.3 copy:
-
-- 0.11.4: the `response.output_item.added` dedup now matches on `call_id`
-  only when the existing item has the same `type`. A `function_call_output`
-  can no longer replace its `function_call` through a shared `call_id`;
-  a matching `id` still replaces regardless of type.
-- 0.12.0: a `response.<x>.delta` whose `output_index` is past the end of the
-  list now creates placeholder items (type inferred from the delta) instead
-  of being dropped, and the default `output_index` on an empty list is 0
-  rather than -1.
-- 0.12.0: a bare `{"type": "error"}` event is handled and returned as
-  `{'error': data}` metadata.
-- 0.13.0: `response.incomplete` ends the response like `response.completed`
-  (same arm: final output, usage). The Pipe never sends Responses events of
-  its own, so this changes nothing it emits.
-
-History: the copy before 0.11.3 was pinned to 0.11.0, where
-`response.output_item.added` appended unconditionally; 0.11.1 rewrote it to
-dedup by id/call_id and replace on a hit, which silently deleted every tool
-card. The stale fixture is why our tests still passed while the live UI
-rendered nothing.
-
-Pure function, zero imports, no I/O, safe to extract with
-`sed -n '381,742p' open_webui/utils/response.py` and re-paste here if OWUI
-changes this handler. Do not hand-edit the body below; if it drifts from
-upstream, re-extract instead of patching in place. Check the line range
-against the installed version first, it moves between releases. Note the
-generic delta arms call OWUI's module-level `deep_merge`, which is not
-vendored here; no test currently drives those arms.
+Do not hand-edit the body below; if it drifts from upstream, re-extract
+instead of patching in place.
 """
 
 
@@ -104,7 +73,8 @@ def handle_responses_streaming_event(
             item = new_output[output_index].copy()
             new_output[output_index] = item
 
-            if 'content' not in item:
+            # vLLM opens reasoning items with content null
+            if item.get('content') is None:
                 item['content'] = []
             else:
                 # Copy content list
