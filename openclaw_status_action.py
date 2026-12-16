@@ -2468,7 +2468,8 @@ def _item_assistant_text(data: dict) -> str:
     kind = str(data.get("kind", "")).strip().lower()
     if kind not in ("assistant", "message", "output", "preamble"):
         return ""
-    for key in ("delta", "text", "content", "message"):
+    # `progressText`: the Codex harness's commentary (ELI-631), the others are the Claude/CLI shapes.
+    for key in ("delta", "text", "content", "message", "progressText"):
         text = _coerce_text(data.get(key)).strip()
         if text:
             return text
