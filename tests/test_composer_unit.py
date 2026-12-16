@@ -1232,6 +1232,7 @@ globalThis.fetch = function (url, opts) {
   requests.push({ url: url, method: (opts && opts.method) || 'GET', body: body });
   // The Action's chat-info lookup answers with what the test set; anything else with an empty object.
   const answer = body && body.mode === 'chat-info' && process.env.CHAT_INFO ? JSON.parse(process.env.CHAT_INFO) : {};
+  if (body && body.mode === 'chat-info' && process.env.CHAT_INFO_FAILS) return Promise.reject(new Error('network down'));
   return Promise.resolve({ ok: true, json: function () { return Promise.resolve(answer); } });
 };
 function click(target) {
@@ -1258,7 +1259,7 @@ function click(target) {
 class ClickWithoutTheChatTests(unittest.TestCase):
     """Opening the dialog sends a small body: no chat download, upload or save."""
 
-    def _click(self, which, avatar_model="", layout="", info=None, **cfg):
+    def _click(self, which, avatar_model="", layout="", info=None, info_fails=False, **cfg):
         paths = []
         for text, suffix in ((_render_composer_button_js(**cfg), ".js"), (_NODE_CLICK_HARNESS, ".cjs")):
             fd, path = tempfile.mkstemp(suffix=suffix)
@@ -1266,7 +1267,8 @@ class ClickWithoutTheChatTests(unittest.TestCase):
                 fh.write(text)
             self.addCleanup(os.unlink, path)
             paths.append(path)
-        env = {**os.environ, **({"CHAT_INFO": json.dumps(info)} if info is not None else {})}
+        env = {**os.environ, **({"CHAT_INFO": json.dumps(info)} if info is not None else {}),
+               **({"CHAT_INFO_FAILS": "1"} if info_fails else {})}
         proc = subprocess.run(["node", paths[1], paths[0], which, avatar_model, layout],
                               capture_output=True, text=True, timeout=30, env=env)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -1340,6 +1342,18 @@ class ClickWithoutTheChatTests(unittest.TestCase):
         self._no_chat_read(out)
         self.assertEqual(out["owuiHandled"], 1)
         self.assertEqual([r for r in out["requests"] if r["body"] and not r["body"].get("mode")], [])
+
+    def test_a_failed_chat_info_still_opens_status_through_our_own_post_never_the_native_upload(self):
+        """The lookup (not the Status request) failed: the click is taken over all the same. Open WebUI's own handler
+        uploads every message of the chat (open-webui#32658), so it never takes the click back; a click that did nothing is
+        no answer either."""
+        for which in ("toolbar", "composer"):
+            with self.subTest(which):
+                out = self._click(which, session_id="sock1", dispatch_model="openclaw_gateway.default", info_fails=True)
+                self._no_chat_read(out)
+                self.assertEqual(out["owuiHandled"], 0)
+                status = [r["body"] for r in out["requests"] if r["body"] and not r["body"].get("mode")]
+                self.assertEqual([(b["model"], b["chat_id"]) for b in status], [("openclaw_gateway.default", "chat-1")])
 
     def test_opening_a_chat_classifies_it_without_reading_it(self):
         """The script looks at every chat that was not delivered to: through the Action, a few bytes."""

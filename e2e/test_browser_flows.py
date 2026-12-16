@@ -2338,7 +2338,9 @@ NET_LOG_JS = """() => { if (window.ocE2eNet) return; const log = [], f = window.
     window.ocE2eNet = {log, pending: 0};
     window.fetch = function (input, init) {
         const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-        const e = {path: url.pathname + url.search, method: (init && init.method) || 'GET',
+        let mode = null;   // the Action's mode (the body's), so a request is told from another of the same path
+        try { mode = JSON.parse(init.body).mode || null; } catch (_) {}
+        const e = {path: url.pathname + url.search, method: (init && init.method) || 'GET', mode: mode,
                    sent: init && typeof init.body === 'string' ? init.body.length : 0, bytes: null};
         log.push(e); window.ocE2eNet.pending++;
         const p = f.apply(this, arguments);
@@ -2393,12 +2395,16 @@ def test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_statu
         phone.evaluate("() => { window.ocE2eNet.log.length = 0; }")
         phone.locator(STATUS_BUTTON).tap()
         phone.wait_for_selector("#openclaw-status-modal-root", timeout=60_000)
-        # The dialog's own request is answered (its Scheduled long-poll stays pending, so "nothing pending" never comes).
+        # The dialog's initial Status request (no `mode`) is answered. Its Scheduled long-poll stays pending, so "nothing
+        # pending" never comes, and another section's answer (a `mode`) is not it.
         phone.wait_for_function("""() => window.ocE2eNet.log.some(
-            (e) => e.path.startsWith('/api/chat/actions/') && e.bytes !== null)""", timeout=120_000)
-        log = [e for e in phone.evaluate("() => window.ocE2eNet.log") if e["bytes"] is not None]
+            (e) => e.path.startsWith('/api/chat/actions/') && e.method === 'POST' && !e.mode && e.bytes !== null)""",
+            timeout=120_000)
+        log = phone.evaluate("() => window.ocE2eNet.log")
+        # Paths and what was sent: every request, pending ones too. What came back: the answered ones.
         assert not [e for e in log if e["path"].split("?")[0] == f"/api/v1/chats/{big}"], log
-        assert [e for e in log if e["sent"] > MAX_REQUEST_BYTES or (e["bytes"] or 0) > MAX_REQUEST_BYTES] == [], log
+        assert [e for e in log if e["sent"] > MAX_REQUEST_BYTES] == [], log
+        assert [e for e in log if (e["bytes"] or 0) > MAX_REQUEST_BYTES] == [], log
     finally:
         phone.context.close()
         for chat in (small, big):

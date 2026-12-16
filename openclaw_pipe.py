@@ -3186,6 +3186,17 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     });
   }
 
+  // The body when the chat-info lookup itself failed (a network blip, a 5xx): Status still opens, through our own small POST
+  // (the Action reads the chat server-side). Never Open WebUI's native handler: it uploads every message of the chat
+  // (open-webui#32658), what ELI-628 removed. null when the page knows no model or message to address it with.
+  function fallbackBody(chatId, messageId) {
+    const model = state.models[chatId] || state.dispatchModel
+      || (state.prefixes.length ? state.prefixes[0] + 'default' : null);
+    messageId = messageId || latestUserMessageId();
+    if (!model || !messageId) return null;
+    return { model: model, chat_id: chatId, id: messageId, session_id: state.sessionId || 'openclaw-composer' };
+  }
+
   function classify(chatId) {
     if (state.inflight[chatId]) return;
     state.inflight[chatId] = true;
@@ -3251,6 +3262,11 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     const known = bodyFromPage(chatId, latestUserMessageId(), latestReplyModel());
     (known ? Promise.resolve(known) : chatInfo(chatId).then(function (info) {
       return actionBody(chatId, info);
+    }, function (err) {
+      const body = fallbackBody(chatId, null);
+      if (!body) throw err;
+      console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
+      return body;
     })).then(function (body) {
       if (!body) throw new Error('this chat has no OpenClaw message yet');
       return postAction(body);
@@ -3298,6 +3314,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
       state.cache[chatId] = { ok: false, at: Date.now() };
       passThrough = true;
       try { btn.click(); } finally { passThrough = false; }
+    }, function (err) {
+      // The lookup failed, not the Status request: open Status from what the page knows. Not the native handler (see fallbackBody).
+      const own = fallbackBody(chatId, messageIdOf(btn));
+      if (!own) throw err;
+      console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
+      return postAction(own);
     }).catch(failed);
   }
 
