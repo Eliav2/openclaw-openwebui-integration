@@ -5199,6 +5199,17 @@ class ItemTextExtractionTests(unittest.TestCase):
             "visible",
         )
 
+    def test_extracts_a_codex_commentary_preamble(self):
+        # ELI-631: the Codex harness (@openclaw/codex run-attempt, emitCommentaryProgress) puts its commentary
+        # in `progressText`, not `text`: the pipe dropped it, live and in the saved reply.
+        self.assertEqual(
+            _item_assistant_text({
+                "itemId": "msg_1", "kind": "preamble", "title": "Preamble", "phase": "end",
+                "progressText": "I am about to run the command.", "source": "codex-app-server",
+            }),
+            "I am about to run the command.",
+        )
+
     def test_ignores_non_assistant_item_kinds(self):
         self.assertEqual(
             _item_assistant_text({"kind": "tool", "text": "internal"}),
