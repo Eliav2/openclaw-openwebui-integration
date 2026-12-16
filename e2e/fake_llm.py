@@ -391,6 +391,14 @@ def checkpoint_text() -> str:
     return "\n\n".join(f"## {name}\n(none)" for name in CHECKPOINT_SECTIONS)
 
 
+RUNTIME_CONTEXT_PREFIX = "OpenClaw runtime context"
+
+
+def is_runtime_context_message(text: str) -> bool:
+    """The Gateway's per-turn runtime-context carrier (a user message of its own, `OpenClaw runtime context ...`), not something a person wrote."""
+    return text.lstrip().startswith(RUNTIME_CONTEXT_PREFIX)
+
+
 def plan_reply(body: dict) -> dict:
     """Return {"text": str}, {"tool": name, "args"?: dict}, or both (text, then
     the call) for one request."""
@@ -462,10 +470,13 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
 
     asked = messages[last_assistant] if last_assistant >= 0 else {}
     if "needs input:" in _text_of(asked.get("content")):
-        # The answer is the first user message's last paragraph: the agent
+        # The answer is the user's own message's last paragraph: the agent
         # puts "[date] Conversation info (untrusted metadata): ```json ...```"
-        # before it, and its runtime context follows as a separate message.
-        first = next((_text_of(m.get("content")) for m in turn if m.get("role") == "user"), "")
+        # before it. Its runtime context is a separate user message: after the
+        # user's up to 2026.12.11, BEFORE it from 2026.12.12 (compat watch #487),
+        # so the context message is skipped rather than the first one taken.
+        first = next((t for t in (_text_of(m.get("content")) for m in turn if m.get("role") == "user")
+                      if not is_runtime_context_message(t)), "")
         answer = " ".join(first.strip().split("\n\n")[-1].split())
         return {"text": f"E2E_ANSWERED {answer} {ANSWER_END}"}
     if "E2E_WAKE_ASK" in user_text:
