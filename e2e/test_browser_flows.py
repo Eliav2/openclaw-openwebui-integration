@@ -1181,14 +1181,20 @@ def test_stop_after_send_now_stops_the_run(page, token):
     Stop cancels both, and both ask the page which button it was; the first
     to ask took the answer, so the run went on and filled the stopped reply
     later. The scripted run waits for a file this test writes only after
-    checking that the run is over."""
+    checking that the run is over.
+
+    The run is held while the model writes, not in a tool (#491): from OpenClaw
+    2026.12.7 a message steered in while a command runs can move the command to
+    the background and be answered at once, so its waiting line may come and go
+    between two looks and nothing is left for Stop (1 in 3 runs on 12.12 and
+    12.13 alike, measured)."""
     hold_token = f"sn{os.getpid()}_{len(_fake_llm_requests())}"
     # e2e/fake_llm.py hold_file
     hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
     capture.new_chat(page)
     try:
-        capture.send(page, f"E2E_HOLD {hold_token}")
-        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
+        capture.send(page, f"E2E_HOLD_WRITE {hold_token}")
+        _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "the reply being written")
         _type_and_send(page, "E2E_ECHO: BROWSER_STOP_AFTER_SEND_NOW")
         # Steered, the new message's reply waits for the run to take it in.
         _wait(page, _steer_pending_js(1),
