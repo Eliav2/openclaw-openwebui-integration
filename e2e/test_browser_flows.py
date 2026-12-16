@@ -2393,8 +2393,10 @@ def test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_statu
         phone.evaluate("() => { window.ocE2eNet.log.length = 0; }")
         phone.locator(STATUS_BUTTON).tap()
         phone.wait_for_selector("#openclaw-status-modal-root", timeout=60_000)
-        phone.wait_for_function("() => window.ocE2eNet.pending === 0", timeout=120_000)
-        log = phone.evaluate("() => window.ocE2eNet.log")
+        # The dialog's own request is answered (its Scheduled long-poll stays pending, so "nothing pending" never comes).
+        phone.wait_for_function("""() => window.ocE2eNet.log.some(
+            (e) => e.path.startsWith('/api/chat/actions/') && e.bytes !== null)""", timeout=120_000)
+        log = [e for e in phone.evaluate("() => window.ocE2eNet.log") if e["bytes"] is not None]
         assert not [e for e in log if e["path"].split("?")[0] == f"/api/v1/chats/{big}"], log
         assert [e for e in log if e["sent"] > MAX_REQUEST_BYTES or (e["bytes"] or 0) > MAX_REQUEST_BYTES] == [], log
     finally:
