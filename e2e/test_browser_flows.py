@@ -1211,16 +1211,23 @@ def test_stop_after_send_now_stops_the_run(page, token):
     finally:
         open(hold, "w").close()
     assert not active, "the run went on after Stop: the session still had a running run"
-    # The hold is released: a run or a turn for the stopped message that went on anyway would answer within
-    # seconds (the scripted model answers at once). Then neither may have an assistant reply, at the Gateway
-    # or saved in the chat (CodeRabbit on #492): not only what the page shows.
-    time.sleep(5)
+    # Neither the stopped run nor the stopped message may have an assistant reply, at the Gateway or saved in
+    # the chat (CodeRabbit on #492): not only what the page shows. Waited on state: both replies done on the
+    # page and saved done, so their Stop is persisted before the saved chat is read.
+    _wait(page, _reply_js(-1, "all.length >= 2 && all.every(a => a.done)"), "both stopped replies done", 60_000)
+    deadline = time.monotonic() + 60
+    while True:
+        saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
+        ours = [m for m in saved.values() if m.get("role") == "assistant"]
+        if len(ours) >= 2 and all(m.get("done") is True for m in ours):
+            break
+        assert time.monotonic() < deadline, f"the stopped replies were not saved done: {[m.get('done') for m in ours]}"
+        time.sleep(0.5)
     history = capture.gateway_call("chat.history", {"sessionKey": key, "limit": 50}).get("messages") or []
     answers = [json.dumps(m.get("content")) for m in history if m.get("role") == "assistant"]
     assert not any("E2E_HOLD_END" in a for a in answers), "the stopped run still answered"
     assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a for a in answers), "the stopped message was answered at the Gateway"
-    saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
-    saved_answers = [str(m.get("content")) for m in saved.values() if m.get("role") == "assistant"]
+    saved_answers = [str(m.get("content")) for m in ours]
     assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a or "E2E_HOLD_END" in a for a in saved_answers), \
         f"a stopped reply was saved with an answer: {saved_answers}"
     os.remove(hold)
