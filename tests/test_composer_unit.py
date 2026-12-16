@@ -678,10 +678,12 @@ globalThis.document = {
   removeEventListener: function () {},
 };
 let fetches = 0;
-globalThis.fetch = function () {
+globalThis.fetch = function (url, opts) {
   fetches++;
+  // The Action's chat-info answer (ELI-628): never the chat itself.
+  if (String(url).indexOf('/api/v1/chats/') === 0) throw new Error('the chat was read: ' + url);
   return Promise.resolve({ ok: true, json: function () {
-    return Promise.resolve({ chat: { models: chatModels, history: {} } });
+    return Promise.resolve({ status: 'ok', models: chatModels, messageId: null });
   } });
 };
 async function run(c) { return new Function('return (async () => { ' + c + ' })()')(); }
@@ -964,7 +966,7 @@ globalThis.document = {
 };
 globalThis.fetch = function () {
   if (!switching) return Promise.reject(new Error('no fetch expected'));
-  return Promise.resolve({ ok: true, json: () => Promise.resolve({ chat: { models: ['openclaw_gateway.x'], history: {} } }) });
+  return Promise.resolve({ ok: true, json: () => Promise.resolve({ status: 'ok', models: ['openclaw_gateway.x'], messageId: null }) });
 };
 const waitMs = (ms) => new Promise(function (r) { setTimeout(r, ms); });
 (async function () {
@@ -1110,7 +1112,7 @@ class SnippetUnderNodeTests(unittest.TestCase):
         self.assertEqual(result["version"], _COMPOSER_BUTTON_VERSION)
         self.assertTrue(result["same"])
         self.assertEqual(result["observers"], 1)
-        self.assertEqual(result["fetches"], 1)  # chat model classified once, then cached
+        self.assertEqual(result["fetches"], 1)  # chat model classified once (the Action's lookup), then cached
         self.assertTrue(result["cachedOk"])
         self.assertEqual(result["buttons"], 0)  # no composer anchors: no button
         self.assertEqual(result["warnings"], [])  # and nothing thrown or logged
@@ -1178,6 +1180,7 @@ class El {
   }
   getAttribute(k) { return this.attrs[k]; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  click() { return click(this); }
   addEventListener(t, f) { this.onclick = f; }
   matches(sel) {
     if (sel === '.chat-user') return this.className === 'chat-user';
@@ -1225,8 +1228,11 @@ globalThis.document = {
 };
 const requests = [];
 globalThis.fetch = function (url, opts) {
-  requests.push({ url: url, method: (opts && opts.method) || 'GET', body: opts && opts.body ? JSON.parse(opts.body) : null });
-  return Promise.resolve({ ok: true, json: function () { return Promise.resolve({}); } });
+  const body = opts && opts.body ? JSON.parse(opts.body) : null;
+  requests.push({ url: url, method: (opts && opts.method) || 'GET', body: body });
+  // The Action's chat-info lookup answers with what the test set; anything else with an empty object.
+  const answer = body && body.mode === 'chat-info' && process.env.CHAT_INFO ? JSON.parse(process.env.CHAT_INFO) : {};
+  return Promise.resolve({ ok: true, json: function () { return Promise.resolve(answer); } });
 };
 function click(target) {
   let stopped = false, prevented = false;
@@ -1252,7 +1258,7 @@ function click(target) {
 class ClickWithoutTheChatTests(unittest.TestCase):
     """Opening the dialog sends a small body: no chat download, upload or save."""
 
-    def _click(self, which, avatar_model="", layout="", **cfg):
+    def _click(self, which, avatar_model="", layout="", info=None, **cfg):
         paths = []
         for text, suffix in ((_render_composer_button_js(**cfg), ".js"), (_NODE_CLICK_HARNESS, ".cjs")):
             fd, path = tempfile.mkstemp(suffix=suffix)
@@ -1260,8 +1266,9 @@ class ClickWithoutTheChatTests(unittest.TestCase):
                 fh.write(text)
             self.addCleanup(os.unlink, path)
             paths.append(path)
+        env = {**os.environ, **({"CHAT_INFO": json.dumps(info)} if info is not None else {})}
         proc = subprocess.run(["node", paths[1], paths[0], which, avatar_model, layout],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=30, env=env)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return json.loads(proc.stdout.strip().splitlines()[-1])
 
@@ -1303,11 +1310,84 @@ class ClickWithoutTheChatTests(unittest.TestCase):
         self.assertEqual(out["owuiHandled"], 1)
         self.assertEqual(out["requests"], [])
 
-    def test_the_toolbar_is_left_to_open_webui_when_the_model_is_unknown(self):
-        out = self._click("toolbar", chat_id="chat-1", session_id="sock1")
+    # ELI-628: no step of a click or of opening a chat downloads the chat.
+    INFO = {"status": "ok", "models": ["openclaw_gateway.default"], "messageId": "u1"}
+
+    def _no_chat_read(self, out):
+        self.assertEqual([r for r in out["requests"] if r["url"].startswith("/api/v1/chats/")], [], out["requests"])
+
+    def test_the_composer_button_asks_the_action_not_the_chat_when_the_model_is_unknown(self):
+        out = self._click("composer", session_id="sock1", info=self.INFO)
+        self._no_chat_read(out)
+        asked = [r for r in out["requests"] if r["body"] and r["body"].get("mode") == "chat-info"]
+        self.assertTrue(asked, out["requests"])
+        self.assertEqual({k: asked[0]["body"][k] for k in ("model", "chat_id", "mode")},
+                         {"model": "openclaw_gateway.default", "chat_id": "chat-1", "mode": "chat-info"})
+        status = [r for r in out["requests"] if r["body"] and not r["body"].get("mode")]
+        self.assertEqual([r["body"]["model"] for r in status], ["openclaw_gateway.default"])
+        self.assertEqual([r["body"]["id"] for r in status], ["u1"])
+
+    def test_the_toolbar_takes_over_an_unknown_model_with_the_actions_answer(self):
+        out = self._click("toolbar", session_id="sock1", info=self.INFO)
+        self._no_chat_read(out)
+        self.assertEqual(out["owuiHandled"], 0)
+        self.assertTrue(out["prevented"])
+        status = [r["body"] for r in out["requests"] if r["body"] and not r["body"].get("mode")]
+        self.assertEqual([(b["model"], b["chat_id"], b["id"]) for b in status], [("openclaw_gateway.default", "chat-1", "a1")])
+
+    def test_the_toolbar_of_a_chat_that_is_not_openclaws_goes_to_open_webui_after_the_lookup(self):
+        out = self._click("toolbar", session_id="sock1", info={"status": "ok", "models": ["llama3.2:1b"], "messageId": "u1"})
+        self._no_chat_read(out)
         self.assertEqual(out["owuiHandled"], 1)
-        self.assertFalse(out["prevented"])
-        self.assertEqual(out["requests"], [])
+        self.assertEqual([r for r in out["requests"] if r["body"] and not r["body"].get("mode")], [])
+
+    def test_opening_a_chat_classifies_it_without_reading_it(self):
+        """The script looks at every chat that was not delivered to: through the Action, a few bytes."""
+        out = self._click("toolbar", avatar_model="llama3.2:1b", session_id="sock1", info=self.INFO)
+        self._no_chat_read(out)
+
+    def test_a_workspace_model_the_pipe_vouched_for_is_found_by_the_chat_info(self):
+        out = self._click("composer", chat_id="chat-1", session_id="sock1",
+                          info={"status": "ok", "models": ["my-workspace-model"], "messageId": "u2"})
+        self._no_chat_read(out)
+
+
+class ChatInfoTests(unittest.IsolatedAsyncioTestCase):
+    """The Action's chat-info mode: what the page script used to take from the whole chat."""
+
+    def test_the_models_and_the_latest_user_message_on_the_branch(self):
+        history = _history(("u1", "user", None), ("a1", "assistant", "u1", "openclaw_gateway.default"),
+                           ("u2", "user", "a1"), ("a2", "assistant", "u2", "openclaw_gateway.default"))
+        info = openclaw_pipe._composer_chat_info({"models": ["openclaw_gateway.default"], "history": history})
+        self.assertEqual(info, {"status": "ok", "models": ["openclaw_gateway.default", "openclaw_gateway.default"],
+                                "messageId": "u2"})
+
+    def test_a_branch_with_no_user_message_targets_the_leaf_and_a_damaged_one_ends(self):
+        self.assertEqual(openclaw_pipe._composer_chat_info({"history": _history(("a1", "assistant", None))})["messageId"], "a1")
+        loop = _history(("a", "assistant", "b"), ("b", "assistant", "a"))
+        self.assertEqual(openclaw_pipe._composer_chat_info({"history": loop})["messageId"], "b")
+        self.assertEqual(openclaw_pipe._composer_chat_info(None), {"status": "ok", "models": [], "messageId": None})
+
+    async def test_the_action_answers_only_for_the_users_own_chat(self):
+        action = openclaw_status_action.Action()
+        chat = {"models": ["openclaw_gateway.default"], "history": _history(("u1", "user", None))}
+        body = {"mode": "chat-info", "chat_id": "c1", "model": "openclaw_gateway.default", "id": "chat-info", "session_id": "s"}
+        with mock.patch.object(openclaw_status_action, "_load_owui_chat", mock.AsyncMock(return_value=chat)) as load:
+            got = await action.action(dict(body), __user__={"id": "u"}, __event_emitter__=RecordingEmitter([]))
+        load.assert_awaited_once_with("c1", "u")
+        self.assertEqual(got, {"status": "ok", "models": ["openclaw_gateway.default"], "messageId": "u1"})
+        with mock.patch.object(openclaw_status_action, "_load_owui_chat", mock.AsyncMock(return_value=None)):
+            got = await action.action(dict(body), __user__={"id": "u"}, __event_emitter__=RecordingEmitter([]))
+        self.assertEqual(got["status"], "error")
+        events = []
+        with mock.patch.object(openclaw_status_action, "_load_owui_chat", mock.AsyncMock(return_value=chat)):
+            await action.action(dict(body), __user__={"id": "u"}, __event_emitter__=RecordingEmitter(events))
+        self.assertEqual(events, [], "no dialog, no composer re-delivery: the lookup is silent")
+
+    def test_the_delivery_names_a_model_to_address_the_lookup_with(self):
+        cfg = _config_of(_render_composer_button_js(chat_id="c", chat_model="m1", dispatch_model="m1"))
+        self.assertEqual(cfg["dispatchModel"], "m1")
+        self.assertIsNone(_config_of(_render_composer_button_js())["dispatchModel"])
 
 
 if __name__ == "__main__":

@@ -3241,6 +3241,8 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
+        if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
+            return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)
@@ -3281,6 +3283,16 @@ class Action:
                 chat_id=body.get("chat_id") if ours else None,
                 chat_model=model if ours else None,
             )
+
+    async def _chat_info(self, body: dict, __user__):
+        """The composer script's lookup (ELI-628): the chat's model ids and the message the dialog targets, read here
+        where the chat is, instead of the page downloading it whole. Only the user's own chat."""
+        user_id = (__user__ or {}).get("id")
+        chat_id = body.get("chat_id")
+        chat = await _load_owui_chat(chat_id, user_id) if user_id and isinstance(chat_id, str) and chat_id else None
+        if chat is None:
+            return {"status": "error", "detail": "no such chat"}
+        return _composer_chat_info(chat)
 
     async def _save_thinking_default(self, body: dict, __user__):
         """The dialog's Thinking level: a known level, saved in the user's own settings (thinking.py)."""
