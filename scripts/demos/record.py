@@ -43,6 +43,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 W, H = 960, 640            # CSS pixels; frames are captured at 2x and the GIF is W wide
 MAX_SECONDS = 15.0         # a demo that needs longer says so: "max_seconds" in its spec
 MAX_BYTES = 1024 * 1024
+# The GIFs' frame rate (ELI-620: the demos total was 8.73 MB against the 8 MiB budget at 20; the frames are mostly held, so the cut is modest).
+GIF_FPS = 15
 MAX_VIDEO_BYTES = 1024 * 1024    # each of the MP4 and the WebM
 # While a step waits on the stack (the scripted model, a command), a frame the page holds longer
 # than this is dead time: the screen did not change, it only took that long on this runner.
@@ -198,7 +200,7 @@ def ffmpeg() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def encode(concat: str, out: str, fps: int = 20, colors: int = 128) -> int:
+def encode(concat: str, out: str, fps: int = GIF_FPS, colors: int = 128) -> int:
     """One GIF, W wide, with a palette made from the frames' changes."""
     vf = (f"fps={fps},scale={W}:-1:flags=lanczos,split[a][b];"
           f"[a]palettegen=max_colors={colors}:stats_mode=diff[p];"
