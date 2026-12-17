@@ -5199,6 +5199,15 @@ class ItemTextExtractionTests(unittest.TestCase):
             "visible",
         )
 
+    def test_progress_text_only_fills_a_preamble(self):
+        for kind in ("assistant", "message", "output"):
+            with self.subTest(kind=kind):
+                item = {"kind": kind, "progressText": "Working"}
+                self.assertEqual(_item_assistant_text(item), "")
+                self.assertEqual(_item_assistant_text(dict(item, text="Answer")), "Answer")
+        item = {"kind": "preamble", "text": "Visible", "progressText": "Working"}
+        self.assertEqual(_item_assistant_text(item), "Visible")
+
     def test_extracts_a_codex_commentary_preamble(self):
         # ELI-631: the Codex harness (@openclaw/codex run-attempt, emitCommentaryProgress) puts its commentary
         # in `progressText`, not `text`: the pipe dropped it, live and in the saved reply.

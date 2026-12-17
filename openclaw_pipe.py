@@ -6087,16 +6087,21 @@ def _numbered_attachments(attachments: list, *, combined: bool) -> list:
     return out
 
 
+# Only preambles carry user-facing Codex commentary in progressText.
+_PREAMBLE_KIND = "preamble"
+
+
 def _item_assistant_text(data: dict) -> str:
     """Return visible assistant text carried by item/preamble events."""
     kind = str(data.get("kind", "")).strip().lower()
-    if kind not in ("assistant", "message", "output", "preamble"):
+    if kind not in ("assistant", "message", "output", _PREAMBLE_KIND):
         return ""
-    # `progressText`: the Codex harness's commentary (ELI-631), the others are the Claude/CLI shapes.
-    for key in ("delta", "text", "content", "message", "progressText"):
+    for key in ("delta", "text", "content", "message"):
         text = _coerce_text(data.get(key)).strip()
         if text:
             return text
+    if kind == _PREAMBLE_KIND:
+        return _coerce_text(data.get("progressText")).strip()
     return ""
 
 
