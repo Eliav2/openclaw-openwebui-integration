@@ -13,6 +13,7 @@ tests fail until then (tests/test_docs_unit.py).
     python3 scripts/media.py stamp docs/img/x.png  # after recording x again
     python3 scripts/media.py stamp --same docs/img/x.png  # recorded again, came out identical
     python3 scripts/media.py stamp --manual docs/img/x.gif  # a recording made by hand, never by CI
+    python3 scripts/media.py stamp --sha-only docs/img/x.mp4  # same recording, other bytes (a re-encode): only the sha
     uv run --with pillow scripts/media.py posters  # the README tiles' posters, from their GIFs
 
 A file marked `"manual": true` in media.json was recorded by hand, on a real setup
@@ -27,7 +28,9 @@ docs/img/ and docs/img/demos/, run `posters` if a tile GIF changed, then `stamp`
 them. `stamp` refuses a file whose bytes did not change since the last stamp
 while its sources did, as it most likely was not recorded again. A screenshot
 of a state the change did not touch can come out byte-identical: after
-recording it again and comparing, stamp it with `--same`.
+recording it again and comparing, stamp it with `--same`. A file whose bytes changed with the same
+recording (a re-encode to fit the media budget) is stamped with `--sha-only`: it keeps the sources'
+fingerprints it was recorded at, so it stays as stale (or as hand-recorded-before-a-change) as it was.
 """
 from __future__ import annotations
 
@@ -133,7 +136,7 @@ def manual_stale(manifest: dict | None = None) -> list:
     return out
 
 
-def stamp(paths: list, same: bool = False, manual: bool = False) -> None:
+def stamp(paths: list, same: bool = False, manual: bool = False, sha_only: bool = False) -> None:
     manifest = load()
     now = {g: fingerprint(spec["sources"]) for g, spec in manifest["groups"].items()}
     for p in paths:
@@ -141,6 +144,11 @@ def stamp(paths: list, same: bool = False, manual: bool = False) -> None:
         if not os.path.isfile(os.path.join(IMG, rel)) or not rel.endswith(MEDIA):
             raise SystemExit(f"stamp: {p} is not an image or recording under docs/img")
         old, sha = manifest["files"].get(rel), _sha(rel)
+        if sha_only:
+            if not old:
+                raise SystemExit(f"stamp: {rel} is not in media.json: --sha-only corrects a recorded file's sha")
+            manifest["files"][rel] = {**old, "sha": sha}
+            continue
         groups = {g: now[g] for g in groups_of(manifest, rel)}
         if old and old["sha"] == sha and old["groups"] != groups and not same:
             raise SystemExit(f"stamp: {rel} is the same file as before its sources changed: record it again"
@@ -174,9 +182,10 @@ def main(argv: list) -> int:
         for rel, why in manual_stale():
             print(f"note: docs/img/{rel}: {why}")
         return 1 if found else 0
-    flags = ("--same", "--manual")
+    flags = ("--same", "--manual", "--sha-only")
     if argv[:1] == ["stamp"] and [a for a in argv[1:] if a not in flags]:
-        stamp([a for a in argv[1:] if a not in flags], same="--same" in argv[1:], manual="--manual" in argv[1:])
+        stamp([a for a in argv[1:] if a not in flags], same="--same" in argv[1:], manual="--manual" in argv[1:],
+              sha_only="--sha-only" in argv[1:])
         return 0
     if argv[:1] == ["posters"]:
         posters()

@@ -363,7 +363,8 @@ class MediaFreshTests(unittest.TestCase):
         manifest = self.media.load()
         wrong = sorted(rel for rel, entry in manifest["files"].items()
                        if entry["sha"] != self.media._sha(rel))
-        self.assertEqual(wrong, [], "stamp them again: python3 scripts/media.py stamp <file>")
+        self.assertEqual(wrong, [], "a file recorded again: python3 scripts/media.py stamp <file>; the same recording with other bytes "
+                                    "(a re-encode): python3 scripts/media.py stamp --sha-only <file>")
 
     def test_a_change_to_a_groups_sources_makes_its_files_stale(self):
         manifest = self.media.load()
@@ -393,6 +394,23 @@ class MediaFreshTests(unittest.TestCase):
             (Path(tmp) / "x-light.png").write_bytes(b"new frame")
             self.media.stamp([str(Path(tmp) / "x-light.png")])
             self.assertEqual(self.media.stale(), [])
+
+    def test_sha_only_corrects_the_sha_and_keeps_the_fingerprints_and_the_manual_mark(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "x.mp4").write_bytes(b"re-encoded")
+            manifest = {"groups": {"chrome": {"sources": ["e2e/versions.env:OWUI_IMAGE"], "files": "."}},
+                        "files": {"x.mp4": {"sha": "of the old bytes", "groups": {"chrome": "an older ui"}, "manual": True}}}
+            (Path(tmp) / "media.json").write_text(json.dumps(manifest))
+            self.media.IMG, self.media.MANIFEST = tmp, str(Path(tmp) / "media.json")
+            self.media.stamp([str(Path(tmp) / "x.mp4")], sha_only=True)
+            entry = self.media.load()["files"]["x.mp4"]
+            self.assertEqual(entry, {"sha": self.media._sha("x.mp4"), "groups": {"chrome": "an older ui"}, "manual": True})
+            self.assertEqual([f for f, _ in self.media.manual_stale()], ["x.mp4"])
+            (Path(tmp) / "y.mp4").write_bytes(b"never recorded")
+            with self.assertRaises(SystemExit):   # a file not in media.json has no sha to correct
+                self.media.stamp([str(Path(tmp) / "y.mp4")], sha_only=True)
 
 
 if __name__ == "__main__":
