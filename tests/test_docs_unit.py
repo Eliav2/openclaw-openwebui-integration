@@ -357,6 +357,14 @@ class MediaFreshTests(unittest.TestCase):
         self.assertEqual([f"{f}: {why}" for f, why in self.media.stale()], [],
                          "record them again: python3 scripts/media.py (its docstring says how)")
 
+    def test_every_recorded_sha_is_the_sha_of_the_committed_bytes(self):
+        # A file replaced without stamping it again (a CI recording copied over a hand-made one)
+        # leaves media.json naming bytes that are not in the repo.
+        manifest = self.media.load()
+        wrong = sorted(rel for rel, entry in manifest["files"].items()
+                       if entry["sha"] != self.media._sha(rel))
+        self.assertEqual(wrong, [], "stamp them again: python3 scripts/media.py stamp <file>")
+
     def test_a_change_to_a_groups_sources_makes_its_files_stale(self):
         manifest = self.media.load()
         manifest["groups"]["status"]["sources"] = ["src/openclaw_pipe_pkg/action.py:_MODAL_COMPACTING_JS"]
