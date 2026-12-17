@@ -6461,6 +6461,16 @@ def _tool_result_text(result) -> str:
     return "\n".join(lines)
 
 
+def _exec_nonzero_exit(name, result, text: str) -> bool:
+    """Codex may omit isError. Replay may also drop the structured exit code."""
+    if name not in ("exec", "gateway_exec"):
+        return False
+    details = result.get("details") if isinstance(result, dict) else None
+    if isinstance(details, dict) and type(details.get("exitCode")) is int:
+        return details["exitCode"] != 0
+    return bool(re.search(r"(?:^|\n\n)\(Command exited with code [1-9][0-9]*\)\Z", text.rstrip()))
+
+
 TOOL_ERROR_MARK = "❌"
 # From OpenClaw 2026.12.7 a message steered into the run cuts short the tool the
 # agent waits on (a foreground command goes on in the background, a wait ends)
@@ -7167,7 +7177,7 @@ class _TurnRenderer:
                 if deferred:
                     name, args_str = deferred
                     result_str = _deferred_call_result_text(result_str)
-                failed = (data.get("isError") is True
+                failed = ((data.get("isError") is True or _exec_nonzero_exit(name, result, result_str))
                           and not result_str.rstrip().endswith(TOOL_INTERRUPTED_BY_MESSAGE))
                 acknowledgment = _yield_acknowledgment(name, result_str, failed)
                 if acknowledgment is not None:

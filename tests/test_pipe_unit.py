@@ -17466,6 +17466,23 @@ class ToolCardOutputTextTests(_TurnCase):
             self.assertNotIn("details", card)
             self.assertNotIn('"content"', card)
 
+    def test_exec_exit_status_without_gateway_error_flag(self):
+        trailer = "oops\n\n(Command exited with code 1)"
+        for name, result, expected in (
+            ("exec", trailer, "failed"),
+            ("gateway_exec", [{"type": "text", "text": trailer}], "failed"),
+            ("read", trailer, "completed"),
+            ("exec", trailer + "\nmore", "completed"),
+            ("exec", {"content": [{"type": "text", "text": trailer}],
+                      "details": {"exitCode": 0}}, "completed"),
+            ("exec", {"details": {"exitCode": 2}}, "failed"),
+        ):
+            with self.subTest(name=name, result=result):
+                r = _TurnRenderer()
+                r.feed({"stream": "tool", "data": {"phase": "result", "name": name,
+                        "toolCallId": "t1", "result": result, "isError": False}})
+                self.assertEqual(r.output[0]["status"], expected)
+
     async def test_a_failed_call_explains_itself_with_the_output(self):
         err = {"content": [{"type": "text", "text": "ls: cannot access 'x'"}],
                "details": {"status": "failed", "exitCode": 2, "cwd": "/w"}}
