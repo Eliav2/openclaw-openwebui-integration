@@ -94,6 +94,10 @@ def _last_assistant_js(body: str) -> str:
 # Every distinct text each assistant message shows, by message id, in order;
 # each message's tool cards ({rows, running, text}) the same way; and every
 # text of the Status dialog and the sub-agent drawer.
+# What a failed tool card draws. Open WebUI before 0.14.1: a red status icon in front of the label (`.text-red-500`, a green
+# `.text-emerald-500` check on a done card). From 0.14.1 (ToolCallDisplay.svelte): no status icon before the label; a failed or
+# denied card ends its row with a plain XMark (this path, no colour class), a done card has nothing.
+STATUS_ICONS_DROPPED = (0, 14, 1)
 RECORD_TEXTS = """(() => {
   window.__seenBy = {};
   window.__cardsBy = {};
@@ -109,7 +113,7 @@ RECORD_TEXTS = """(() => {
       const rows = [...a.querySelectorAll('[role=button]')].map(b => b.innerText.trim());
       if (rows.length) add(window.__cardsBy[m.id] = window.__cardsBy[m.id] || [], JSON.stringify(
         {rows, running: a.querySelectorAll('[role=button] .shimmer').length,
-         failed: a.querySelectorAll('[role=button] .text-red-500').length, text: t}));
+         failed: a.querySelectorAll("[role=button] .text-red-500, [role=button] path[d^='M6.28 5.22']").length, text: t}));
     }
     const d = document.getElementById('openclaw-status-modal-root');
     add(window.__dialog, d && d.innerText.trim());
@@ -1367,9 +1371,14 @@ def _open_card(page, reply: int, row: str, opened: str = "output") -> str:
 
 _CARD_ICONS_JS = """() => [...[...document.querySelectorAll('.chat-assistant')][0]
     .querySelectorAll('[role=button]')].map(b => {
-        const icon = b.querySelector('.text-red-500, .text-emerald-500');
-        return icon ? (icon.matches('.text-red-500') ? 'red' : 'green') : null;
+        if (b.querySelector(".text-red-500, path[d^='M6.28 5.22']")) return 'red';
+        return b.querySelector('.text-emerald-500') ? 'green' : null;
     })"""
+
+
+def _card_icons() -> list:
+    """What the failed card and the done card of E2E_CARDS draw, by Open WebUI's version (STATUS_ICONS_DROPPED)."""
+    return ["red", None] if _owui_version() >= STATUS_ICONS_DROPPED else ["red", "green"]
 
 
 # E2E_CARDS's two cards as their rows read once done: by the tool's name, or from AGENT_VIEWS by
@@ -1415,8 +1424,8 @@ def test_tool_cards_show_running_failed_and_done(page):
     assert failed_live, f"the failed read never showed failed while the reply ran: {shown}"
     final = states[-1]
     assert final["rows"] == done_rows and not final["running"], shown[-1]
-    # The failed card has the red X, the other the green check (ELI-278).
-    assert page.evaluate(_CARD_ICONS_JS) == ["red", "green"], page.evaluate(_CARD_ICONS_JS)
+    # The failed card has the red X, the other the green check (ELI-278); from 0.14.1 the failed card's X, the other nothing.
+    assert page.evaluate(_CARD_ICONS_JS) == _card_icons(), page.evaluate(_CARD_ICONS_JS)
 
     if views:
         assert "e2e-cards-slept" in _open_card(page, 0, done_rows[1], opened="$ sleep 6")
@@ -1434,7 +1443,7 @@ def test_tool_cards_show_running_failed_and_done(page):
                          ".querySelectorAll('[role=button]').length")
     text = _replies(page)[0]["text"]
     assert rows == 2 and all(r in text for r in done_rows), text[-200:]
-    assert page.evaluate(_CARD_ICONS_JS) == ["red", "green"], page.evaluate(_CARD_ICONS_JS)
+    assert page.evaluate(_CARD_ICONS_JS) == _card_icons(), page.evaluate(_CARD_ICONS_JS)
 
 
 def _open_status(page) -> None:
@@ -2895,11 +2904,15 @@ def test_a_cloned_chat_starts_with_the_copied_messages(page):
     _wait(page, _last_reply_done("E2E fake model reply."), "the source chat's reply")
     # Clone is in the sidebar's menu for the chat.
     _open_sidebar(page)
-    menus = page.locator('button[aria-label="Chat Menu"]')
-    mine = page.evaluate("""(href) => [...document.querySelectorAll('button[aria-label="Chat Menu"]')]
-      .findIndex(b => { for (let el = b.parentElement, i = 0; el && i < 6; el = el.parentElement, i++)
-                          if (el.querySelector(`a[href="${href}"]`)) return true; return false; })""",
-                         f"/c/{source}")
+    # The chat row's menu button: "Chat Menu" before 0.14.1, "More" from it (Sidebar/ChatItem.svelte).
+    menu_button = ('button[aria-label="More"][aria-haspopup="true"]' if _owui_version() >= STATUS_ICONS_DROPPED
+                   else 'button[aria-label="Chat Menu"]')
+    menus = page.locator(menu_button)
+    # The nearest ancestor of the chat's link that holds a menu button: its own row's, not another chat's.
+    mine = page.evaluate("""([href, sel]) => { const a = document.querySelector(`a[href="${href}"]`);
+      for (let el = a && a.parentElement, i = 0; el && i < 6; el = el.parentElement, i++) {
+        const b = el.querySelector(sel); if (b) return [...document.querySelectorAll(sel)].indexOf(b); }
+      return -1; }""", [f"/c/{source}", menu_button])
     assert mine >= 0, "no sidebar menu for the chat"
     menus.nth(mine).click()
     page.locator("[role=menu]").get_by_text("Clone", exact=True).click()
