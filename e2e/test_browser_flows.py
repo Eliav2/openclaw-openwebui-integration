@@ -34,6 +34,7 @@ import capture  # noqa: E402
 sys.path.insert(0, os.path.dirname(__file__))
 import fake_llm  # noqa: E402
 import gateway_ctl  # noqa: E402
+import waits  # noqa: E402
 
 TURN_MS = 120_000
 
@@ -928,7 +929,9 @@ def test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_ans
         assert page.evaluate(f"() => {_user_message_js('BROWSER_KEPT')}"), "the message is in the chat"
     finally:
         gateway_ctl.start()
-    _wait(page, _reply_js(0, "r.done && r.text.includes('BROWSER_KEPT')"), "the answer in the waiting bubble",
+    # The answer reaches the waiting bubble, itself already done, in writes before the final one that
+    # carries the "Sent at" note: wait for the note, not for the answer alone.
+    _wait(page, _reply_js(0, waits.KEPT_ANSWER_WITH_NOTE), "the answer and the note in the waiting bubble",
           240_000)
     replies = _replies(page)
     assert len(replies) == 1, [r["text"][-80:] for r in replies]
