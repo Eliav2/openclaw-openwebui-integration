@@ -182,10 +182,11 @@ def main(argv: list) -> int:
         for rel, why in manual_stale():
             print(f"note: docs/img/{rel}: {why}")
         return 1 if found else 0
-    flags = ("--same", "--manual", "--sha-only")
-    if argv[:1] == ["stamp"] and [a for a in argv[1:] if a not in flags]:
-        stamp([a for a in argv[1:] if a not in flags], same="--same" in argv[1:], manual="--manual" in argv[1:],
-              sha_only="--sha-only" in argv[1:])
+    flags = {"same": "--same", "manual": "--manual", "sha_only": "--sha-only"}   # stamp()'s options
+    given = argv[1:]
+    paths = [a for a in given if a not in flags.values()]
+    if argv[:1] == ["stamp"] and paths:
+        stamp(paths, **{option: flag in given for option, flag in flags.items()})
         return 0
     if argv[:1] == ["posters"]:
         posters()
