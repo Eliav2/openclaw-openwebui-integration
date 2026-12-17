@@ -1679,6 +1679,30 @@ class ParkedCancelTests(unittest.IsolatedAsyncioTestCase):
         conn.park_cancelled_turn("s", "run-1", q, list(carried), 30, send_stop=False, reply=reply)
         return reply
 
+    async def test_unclaimed_send_now_recovers_only_its_completed_run(self):
+        for intent, finished, accepted in (("send_now", "run-1", True), ("send_now", "other", True),
+                                           ("send_now", None, True), ("stop", "run-1", True),
+                                           ("send_now", "run-1", False)):
+            with self.subTest(intent=intent, finished=finished, accepted=accepted):
+                conn, calls = self._conn()
+                self._park_with_reply(conn)
+                entry = conn._pending_cancel_aborts["s"]
+                if finished:
+                    entry["queue"].put_nowait({"type": "event", "payload": {
+                        "runId": finished, "stream": "lifecycle", "data": {"phase": "end"}}})
+                with mock.patch.object(openclaw_pipe._TurnHooks, "hand_over", return_value=accepted) as hand:
+                    conn.settle_parked_turn("s", "run-1", intent, hold_s=0)
+                    await self._spin()
+                recover = intent == "send_now" and finished == "run-1"
+                self.assertEqual(hand.called, recover)
+                if recover:
+                    reply = hand.call_args.kwargs["reply"]
+                    self.assertEqual(reply["message_id"], "m1")
+                    self.assertTrue(reply["no_resume"])
+                    self.assertEqual(len(reply["events"]), 2)
+                self.assertEqual(calls, [] if recover and accepted else [("abort", "s", "run-1")])
+                self.assertNotIn("s:run-1", conn._consumers)
+
     async def test_send_now_keeps_the_run_in_its_own_message(self):
         """ELI-158: on Send now the turn writer keeps the run in its own message. The follow-up
         hands it over, not the page's answer, which Open WebUI's cancel event could overwrite
@@ -11621,6 +11645,26 @@ class AgentTurnRoutingTests(_RoutingCase):
         self.assertNotIn("sessions.list", [m for m, _ in self.sent])
         (_mid, m), = self.new_messages().items()
         self.assertIs(m["done"], False, "the recovery still runs: M stays open for it")
+
+    async def test_a_reload_after_send_now_keeps_the_finished_reply_without_another_push(self):
+        run = pipe_run_id(self.CHAT, self.STUB)
+        self.add_stub(self.STUB, content="Reading them.")
+        self.history = {"messages": []}
+        renderer = _TurnRenderer()
+        renderer.feed(_delta("Reading them."))
+        q = self.conn.register_consumer(self.key, run)
+        self.conn.park_cancelled_turn(self.key, run, q, [], 30, send_stop=False,
+                                      reply={"message_id": self.STUB, "renderer": renderer})
+        for event in (_delta("\n\nFound it."), {"stream": "lifecycle", "data": {"phase": "end"}},
+                      {"state": "final"}):
+            await self.conn._dispatch_run_event({
+                "type": "event", "payload": dict(event, runId=run, sessionKey=self.key)})
+        self.conn.settle_parked_turn(self.key, run, "send_now", hold_s=0)
+        await self.spin()
+        self.assertEqual(self.new_messages().keys(), {self.STUB})
+        saved = self.owui.msgs()[self.STUB]
+        self.assertIs(saved["done"], True)
+        self.assertEqual(saved["content"], "Reading them.\n\nFound it.")
 
     async def test_handover_keeps_the_requests_start_with_no_transcript(self):
         """With no transcript only the shadow renderer has what the request showed."""

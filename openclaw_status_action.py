@@ -5308,6 +5308,19 @@ class _GatewayConnection:
                 return
             self._pending_cancel_aborts.pop(session_key, None)
             entry["resolved"].set()
+            # A reload between Send now and the next request can orphan a
+            # completed reply. Preserve its buffered events in its own row.
+            queue = entry["queue"]
+            if entry.get("send_now") and entry["run_id"] and queue is not None and any(
+                    msg.get("type") == _PUMP_EVENT and payload.get("runId") == entry["run_id"]
+                    and payload.get("stream") == _STREAM_LIFECYCLE
+                    and (payload.get("data") or {}).get("phase") == _PHASE_END
+                    for msg in queue._queue if isinstance(msg, dict)
+                    for payload in (msg.get("payload") or {},)):
+                if self._keep_in_own_message(session_key, entry, finished=True):
+                    if entry["carried"]:
+                        _TURNS.end_unsent_replies(self, entry["waiting"], sent=False)
+                    return
             pipe_log(f"  no new message within {wait_s:g}s of the cancel: "
                      f"stopping run {str(entry['run_id'])[:20]}...")
             entry["release"]()
@@ -5333,13 +5346,14 @@ class _GatewayConnection:
             # would be overwritten by OWUI's own cancel handling.
             pipe_log(f"  cancel was a Send now: holding run {str(run_id)[:20]}... "
                      f"for the follow-up message (up to {hold_s:g}s)")
+            entry["send_now"] = True
             self._arm_parked_timer(session_key, entry, hold_s)
         else:
             pipe_log("  cancel intent unknown (no page hook or no answer): "
                      "keeping the fallback window")
         entry["resolved"].set()
 
-    def _keep_in_own_message(self, session_key: str, entry: dict) -> bool:
+    def _keep_in_own_message(self, session_key: str, entry: dict, *, finished: bool = False) -> bool:
         """Hand a parked run to a turn writer in the message it was cancelled
         in, with the buffered events (ELI-158). False with no message or run."""
         reply, run_id, queue = entry.get("reply"), entry["run_id"], entry["queue"]
@@ -5350,7 +5364,7 @@ class _GatewayConnection:
         # Undo parking's delivered mark so events reach the writer.
         delivered = self._delivered_live.pop(f"{session_key}:{run_id}", None)
         if not _TURNS.hand_over(self, session_key, run_id,
-                                reply={**reply, "events": events, "no_resume": True}):
+                                reply={**reply, "events": events, "no_resume": True, "finished": finished}):
             for m in taken:
                 queue.put_control(m)
             if delivered is not None:
