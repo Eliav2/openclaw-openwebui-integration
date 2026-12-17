@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "scr
 import capture  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
+import card_marks  # noqa: E402
 import fake_llm  # noqa: E402
 import gateway_ctl  # noqa: E402
 import waits  # noqa: E402
@@ -78,7 +79,7 @@ def page(token):
         # Before any page script, on every load (a reload too): every text
         # each reply shows, from every DOM change, so a state the user saw
         # cannot fall between two polls.
-        pg.context.add_init_script(RECORD_TEXTS)
+        pg.context.add_init_script(RECORD_TEXTS.replace("__FAILED_MARK__", card_marks.failed_mark(_owui_version())))
         pg.reload()
         pg.wait_for_selector("#chat-input", timeout=60_000)
         yield pg
@@ -94,10 +95,6 @@ def _last_assistant_js(body: str) -> str:
 # Every distinct text each assistant message shows, by message id, in order;
 # each message's tool cards ({rows, running, text}) the same way; and every
 # text of the Status dialog and the sub-agent drawer.
-# What a failed tool card draws. Open WebUI before 0.14.1: a red status icon in front of the label (`.text-red-500`, a green
-# `.text-emerald-500` check on a done card). From 0.14.1 (ToolCallDisplay.svelte): no status icon before the label; a failed or
-# denied card ends its row with a plain XMark (this path, no colour class), a done card has nothing.
-STATUS_ICONS_DROPPED = (0, 14, 1)
 RECORD_TEXTS = """(() => {
   window.__seenBy = {};
   window.__cardsBy = {};
@@ -113,7 +110,7 @@ RECORD_TEXTS = """(() => {
       const rows = [...a.querySelectorAll('[role=button]')].map(b => b.innerText.trim());
       if (rows.length) add(window.__cardsBy[m.id] = window.__cardsBy[m.id] || [], JSON.stringify(
         {rows, running: a.querySelectorAll('[role=button] .shimmer').length,
-         failed: a.querySelectorAll("[role=button] .text-red-500, [role=button] path[d^='M6.28 5.22']").length, text: t}));
+         failed: a.querySelectorAll('[role=button] __FAILED_MARK__').length, text: t}));
     }
     const d = document.getElementById('openclaw-status-modal-root');
     add(window.__dialog, d && d.innerText.trim());
@@ -1369,18 +1366,6 @@ def _open_card(page, reply: int, row: str, opened: str = "output") -> str:
     return page.evaluate(f"() => [...document.querySelectorAll('.chat-assistant')].at({reply}).innerText")
 
 
-_CARD_ICONS_JS = """() => [...[...document.querySelectorAll('.chat-assistant')][0]
-    .querySelectorAll('[role=button]')].map(b => {
-        if (b.querySelector(".text-red-500, path[d^='M6.28 5.22']")) return 'red';
-        return b.querySelector('.text-emerald-500') ? 'green' : null;
-    })"""
-
-
-def _card_icons() -> list:
-    """What the failed card and the done card of E2E_CARDS draw, by Open WebUI's version (STATUS_ICONS_DROPPED)."""
-    return ["red", None] if _owui_version() >= STATUS_ICONS_DROPPED else ["red", "green"]
-
-
 # E2E_CARDS's two cards as their rows read once done: by the tool's name, or from AGENT_VIEWS by
 # what they did (e2e/fake_llm.py CARDS_MISSING_FILE, CARDS_SLOW_COMMAND).
 CARDS_ROWS = ["View Result from read ❌", "View Result from exec"]
@@ -1394,6 +1379,12 @@ OPEN_COMMAND_VIEW_JS = """() => {
   const css = getComputedStyle(pre);
   return {text: pre.innerText, overflowY: css.overflowY, maxHeight: css.maxHeight};
 }"""
+
+
+def _assert_card_icons(page) -> None:
+    """The failed card has its failed mark and the other its done mark, as this Open WebUI draws them (card_marks)."""
+    got = page.evaluate(card_marks.card_icons_js(_owui_version()))
+    assert got == card_marks.expected_icons(_owui_version()), got
 
 
 def test_tool_cards_show_running_failed_and_done(page):
@@ -1425,7 +1416,7 @@ def test_tool_cards_show_running_failed_and_done(page):
     final = states[-1]
     assert final["rows"] == done_rows and not final["running"], shown[-1]
     # The failed card has the red X, the other the green check (ELI-278); from 0.14.1 the failed card's X, the other nothing.
-    assert page.evaluate(_CARD_ICONS_JS) == _card_icons(), page.evaluate(_CARD_ICONS_JS)
+    _assert_card_icons(page)
 
     if views:
         assert "e2e-cards-slept" in _open_card(page, 0, done_rows[1], opened="$ sleep 6")
@@ -1443,7 +1434,7 @@ def test_tool_cards_show_running_failed_and_done(page):
                          ".querySelectorAll('[role=button]').length")
     text = _replies(page)[0]["text"]
     assert rows == 2 and all(r in text for r in done_rows), text[-200:]
-    assert page.evaluate(_CARD_ICONS_JS) == _card_icons(), page.evaluate(_CARD_ICONS_JS)
+    _assert_card_icons(page)
 
 
 def _open_status(page) -> None:
@@ -1784,6 +1775,8 @@ SINGLE_GET_CHAT_LOAD = (0, 13, 5)
 # and opens to the command and its output in a scrollable block.
 AGENT_VIEWS = (0, 13, 4)
 # How every E2E_HOLD command starts (e2e/fake_llm.py), so its card's row shows it from AGENT_VIEWS.
+# From this Open WebUI the chat row's menu button is aria-label="More" (Sidebar/ChatItem.svelte), before it "Chat Menu".
+CHAT_MENU_MORE = (0, 14, 1)
 HOLD_COMMAND_HEAD = "for i in $(seq 450)"
 # A `_reply_js` predicate: the reply runs its E2E_HOLD command, its card named by the tool or the command.
 RUNNING_HOLD = f"(r.text.includes('exec') || r.text.includes({json.dumps(HOLD_COMMAND_HEAD)})) && !r.done"
@@ -2905,7 +2898,7 @@ def test_a_cloned_chat_starts_with_the_copied_messages(page):
     # Clone is in the sidebar's menu for the chat.
     _open_sidebar(page)
     # The chat row's menu button: "Chat Menu" before 0.14.1, "More" from it (Sidebar/ChatItem.svelte).
-    menu_button = ('button[aria-label="More"][aria-haspopup="true"]' if _owui_version() >= STATUS_ICONS_DROPPED
+    menu_button = ('button[aria-label="More"][aria-haspopup="true"]' if _owui_version() >= CHAT_MENU_MORE
                    else 'button[aria-label="Chat Menu"]')
     menus = page.locator(menu_button)
     # The nearest ancestor of the chat's link that holds a menu button: its own row's, not another chat's.
