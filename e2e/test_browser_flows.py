@@ -34,6 +34,7 @@ import capture  # noqa: E402
 sys.path.insert(0, os.path.dirname(__file__))
 import card_marks  # noqa: E402
 import fake_llm  # noqa: E402
+import record_texts  # noqa: E402
 import gateway_ctl  # noqa: E402
 import waits  # noqa: E402
 
@@ -79,7 +80,7 @@ def page(token):
         # Before any page script, on every load (a reload too): every text
         # each reply shows, from every DOM change, so a state the user saw
         # cannot fall between two polls.
-        pg.context.add_init_script(RECORD_TEXTS.replace("__FAILED_MARK__", card_marks.failed_mark(_owui_version())))
+        pg.context.add_init_script(record_texts.record_texts(_owui_version()))
         pg.reload()
         pg.wait_for_selector("#chat-input", timeout=60_000)
         yield pg
@@ -95,33 +96,7 @@ def _last_assistant_js(body: str) -> str:
 # Every distinct text each assistant message shows, by message id, in order;
 # each message's tool cards ({rows, running, text}) the same way; and every
 # text of the Status dialog and the sub-agent drawer.
-RECORD_TEXTS = """(() => {
-  window.__seenBy = {};
-  window.__cardsBy = {};
-  window.__dialog = [];
-  window.__drawer = [];
-  const add = (list, v) => { if (v && list[list.length - 1] !== v) list.push(v); };
-  const push = () => {
-    for (const a of document.querySelectorAll('.chat-assistant')) {
-      const m = a.closest('[id^="message-"]');
-      const t = a.innerText.trim();
-      if (!m || !t) continue;
-      add(window.__seenBy[m.id] = window.__seenBy[m.id] || [], t);
-      const rows = [...a.querySelectorAll('[role=button]')].map(b => b.innerText.trim());
-      if (rows.length) add(window.__cardsBy[m.id] = window.__cardsBy[m.id] || [], JSON.stringify(
-        {rows, running: a.querySelectorAll('[role=button] .shimmer').length,
-         failed: a.querySelectorAll('[role=button] __FAILED_MARK__').length, text: t}));
-    }
-    const d = document.getElementById('openclaw-status-modal-root');
-    add(window.__dialog, d && d.innerText.trim());
-    const r = document.getElementById('openclaw-drawer-root');
-    const chip = document.getElementById('openclaw-drawer-chip');
-    const stream = document.getElementById('openclaw-drawer-stream');
-    add(window.__drawer, r && JSON.stringify({chip: chip ? chip.textContent : null,
-                                              stream: stream ? stream.innerText.trim() : ''}));
-  };
-  new MutationObserver(push).observe(document, {subtree: true, childList: true, characterData: true});
-})();"""
+
 
 # The assistant messages on screen, oldest first: {id, text, done}. A reply is
 # done for the user when Open WebUI draws its Copy button.

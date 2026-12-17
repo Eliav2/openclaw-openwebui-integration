@@ -57,3 +57,37 @@ def test_a_0_14_1_card_with_a_red_class_but_no_x_path_is_not_failed():
 
 def test_the_failed_mark_of_each_version_is_its_own():
     assert card_marks.failed_mark(V0140) == ".text-red-500" and "text-red-500" not in card_marks.failed_mark(V0141)
+
+
+# The recorder script is an init script: a syntax error in it silently drops every recording (__seenBy, __cardsBy, ...), so
+# each version's script is parsed, and a splice of the mark into a quoted string (e5be780) is shown to fail the parse.
+def _recorder():
+    import sys
+    e2e = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "e2e")
+    sys.path.insert(0, e2e)
+    try:
+        spec = importlib.util.spec_from_file_location("e2e_record_texts", os.path.join(e2e, "record_texts.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(e2e)
+    return mod
+
+
+def _parses(script):
+    out = subprocess.run(["node", "-e", "new Function(process.argv[1])", script], capture_output=True, text=True, timeout=30)
+    return out.returncode == 0, out.stderr
+
+
+@pytest.mark.parametrize("version", [V0140, V0141])
+def test_the_recorder_script_parses_for_each_version_and_carries_its_failed_mark(version):
+    script = _recorder().record_texts(version)
+    ok, err = _parses(script)
+    assert ok, err
+    assert json.dumps(card_marks.failed_mark(version)) in script and "__FAILED_MARK__" not in script
+
+
+def test_splicing_the_mark_into_a_single_quoted_string_does_not_parse_on_0_14_1():
+    rec = _recorder()
+    spliced = rec._TEMPLATE.replace("' + __FAILED_MARK__", " __FAILED_MARK__'").replace("__FAILED_MARK__", card_marks.failed_mark(V0141))
+    assert not _parses(spliced)[0]
