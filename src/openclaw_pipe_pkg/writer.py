@@ -2071,8 +2071,7 @@ class _TurnWriter:
 
     def steered_away(self) -> dict:
         """Dedup baselines of M's run, for the steered message's reply."""
-        return {"received": self.renderer.received, "stream": self.renderer.received,
-                "item": self.renderer.last_item}
+        return self.renderer.steer_baseline()
 
     async def finalize(self, note: str | None = None, stopped: bool = False,
                        steered: bool = False) -> None:

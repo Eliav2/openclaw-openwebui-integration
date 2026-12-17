@@ -698,7 +698,7 @@ def _numbered_attachments(attachments: list, *, combined: bool) -> list:
     return out
 
 
-# Only preambles carry user-facing Codex commentary in progressText.
+# Codex emitCommentaryProgress uses progressText; answer_candidate carries it too but is not a preamble.
 _PREAMBLE_KIND = "preamble"
 
 
@@ -1084,6 +1084,8 @@ def _exec_nonzero_exit(name, result, text: str, replay_exit=None) -> bool:
     return bool(re.search(r"(?:^|\n\n)\(Command exited with code [1-9][0-9]*\)\Z", text.rstrip()))
 
 
+# A late Codex abort after a steer belongs to a card in the preceding reply.
+_CODEX_TOOL_ABORT = "OpenClaw dynamic tool call aborted."
 TOOL_ERROR_MARK = "❌"
 # From OpenClaw 2026.12.7 a message steered into the run cuts short the tool the
 # agent waits on (a foreground command goes on in the background, a wait ends)
@@ -1435,6 +1437,7 @@ class _TurnRenderer:
         self._active_tool_names: dict[str, str] = {}
         self._tool_items: dict[str, dict] = {}
         self._tool_results: set[str] = set()
+        self._prior_open_calls: set[str] = set()
         # A new run continuing the message needs the message break; the
         # Gateway only inserts it inside one run.
         self.run_boundary = False
@@ -1467,9 +1470,18 @@ class _TurnRenderer:
         """The last item event's text, the baseline for the next one."""
         return self._last_item_text
 
+    def steer_baseline(self) -> dict:
+        """Carry unfinished call IDs across steers, never the call arguments."""
+        baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
+        if pending:
+            baseline["prior_open_calls"] = sorted(pending)
+        return baseline
+
     def seed(self, run_text: dict | None) -> None:
         """Take another reply's dedup baselines for the run it showed."""
         if run_text:
+            self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
             self._last_item_text = run_text.get("item", "")
 
@@ -1772,6 +1784,7 @@ class _TurnRenderer:
                 if tcid:
                     events.append(self.flush())
                     args_str = json.dumps(data.get("args", {}))
+                    self._prior_open_calls.discard(tcid)
                     self._active_tool_args[tcid] = args_str
                     self._active_tool_names[tcid] = name
                     card_name, card_args = _tool_card_view(*(_deferred_call_view(name, args_str)
@@ -1782,6 +1795,11 @@ class _TurnRenderer:
                     return events
                 result = data.get("result", {})
                 result_str = _tool_result_text(result)
+                if tcid in self._prior_open_calls:
+                    self._prior_open_calls.discard(tcid)
+                    if data.get("isError") is True and result_str.strip() == _CODEX_TOOL_ABORT:
+                        self._tool_results.add(tcid)
+                        return events
                 args_str = self._active_tool_args.pop(tcid, None) or json.dumps(
                     data.get("args", {})
                 )
@@ -1906,7 +1924,7 @@ def _pump_baselines(pump) -> dict | None:
     for kind, item in list(pump.queue._queue):
         if kind == _PUMP_EVENT and item:
             shadow.feed(item)
-    return {"received": shadow.received, "stream": shadow.received, "item": shadow.last_item}
+    return shadow.steer_baseline()
 
 
 class _WriterQueue(_RunQueue):
@@ -3315,8 +3333,7 @@ class _GatewayConnection:
                 earlier = earlier and {k: earlier.get(k) for k in ("chat_id", "message_id", "request_task_id")} | {
                     "span_run": earlier.get("span_run") or run.run_id, "before": earlier.get("before") or []}
                 shadow = self._run_renderers.get(f"{sess}:{run.run_id}")
-                run_text = ({"received": shadow.received, "stream": shadow.received,
-                             "item": shadow.last_item} if shadow is not None else None)
+                run_text = shadow.steer_baseline() if shadow is not None else None
             for q in run.queues:
                 q.put_control({"type": _STEERED_MARKER_TYPE, "into": consumer.run_id})
             run.queues = list(consumer.queues)

@@ -17510,6 +17510,42 @@ class ToolCardOutputTextTests(_TurnCase):
                    "details": {"status": "interrupted", "reason": "user_steer",
                                "partialResult": {"status": "running"}}}
 
+    def test_codex_late_abort_after_steer_does_not_duplicate_the_previous_card(self):
+        first = _TurnRenderer()
+        first.feed({"stream": "tool", "data": {"phase": "start", "name": "gateway_exec", "toolCallId": "old"}})
+        second = _TurnRenderer()
+        second.seed(openclaw_pipe._TurnWriter.steered_away(types.SimpleNamespace(renderer=first)))
+        abort = {"phase": "result", "name": "gateway_exec", "toolCallId": "old",
+                 "isError": True, "result": "OpenClaw dynamic tool call aborted."}
+        second.feed({"stream": "tool", "data": abort})
+        self.assertEqual(second.output, [])
+        second.feed({"stream": "tool", "data": dict(abort, toolCallId="new")})
+        self.assertEqual(second.output[0]["status"], "failed")
+        self.assertEqual(len(first.finished_output()), 2)
+
+    def test_steer_preserves_real_late_results_and_a_reused_call_id(self):
+        first = _TurnRenderer()
+        start = {"phase": "start", "name": "gateway_exec", "toolCallId": "old", "args": {"command": "private"}}
+        first.feed({"stream": "tool", "data": start})
+        middle = _TurnRenderer()
+        middle.seed(first.steer_baseline())
+        baseline = middle.steer_baseline()
+        self.assertNotIn("private", str(baseline))
+        for text, restart, status in (("OpenClaw dynamic tool call aborted.", False, None),
+                                      ("OpenClaw dynamic tool call aborted.", True, "failed"),
+                                      ("Permission denied", False, "failed"), ("SUCCESS", False, "completed")):
+            with self.subTest(text=text, restart=restart):
+                last = _TurnRenderer()
+                last.seed(baseline)
+                if restart:
+                    last.feed({"stream": "tool", "data": start})
+                last.feed({"stream": "tool", "data": dict(start, phase="result", isError=text != "SUCCESS",
+                                                           result={"content": [{"type": "text", "text": text}]})})
+                if status is None:
+                    self.assertEqual(last.output, [])
+                else:
+                    self.assertEqual(last.output[0]["status"], status)
+
     async def test_a_tool_a_steered_message_cut_short_is_not_marked_failed(self):
         shown = "Command still running (session fresh-trail:6fa89dfd836a, pid 4695), times out in 29m59s.\n" \
                 "Interrupted by a new message."
