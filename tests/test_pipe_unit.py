@@ -17466,6 +17466,18 @@ class ToolCardOutputTextTests(_TurnCase):
             self.assertNotIn("details", card)
             self.assertNotIn('"content"', card)
 
+    def test_replay_exec_exit_code_wins_over_output(self):
+        for code, text, expected in ((2, "oops", "failed"),
+                                     (0, "(Command exited with code 1)", "completed")):
+            with self.subTest(code=code):
+                r = _TurnRenderer()
+                msg = {"role": "toolResult", "toolCallId": "t1", "toolName": "exec",
+                       "content": [{"type": "text", "text": text}],
+                       "details": {"exitCode": code}, "isError": False}
+                for payload in openclaw_pipe._history_events([msg]):
+                    r.feed(payload)
+                self.assertEqual(r.output[0]["status"], expected)
+
     def test_exec_exit_status_without_gateway_error_flag(self):
         trailer = "oops\n\n(Command exited with code 1)"
         for name, result, expected in (

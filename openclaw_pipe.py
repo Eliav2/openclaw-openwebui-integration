@@ -6461,13 +6461,15 @@ def _tool_result_text(result) -> str:
     return "\n".join(lines)
 
 
-def _exec_nonzero_exit(name, result, text: str) -> bool:
+def _exec_nonzero_exit(name, result, text: str, replay_exit=None) -> bool:
     """Codex may omit isError. Replay may also drop the structured exit code."""
     if name not in ("exec", "gateway_exec"):
         return False
     details = result.get("details") if isinstance(result, dict) else None
     if isinstance(details, dict) and type(details.get("exitCode")) is int:
         return details["exitCode"] != 0
+    if type(replay_exit) is int:
+        return replay_exit != 0
     return bool(re.search(r"(?:^|\n\n)\(Command exited with code [1-9][0-9]*\)\Z", text.rstrip()))
 
 
@@ -7177,7 +7179,8 @@ class _TurnRenderer:
                 if deferred:
                     name, args_str = deferred
                     result_str = _deferred_call_result_text(result_str)
-                failed = ((data.get("isError") is True or _exec_nonzero_exit(name, result, result_str))
+                failed = ((data.get("isError") is True or _exec_nonzero_exit(
+                    name, result, result_str, data.get("replayExitCode")))
                           and not result_str.rstrip().endswith(TOOL_INTERRUPTED_BY_MESSAGE))
                 acknowledgment = _yield_acknowledgment(name, result_str, failed)
                 if acknowledgment is not None:
@@ -9691,7 +9694,8 @@ def _history_events(messages: list):
         role = message.get("role")
         if role == "toolResult" and message.get("toolCallId"):
             yield _history_tool_result(message["toolCallId"], message.get("toolName"),
-                                       message.get("content"), message.get("isError"))
+                                       message.get("content"), message.get("isError"),
+                                       message.get("details"))
             continue
         if _is_closing_message(message):
             closing = ((_history_item(message) or {}).get("text") or "").strip()
@@ -9734,15 +9738,18 @@ def _history_events(messages: list):
                     "toolCallId": block["id"], "args": block.get("arguments") or {}}}
             elif kind == "tool_result" and block.get("tool_use_id"):
                 yield _history_tool_result(block["tool_use_id"], block.get("name"),
-                                           block.get("content"), block.get("is_error"))
+                                           block.get("content"), block.get("is_error"),
+                                           block.get("details"))
         # More text after a native reply ended answers a steered message (ELI-271).
         reply_ended = reply_ended or bool(_run_closed_by(message))
 
 
-def _history_tool_result(tool_call_id: str, name, content, is_error) -> dict:
+def _history_tool_result(tool_call_id: str, name, content, is_error, details=None) -> dict:
+    code = details.get("exitCode") if isinstance(details, dict) else None
     return {"stream": "tool", "data": {
         "phase": "result", "name": name or "", "toolCallId": tool_call_id,
-        "result": "" if content is None else content, "isError": is_error is True}}
+        "result": "" if content is None else content, "isError": is_error is True,
+        **({"replayExitCode": code} if type(code) is int else {})}}
 
 
 def _message_boundary_separator(previous: str, nxt: str) -> str:
