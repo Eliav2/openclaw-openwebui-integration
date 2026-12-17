@@ -91,3 +91,29 @@ def test_splicing_the_mark_into_a_single_quoted_string_does_not_parse_on_0_14_1(
     rec = _recorder()
     spliced = rec._TEMPLATE.replace("' + __FAILED_MARK__", " __FAILED_MARK__'").replace("__FAILED_MARK__", card_marks.failed_mark(V0141))
     assert not _parses(spliced)[0]
+
+
+# A mark with ', " and a backslash, and an astral non-printable character (U+E0001): Python's repr writes that one as \\U000e0001,
+# which JS reads as the letter U, so a repr-built script looks for another selector.
+ODD = "a'b\"c\\d\U000e0001"
+ODD_JS = """
+const [js, odd] = JSON.parse(process.argv[1]);
+const buttons = [{ querySelector: (sel) => (sel === odd.failed || sel === odd.green ? {} : null) },
+                 { querySelector: (sel) => (sel === odd.green ? {} : null) }];
+global.document = { querySelectorAll: () => [{ querySelectorAll: () => buttons }] };
+console.log(JSON.stringify(eval(js)()));
+"""
+
+
+@pytest.mark.parametrize("version, want", [(V0140, ["red", "green"]), (V0141, ["red", None])])
+def test_card_icons_js_reaches_a_mark_with_quotes_a_backslash_and_an_astral_character_unchanged(version, want):
+    js = card_marks.card_icons_js(version, failed=ODD, green=ODD + "g")
+    out = subprocess.run(["node", "-e", ODD_JS, json.dumps([js, {"failed": ODD, "green": ODD + "g"}])],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == want
+
+
+def test_no_mark_reaches_js_through_a_python_repr():
+    src = open(_PATH, encoding="utf-8").read() + open(_PATH.replace("card_marks", "record_texts"), encoding="utf-8").read()
+    assert "!r}" not in src

@@ -5,8 +5,6 @@ Status dialog's and the drawer's texts. The failed mark is a selector that diffe
 put in as a JSON string literal: a selector has quotes of its own, so it is never spliced into a quoted JS string.
 """
 
-import json
-
 import card_marks
 
 _TEMPLATE = """(() => {
@@ -40,4 +38,4 @@ _TEMPLATE = """(() => {
 
 def record_texts(version: tuple) -> str:
     """The init script for an Open WebUI of `version`."""
-    return _TEMPLATE.replace("__FAILED_MARK__", json.dumps(card_marks.failed_mark(version)))
+    return _TEMPLATE.replace("__FAILED_MARK__", card_marks.js_literal(card_marks.failed_mark(version)))
