@@ -2008,7 +2008,7 @@ def _subagent_row(row, task_text=None, latest=None):
     run_error = _run_error_text(row.get("runError"))
     live = status in _LIVE_SUBAGENT_STATUSES
     preview = (row.get("lastMessagePreview") or latest) if live else latest
-    if _is_spawn_message(preview):
+    if preview and (_is_spawn_message(preview) or _SUBAGENT_SPAWN_HEAD_RE.match(preview)):
         # Just spawned: the newest message is still the task (ELI-119).
         preview = None
     return {
@@ -2431,9 +2431,60 @@ def _subagent_previews(previews_resp) -> tuple:
     latest = {}
     for p in (previews_resp or {}).get("previews") or []:
         texts = [i.get("text") for i in p.get("items") or [] if isinstance(i.get("text"), str) and i["text"].strip()]
-        if p.get("key") and texts and not _subagent_task_text(texts[-1]):
+        if p.get("key") and texts and not _subagent_task_text(texts[-1]) and not _SUBAGENT_SPAWN_HEAD_RE.match(texts[-1]):
             latest[p["key"]] = texts[-1].strip()
     return _subagent_task_texts(previews_resp), latest
+
+
+# A spawn message starts with its context lines; a preview that was cut keeps that start and loses the task.
+_SUBAGENT_SPAWN_HEAD_RE = re.compile(r"^\s*(?:<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\s*)?\[Subagent Context\]")
+# What the history read for a cut preview may cost: a child's whole history, oldest first, up to this many bytes.
+_CUT_PREVIEW_HISTORY_BYTES = 512 * 1024
+_USER_ROLE = "user"
+
+
+def _cut_spawn_keys(previews_resp, texts) -> list:
+    """Children whose preview starts with their spawn message but holds no task: sessions.preview returns at most
+    800 characters per item, and 2026.12.15's longer spawn preamble puts the task past them (ELI-441)."""
+    keys = []
+    for p in (previews_resp or {}).get("previews") or []:
+        key = p.get("key")
+        first = next((i.get("text") for i in p.get("items") or []
+                      if i.get("role") == _USER_ROLE and isinstance(i.get("text"), str)), None)
+        if key and key not in texts and first and _SUBAGENT_SPAWN_HEAD_RE.match(first):
+            keys.append(key)
+    return keys[:_SUBAGENT_LIST_CAP]
+
+
+def _first_user_task(messages) -> str | None:
+    """A child's first user message when the history shows it bare: 2026.12.15 `chat.history` of a CLI child keeps the
+    task alone, with no wrapped prompt in its projection. A message that is itself spawn context is not a task."""
+    for m in messages or []:
+        if m.get("role") != _USER_ROLE:
+            continue
+        text = "\n".join(_message_text_blocks(m)).strip()
+        return None if not text or _SUBAGENT_SPAWN_HEAD_RE.match(text) else text
+    return None
+
+
+async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
+    """{child key: task} for the children `_cut_spawn_keys` finds, from the child's own history (which shows the bare
+    task and keeps the wrapped prompt in its projection, as the drawer reads it). A child whose history is empty or
+    unreadable is left out; its title falls back to the parent's recorded spawn."""
+    keys = _cut_spawn_keys(previews_resp, texts)
+    if not keys:
+        return {}
+
+    async def one(key):
+        try:
+            messages, whole = await _read_child_history(conn, key, _CUT_PREVIEW_HISTORY_BYTES, all_pages=True)
+        except Exception as ex:  # noqa: BLE001
+            pipe_log(f"[status-action] child history (cut preview) failed: {ex}")
+            return key, None
+        # A read that did not reach the history's start has no first message: its oldest is a later turn.
+        return key, _spawn_task_of(messages) or (_first_user_task(messages) if whole else None)
+
+    return {k: t for k, t in await asyncio.gather(*(one(k) for k in keys)) if t}
 
 
 # ---------------------------------------------------------------------------
@@ -3141,16 +3192,21 @@ async def _drawer_parent(conn, session_row: dict, user_id) -> dict | None:
     return {"title": (row.get("label") or row.get("displayName") or "").strip() or key, "childKey": key}
 
 
-async def _previewed_task(conn, child_key: str) -> str | None:
+async def _previewed_task(conn, child_key: str, messages=None, whole=False) -> str | None:
     """The child's task from `sessions.preview`: 2026.10.5's `chat.history`
-    shows the bare task with no spawn envelope to find it by."""
+    shows the bare task with no spawn envelope to find it by. When the preview
+    is the spawn preamble cut before its task (2026.12.15, ELI-441), the task is
+    the first user message of a history read from its start."""
     try:
         resp = await conn.send_request("sessions.preview", dict(keys=[child_key], limit=20, maxChars=2000),
                                        timeout=5)
     except Exception as ex:
         pipe_log(f"[status-action] sessions.preview (drawer task) failed: {ex}")
         return None
-    return _subagent_task_texts(resp).get(child_key)
+    task = _subagent_task_texts(resp).get(child_key)
+    if task is None and whole and child_key in _cut_spawn_keys(resp, {}):
+        return _first_user_task(messages)
+    return task
 
 
 def _without_bare_task(items: list, task: str | None) -> list:
@@ -3171,7 +3227,8 @@ async def _latest_preview(conn, child_key: str) -> str | None:
         return None
     row = next((r for r in (resp or {}).get("sessions") or [] if r.get("key") == child_key), {})
     preview = row.get("lastMessagePreview")
-    return preview if isinstance(preview, str) and preview.strip() and not _is_spawn_message(preview) else None
+    return preview if isinstance(preview, str) and preview.strip() and not _is_spawn_message(preview) \
+        and not _SUBAGENT_SPAWN_HEAD_RE.match(preview) else None
 
 
 # The crab claw icon (ELI-231). A fixed gray stroke: Open WebUI draws it as an
@@ -3544,6 +3601,7 @@ class Action:
                 pipe_log(f"[status-action] sessions.preview (children) failed: {ex}")
                 return
             texts, newest = _subagent_previews(previews)
+            texts.update(await _cut_spawn_tasks(conn, previews, texts))
             task_texts.update({k: None for k in unread})
             task_texts.update(texts)
             latest.update({k: newest.get(k) for k in unread})
@@ -3738,6 +3796,8 @@ class Action:
             pipe_log(f"[status-action] sessions.preview (fold) failed: {ex}")
             previews, source = None, "action-own"
         texts, newest = _subagent_previews(previews)
+        if previews is not None:
+            texts.update(await _cut_spawn_tasks(conn, previews, texts))
         spawned = _subagent_tasks(dialog["session"])
         sent = {"tasks": [{**_subagent_row(r, texts.get(r["key"]) or spawned.get(r["key"]), newest.get(r["key"])),
                            "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, r["key"])}
@@ -4036,7 +4096,7 @@ class Action:
         parent = session_row.get("spawnedBy") or session_row.get("parentSessionKey")
         task_text = _spawn_task_of(messages) or _subagent_tasks(parent).get(child_key)
         if task_text is None:
-            task_text = await _previewed_task(conn, child_key)
+            task_text = await _previewed_task(conn, child_key, messages, whole)
         task = _subagent_row({"key": child_key, **session_row}, task_text)
         items, dropped = _cap_run_items(_without_bare_task(_drawer_run_items(messages), task_text), budget)
         claude_cli = (session_row.get("agentRuntime") or {}).get("id") == "claude-cli"
