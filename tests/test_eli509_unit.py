@@ -625,6 +625,18 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*spawned)
         self.assertEqual(seen, [(REPLY, "t1")])
 
+    async def test_retry_queue_reads_but_never_repeat_a_delivery(self):
+        owui = _Owui(self)
+        store = sys.modules["open_webui.models.chat_messages"].ChatMessages
+        for reads, attempts in (([OSError(), True, True], 1), ([True, OSError(), True], 1),
+                                ([OSError(), False], 0), ([OSError(), OSError()], 0)):
+            with self.subTest(reads=reads):
+                deliver = mock.AsyncMock(side_effect=OSError("delivery outcome unknown"))
+                with mock.patch.object(store, "has_queued_message", side_effect=reads), \
+                        mock.patch.object(owui.subagents, "process_pending_internal_messages", deliver):
+                    await ocp._answer_held_messages_now(CHAT, REPLY)
+                self.assertEqual(deliver.await_count, attempts)
+
     async def test_a_held_message_is_sent_with_its_replys_own_request_settings(self):
         """#1: as Open WebUI sends them (get_pending_run(metadata) of the reply's request):
         Controls' system prompt and variables, not the model alone."""

@@ -1163,7 +1163,7 @@ def _page_hooks_js(chat_id: str | None, auto_send: bool) -> str:
 
 
 def _auto_send_on(valves) -> bool:
-    return bool(getattr(valves, "AUTO_SEND_WHILE_RUNNING", True))
+    return bool(getattr(valves, "AUTO_SEND_WHILE_RUNNING", False))
 
 
 def _intent_query_js(chat_id: str) -> str:

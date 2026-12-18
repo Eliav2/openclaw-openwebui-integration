@@ -271,6 +271,7 @@ def test_an_ask_user_question_asked_with_no_tab_open_shows_when_the_chat_is_open
                     "the reply with the tool's answer", TURN_MS)
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_question_left_for_a_new_message_ends_its_reply(page):
     """ELI-200: with the question card open, a new message is sent instead
     of an answer. The card goes, the question stays in its reply as text,
@@ -848,8 +849,18 @@ def _ends_like_the_answer(page, token: str, run: str) -> None:
     assert "\U0001f9e0" not in shown, shown[-200:]
 
 
+@pytest.fixture
+def immediate_steering(token):
+    old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=True)
+    try:
+        yield
+    finally:
+        capture.pipe_valves(token, **old)
+
+
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_sent_while_a_reply_runs_is_in_the_chat_at_once(page, token):
-    """Sent while busy (AUTO_SEND_WHILE_RUNNING, on by default): the message
+    """Sent while busy (AUTO_SEND_WHILE_RUNNING explicitly on): the message
     shows in the chat right away, not in Open WebUI's queue above the
     composer, while the reply is still being written; that reply is not
     stopped and finishes, then the message gets its own answer."""
@@ -865,6 +876,7 @@ def test_a_message_sent_while_a_reply_runs_is_in_the_chat_at_once(page, token):
     _both_answered(page, token, run, "BROWSER_BUSY_ANSWER")
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_queued_behind_a_run_waits_out_a_socket_drop(page, token):
     """ELI-199: a message waits behind a run the Pipe keeps going in its own
     reply, and the Pipe's Gateway socket drops (1006, the Gateway itself
@@ -941,6 +953,7 @@ def test_send_now_on_a_queued_message_keeps_the_running_reply(page, token):
         capture.pipe_valves(token, **old)
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_sent_from_a_second_tab_keeps_the_running_reply(page, token):
     """A plain send from another tab (or the phone) on the same chat while
     tab A streams (ELI-210): the running reply goes on to its end, ends with
@@ -974,6 +987,7 @@ def _taken_over(page, token: str) -> None:
         time.sleep(0.2)
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole(page, token):
     """A tab that loads the chat while the Pipe's writer saves the running
     reply (ELI-340): its chat GET read the reply before the save and found no
@@ -1069,6 +1083,7 @@ def _says_where_its_message_went(page, index: int, note: str) -> None:
             _reload(page)
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_reply_interrupted_while_queued_says_its_message_went_with_the_next(page):
     """Send twice while a reply runs (ELI-188): the 2nd reply, waiting
     behind the run, is interrupted by the 3rd message, which takes its
@@ -1095,6 +1110,7 @@ def _user_texts(page) -> list:
     return page.evaluate("() => [...document.querySelectorAll('.user-message')].map(m => m.innerText.trim())")
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(page, token):
     """Three messages sent from three other tabs while a reply runs wait
     behind its run. Once it ends they go to the agent as one turn, in the
@@ -1155,6 +1171,7 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
     os.remove(gate)
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_stop_after_send_now_stops_the_run(page, token):
     """Stop after Send now (ELI-198): the running reply's run goes on in its
     message (the turn writer holds it) and the new message waits behind it.
@@ -1290,6 +1307,7 @@ def _reload_mid(page, reply: int, word: str, full: str) -> tuple:
     return before, after
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_reload_mid_reply_shows_the_answer_so_far_and_keeps_going(page, token):
     """Reload mid-reply: after the reload the reply shows the answer so far,
     from its first word, and keeps growing to its end, in one message. Twice:

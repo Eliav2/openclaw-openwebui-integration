@@ -1051,7 +1051,15 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
         from open_webui.models.chats import Chats
         from starlette.requests import Request
 
-        if not await ChatMessages.has_queued_message(chat_id, reply_id):
+        async def has_queued_message() -> bool:
+            # A transient read failure must not strand the queue. Delivery itself
+            # is never retried: the server may already have started the reply.
+            try:
+                return await ChatMessages.has_queued_message(chat_id, reply_id)
+            except Exception:
+                return await ChatMessages.has_queued_message(chat_id, reply_id)
+
+        if not await has_queued_message():
             return
         # A request still running in the chat answers them itself when it ends
         # (middleware.py background_tasks_handler): after it, only what it left.
@@ -1062,7 +1070,7 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
                 await asyncio.wait({task})
         chat = await Chats.get_chat_by_id(chat_id)
         reply = await Chats.get_message_by_id_and_message_id(chat_id, reply_id) or {}
-        if chat is None or not await ChatMessages.has_queued_message(chat_id, reply_id):
+        if chat is None or not await has_queued_message():
             return
         request = Request({"type": "http", "app": app, "method": "POST", "path": "/",
                            "headers": [], "query_string": b""})
@@ -12367,7 +12375,7 @@ def _page_hooks_js(chat_id: str | None, auto_send: bool) -> str:
 
 
 def _auto_send_on(valves) -> bool:
-    return bool(getattr(valves, "AUTO_SEND_WHILE_RUNNING", True))
+    return bool(getattr(valves, "AUTO_SEND_WHILE_RUNNING", False))
 
 
 def _intent_query_js(chat_id: str) -> str:
@@ -20045,13 +20053,10 @@ class Pipe:
                 "many seconds. 0 stops immediately, as before."
         )
         AUTO_SEND_WHILE_RUNNING: bool = Field(
-            default=True,
-            description="Recommended. A message you send while the agent is "
-                "working goes into the chat at once, instead of waiting in Open "
-                "WebUI's queue above the composer for you to click Send now. The "
-                "running reply is not stopped: the agent finishes its current "
-                "work, then answers your message. Off: Open WebUI queues it, "
-                "and it is sent when the reply ends or when you click Send now."
+            default=False,
+            description="By default Open WebUI's Enable Message Queue setting decides "
+                "whether a message waits. Turn this on to send queued messages "
+                "immediately to OpenClaw instead of waiting for the current reply."
         )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",

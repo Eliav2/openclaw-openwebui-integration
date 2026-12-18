@@ -80,9 +80,9 @@ Recommended: 10. Fallback only: the Pipe asks the page whether a cancel was Stop
 
 ### AUTO_SEND_WHILE_RUNNING
 
-Type: `bool`. Default: `True`.
+Type: `bool`. Default: `False`.
 
-Recommended. A message you send while the agent is working goes into the chat at once, instead of waiting in Open WebUI's queue above the composer for you to click Send now. The running reply is not stopped: the agent finishes its current work, then answers your message. Off: Open WebUI queues it, and it is sent when the reply ends or when you click Send now.
+By default Open WebUI's Enable Message Queue setting decides whether a message waits. Turn this on to send queued messages immediately to OpenClaw instead of waiting for the current reply.
 
 ### OWUI_BASE_URL
 

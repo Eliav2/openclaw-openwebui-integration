@@ -1045,7 +1045,15 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
         from open_webui.models.chats import Chats
         from starlette.requests import Request
 
-        if not await ChatMessages.has_queued_message(chat_id, reply_id):
+        async def has_queued_message() -> bool:
+            # A transient read failure must not strand the queue. Delivery itself
+            # is never retried: the server may already have started the reply.
+            try:
+                return await ChatMessages.has_queued_message(chat_id, reply_id)
+            except Exception:
+                return await ChatMessages.has_queued_message(chat_id, reply_id)
+
+        if not await has_queued_message():
             return
         # A request still running in the chat answers them itself when it ends
         # (middleware.py background_tasks_handler): after it, only what it left.
@@ -1056,7 +1064,7 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
                 await asyncio.wait({task})
         chat = await Chats.get_chat_by_id(chat_id)
         reply = await Chats.get_message_by_id_and_message_id(chat_id, reply_id) or {}
-        if chat is None or not await ChatMessages.has_queued_message(chat_id, reply_id):
+        if chat is None or not await has_queued_message():
             return
         request = Request({"type": "http", "app": app, "method": "POST", "path": "/",
                            "headers": [], "query_string": b""})

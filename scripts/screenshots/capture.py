@@ -1670,9 +1670,14 @@ class Scenes:
         raise RuntimeError(f"stored replies of {chat_id} do not match the page: {last}")
 
     def sent_mid_run(self, page: Page) -> None:
-        """A message sent while a tool runs (AUTO_SEND_WHILE_RUNNING, on by
-        default): it is in the chat at once, with no queue to click, while
-        the rebuild is still running; then both are answered."""
+        """Show immediate steering, independent of the installed queue setting."""
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
+        try:
+            self._capture_sent_mid_run(page)
+        finally:
+            pipe_valves(self.token, **old)
+
+    def _capture_sent_mid_run(self, page: Page) -> None:
         self._send_while_busy(page, "Cache rebuild")
         # The rebuild's card is still running in its own reply (ELI-158: not
         # marked done, not moved to the next reply).
@@ -1711,6 +1716,13 @@ class Scenes:
         wait behind it and go to the agent as one turn. The first two
         replies say their message went with the next; the last answers all
         three."""
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
+        try:
+            self._capture_queued_together(page, name)
+        finally:
+            pipe_valves(self.token, **old)
+
+    def _capture_queued_together(self, page: Page, name: str) -> None:
         new_chat(page)
         chat = send(page, "Rebuild the forecast cache.")
         wait_js(page, f"() => {{ const s = ({CARDS_STATE})(); return s && s.active >= 1; }}", "the running rebuild card")
