@@ -2008,7 +2008,7 @@ def _subagent_row(row, task_text=None, latest=None):
     run_error = _run_error_text(row.get("runError"))
     live = status in _LIVE_SUBAGENT_STATUSES
     preview = (row.get("lastMessagePreview") or latest) if live else latest
-    if _is_spawn_message(preview):
+    if preview and (_is_spawn_message(preview) or _SUBAGENT_SPAWN_HEAD_RE.match(preview)):
         # Just spawned: the newest message is still the task (ELI-119).
         preview = None
     return {
@@ -2431,7 +2431,7 @@ def _subagent_previews(previews_resp) -> tuple:
     latest = {}
     for p in (previews_resp or {}).get("previews") or []:
         texts = [i.get("text") for i in p.get("items") or [] if isinstance(i.get("text"), str) and i["text"].strip()]
-        if p.get("key") and texts and not _subagent_task_text(texts[-1]):
+        if p.get("key") and texts and not _subagent_task_text(texts[-1]) and not _SUBAGENT_SPAWN_HEAD_RE.match(texts[-1]):
             latest[p["key"]] = texts[-1].strip()
     return _subagent_task_texts(previews_resp), latest
 
@@ -2440,6 +2440,7 @@ def _subagent_previews(previews_resp) -> tuple:
 _SUBAGENT_SPAWN_HEAD_RE = re.compile(r"^\s*(?:<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\s*)?\[Subagent Context\]")
 # What the history read for a cut preview may cost: a child's whole history, oldest first, up to this many bytes.
 _CUT_PREVIEW_HISTORY_BYTES = 512 * 1024
+_USER_ROLE = "user"
 
 
 def _cut_spawn_keys(previews_resp, texts) -> list:
@@ -2449,10 +2450,21 @@ def _cut_spawn_keys(previews_resp, texts) -> list:
     for p in (previews_resp or {}).get("previews") or []:
         key = p.get("key")
         first = next((i.get("text") for i in p.get("items") or []
-                      if i.get("role") == "user" and isinstance(i.get("text"), str)), None)
+                      if i.get("role") == _USER_ROLE and isinstance(i.get("text"), str)), None)
         if key and key not in texts and first and _SUBAGENT_SPAWN_HEAD_RE.match(first):
             keys.append(key)
     return keys[:_SUBAGENT_LIST_CAP]
+
+
+def _first_user_task(messages) -> str | None:
+    """A child's first user message when the history shows it bare: 2026.12.15 `chat.history` of a CLI child keeps the
+    task alone, with no wrapped prompt in its projection. A message that is itself spawn context is not a task."""
+    for m in messages or []:
+        if m.get("role") != _USER_ROLE:
+            continue
+        text = "\n".join(_message_text_blocks(m)).strip()
+        return None if not text or _SUBAGENT_SPAWN_HEAD_RE.match(text) else text
+    return None
 
 
 async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
@@ -2469,7 +2481,7 @@ async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
         except Exception as ex:  # noqa: BLE001
             pipe_log(f"[status-action] child history (cut preview) failed: {ex}")
             return key, None
-        return key, _spawn_task_of(messages)
+        return key, _spawn_task_of(messages) or _first_user_task(messages)
 
     return {k: t for k, t in await asyncio.gather(*(one(k) for k in keys)) if t}
 

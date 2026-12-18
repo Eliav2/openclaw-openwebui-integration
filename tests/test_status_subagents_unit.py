@@ -136,6 +136,22 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
         calls, _emitted, data = await self._open(rows, previews, history=history)
         self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), ("Summarise Z.", "Summarise Z."))
 
+    async def test_a_cli_childs_bare_history_task_titles_a_cut_preview(self):
+        """Measured on a 2026.12.15 claude-cli child: chat.history is the bare task, with no wrapped prompt anywhere."""
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
+        history = {CHILD_A: [{"role": "user", "content": "Summarise Z.", "__openclaw": {"importedFrom": "claude-cli"}}]}
+        _calls, _emitted, data = await self._open(rows, previews, history=history)
+        self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), ("Summarise Z.", "Summarise Z."))
+
+    async def test_a_cut_preamble_is_not_the_rows_subtitle(self):
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
+        history = {CHILD_A: [{"role": "user", "content": "Summarise Z."}]}
+        _calls, _emitted, data = await self._open(rows, previews, history=history)
+        self.assertNotIn("Subagent Context", str(data["tasks"][0].get("progressSummary") or "")
+                         + str(data["tasks"][0].get("terminalSummary") or ""))
+
     async def test_a_cut_preview_with_no_history_still_lists_the_row_by_its_key(self):
         rows = [_child(CHILD_A, "running", startedAt=1000)]
         previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
