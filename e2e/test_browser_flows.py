@@ -33,6 +33,7 @@ import capture  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
 import card_marks  # noqa: E402
+import drawer_waits  # noqa: E402
 import fake_llm  # noqa: E402
 import record_texts  # noqa: E402
 import gateway_ctl  # noqa: E402
@@ -1916,7 +1917,7 @@ DRAWER_CLOSABLE = """() => {
   if (!hit || !close.contains(hit)) return 'close covered by ' + (hit ? hit.outerHTML.slice(0, 80) : null);
   const b = body.getBoundingClientRect();
   if (b.bottom > H) return 'task text runs off screen: bottom ' + b.bottom + ' > ' + H;
-  if (body.scrollHeight <= body.clientHeight) return 'task text does not scroll';
+  if (body.scrollHeight <= body.clientHeight) return 'task text does not scroll: ' + body.scrollHeight + ' vs ' + body.clientHeight + ', ' + body.textContent.length + ' characters';
   return 'ok';
 }"""
 
@@ -1942,6 +1943,9 @@ def test_a_long_task_shown_whole_keeps_the_drawer_closable(page, token, screen):
         view.locator('#openclaw-drawer-root [data-openclaw-more="task"]').click()
         _wait(view, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent === 'Show less'""",
               "the task shown whole", 10_000)
+        # The box first holds the spawn card's preview (300 characters), which does not scroll; the task replaces it.
+        _wait(view, drawer_waits.task_whole_js(fake_llm.LONG_SPAWN_TASK.splitlines()[-1]),
+              "the whole task in the drawer's box", 30_000)
         verdict = view.evaluate(DRAWER_CLOSABLE)
         assert verdict == "ok", verdict
         view.locator("#openclaw-drawer-root button", has_text=re.compile(r"^(×|‹ Back)$")).click()
