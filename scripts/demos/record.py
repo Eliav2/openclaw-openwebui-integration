@@ -377,12 +377,23 @@ STEPS = {"type", "send", "click", "wait", "wait_reply_done", "wait_children", "p
 async def new_page(browser, token: str) -> Page:
     """A desktop page, signed in, light theme, sidebar closed so the chat
     fills the frame, with the overlay in every document."""
+    entries = [{"name": "theme", "value": "light"}, {"name": "sidebar", "value": "false"}]
+    known = token in capture.LOGINS  # signed in through the form: a bare localStorage token is dropped (capture.LOGINS)
+    if not known:
+        entries.append({"name": "token", "value": token})
     ctx = await browser.new_context(
         viewport={"width": W, "height": H}, device_scale_factor=2, color_scheme="light",
         locale="en-US", timezone_id="UTC",
-        storage_state={"cookies": [], "origins": [{"origin": capture.BASE, "localStorage": [
-            {"name": "token", "value": token}, {"name": "theme", "value": "light"},
-            {"name": "sidebar", "value": "false"}]}]})
+        storage_state={"cookies": [], "origins": [{"origin": capture.BASE, "localStorage": entries}]})
+    if known:
+        email, password = capture.LOGINS[token]
+        door = await ctx.new_page()
+        await door.goto(capture.BASE + capture.AUTH_PATH)
+        await door.locator(capture.AUTH_EMAIL).fill(email)
+        await door.locator(capture.AUTH_PASSWORD).first.fill(password)
+        await door.locator(capture.AUTH_SUBMIT).first.click()
+        await door.wait_for_url(lambda url: capture.AUTH_PATH not in url, timeout=60_000)
+        await door.close()
     await ctx.add_init_script(OVERLAY)
     return await ctx.new_page()
 
