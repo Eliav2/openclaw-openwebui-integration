@@ -10444,6 +10444,44 @@ def _subagent_previews(previews_resp) -> tuple:
     return _subagent_task_texts(previews_resp), latest
 
 
+# A spawn message starts with its context lines; a preview that was cut keeps that start and loses the task.
+_SUBAGENT_SPAWN_HEAD_RE = re.compile(r"^\s*(?:<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\s*)?\[Subagent Context\]")
+# What the history read for a cut preview may cost: a child's whole history, oldest first, up to this many bytes.
+_CUT_PREVIEW_HISTORY_BYTES = 512 * 1024
+
+
+def _cut_spawn_keys(previews_resp, texts) -> list:
+    """Children whose preview starts with their spawn message but holds no task: sessions.preview returns at most
+    800 characters per item, and 2026.12.15's longer spawn preamble puts the task past them (ELI-441)."""
+    keys = []
+    for p in (previews_resp or {}).get("previews") or []:
+        key = p.get("key")
+        first = next((i.get("text") for i in p.get("items") or []
+                      if i.get("role") == "user" and isinstance(i.get("text"), str)), None)
+        if key and key not in texts and first and _SUBAGENT_SPAWN_HEAD_RE.match(first):
+            keys.append(key)
+    return keys[:_SUBAGENT_LIST_CAP]
+
+
+async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
+    """{child key: task} for the children `_cut_spawn_keys` finds, from the child's own history (which shows the bare
+    task and keeps the wrapped prompt in its projection, as the drawer reads it). A child whose history is empty or
+    unreadable is left out; its title falls back to the parent's recorded spawn."""
+    keys = _cut_spawn_keys(previews_resp, texts)
+    if not keys:
+        return {}
+
+    async def one(key):
+        try:
+            messages, _whole = await _read_child_history(conn, key, _CUT_PREVIEW_HISTORY_BYTES, all_pages=True)
+        except Exception as ex:  # noqa: BLE001
+            pipe_log(f"[status-action] child history (cut preview) failed: {ex}")
+            return key, None
+        return key, _spawn_task_of(messages)
+
+    return {k: t for k, t in await asyncio.gather(*(one(k) for k in keys)) if t}
+
+
 # ---------------------------------------------------------------------------
 # The Scheduled section: the automations bound to this chat, read-only.
 #
@@ -11552,6 +11590,7 @@ class Action:
                 pipe_log(f"[status-action] sessions.preview (children) failed: {ex}")
                 return
             texts, newest = _subagent_previews(previews)
+            texts.update(await _cut_spawn_tasks(conn, previews, texts))
             task_texts.update({k: None for k in unread})
             task_texts.update(texts)
             latest.update({k: newest.get(k) for k in unread})
@@ -11746,6 +11785,8 @@ class Action:
             pipe_log(f"[status-action] sessions.preview (fold) failed: {ex}")
             previews, source = None, "action-own"
         texts, newest = _subagent_previews(previews)
+        if previews is not None:
+            texts.update(await _cut_spawn_tasks(conn, previews, texts))
         spawned = _subagent_tasks(dialog["session"])
         sent = {"tasks": [{**_subagent_row(r, texts.get(r["key"]) or spawned.get(r["key"]), newest.get(r["key"])),
                            "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, r["key"])}

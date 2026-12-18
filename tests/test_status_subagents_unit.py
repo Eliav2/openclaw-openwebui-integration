@@ -31,10 +31,26 @@ WRAPPED_103 = ("<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n[Subagent Context] You 
                "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\nBegin. Execute the assigned task to completion.\n\n"
                "<<<END_OPENCLAW_INTERNAL_CONTEXT>>>")
 
+# 2026.12.15's spawn message: a longer preamble ("[Subagent Context]" note, "## Current Run", "## Session Context"), so the
+# standalone [Subagent Task] header sits past the 800 characters sessions.preview returns per item (ELI-441).
+WRAPPED_1215 = ("<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n[Subagent Context] You are running as a subagent (depth 1/2). "
+                "Complete the current [Subagent Task]; inherited conversation is background context, not your assignment.\n\n"
+                "[Subagent Context] This session may end once you finish; that is normal.\n\n## Current Run\nFinish: The final "
+                "reply returns to the requester as a completion event. If you stop with a question or a missing value, the "
+                "requester can answer it in this session when it may message this session and the session is kept after your "
+                "run.\n## Sub-Agent Spawning\nFollow each descendant's accepted completion mode; synthesize all required "
+                "results before your final reply.\n## Session Context\n- Label: none\n- Requester session: agent:main:openwebui-x.\n"
+                "- Your session: agent:main:subagent:aaaaaaaa-0000-0000-0000-000000000001.\n\n[Subagent Task]\n\n"
+                "<<<END_OPENCLAW_INTERNAL_CONTEXT>>>\n\nSummarise Z.\n\n<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n"
+                "Begin. Execute the assigned task to completion.\n\n<<<END_OPENCLAW_INTERNAL_CONTEXT>>>")
+PREVIEW_CAP = 800   # what sessions.preview returns per item, whatever maxChars asks (measured on 2026.12.13 and 12.15)
 
-def _list_rpc(rows, previews, calls):
+
+def _list_rpc(rows, previews, calls, history=None):
     async def send_request(method, params, timeout=5):
         calls.append((method, params))
+        if method == "chat.history" and history is not None:
+            return {"messages": history.get(params["sessionKey"], []), "hasMore": False}
         if method == "sessions.describe":
             return {"session": {"modelProvider": "anthropic", "model": "claude-sonnet-5"}}
         if method == "usage.status":
@@ -61,14 +77,14 @@ def _child(key, status, **kw):
 
 class SubagentListTests(unittest.IsolatedAsyncioTestCase):
 
-    async def _open(self, rows, previews, *, unfold=False):
+    async def _open(self, rows, previews, *, unfold=False, history=None):
         """Open the dialog (`unfold`: tap Subagents open); return RPCs, events, last fill."""
         calls, emitted, seen, agents = [], [], [], []
 
         emitter = RecordingEmitter(emitted)
 
         conn = mock.AsyncMock()
-        conn.send_request = mock.AsyncMock(side_effect=_list_rpc(rows, previews, calls))
+        conn.send_request = mock.AsyncMock(side_effect=_list_rpc(rows, previews, calls, history))
         real = openclaw_status_action._render_subagents_fill_js
         real_agents = openclaw_status_action._render_agents_fill_js
 
@@ -109,6 +125,29 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
         code = next(c for c in _emitted_codes(emitted)
                     if "getElementById('openclaw-status-section-subagents')" in c)
         self.assertIn("Research X and report.", code)
+
+    async def test_a_task_cut_off_by_the_preview_cap_is_read_from_the_childs_history(self):
+        """2026.12.15: the preview ends before the [Subagent Task] header, so the title came from nowhere and was the key."""
+        self.assertGreater(WRAPPED_1215.index("[Subagent Task]\n"), PREVIEW_CAP)
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
+        history = {CHILD_A: [{"role": "user", "content": [{"type": "text", "text": "Summarise Z."}],
+                              "__openclaw": {"modelPromptProjection": {"text": WRAPPED_1215}}}]}
+        calls, _emitted, data = await self._open(rows, previews, history=history)
+        self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), ("Summarise Z.", "Summarise Z."))
+
+    async def test_a_cut_preview_with_no_history_still_lists_the_row_by_its_key(self):
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
+        _calls, _emitted, data = await self._open(rows, previews, history={})
+        self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), (CHILD_A, None))
+
+    async def test_a_preview_that_holds_the_task_does_not_read_the_history(self):
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_103}]}
+        calls, _emitted, data = await self._open(rows, previews, history={})
+        self.assertEqual(data["tasks"][0]["title"], "Summarise Y.")
+        self.assertNotIn("chat.history", [m for m, _p in calls])
 
     async def test_the_newest_twenty_are_listed(self):
         rows = [_child(f"agent:main:subagent:{n:08d}-0000-0000-0000-000000000000", "done",
