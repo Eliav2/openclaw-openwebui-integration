@@ -698,16 +698,21 @@ def _numbered_attachments(attachments: list, *, combined: bool) -> list:
     return out
 
 
+# Codex emitCommentaryProgress uses progressText; answer_candidate carries it too but is not a preamble.
+_PREAMBLE_KIND = "preamble"
+
+
 def _item_assistant_text(data: dict) -> str:
     """Return visible assistant text carried by item/preamble events."""
     kind = str(data.get("kind", "")).strip().lower()
-    if kind not in ("assistant", "message", "output", "preamble"):
+    if kind not in ("assistant", "message", "output", _PREAMBLE_KIND):
         return ""
-    # `progressText`: the Codex harness's commentary (ELI-631), the others are the Claude/CLI shapes.
-    for key in ("delta", "text", "content", "message", "progressText"):
+    for key in ("delta", "text", "content", "message"):
         text = _coerce_text(data.get(key)).strip()
         if text:
             return text
+    if kind == _PREAMBLE_KIND:
+        return _coerce_text(data.get("progressText")).strip()
     return ""
 
 
@@ -1067,6 +1072,20 @@ def _tool_result_text(result) -> str:
     return "\n".join(lines)
 
 
+def _exec_nonzero_exit(name, result, text: str, replay_exit=None) -> bool:
+    """Codex may omit isError. Replay may also drop the structured exit code."""
+    if name not in ("exec", "gateway_exec"):
+        return False
+    details = result.get("details") if isinstance(result, dict) else None
+    if isinstance(details, dict) and type(details.get("exitCode")) is int:
+        return details["exitCode"] != 0
+    if type(replay_exit) is int:
+        return replay_exit != 0
+    return bool(re.search(r"(?:^|\n\n)\(Command exited with code [1-9][0-9]*\)\Z", text.rstrip()))
+
+
+# A late Codex abort after a steer belongs to a card in the preceding reply.
+_CODEX_TOOL_ABORT = "OpenClaw dynamic tool call aborted."
 TOOL_ERROR_MARK = "❌"
 # From OpenClaw 2026.12.7 a message steered into the run cuts short the tool the
 # agent waits on (a foreground command goes on in the background, a wait ends)
@@ -1418,6 +1437,7 @@ class _TurnRenderer:
         self._active_tool_names: dict[str, str] = {}
         self._tool_items: dict[str, dict] = {}
         self._tool_results: set[str] = set()
+        self._prior_open_calls: set[str] = set()
         # A new run continuing the message needs the message break; the
         # Gateway only inserts it inside one run.
         self.run_boundary = False
@@ -1450,9 +1470,18 @@ class _TurnRenderer:
         """The last item event's text, the baseline for the next one."""
         return self._last_item_text
 
+    def steer_baseline(self) -> dict:
+        """Carry unfinished call IDs across steers, never the call arguments."""
+        baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
+        if pending:
+            baseline["prior_open_calls"] = sorted(pending)
+        return baseline
+
     def seed(self, run_text: dict | None) -> None:
         """Take another reply's dedup baselines for the run it showed."""
         if run_text:
+            self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
             self._last_item_text = run_text.get("item", "")
 
@@ -1755,6 +1784,7 @@ class _TurnRenderer:
                 if tcid:
                     events.append(self.flush())
                     args_str = json.dumps(data.get("args", {}))
+                    self._prior_open_calls.discard(tcid)
                     self._active_tool_args[tcid] = args_str
                     self._active_tool_names[tcid] = name
                     card_name, card_args = _tool_card_view(*(_deferred_call_view(name, args_str)
@@ -1765,6 +1795,11 @@ class _TurnRenderer:
                     return events
                 result = data.get("result", {})
                 result_str = _tool_result_text(result)
+                if tcid in self._prior_open_calls:
+                    self._prior_open_calls.discard(tcid)
+                    if data.get("isError") is True and result_str.strip() == _CODEX_TOOL_ABORT:
+                        self._tool_results.add(tcid)
+                        return events
                 args_str = self._active_tool_args.pop(tcid, None) or json.dumps(
                     data.get("args", {})
                 )
@@ -1773,7 +1808,8 @@ class _TurnRenderer:
                 if deferred:
                     name, args_str = deferred
                     result_str = _deferred_call_result_text(result_str)
-                failed = (data.get("isError") is True
+                failed = ((data.get("isError") is True or _exec_nonzero_exit(
+                    name, result, result_str, data.get("replayExitCode")))
                           and not result_str.rstrip().endswith(TOOL_INTERRUPTED_BY_MESSAGE))
                 acknowledgment = _yield_acknowledgment(name, result_str, failed)
                 if acknowledgment is not None:
@@ -1888,7 +1924,7 @@ def _pump_baselines(pump) -> dict | None:
     for kind, item in list(pump.queue._queue):
         if kind == _PUMP_EVENT and item:
             shadow.feed(item)
-    return {"received": shadow.received, "stream": shadow.received, "item": shadow.last_item}
+    return shadow.steer_baseline()
 
 
 class _WriterQueue(_RunQueue):
@@ -3297,8 +3333,7 @@ class _GatewayConnection:
                 earlier = earlier and {k: earlier.get(k) for k in ("chat_id", "message_id", "request_task_id")} | {
                     "span_run": earlier.get("span_run") or run.run_id, "before": earlier.get("before") or []}
                 shadow = self._run_renderers.get(f"{sess}:{run.run_id}")
-                run_text = ({"received": shadow.received, "stream": shadow.received,
-                             "item": shadow.last_item} if shadow is not None else None)
+                run_text = shadow.steer_baseline() if shadow is not None else None
             for q in run.queues:
                 q.put_control({"type": _STEERED_MARKER_TYPE, "into": consumer.run_id})
             run.queues = list(consumer.queues)
@@ -3508,6 +3543,19 @@ class _GatewayConnection:
                 return
             self._pending_cancel_aborts.pop(session_key, None)
             entry["resolved"].set()
+            # A reload between Send now and the next request can orphan a
+            # completed reply. Preserve its buffered events in its own row.
+            queue = entry["queue"]
+            if entry.get("send_now") and entry["run_id"] and queue is not None and any(
+                    msg.get("type") == _PUMP_EVENT and payload.get("runId") == entry["run_id"]
+                    and payload.get("stream") == _STREAM_LIFECYCLE
+                    and (payload.get("data") or {}).get("phase") == _PHASE_END
+                    for msg in queue._queue if isinstance(msg, dict)
+                    for payload in (msg.get("payload") or {},)):
+                if self._keep_in_own_message(session_key, entry, finished=True):
+                    if entry["carried"]:
+                        _TURNS.end_unsent_replies(self, entry["waiting"], sent=False)
+                    return
             pipe_log(f"  no new message within {wait_s:g}s of the cancel: "
                      f"stopping run {str(entry['run_id'])[:20]}...")
             entry["release"]()
@@ -3533,13 +3581,14 @@ class _GatewayConnection:
             # would be overwritten by OWUI's own cancel handling.
             pipe_log(f"  cancel was a Send now: holding run {str(run_id)[:20]}... "
                      f"for the follow-up message (up to {hold_s:g}s)")
+            entry["send_now"] = True
             self._arm_parked_timer(session_key, entry, hold_s)
         else:
             pipe_log("  cancel intent unknown (no page hook or no answer): "
                      "keeping the fallback window")
         entry["resolved"].set()
 
-    def _keep_in_own_message(self, session_key: str, entry: dict) -> bool:
+    def _keep_in_own_message(self, session_key: str, entry: dict, *, finished: bool = False) -> bool:
         """Hand a parked run to a turn writer in the message it was cancelled
         in, with the buffered events (ELI-158). False with no message or run."""
         reply, run_id, queue = entry.get("reply"), entry["run_id"], entry["queue"]
@@ -3550,7 +3599,7 @@ class _GatewayConnection:
         # Undo parking's delivered mark so events reach the writer.
         delivered = self._delivered_live.pop(f"{session_key}:{run_id}", None)
         if not _TURNS.hand_over(self, session_key, run_id,
-                                reply={**reply, "events": events, "no_resume": True}):
+                                reply={**reply, "events": events, "no_resume": True, "finished": finished}):
             for m in taken:
                 queue.put_control(m)
             if delivered is not None:
@@ -4287,7 +4336,8 @@ def _history_events(messages: list):
         role = message.get("role")
         if role == "toolResult" and message.get("toolCallId"):
             yield _history_tool_result(message["toolCallId"], message.get("toolName"),
-                                       message.get("content"), message.get("isError"))
+                                       message.get("content"), message.get("isError"),
+                                       message.get("details"))
             continue
         if _is_closing_message(message):
             closing = ((_history_item(message) or {}).get("text") or "").strip()
@@ -4330,15 +4380,18 @@ def _history_events(messages: list):
                     "toolCallId": block["id"], "args": block.get("arguments") or {}}}
             elif kind == "tool_result" and block.get("tool_use_id"):
                 yield _history_tool_result(block["tool_use_id"], block.get("name"),
-                                           block.get("content"), block.get("is_error"))
+                                           block.get("content"), block.get("is_error"),
+                                           block.get("details"))
         # More text after a native reply ended answers a steered message (ELI-271).
         reply_ended = reply_ended or bool(_run_closed_by(message))
 
 
-def _history_tool_result(tool_call_id: str, name, content, is_error) -> dict:
+def _history_tool_result(tool_call_id: str, name, content, is_error, details=None) -> dict:
+    code = details.get("exitCode") if isinstance(details, dict) else None
     return {"stream": "tool", "data": {
         "phase": "result", "name": name or "", "toolCallId": tool_call_id,
-        "result": "" if content is None else content, "isError": is_error is True}}
+        "result": "" if content is None else content, "isError": is_error is True,
+        **({"replayExitCode": code} if type(code) is int else {})}}
 
 
 def _message_boundary_separator(previous: str, nxt: str) -> str:

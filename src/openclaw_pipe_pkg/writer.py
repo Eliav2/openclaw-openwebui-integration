@@ -2071,8 +2071,7 @@ class _TurnWriter:
 
     def steered_away(self) -> dict:
         """Dedup baselines of M's run, for the steered message's reply."""
-        return {"received": self.renderer.received, "stream": self.renderer.received,
-                "item": self.renderer.last_item}
+        return self.renderer.steer_baseline()
 
     async def finalize(self, note: str | None = None, stopped: bool = False,
                        steered: bool = False) -> None:
@@ -2809,6 +2808,9 @@ def _hand_over_run(conn: "_GatewayConnection", session_key: str, run_id: str, *,
             pump.queue.put_nowait(("event", payload))
             pump.started = pump.started or not (payload.get("state") == "final"
                                                 and not payload.get("message"))
+        if reply.get("finished"):
+            # The parked queue already saw lifecycle end; no later idle push is guaranteed.
+            pump.queue.put_nowait((_PUMP_SETTLED, None))
     if target and target.get("span_run") not in (None, run_id):
         # A steered reply keeps its own span and the replies before it (`_steer`).
         pump.span_run, pump.steered_before = target["span_run"], list(target.get("before") or [])
