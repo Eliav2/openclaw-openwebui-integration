@@ -1716,6 +1716,13 @@ class Scenes:
         wait behind it and go to the agent as one turn. The first two
         replies say their message went with the next; the last answers all
         three."""
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
+        try:
+            self._capture_queued_together(page, name)
+        finally:
+            pipe_valves(self.token, **old)
+
+    def _capture_queued_together(self, page: Page, name: str) -> None:
         new_chat(page)
         chat = send(page, "Rebuild the forecast cache.")
         wait_js(page, f"() => {{ const s = ({CARDS_STATE})(); return s && s.active >= 1; }}", "the running rebuild card")

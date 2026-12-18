@@ -1032,9 +1032,6 @@ def _answer_held_on_send_now(chat_id: str, reply_id: str) -> None:
     spawn_background(_answer_held_messages_now(chat_id, reply_id, idle=True))
 
 
-_HELD_READ_RETRY_S = 0.25  # One backoff before retrying a queue read.
-
-
 async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = False) -> None:
     app = getattr(sys.modules.get("open_webui.main"), "app", None)
     if app is None:
@@ -1054,7 +1051,6 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
             try:
                 return await ChatMessages.has_queued_message(chat_id, reply_id)
             except Exception:
-                await asyncio.sleep(_HELD_READ_RETRY_S)
                 return await ChatMessages.has_queued_message(chat_id, reply_id)
 
         if not await has_queued_message():
