@@ -1307,6 +1307,7 @@ def _reload_mid(page, reply: int, word: str, full: str) -> tuple:
     return before, after
 
 
+@pytest.mark.usefixtures("immediate_steering")
 def test_a_reload_mid_reply_shows_the_answer_so_far_and_keeps_going(page, token):
     """Reload mid-reply: after the reload the reply shows the answer so far,
     from its first word, and keeps growing to its end, in one message. Twice:
