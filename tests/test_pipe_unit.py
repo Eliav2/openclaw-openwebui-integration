@@ -11085,7 +11085,7 @@ class TurnWriterEndTests(_TurnWriterCase):
     async def test_the_writer_installs_the_page_intent_hook_when_it_opens_m(self):
         await self.opened_writer()
         codes = [e["data"]["code"] for e in self.owui.events("execute")]
-        self.assertTrue(any(_INTENT_HOOK_JS in c and 'window.__ocAutoSend["c1"] = true' in c
+        self.assertTrue(any(_INTENT_HOOK_JS in c and 'window.__ocAutoSend["c1"] = false' in c
                             for c in codes), codes)
 
     async def test_a_stopped_reply_is_marked_before_its_done_save(self):
@@ -13973,11 +13973,11 @@ class AutoSendHookTests(unittest.TestCase):
         got = self.run_page({"chat-1": True}, [["user", "u1"], ["queue"]], path="/c/chat-2")
         self.assertEqual(got["clicks"], [])
 
-    def test_the_valve_defaults_on(self):
-        self.assertIs(openclaw_pipe.Pipe.Valves().AUTO_SEND_WHILE_RUNNING, True)
-        self.assertIs(openclaw_pipe._auto_send_on(types.SimpleNamespace()), True)
+    def test_queue_is_native_by_default_and_steering_requires_opt_in(self):
+        self.assertIs(openclaw_pipe.Pipe.Valves().AUTO_SEND_WHILE_RUNNING, False)
+        self.assertIs(openclaw_pipe._auto_send_on(types.SimpleNamespace()), False)
         self.assertIs(openclaw_pipe._auto_send_on(
-            types.SimpleNamespace(AUTO_SEND_WHILE_RUNNING=False)), False)
+            types.SimpleNamespace(AUTO_SEND_WHILE_RUNNING=True)), True)
 
 
 class RunSpanTests(unittest.TestCase):
