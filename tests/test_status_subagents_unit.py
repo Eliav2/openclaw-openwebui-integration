@@ -50,7 +50,9 @@ def _list_rpc(rows, previews, calls, history=None):
     async def send_request(method, params, timeout=5):
         calls.append((method, params))
         if method == "chat.history" and history is not None:
-            return {"messages": history.get(params["sessionKey"], []), "hasMore": False}
+            got = history.get(params["sessionKey"], [])
+            # A dict is one page of a history read newest first: {"messages": [...], "hasMore": True}.
+            return got if isinstance(got, dict) else {"messages": got, "hasMore": False}
         if method == "sessions.describe":
             return {"session": {"modelProvider": "anthropic", "model": "claude-sonnet-5"}}
         if method == "usage.status":
@@ -143,6 +145,15 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
         history = {CHILD_A: [{"role": "user", "content": "Summarise Z.", "__openclaw": {"importedFrom": "claude-cli"}}]}
         _calls, _emitted, data = await self._open(rows, previews, history=history)
         self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), ("Summarise Z.", "Summarise Z."))
+
+    async def test_a_partial_history_read_never_takes_a_later_turn_as_the_task(self):
+        """W8 probe: a newest-first read that stops before the history's start holds a mid-run steer as its oldest
+        user message; that is not the task."""
+        rows = [_child(CHILD_A, "running", startedAt=1000)]
+        previews = {CHILD_A: [{"role": "user", "text": WRAPPED_1215[:PREVIEW_CAP] + "..."}]}
+        history = {CHILD_A: {"messages": [{"role": "user", "content": "STEER: also check the logs"}], "hasMore": True}}
+        _calls, _emitted, data = await self._open(rows, previews, history=history)
+        self.assertEqual((data["tasks"][0]["title"], data["tasks"][0]["task"]), (CHILD_A, None))
 
     async def test_a_cut_preamble_is_not_the_rows_subtitle(self):
         rows = [_child(CHILD_A, "running", startedAt=1000)]

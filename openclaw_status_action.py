@@ -10485,11 +10485,12 @@ async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
 
     async def one(key):
         try:
-            messages, _whole = await _read_child_history(conn, key, _CUT_PREVIEW_HISTORY_BYTES, all_pages=True)
+            messages, whole = await _read_child_history(conn, key, _CUT_PREVIEW_HISTORY_BYTES, all_pages=True)
         except Exception as ex:  # noqa: BLE001
             pipe_log(f"[status-action] child history (cut preview) failed: {ex}")
             return key, None
-        return key, _spawn_task_of(messages) or _first_user_task(messages)
+        # A read that did not reach the history's start has no first message: its oldest is a later turn.
+        return key, _spawn_task_of(messages) or (_first_user_task(messages) if whole else None)
 
     return {k: t for k, t in await asyncio.gather(*(one(k) for k in keys)) if t}
 
