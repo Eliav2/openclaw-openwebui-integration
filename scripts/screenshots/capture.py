@@ -77,10 +77,26 @@ def api(method: str, path: str, body=None, token: str | None = None):
         raise RuntimeError(f"{method} {path}: HTTP {exc.code} {exc.read().decode()[:500]}") from None
 
 
+# The accounts this run signed in through the API: token -> (email, password). Open WebUI 0.14.2 keeps a browser's session in an
+# HTTP-only cookie and, on load, drops a token that was only written into localStorage; a browser for one of these tokens signs
+# in through the form instead (`new_session_context`).
+LOGINS: dict[str, tuple[str, str]] = {}
+AUTH_EMAIL, AUTH_PASSWORD, AUTH_SUBMIT = "#email", "input[type=password]", "button[type=submit]"
+
+
+def remember_login(token: str, email: str, password: str) -> None:
+    LOGINS[token] = (email, password)
+
+
+def sign_in(email: str, password: str) -> str:
+    """The API token of an account, remembered so a browser can sign in as it."""
+    token = api("POST", "/api/v1/auths/signin", {"email": email, "password": password})["token"]
+    remember_login(token, email, password)
+    return token
+
+
 def signin() -> str:
-    got = api("POST", "/api/v1/auths/signin", {
-        "email": os.environ["OWUI_EMAIL"], "password": os.environ["OWUI_PASSWORD"]})
-    return got["token"]
+    return sign_in(os.environ["OWUI_EMAIL"], os.environ["OWUI_PASSWORD"])
 
 
 # Where Open WebUI keeps its task models' config: 0.14.0 moved it from tasks to system_model
@@ -403,17 +419,41 @@ def open_fold(page: Page, name: str) -> None:
 
 # ── Page helpers ────────────────────────────────────────────────────
 
+def sign_in_through_form(page: Page, token: str) -> None:
+    """Sign the page in as the account behind `token` on the sign-in page, the way a person does."""
+    email, password = LOGINS[token]
+    page.goto(BASE + "/auth", timeout=180_000)
+    page.locator(AUTH_EMAIL).fill(email)
+    page.locator(AUTH_PASSWORD).first.fill(password)
+    page.locator(AUTH_SUBMIT).first.click()
+    page.wait_for_url(lambda url: "/auth" not in url, timeout=60_000)
+
+
+def new_session_context(browser, token: str, stored=(), **options):
+    """A context signed in as the account behind `token`, in the light theme; `stored` are more localStorage entries
+    (`{"name": ..., "value": ...}`). An account this run signed in itself goes through the form, so the context holds
+    the session cookie; a bare token is written into the context's storage before any page loads (writing it from a
+    loaded /auth page raced that page's own boot, which read the token, lost its session request to the next
+    navigation and removed it)."""
+    entries = [{"name": "theme", "value": "light"}, *stored]
+    known = token in LOGINS
+    if not known:
+        entries.append({"name": "token", "value": token})
+    ctx = browser.new_context(color_scheme="light", timezone_id="UTC",
+                              storage_state={"cookies": [], "origins": [{"origin": BASE, "localStorage": entries}]},
+                              **options)
+    if known:
+        door = ctx.new_page()
+        sign_in_through_form(door, token)
+        door.close()
+    return ctx
+
+
 def signed_in_page(browser, token: str, device: dict, ui_locale: str | None = None) -> Page:
     """A page in a new context that starts signed in, in the light theme.
-    The token is in the context's storage before any page loads: writing it
-    from a loaded /auth page raced that page's own boot, which read the
-    token, lost its session request to the next navigation and removed it.
     `ui_locale` (`he-IL`) is Open WebUI's UI language, which it keeps in the browser."""
-    stored = [{"name": "token", "value": token}, {"name": "theme", "value": "light"}]
-    if ui_locale:
-        stored.append({"name": "locale", "value": ui_locale})
-    ctx = browser.new_context(**device, locale=ui_locale or "en-US", timezone_id="UTC", color_scheme="light",
-                              storage_state={"cookies": [], "origins": [{"origin": BASE, "localStorage": stored}]})
+    stored = [{"name": "locale", "value": ui_locale}] if ui_locale else []
+    ctx = new_session_context(browser, token, stored, **device, locale=ui_locale or "en-US")
     page = ctx.new_page()
     page.goto(BASE + "/")
     page.wait_for_selector("#chat-input", timeout=60_000)
@@ -1905,7 +1945,7 @@ class Scenes:
                                                   "role": "user"}, self.token)
             except RuntimeError:
                 pass  # there from an earlier run
-            dana = api("POST", "/api/v1/auths/signin", {"email": email, "password": password})["token"]
+            dana = sign_in(email, password)
             grants = [{"principal_type": "user", "principal_id": "*", "permission": p} for p in ("read", "write")]
             cid = api("POST", "/api/v1/channels/create", {"name": "weekend-trip", "access_grants": grants},
                       self.token)["id"]

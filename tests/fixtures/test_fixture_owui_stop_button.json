@@ -1,29 +1,33 @@
 {
- "owui_version": null,
+ "owui_version": "0.14.3",
  "templates": [
   {
-   "chunk": "_app/immutable/chunks/CIAt-S_c.js",
-   "template": "<button type=\"button\"> </button>"
-  },
-  {
-   "chunk": "_app/immutable/chunks/D8frdpU6.js",
-   "template": "<button type=\"button\"><!> </button>"
-  },
-  {
-   "chunk": "_app/immutable/chunks/D8frdpU6.js",
+   "chunk": "_app/immutable/chunks/BAQMd_Rp.js",
    "template": "<button class=\"bg-base-0 hover:bg-base-100 text-base-800 dark:bg-base-700 dark:text-base-0 dark:hover:bg-base-800 transition rounded-full p-[0.3125rem]\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\" class=\"size-5\"><path fill-rule=\"evenodd\" d=\"M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm6-2.438c0-.724.588-1.312 1.313-1.312h4.874c.725 0 1.313.588 1.313 1.313v4.874c0 .725-.588 1.313-1.313 1.313H9.564a1.312 1.312 0 01-1.313-1.313V9.564z\" clip-rule=\"evenodd\"></path></svg></button>"
   },
   {
-   "chunk": "_app/immutable/chunks/D8frdpU6.js",
+   "chunk": "_app/immutable/chunks/CGCpq0Eg.js",
+   "template": "<button class=\"shrink-0 text-base-500 hover:text-base-900 dark:hover:text-base-100\" type=\"button\"> </button>"
+  },
+  {
+   "chunk": "_app/immutable/chunks/C_pbhnCi.js",
+   "template": "<button class=\"nb-btn text-[0.6rem] svelte-1wcdx53\"> </button> <button class=\"nb-btn text-[0.6rem] svelte-1wcdx53\"> </button>"
+  },
+  {
+   "chunk": "_app/immutable/chunks/DCvcSbur.js",
+   "template": "<button type=\"button\"><!> </button>"
+  },
+  {
+   "chunk": "_app/immutable/chunks/DCvcSbur.js",
    "template": "<button type=\"button\" class=\"shrink-0 hover:text-base-900 dark:hover:text-base-100\"> </button>"
   },
   {
-   "chunk": "_app/immutable/chunks/D8frdpU6.js",
+   "chunk": "_app/immutable/chunks/DCvcSbur.js",
    "template": "<button type=\"button\" class=\"p-3 rounded-full bg-base-50 dark:bg-base-900\"><svg class=\"size-5\" viewBox=\"0 0 20 20\" fill=\"currentColor\" aria-hidden=\"true\"><rect x=\"4\" y=\"4\" width=\"12\" height=\"12\" rx=\"2\"></rect></svg></button>"
   },
   {
-   "chunk": "_app/immutable/chunks/BbhKOYGU.js",
-   "template": "<button class=\"nb-btn text-[0.6rem] svelte-1wcdx53\"> </button> <button class=\"nb-btn text-[0.6rem] svelte-1wcdx53\"> </button>"
+   "chunk": "_app/immutable/chunks/DarNc2dc.js",
+   "template": "<button type=\"button\"> </button>"
   }
  ]
 }

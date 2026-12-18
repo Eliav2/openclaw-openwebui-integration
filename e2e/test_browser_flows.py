@@ -519,11 +519,8 @@ RECORD_MESSAGE_TEXTS = """(() => {
 def test_a_hebrew_ui_shows_the_pipes_status_lines_in_hebrew(page, token):
     """A user whose Open WebUI speaks Hebrew (ELI-512): the Pipe's status line while the reply works is
     Hebrew, on a phone, and no English status of the Pipe shows at any point of the turn."""
-    ctx = page.context.browser.new_context(
-        **capture.PHONE, locale="he-IL", timezone_id="UTC", color_scheme="light",
-        storage_state={"cookies": [], "origins": [{"origin": capture.BASE, "localStorage": [
-            {"name": "token", "value": token}, {"name": "theme", "value": "light"},
-            {"name": "locale", "value": "he-IL"}]}]})
+    ctx = capture.new_session_context(page.context.browser, token, [{"name": "locale", "value": "he-IL"}],
+                                      **capture.PHONE, locale="he-IL")
     try:
         he = ctx.new_page()
         he.add_init_script(RECORD_MESSAGE_TEXTS)
@@ -608,11 +605,8 @@ def test_a_hebrew_stopped_card_keeps_its_hebrew_label(page, token):
     so a stopped card reads as a finished one does, in Hebrew, after a reload too."""
     hold_token = f"hestop{os.getpid()}_{len(_fake_llm_requests())}"
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
-    ctx = page.context.browser.new_context(
-        **capture.PHONE, locale="he-IL", timezone_id="UTC", color_scheme="light",
-        storage_state={"cookies": [], "origins": [{"origin": capture.BASE, "localStorage": [
-            {"name": "token", "value": token}, {"name": "theme", "value": "light"},
-            {"name": "locale", "value": "he-IL"}]}]})
+    ctx = capture.new_session_context(page.context.browser, token, [{"name": "locale", "value": "he-IL"}],
+                                      **capture.PHONE, locale="he-IL")
     try:
         he = ctx.new_page()
         capture.new_chat(he)
@@ -651,7 +645,7 @@ def _new_user_token(token: str) -> str:
     email, password = f"guest-{uuid.uuid4().hex[:8]}@e2e.invalid", uuid.uuid4().hex
     capture.api("POST", "/api/v1/auths/add", {"name": "E2E Guest", "email": email, "password": password,
                                               "role": "admin"}, token)
-    return capture.api("POST", "/api/v1/auths/signin", {"email": email, "password": password})["token"]
+    return capture.sign_in(email, password)
 
 
 THINKING_DONE = "Thought for"   # Open WebUI's header of a finished reasoning block
