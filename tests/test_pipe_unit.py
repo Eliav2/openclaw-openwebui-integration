@@ -19147,6 +19147,39 @@ class MidRunSteeringTests(_TurnCase):
         self.assertEqual(out_b.strip(), "Stopped. banana")
         self.assertNotIn(f"{self.SK}:{self.R2}", self.conn._consumers, "its lone final retired it")
 
+    async def test_explicit_steer_keeps_stream_in_original_reply(self):
+        self.conn.gateway_version = "2026.10.10"
+        gen_a, first_a = await self._running_first_reply()
+        def tool(key, phase):
+            return {"event": "agent", "payload": {
+                "sessionKey": self.SK, "runId": self.R1, "stream": "tool",
+                "data": {"name": "exec", "phase": phase, "toolCallId": key,
+                         "result": "ok"}}}
+
+        await self._dispatch(tool("a", "start"), tool("b", "start"))
+        gen_b = self.pipe._pipe_impl(
+            {"model": "openclaw_gateway.default",
+             "messages": [{"role": "user", "content": "add tomatoes"}]},
+            None, __metadata__={"chat_id": self.CHAT, "user_id": "u1", "message_id": "m2",
+                                "session_id": "openclaw-steer:" + self.CHAT})
+        first_b = asyncio.ensure_future(gen_b.__anext__())
+        await self._spin()
+        self.assertEqual(len(self.sent), 1)
+        await self._dispatch(tool("a", "result"))
+        self.assertEqual(len(self.sent), 1)
+        await self._dispatch(tool("b", "result"))
+        await self._until_registered(self.R2)
+        await self._dispatch(self._commit(self.R2, "add tomatoes", into=self.R1),
+                             self._final(self.R2), self._delta(self.R1, "\n\nAdded."),
+                             self._lifecycle(self.R1, "end"))
+        self.active = False
+        await self._dispatch(self._final(self.R1, "ROUND 1\n\nAdded."))
+        out_a, _ = await self._collect(first_a, gen_a)
+        out_b, _ = await self._collect(first_b, gen_b)
+        self.assertIn("Added.", out_a)
+        self.assertNotIn("Added.", out_b)
+        self.assertIn("already running", out_b)
+
     async def test_a_steered_reply_reads_as_working_until_its_answer(self):
         """A steered reply reads as working until its answer's first text."""
         self.conn.gateway_version = "2026.10.10"

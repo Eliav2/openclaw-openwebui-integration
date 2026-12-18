@@ -157,6 +157,8 @@ Valve: [`SEND_STOP_ON_CANCEL`](../configuration.md#send_stop_on_cancel) (on).
 
 ## Send now
 
+With the optional OpenClaw Steer endpoint in a compatible WebUI build, selecting a confirmed queued text sends it without cancelling the running reply. The original reply keeps its tool cards and output; the steering message receives an acknowledgement. Stock WebUI still uses the cancellation path below.
+
 Open WebUI implements "Send now" on a queued message (and sending while a reply runs with its message queue off) as a Stop followed by the new message. Both reach the server as the same cancel, and the queue lives only in the browser, so the server cannot tell them apart. Aborting on that cancel would kill the running reply and every sub-agent it spawned.
 
 <img src="../img/demos/send-now.gif" alt="A second message sent while a reply runs waits in Open WebUI's queue; Send now posts it at once, marked queued until the first reply finishes, and then it gets its own reply" width="800">

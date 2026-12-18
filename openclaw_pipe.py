@@ -8525,6 +8525,11 @@ class _GatewayConnection:
         consumer = self._consumers.get(f"{session_key}:{run_id}")
         return consumer is not None and not (consumer.ended or consumer.steered)
 
+    def tool_in_flight(self, session_key: str) -> bool:
+        return any(renderer and renderer._active_tool_names
+                   for run in self.live_runs(session_key)
+                   for renderer in [self._run_renderers.get(f"{session_key}:{run}")])
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.
@@ -8587,7 +8592,10 @@ class _GatewayConnection:
             _renderer = self._run_renderers.get(f"{_evt_sess}:{_evt_run}")
             if _renderer is not None:
                 try:
+                    had_tools = bool(_renderer._active_tool_names)
                     _renderer.feed(payload)
+                    if had_tools and not _renderer._active_tool_names:
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -8697,12 +8705,21 @@ class _GatewayConnection:
             return None
         return _Consumer(session_key=session_key, run_id=run_id, queues=[_WriterQueue(pump)])
 
+    def remember_steer(self, sess: str, run_id: str) -> None:
+        """Do not split this run again on a late commit or message-less final."""
+        self._steered_messages[f"{sess}:{run_id}"] = None
+        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
+            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
+                self._steered_messages.pop(stale, None)
+
     def _steer(self, consumer: _Consumer, into: str | None = None) -> bool:
         """Send the session's active run's events from here on to the reply of
         `consumer`'s message, which was steered into it. The previous reply
         ends at this point; the steered one gets the run and its dedup
         baselines. False with no single active run, or not `into`."""
         sess = consumer.session_key
+        if f"{sess}:{consumer.run_id}" in self._steered_messages:
+            return False
         active = [c for c in self._consumers.values()
                   if c.session_key == sess and c is not consumer and c.started
                   and not (c.ended or c.steered)]
@@ -8755,10 +8772,7 @@ class _GatewayConnection:
         else:
             return False
         consumer.steered, consumer.steered_into = True, run_id
-        self._steered_messages[f"{sess}:{consumer.run_id}"] = None
-        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
-            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
-                self._steered_messages.pop(stale, None)
+        self.remember_steer(sess, consumer.run_id)
         if earlier and _feeds_writer(consumer):
             # The next steer into this run carries the replies before it.
             chain = dict(earlier)
@@ -20939,8 +20953,12 @@ class _PipeTurn:
         self.adopted_queue = None
         self.adopted_run_text = None
         own_task_id = _owui_request_run_id(self.__metadata__)
+        # Display hint only; ordinary chat.send authorization and routing still apply.
+        self.explicit_steer = bool(self.owui_origin_chat_id and not self.channel_id and
+                                   (self.__metadata__ or {}).get("session_id") ==
+                                   f"openclaw-steer:{self.owui_origin_chat_id}")
         if (self.owui_origin_chat_id and not self.channel_id
-                and _owui_sends_mid_run(self.owui_origin_chat_id)
+                and not self.explicit_steer and _owui_sends_mid_run(self.owui_origin_chat_id)
                 and await _sent_from_a_page(self.__metadata__, self.owui_origin_user_id)):
             # From Open WebUI 0.13.4 a page sends this with no Send now cancelling the
             # running reply first: end it as one, so it is parked for this claim like on
@@ -21278,6 +21296,8 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
+                    if self.explicit_steer and self.conn.tool_in_flight(self.session_key):
+                        return True  # last result wakes the session waiter
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False
@@ -21339,7 +21359,14 @@ class _PipeTurn:
                     yield self.pending_clamp_note
             # Listen before sending: early events with no consumer would go to
             # the turn writer, which would take over the message mid-stream.
-            self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
+            def register(run_id):
+                if self.explicit_steer:
+                    # Keep the original stream and its tool cards together. The
+                    # steer receives only its own acknowledgement (either event order).
+                    self.conn.remember_steer(self.session_key, run_id)
+                return self.conn.register_consumer(self.session_key, run_id)
+
+            self.queue = register(idempotency_key)
             self.conn.sent_settings[self.session_key] = (self.model_override, self.requested_thinking)
             send_params = self._chat_send_params(
                 message=_with_system_note(self.system_note,
@@ -21364,7 +21391,7 @@ class _PipeTurn:
                         # more under a new key, which runs it once. A second refusal is shown.
                         self.conn.unregister_consumer(self.session_key, idempotency_key, queue=self.queue)
                         idempotency_key = new_run_key(fresh=True)
-                        self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
+                        self.queue = register(idempotency_key)
                         pipe_log(f"  chat.send: {ex}; sending once more as {idempotency_key}")
                         send_params = {**send_params, "idempotencyKey": idempotency_key}
             except asyncio.TimeoutError:
@@ -21392,7 +21419,7 @@ class _PipeTurn:
                 await _pending_delivered(self.owui_origin_chat_id, reply_id, proc=_pending_process_token())
             if self.our_run_id != idempotency_key:
                 self.conn.unregister_consumer(self.session_key, idempotency_key, queue=self.queue)
-                self.queue = self.conn.register_consumer(self.session_key, self.our_run_id)
+                self.queue = register(self.our_run_id)
             self.sent_texts = list(self.turn.unsent)
             self.sent_attachments = list(self.turn.attachments)
             self.conn.note_reply_sent(self.session_key, reply_id, self.our_run_id,

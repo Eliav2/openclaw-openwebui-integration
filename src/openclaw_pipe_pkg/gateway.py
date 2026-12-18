@@ -3128,6 +3128,11 @@ class _GatewayConnection:
         consumer = self._consumers.get(f"{session_key}:{run_id}")
         return consumer is not None and not (consumer.ended or consumer.steered)
 
+    def tool_in_flight(self, session_key: str) -> bool:
+        return any(renderer and renderer._active_tool_names
+                   for run in self.live_runs(session_key)
+                   for renderer in [self._run_renderers.get(f"{session_key}:{run}")])
+
     def live_runs(self, session_key: str) -> set:
         """The session's runs whose events have started and not ended."""
         # Started only: a message waiting to be steered has a consumer too.
@@ -3190,7 +3195,10 @@ class _GatewayConnection:
             _renderer = self._run_renderers.get(f"{_evt_sess}:{_evt_run}")
             if _renderer is not None:
                 try:
+                    had_tools = bool(_renderer._active_tool_names)
                     _renderer.feed(payload)
+                    if had_tools and not _renderer._active_tool_names:
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -3300,12 +3308,21 @@ class _GatewayConnection:
             return None
         return _Consumer(session_key=session_key, run_id=run_id, queues=[_WriterQueue(pump)])
 
+    def remember_steer(self, sess: str, run_id: str) -> None:
+        """Do not split this run again on a late commit or message-less final."""
+        self._steered_messages[f"{sess}:{run_id}"] = None
+        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
+            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
+                self._steered_messages.pop(stale, None)
+
     def _steer(self, consumer: _Consumer, into: str | None = None) -> bool:
         """Send the session's active run's events from here on to the reply of
         `consumer`'s message, which was steered into it. The previous reply
         ends at this point; the steered one gets the run and its dedup
         baselines. False with no single active run, or not `into`."""
         sess = consumer.session_key
+        if f"{sess}:{consumer.run_id}" in self._steered_messages:
+            return False
         active = [c for c in self._consumers.values()
                   if c.session_key == sess and c is not consumer and c.started
                   and not (c.ended or c.steered)]
@@ -3358,10 +3375,7 @@ class _GatewayConnection:
         else:
             return False
         consumer.steered, consumer.steered_into = True, run_id
-        self._steered_messages[f"{sess}:{consumer.run_id}"] = None
-        if len(self._steered_messages) > _STEERED_MESSAGES_KEPT:
-            for stale in list(self._steered_messages)[:_STEERED_MESSAGES_KEPT // 2]:
-                self._steered_messages.pop(stale, None)
+        self.remember_steer(sess, consumer.run_id)
         if earlier and _feeds_writer(consumer):
             # The next steer into this run carries the replies before it.
             chain = dict(earlier)

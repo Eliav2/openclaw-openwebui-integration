@@ -1473,8 +1473,12 @@ class _PipeTurn:
         self.adopted_queue = None
         self.adopted_run_text = None
         own_task_id = _owui_request_run_id(self.__metadata__)
+        # Display hint only; ordinary chat.send authorization and routing still apply.
+        self.explicit_steer = bool(self.owui_origin_chat_id and not self.channel_id and
+                                   (self.__metadata__ or {}).get("session_id") ==
+                                   f"openclaw-steer:{self.owui_origin_chat_id}")
         if (self.owui_origin_chat_id and not self.channel_id
-                and _owui_sends_mid_run(self.owui_origin_chat_id)
+                and not self.explicit_steer and _owui_sends_mid_run(self.owui_origin_chat_id)
                 and await _sent_from_a_page(self.__metadata__, self.owui_origin_user_id)):
             # From Open WebUI 0.13.4 a page sends this with no Send now cancelling the
             # running reply first: end it as one, so it is parked for this claim like on
@@ -1812,6 +1816,8 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
+                    if self.explicit_steer and self.conn.tool_in_flight(self.session_key):
+                        return True  # last result wakes the session waiter
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False
@@ -1873,7 +1879,14 @@ class _PipeTurn:
                     yield self.pending_clamp_note
             # Listen before sending: early events with no consumer would go to
             # the turn writer, which would take over the message mid-stream.
-            self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
+            def register(run_id):
+                if self.explicit_steer:
+                    # Keep the original stream and its tool cards together. The
+                    # steer receives only its own acknowledgement (either event order).
+                    self.conn.remember_steer(self.session_key, run_id)
+                return self.conn.register_consumer(self.session_key, run_id)
+
+            self.queue = register(idempotency_key)
             self.conn.sent_settings[self.session_key] = (self.model_override, self.requested_thinking)
             send_params = self._chat_send_params(
                 message=_with_system_note(self.system_note,
@@ -1898,7 +1911,7 @@ class _PipeTurn:
                         # more under a new key, which runs it once. A second refusal is shown.
                         self.conn.unregister_consumer(self.session_key, idempotency_key, queue=self.queue)
                         idempotency_key = new_run_key(fresh=True)
-                        self.queue = self.conn.register_consumer(self.session_key, idempotency_key)
+                        self.queue = register(idempotency_key)
                         pipe_log(f"  chat.send: {ex}; sending once more as {idempotency_key}")
                         send_params = {**send_params, "idempotencyKey": idempotency_key}
             except asyncio.TimeoutError:
@@ -1926,7 +1939,7 @@ class _PipeTurn:
                 await _pending_delivered(self.owui_origin_chat_id, reply_id, proc=_pending_process_token())
             if self.our_run_id != idempotency_key:
                 self.conn.unregister_consumer(self.session_key, idempotency_key, queue=self.queue)
-                self.queue = self.conn.register_consumer(self.session_key, self.our_run_id)
+                self.queue = register(self.our_run_id)
             self.sent_texts = list(self.turn.unsent)
             self.sent_attachments = list(self.turn.attachments)
             self.conn.note_reply_sent(self.session_key, reply_id, self.our_run_id,
