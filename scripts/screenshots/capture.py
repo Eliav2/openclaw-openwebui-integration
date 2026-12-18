@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http
 import json
 import os
 import re
@@ -81,7 +82,7 @@ def api(method: str, path: str, body=None, token: str | None = None):
     try:
         return _request(method, path, body, FRESH.get(token, token))
     except urllib.error.HTTPError as exc:
-        if exc.code == 401 and token in LOGINS:
+        if exc.code == http.HTTPStatus.UNAUTHORIZED and token in LOGINS:
             FRESH[token] = _fresh_token(token)
             try:
                 return _request(method, path, body, FRESH[token])
@@ -101,6 +102,7 @@ def _fresh_token(token: str) -> str:
 LOGINS: dict[str, tuple[str, str]] = {}
 FRESH: dict[str, str] = {}   # token -> the token that replaced it after a 401 (`api`)
 AUTH_EMAIL, AUTH_PASSWORD, AUTH_SUBMIT = "#email", "input[type=password]", "button[type=submit]"
+AUTH_PATH = "/auth"   # Open WebUI's sign-in page
 
 
 def remember_login(token: str, email: str, password: str) -> None:
@@ -441,11 +443,11 @@ def open_fold(page: Page, name: str) -> None:
 def sign_in_through_form(page: Page, token: str) -> None:
     """Sign the page in as the account behind `token` on the sign-in page, the way a person does."""
     email, password = LOGINS[token]
-    page.goto(BASE + "/auth", timeout=180_000)
+    page.goto(BASE + AUTH_PATH, timeout=180_000)
     page.locator(AUTH_EMAIL).fill(email)
     page.locator(AUTH_PASSWORD).first.fill(password)
     page.locator(AUTH_SUBMIT).first.click()
-    page.wait_for_url(lambda url: "/auth" not in url, timeout=60_000)
+    page.wait_for_url(lambda url: AUTH_PATH not in url, timeout=60_000)
 
 
 def new_session_context(browser, token: str, stored=(), **options):

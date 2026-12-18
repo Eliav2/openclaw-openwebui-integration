@@ -388,11 +388,11 @@ async def new_page(browser, token: str) -> Page:
     if known:
         email, password = capture.LOGINS[token]
         door = await ctx.new_page()
-        await door.goto(capture.BASE + "/auth")
+        await door.goto(capture.BASE + capture.AUTH_PATH)
         await door.locator(capture.AUTH_EMAIL).fill(email)
         await door.locator(capture.AUTH_PASSWORD).first.fill(password)
         await door.locator(capture.AUTH_SUBMIT).first.click()
-        await door.wait_for_url(lambda url: "/auth" not in url, timeout=60_000)
+        await door.wait_for_url(lambda url: capture.AUTH_PATH not in url, timeout=60_000)
         await door.close()
     await ctx.add_init_script(OVERLAY)
     return await ctx.new_page()
