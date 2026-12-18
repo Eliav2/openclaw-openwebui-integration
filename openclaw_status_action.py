@@ -11199,16 +11199,21 @@ async def _drawer_parent(conn, session_row: dict, user_id) -> dict | None:
     return {"title": (row.get("label") or row.get("displayName") or "").strip() or key, "childKey": key}
 
 
-async def _previewed_task(conn, child_key: str) -> str | None:
+async def _previewed_task(conn, child_key: str, messages=None, whole=False) -> str | None:
     """The child's task from `sessions.preview`: 2026.10.5's `chat.history`
-    shows the bare task with no spawn envelope to find it by."""
+    shows the bare task with no spawn envelope to find it by. When the preview
+    is the spawn preamble cut before its task (2026.12.15, ELI-441), the task is
+    the first user message of a history read from its start."""
     try:
         resp = await conn.send_request("sessions.preview", dict(keys=[child_key], limit=20, maxChars=2000),
                                        timeout=5)
     except Exception as ex:
         pipe_log(f"[status-action] sessions.preview (drawer task) failed: {ex}")
         return None
-    return _subagent_task_texts(resp).get(child_key)
+    task = _subagent_task_texts(resp).get(child_key)
+    if task is None and whole and child_key in _cut_spawn_keys(resp, {}):
+        return _first_user_task(messages)
+    return task
 
 
 def _without_bare_task(items: list, task: str | None) -> list:
@@ -12097,7 +12102,7 @@ class Action:
         parent = session_row.get("spawnedBy") or session_row.get("parentSessionKey")
         task_text = _spawn_task_of(messages) or _subagent_tasks(parent).get(child_key)
         if task_text is None:
-            task_text = await _previewed_task(conn, child_key)
+            task_text = await _previewed_task(conn, child_key, messages, whole)
         task = _subagent_row({"key": child_key, **session_row}, task_text)
         items, dropped = _cap_run_items(_without_bare_task(_drawer_run_items(messages), task_text), budget)
         claude_cli = (session_row.get("agentRuntime") or {}).get("id") == "claude-cli"

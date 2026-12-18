@@ -593,6 +593,24 @@ class RunReadTests(unittest.IsolatedAsyncioTestCase):
         data, _ = await _drawer_fill(send_request)
         self.assertIsNone(data["note"])
 
+    async def test_a_bare_history_task_fills_the_drawer_when_the_preview_is_cut(self):
+        """2026.12.15 (ELI-441): the preview ends before the task and chat.history shows the task bare."""
+        cut = "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n[Subagent Context] You are running as a subagent." + "x" * 800
+
+        async def send_request(method, params, timeout=5):
+            if method == "sessions.describe":
+                return {"session": {"key": CHILD, "status": "running", "startedAt": 1,
+                                    "agentRuntime": {"id": "openclaw"}}}
+            if method == "chat.history":
+                return {"messages": [{"role": "user", "content": "E2E_SLOW:20 E2E_CHILDTASK"}]}
+            if method == "sessions.preview":
+                return {"previews": [{"key": CHILD, "items": [{"role": "user", "text": cut[:800] + "..."}]}]}
+            raise AssertionError(method)
+
+        data, _ = await _drawer_fill(send_request)
+        self.assertEqual(data["task"]["task"], "E2E_SLOW:20 E2E_CHILDTASK")
+        self.assertNotIn("user", [i["kind"] for i in data["items"]])
+
     async def test_the_first_fill_names_where_it_came_from(self):
         chat = "11111111-2222-3333-4444-555555555555"
         user = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
