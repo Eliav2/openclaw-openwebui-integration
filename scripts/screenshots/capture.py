@@ -64,23 +64,42 @@ def deny_hits(text: str, extra: tuple = ()) -> list:
 
 # ── Open WebUI REST ─────────────────────────────────────────────────
 
-def api(method: str, path: str, body=None, token: str | None = None):
+def _request(method: str, path: str, body, token: str | None):
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode() or "null")
+
+
+def api(method: str, path: str, body=None, token: str | None = None):
+    """One Open WebUI REST call. From 0.14.2 the token `signin` returns is a session's access token that lives 15 minutes (a
+    browser renews it by its cookie), shorter than a run of the suite: a token of an account this run signed in itself is
+    replaced by a fresh sign-in when Open WebUI answers 401, and the call repeated once."""
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode() or "null")
+        return _request(method, path, body, FRESH.get(token, token))
     except urllib.error.HTTPError as exc:
+        if exc.code == 401 and token in LOGINS:
+            FRESH[token] = _fresh_token(token)
+            try:
+                return _request(method, path, body, FRESH[token])
+            except urllib.error.HTTPError as again:
+                exc = again
         raise RuntimeError(f"{method} {path}: HTTP {exc.code} {exc.read().decode()[:500]}") from None
+
+
+def _fresh_token(token: str) -> str:
+    email, password = LOGINS[token]
+    return _request("POST", "/api/v1/auths/signin", {"email": email, "password": password}, None)["token"]
 
 
 # The accounts this run signed in through the API: token -> (email, password). Open WebUI 0.14.2 keeps a browser's session in an
 # HTTP-only cookie and, on load, drops a token that was only written into localStorage; a browser for one of these tokens signs
 # in through the form instead (`new_session_context`).
 LOGINS: dict[str, tuple[str, str]] = {}
+FRESH: dict[str, str] = {}   # token -> the token that replaced it after a 401 (`api`)
 AUTH_EMAIL, AUTH_PASSWORD, AUTH_SUBMIT = "#email", "input[type=password]", "button[type=submit]"
 
 

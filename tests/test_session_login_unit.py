@@ -129,5 +129,71 @@ class SessionLoginTests(unittest.TestCase):
         self.assertEqual(browser.kwargs["locale"], "he-IL")
 
 
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def http_error(code):
+    import io
+    # capture's own urllib.error: load_capture() drops the modules its import added, so a fresh import is another class.
+    return capture.urllib.error.HTTPError("http://x", code, "err", {}, io.BytesIO(b'{"detail":"401 Unauthorized"}'))
+
+
+class ExpiredTokenTests(unittest.TestCase):
+    """From 0.14.2 the token /signin returns is a session's access token that lives 15 minutes, shorter than a run of the suite."""
+
+    def setUp(self):
+        capture.LOGINS.clear()
+        capture.FRESH.clear()
+        self.addCleanup(capture.LOGINS.clear)
+        self.addCleanup(capture.FRESH.clear)
+
+    def run_api(self, answers, token="old"):
+        sent = []
+
+        def urlopen(req, timeout=None):
+            sent.append((req.get_method(), req.full_url.replace(capture.BASE, ""), req.headers.get("Authorization")))
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return FakeResponse(answer)
+
+        with mock.patch.object(capture.urllib.request, "urlopen", urlopen):
+            return capture.api("GET", "/api/v1/chats/c1", token=token), sent
+
+    def test_a_401_for_a_known_account_signs_in_again_and_repeats_the_call(self):
+        capture.remember_login("old", "a@e2e.invalid", "pw1")
+        got, sent = self.run_api([http_error(401), b'{"token": "new"}', b'{"ok": 1}'])
+        self.assertEqual(got, {"ok": 1})
+        self.assertEqual([(m, p) for m, p, _ in sent], [("GET", "/api/v1/chats/c1"), ("POST", "/api/v1/auths/signin"), ("GET", "/api/v1/chats/c1")])
+        self.assertEqual(sent[0][2], "Bearer old")
+        self.assertEqual(sent[2][2], "Bearer new")
+
+    def test_the_fresh_token_is_used_by_the_next_call_without_another_sign_in(self):
+        capture.remember_login("old", "a@e2e.invalid", "pw1")
+        self.run_api([http_error(401), b'{"token": "new"}', b'{"ok": 1}'])
+        _, sent = self.run_api([b'{"ok": 2}'])
+        self.assertEqual([(m, p, a) for m, p, a in sent], [("GET", "/api/v1/chats/c1", "Bearer new")])
+
+    def test_a_401_for_an_unknown_token_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+            self.run_api([http_error(401)])
+
+    def test_a_second_401_is_an_error(self):
+        capture.remember_login("old", "a@e2e.invalid", "pw1")
+        with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+            self.run_api([http_error(401), b'{"token": "new"}', http_error(401)])
+
+
 if __name__ == "__main__":
     unittest.main()
