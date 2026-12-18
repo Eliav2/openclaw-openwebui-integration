@@ -17565,7 +17565,10 @@ class ToolCardOutputTextTests(_TurnCase):
         self.assertEqual(second.output, [])
         second.feed({"stream": "tool", "data": dict(abort, toolCallId="new")})
         self.assertEqual(second.output[0]["status"], "failed")
-        self.assertEqual(len(first.finished_output()), 2)
+        saved = first.finished_output()
+        self.assertEqual(saved[0]["status"], "completed")
+        self.assertEqual(saved[1]["call_id"], "old")
+        self.assertEqual(len(saved), 2)
 
     def test_steer_preserves_real_late_results_and_a_reused_call_id(self):
         first = _TurnRenderer()
