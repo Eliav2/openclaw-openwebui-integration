@@ -611,6 +611,17 @@ class RunReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["task"]["task"], "E2E_SLOW:20 E2E_CHILDTASK")
         self.assertNotIn("user", [i["kind"] for i in data["items"]])
 
+    async def test_a_cut_spawn_preamble_is_not_a_cli_childs_latest_line(self):
+        cut = "<<<BEGIN_OPENCLAW_INTERNAL_CONTEXT>>>\n\n[Subagent Context] You are running as a subagent." + "x" * 200
+
+        async def send_request(method, params, timeout=5):
+            if method == "sessions.list":
+                return {"sessions": [{"key": CHILD, "lastMessagePreview": cut}]}
+            raise AssertionError(method)
+
+        conn = _drawer_conn(send_request)
+        self.assertIsNone(await openclaw_status_action._latest_preview(conn, CHILD))
+
     async def test_the_first_fill_names_where_it_came_from(self):
         chat = "11111111-2222-3333-4444-555555555555"
         user = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

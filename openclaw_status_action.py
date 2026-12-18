@@ -11234,7 +11234,8 @@ async def _latest_preview(conn, child_key: str) -> str | None:
         return None
     row = next((r for r in (resp or {}).get("sessions") or [] if r.get("key") == child_key), {})
     preview = row.get("lastMessagePreview")
-    return preview if isinstance(preview, str) and preview.strip() and not _is_spawn_message(preview) else None
+    return preview if isinstance(preview, str) and preview.strip() and not _is_spawn_message(preview) \
+        and not _SUBAGENT_SPAWN_HEAD_RE.match(preview) else None
 
 
 # The crab claw icon (ELI-231). A fixed gray stroke: Open WebUI draws it as an
