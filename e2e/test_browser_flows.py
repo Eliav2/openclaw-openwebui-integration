@@ -2417,9 +2417,35 @@ def test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_statu
                  if e["method"] == "GET" and e["path"].split("?")[0] == f"/api/v1/chats/{big}"]
         # Open WebUI's own two: opening the chat, and its refresh once it joined the chat's room.
         assert len(reads) <= OWUI_OWN_CHAT_READS, f"the script read the chat as well: {reads}"
-        phone.evaluate("() => { window.ocE2eNet.log.length = 0; }")
-        phone.locator(STATUS_BUTTON).tap()
-        phone.wait_for_selector("#openclaw-status-modal-root", timeout=60_000)
+        # Hold the initial Status POST before it reaches the server.
+        # Closing and reopening while the first POST is pending must still work.
+        phone.evaluate("""() => {
+            window.ocE2eNet.log.length = 0;
+            const original = window.fetch;
+            window.heldStatus = [];
+            window.fetch = function(url, init) {
+                if (!String(url).startsWith('/api/chat/actions/') || JSON.parse(init.body).mode)
+                    return original.apply(this, arguments);
+                return new Promise(resolve => window.heldStatus.push(() => resolve(original(url, init))));
+            };
+        }""")
+        shell = phone.locator("#openclaw-status-modal-root")
+        for attempt in range(2):
+            phone.locator(STATUS_BUTTON).tap()
+            phone.wait_for_function("(n) => window.heldStatus.length > n", arg=attempt)
+            assert shell.count() == 1 and shell.is_visible()
+            assert shell.get_attribute("aria-busy") == "true"
+            assert "Loading status" in shell.inner_text()
+            if not attempt:
+                phone.keyboard.press("Escape")
+                assert not shell.count()
+        phone.evaluate("() => window.heldStatus[1]()")
+        phone.wait_for_function("() => window.__openclawStatus?.identity?.dialogId")
+        active = phone.evaluate("window.__openclawStatus.identity.dialogId")
+        phone.evaluate("() => window.heldStatus[0]()")
+        phone.wait_for_function("""() => window.ocE2eNet.log.filter(
+            e => e.path.startsWith('/api/chat/actions/') && !e.mode && e.bytes !== null).length >= 2""")
+        assert shell.count() == 1 and phone.evaluate("window.__openclawStatus.identity.dialogId") == active
         # The dialog's initial Status request (no `mode`) is answered. Its Scheduled long-poll stays pending, so "nothing
         # pending" never comes, and another section's answer (a `mode`) is not it.
         phone.wait_for_function("""() => window.ocE2eNet.log.some(

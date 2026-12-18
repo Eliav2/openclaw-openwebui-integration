@@ -1165,6 +1165,7 @@ class ChatModelDeliveryTests(unittest.IsolatedAsyncioTestCase):
 _NODE_CLICK_HARNESS = r"""
 const code = require('fs').readFileSync(process.argv[2], 'utf8');
 const which = process.argv[3];
+const authHeaders = [];
 globalThis.window = globalThis;
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
@@ -1180,6 +1181,7 @@ class El {
   }
   getAttribute(k) { return this.attrs[k]; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  remove() { this.isConnected = false; }
   click() { return click(this); }
   addEventListener(t, f) { this.onclick = f; }
   matches(sel) {
@@ -1229,6 +1231,7 @@ globalThis.document = {
 const requests = [];
 globalThis.fetch = function (url, opts) {
   const body = opts && opts.body ? JSON.parse(opts.body) : null;
+  authHeaders.push(opts.headers.Authorization || null);
   requests.push({ url: url, method: (opts && opts.method) || 'GET', body: body });
   // The Action's chat-info lookup answers with what the test set; anything else with an empty object.
   const answer = body && body.mode === 'chat-info' && process.env.CHAT_INFO ? JSON.parse(process.env.CHAT_INFO) : {};
@@ -1249,7 +1252,7 @@ function click(target) {
   if (which === 'toolbar') prevented = click(icon);
   else window.__openclawComposerBtn.openStatus({ style: {} });
   await new Promise(function (r) { setTimeout(r, 50); });
-  console.log(JSON.stringify({ requests: requests, owuiHandled: owuiHandled, prevented: prevented }));
+  console.log(JSON.stringify({ authHeaders, requests: requests, owuiHandled: owuiHandled, prevented: prevented }));
   process.exit(0);
 })().catch(function (e) { console.log('ERR ' + e); process.exit(1); });
 """
@@ -1259,9 +1262,10 @@ function click(target) {
 class ClickWithoutTheChatTests(unittest.TestCase):
     """Opening the dialog sends a small body: no chat download, upload or save."""
 
-    def _click(self, which, avatar_model="", layout="", info=None, info_fails=False, **cfg):
+    def _click(self, which, avatar_model="", layout="", info=None, info_fails=False, cookie=False, **cfg):
         paths = []
-        for text, suffix in ((_render_composer_button_js(**cfg), ".js"), (_NODE_CLICK_HARNESS, ".cjs")):
+        harness = _NODE_CLICK_HARNESS.replace("return 'tok';", "return null;") if cookie else _NODE_CLICK_HARNESS
+        for text, suffix in ((_render_composer_button_js(**cfg), ".js"), (harness, ".cjs")):
             fd, path = tempfile.mkstemp(suffix=suffix)
             with os.fdopen(fd, "w") as fh:
                 fh.write(text)
@@ -1274,9 +1278,16 @@ class ClickWithoutTheChatTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         return json.loads(proc.stdout.strip().splitlines()[-1])
 
+    def test_cookie_status_and_info_omit_authorization(self):
+        for cookie in (True, False):
+            out = self._click("composer", session_id="sock1", info=self.INFO, cookie=cookie)
+            self.assertGreaterEqual(len(out["requests"]), 2)
+            self.assertEqual(out["authHeaders"], [None if cookie else "Bearer tok"] * len(out["requests"]))
+
     def test_the_composer_button_posts_without_reading_the_chat(self):
         out = self._click("composer", chat_id="chat-1", chat_model="openclaw_gateway.default", session_id="sock1")
         # The page's own id rides along (ELI-600): the dialog opens on this page only.
+        self.assertTrue(out["requests"][0]["body"].pop("open_id"))
         page_id = out["requests"][0]["body"].pop("page_id")
         self.assertTrue(page_id)
         self.assertEqual(out["requests"], [{
@@ -1295,6 +1306,7 @@ class ClickWithoutTheChatTests(unittest.TestCase):
         out = self._click("toolbar", chat_id="chat-1", chat_model="openclaw_gateway.default", session_id="sock1")
         self.assertEqual(out["owuiHandled"], 0)
         self.assertTrue(out["prevented"])
+        self.assertTrue(out["requests"][0]["body"].pop("open_id"))
         self.assertTrue(out["requests"][0]["body"].pop("page_id"))
         self.assertEqual(out["requests"], [{
             "url": "/api/chat/actions/openclaw_status_action", "method": "POST",

@@ -13,6 +13,8 @@ _Separate function: install the Status Action first, see [Status button](../inst
 
 _The rate limits in this screenshot are sample data._
 
+The Claw button opens a loading panel immediately and requests fresh data. Closing it, switching chats or opening it again discards the earlier results.
+
 The Status Action adds a button to the message toolbar. It opens a dialog, titled **Claw**, with six sections: Context, Rate limits, [Background](#background), [Scheduled](#scheduled), [Subagents](#sub-agents) and In-process agents.
 
 <img src="../img/toolbar-button-light.png" alt="The Status Action's crab-claw button at the end of a reply's toolbar" width="300">
