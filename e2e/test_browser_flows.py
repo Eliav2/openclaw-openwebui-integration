@@ -1030,6 +1030,52 @@ def _message_text_js(index: int) -> str:
             f"const m = a && a.closest('[id^=\"message-\"]'); return m ? m.innerText : ''; }})()")
 
 
+def test_queued_post_after_gateway_acceptance(page, token):
+    """Hold only the HTTP response. Socket delivery and the host remain live."""
+    capture.new_chat(page)
+    hold = f"ack{os.getpid()}_{len(_fake_llm_requests())}"
+    gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold}")
+    path = "**/api/chat/completions"
+    marker = "ACK_BEFORE_POST"
+    text = "E2E_ECHO: " + marker
+    observed = []
+
+    def hold_response(route):
+        if not route.request.post_data_json.get("queue"):
+            route.continue_()
+            return
+        response = route.fetch()
+        assert response.json()["queued"]
+        page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=15000)
+        observed.append(route.request.post_data_json["user_message"]["id"])
+        route.fulfill(response=response)
+
+    try:
+        capture.send(page, f"E2E_HOLD_WRITE {hold}")
+        _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
+        page.route(path, hold_response)
+        _queue_text(page, text)
+        assert len(observed) == 1
+        capture.type_in_composer(page, "draft after POST")
+        assert not _replies(page)[0]["done"]
+        assert text not in page.locator("body").inner_text(), "POST resurrected the accepted queue row"
+    finally:
+        page.unroute(path, hold_response)
+        open(gate, "w").close()
+    _wait(page, _reply_js(-1, "all.length === 2 && r.done && r.text.includes('ACK_BEFORE_POST')"),
+          "one answer")
+    history = capture.api("GET", "/api/v1/chats/" + _chat_id(page), token=token)["chat"]["history"]
+    leaf = history["currentId"]
+    prompt = history["messages"][leaf]["parentId"]
+    assert history["messages"][prompt]["content"] == text
+    assert observed[0] not in history["messages"]
+    _reload(page)
+    for mid in (leaf, prompt):
+        page.locator("#message-" + mid).wait_for()
+        assert page.locator("#message-" + mid).count() == 1
+    assert sum(m["role"] == "assistant" for m in history["messages"].values()) == 2
+
+
 def test_reload_across_queue_commit(page, token):
     """Replay a GET captured before commit into a page that missed the settlement event."""
     capture.new_chat(page)

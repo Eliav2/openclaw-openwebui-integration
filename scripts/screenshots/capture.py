@@ -595,6 +595,7 @@ SEND_NOW_ICON = "M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"
 ELAPSED_CELLS = """() => [...document.querySelectorAll('#openclaw-status-section-subagents span')]
   .filter(s => s.style.fontSize === '10px').map(s => s.textContent)"""
 FIRST_ASSISTANT = "document.querySelector('.chat-assistant')"
+MID_RUN_SCENE = "message-sent-mid-run"
 REBUILD_SAYS = "Rebuilding the cache from the forecast API."
 REBUILD_DONE = "The cache is rebuilt"
 GOAL_ANSWER = "Goal set: the hourly view on staging"
@@ -843,7 +844,7 @@ class Shooter:
         """The viewport, one element, or a clip (JS-computed or given), as <name>-light.png.
         `animations="allow"` keeps a hint that is fading out on screen ("disabled" ends its fade)."""
         # A toast from another chat's reply is never the subject of a shot.
-        if name == "message-sent-mid-run":
+        if name == MID_RUN_SCENE:
             page.evaluate("() => document.getElementById('shot-no-toasts')?.remove()")
         else:
             page.evaluate("""() => { if (document.getElementById('shot-no-toasts')) return;
@@ -1743,7 +1744,9 @@ class Scenes:
         page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=30_000)
         page.locator('button[aria-label="Send now"]').first.wait_for(state="hidden", timeout=5000)
         page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=5000)
-        self.s.shot(page, "message-sent-mid-run")
+        if not page.evaluate(f"() => ({CARDS_STATE})()?.active > 0"):
+            raise RuntimeError("the tool ended before the receipt screenshot")
+        self.s.shot(page, MID_RUN_SCENE)
         # The kept run's text shows once (ELI-158: the writer's takeover once
         # spliced in a second copy).
         said = page.evaluate(f"() => {FIRST_ASSISTANT}.innerText.split('{REBUILD_SAYS}').length - 1")
@@ -2099,7 +2102,7 @@ def main(argv=None) -> int:
             shooter.run("error-message", scenes.error_message, page)
             shooter.run("chat-titles", scenes.chat_titles, page)
             shooter.run("stop", scenes.stop, page)
-            shooter.run("message-sent-mid-run", scenes.sent_mid_run, page)
+            shooter.run(MID_RUN_SCENE, scenes.sent_mid_run, page)
             shooter.run("queued-together", scenes.queued_together, page)
             shooter.run("send-now", scenes.send_now, page)
             shooter.run("image-input", scenes.image_input, page)

@@ -137,6 +137,22 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(t.queue_proof.done())
         self.consume.assert_not_awaited()
 
+    async def test_proof_before_ack_with_active_claim_still_shows_receipt(self):
+        from unittest.mock import AsyncMock
+        t = self.t
+        t._show_queue_ack = AsyncMock()
+
+        async def dispatch(method, params, **kwargs):
+            idem = params["idempotencyKey"]
+            t.conn._queue_commits["sk", idem]("run")
+            return {"runId": idem, "status": "started"}
+
+        self.send.side_effect = dispatch
+        await t._pickup_queue()
+        self.assertTrue(t.queue_proof.done())
+        t._show_queue_ack.assert_awaited_once()
+        self.consume.assert_not_awaited()
+
     async def test_no_acceptance_for_wrong_id(self):
         self.send.return_value = {"runId": "other", "status": "started"}
         await self.t._pickup_queue()

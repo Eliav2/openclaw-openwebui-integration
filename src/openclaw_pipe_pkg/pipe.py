@@ -1559,7 +1559,7 @@ class _PipeTurn:
         else:
             if (isinstance(ack, dict) and ack.get("runId") == idem
                     and ack.get("status") in _QUEUE_ACK_STATES and self.queue_claim
-                    and self.queue_claim[0] == idem and not self.queue_proof.done()
+                    and self.queue_claim[0] == idem
                     and self._queue_active(run)):
                 await self._show_queue_ack(chat, user, reply, queued, idem)
 
