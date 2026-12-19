@@ -347,7 +347,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
     async def test_warn_only_when_settlement_expires(self):
         from unittest.mock import AsyncMock
         t = self.t
-        t._settle_saved_input = AsyncMock(side_effect=__import__("asyncio").TimeoutError())
+        t._read_saved_proof = AsyncMock(side_effect=__import__("asyncio").TimeoutError())
         t._warn_unconfirmed = AsyncMock()
         await t._late_queue_commit()
         t._warn_unconfirmed.assert_awaited_once()
@@ -374,7 +374,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         t.conn.reconnecting = False
         t.queue_proof.set_result("run")
         t._queue_boundary = AsyncMock()
-        handler = asyncio.create_task(t._settle_saved_input())
+        handler = asyncio.create_task(t._late_queue_commit())
         try:
             await asyncio.sleep(0)
             t._queue_boundary.assert_not_awaited()
@@ -403,7 +403,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
             return not settled.is_set()
         from unittest.mock import patch
         with patch.object(oc, "_session_list_active", idle):
-            handler = asyncio.create_task(t._settle_saved_input())
+            handler = asyncio.create_task(t._late_queue_commit())
             try:
                 await asyncio.sleep(0)
                 t._queue_boundary.assert_not_awaited()
@@ -417,3 +417,60 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
             finally:
                 handler.cancel()
                 await asyncio.gather(handler, return_exceptions=True)
+
+    async def test_failing_listener_preserves_native_ack(self):
+        def failed():
+            raise RuntimeError("consumer closed")
+        self.t.queue_listener[0]["chat", "u", "r"] = failed
+        self.assertTrue(await self.mod.queue_user_message(None, "chat", self.user, {"id": "a"}, "r"))
+
+    async def test_retiring_connection_keeps_exact_waiter(self):
+        from types import SimpleNamespace as NS
+        conn = NS(_consumers={}, _open_send_sections=0, _queue_commits={("sk", "input"): object()})
+        self.assertTrue(oc._GatewayConnection._serving(conn))
+        conn._queue_commits.clear()
+        self.assertFalse(oc._GatewayConnection._serving(conn))
+
+    async def test_terminal_notice_before_modal_is_not_lost(self):
+        from unittest.mock import AsyncMock
+        self.t.maybe_answer_user_input = AsyncMock()
+        self.t.pending_prompt_text = "question"
+        await self.mod.queue_user_message(None, "chat", self.user, {"id": "a"}, "r")
+        result = await self.t.ask_held_prompt()
+        self.assertFalse(result.handled)
+        self.t.maybe_answer_user_input.assert_not_awaited()
+
+    async def test_empty_confirmed_span_counts_as_delivery(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        await t._pickup_queue()
+        t.conn.session_history = AsyncMock(return_value={"messages": []})
+        t.conn.session_message_event = lambda _: asyncio.Event()
+        t.queue_proof.set_result("run")
+        t._queue_boundary = AsyncMock()
+        with patch.object(oc, "_history_span_messages", return_value=[]):
+            await asyncio.wait_for(t._late_queue_commit(), 0.5)
+        self.assertEqual(t._queue_boundary.await_args.kwargs["span"], [])
+
+    async def test_cancel_during_claim_after_branch_switch_restores_original_only(self):
+        import asyncio
+        from unittest.mock import patch
+        t = self.t
+        original = t._claim_queue
+
+        async def move(*args, **kw):
+            result = await original(*args, **kw)
+            if not kw.get("restore"):
+                self.row.current_message_id = "newer"
+                self.rows["r"]["done"] = True
+                raise asyncio.CancelledError()
+            return result
+        t._claim_queue = move
+        with patch.object(oc, "_answer_held_messages") as drain:
+            with self.assertRaises(asyncio.CancelledError):
+                await t._pickup_queue()
+            self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+            self.assertEqual(self.row.current_message_id, "newer")
+            drain.assert_called_once_with("chat", "r")
+            self.send.assert_not_awaited()

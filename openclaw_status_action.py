@@ -205,8 +205,8 @@ UI_TEXT = {
                     "he": "בתור: מחכה שהמשימה הנוכחית תסתיים…"},
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
-    "queue_unconfirmed": {"en": "Delivery of queued text is unconfirmed. Check the conversation before resending.",
-                          "he": "לא התקבל אישור מסירה להודעה שבתור. כדאי לבדוק את השיחה לפני שליחה חוזרת."},
+    "queue_unconfirmed": {"en": "Unconfirmed. Check chat before resending.",
+                          "he": "לא אושר. בדקו בשיחה לפני שליחה חוזרת."},
     "steer_pending": {"en": "Sent while the agent works: it reads it at its next step…",
                       "he": "נשלח תוך כדי עבודה, ייקרא בצעד הבא…"},
     "sending_message": {"en": "Sending your message…", "he": "שולח את ההודעה שלך…"},
@@ -1016,7 +1016,12 @@ def _install_queue_listener():
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
             if notify:
-                notify()
+                try:
+                    notify()
+                except Exception as ex:
+                    # OWUI has already committed. Never turn its success into
+                    # an HTTP failure that could trigger another submission.
+                    pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
     queue_user_message._oc_queue_listeners = listeners
@@ -4838,7 +4843,7 @@ class _GatewayConnection:
     def _serving(self) -> bool:
         """Work a retired connection still owes (ELI-172)."""
         return (any(not getattr(c, "steered", False) for c in self._consumers.values())
-                or bool(self._open_send_sections))
+                or bool(self._open_send_sections) or bool(getattr(self, "_queue_commits", None)))
 
     def _close_if_retired_and_idle(self) -> None:
         if self._retired and not self._serving():

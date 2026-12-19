@@ -1201,7 +1201,7 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
         def settled():
             msgs = _chat_messages(token, chat_id)
             return (f"tomato-{word}" in msgs[tomato].get("content", "")
-                    and "E2E_LATE_PART_2" in msgs[held].get("content", ""))
+                    and msgs[held].get("content", "").split() == ["E2E_LATE_PART_1", "E2E_LATE_PART_2"])
         try:
             _until("each reply holding its own part", settled, timeout_s=60)
         except pytest.fail.Exception:

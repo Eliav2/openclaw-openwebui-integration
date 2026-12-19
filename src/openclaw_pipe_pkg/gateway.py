@@ -3028,7 +3028,7 @@ class _GatewayConnection:
     def _serving(self) -> bool:
         """Work a retired connection still owes (ELI-172)."""
         return (any(not getattr(c, "steered", False) for c in self._consumers.values())
-                or bool(self._open_send_sections))
+                or bool(self._open_send_sections) or bool(getattr(self, "_queue_commits", None)))
 
     def _close_if_retired_and_idle(self) -> None:
         if self._retired and not self._serving():

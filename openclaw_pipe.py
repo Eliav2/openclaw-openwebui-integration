@@ -211,8 +211,8 @@ UI_TEXT = {
                     "he": "בתור: מחכה שהמשימה הנוכחית תסתיים…"},
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
-    "queue_unconfirmed": {"en": "Delivery of queued text is unconfirmed. Check the conversation before resending.",
-                          "he": "לא התקבל אישור מסירה להודעה שבתור. כדאי לבדוק את השיחה לפני שליחה חוזרת."},
+    "queue_unconfirmed": {"en": "Unconfirmed. Check chat before resending.",
+                          "he": "לא אושר. בדקו בשיחה לפני שליחה חוזרת."},
     "steer_pending": {"en": "Sent while the agent works: it reads it at its next step…",
                       "he": "נשלח תוך כדי עבודה, ייקרא בצעד הבא…"},
     "sending_message": {"en": "Sending your message…", "he": "שולח את ההודעה שלך…"},
@@ -1022,7 +1022,12 @@ def _install_queue_listener():
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
             if notify:
-                notify()
+                try:
+                    notify()
+                except Exception as ex:
+                    # OWUI has already committed. Never turn its success into
+                    # an HTTP failure that could trigger another submission.
+                    pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
     queue_user_message._oc_queue_listeners = listeners
@@ -8513,7 +8518,7 @@ class _GatewayConnection:
     def _serving(self) -> bool:
         """Work a retired connection still owes (ELI-172)."""
         return (any(not getattr(c, "steered", False) for c in self._consumers.values())
-                or bool(self._open_send_sections))
+                or bool(self._open_send_sections) or bool(getattr(self, "_queue_commits", None)))
 
     def _close_if_retired_and_idle(self) -> None:
         if self._retired and not self._serving():
@@ -20648,7 +20653,11 @@ class _PipeTurn:
         self.queue_listener = listeners, key
         self.queue_dirty = False
 
-        def notify():
+        self.queue_saved_during_reply = False
+
+        def notify(*, saved=True):
+            if saved:
+                self.queue_saved_during_reply = True
             # A question modal is awaited by the consumer itself. Leave it
             # unanswered so native drain can start the saved follow-up.
             if getattr(self, "question_in_modal", False) and not self.steer_closed.is_set():
@@ -20659,7 +20668,7 @@ class _PipeTurn:
                 self.queue.put_control({"type": _QUEUE_NOTICE, "reply": key[-1]})
 
         listeners[key] = notify
-        notify()  # one read after registration closes the save-before-subscribe gap
+        notify(saved=False)  # one read after registration closes the save-before-subscribe gap
 
     def _unlisten_queue(self):
         if getattr(self, "queue_listener", None):
@@ -20672,6 +20681,8 @@ class _PipeTurn:
             idem, _, _ = self.queue_claim
             self.conn._queue_commits.pop((self.session_key, idem), None)
             self.queue_claim = None
+            if getattr(self.conn, "_retired", False):
+                self.conn._close_if_retired_and_idle()
 
     def _close_steering(self):
         if not hasattr(self, "steer_closed") or self.steer_closed.is_set():
@@ -20767,6 +20778,7 @@ class _PipeTurn:
         async def release():
             if await self._claim_queue(queued, idem, restore=True, key=key):
                 self._clear_claim()
+                _answer_held_messages(chat, reply)
                 return
             pipe_log("OWUI queue: could not release the matching claim")
             await self._warn_unconfirmed()
@@ -20783,8 +20795,7 @@ class _PipeTurn:
                     return False
             except asyncio.CancelledError:
                 # The DB write finishes under shield. This code has not dispatched.
-                if await self._claimed_here(chat, user, reply, queued, idem):
-                    await _uncancellable(release())
+                await _uncancellable(release())
                 raise
             if not self._queue_active(run):
                 await _uncancellable(release())
@@ -20830,7 +20841,9 @@ class _PipeTurn:
         """A terminal frame can precede proof. Keep the exact waiter through the
         transcript-settle window, with no retry or delay of Stop."""
         try:
-            await asyncio.wait_for(self._settle_saved_input(), timeout=_QUEUE_PROOF_WINDOW_S)
+            delivery = await asyncio.wait_for(self._read_saved_proof(), timeout=_QUEUE_PROOF_WINDOW_S)
+            if delivery:
+                await self._queue_boundary(delivery[0], **delivery[1])
             if self.queue_claim:
                 await self._warn_unconfirmed()
         except asyncio.TimeoutError:
@@ -20842,7 +20855,7 @@ class _PipeTurn:
         finally:
             self._clear_claim()
 
-    async def _settle_saved_input(self):
+    async def _read_saved_proof(self):
         """Subscribe before reading. A closing frame bearing the input's own ID
         proves a separate answer, NOT a steer; never fabricate a host match."""
         idem, run, _ = self.queue_claim
@@ -20860,7 +20873,7 @@ class _PipeTurn:
                 return
             if self.queue_proof.done() or target == run:
                 span = _history_span_messages(history, idem)
-                if not span and settled is not None and await _session_list_active(
+                if span is None and settled is not None and await _session_list_active(
                         self.conn, self.session_key) is False:
                     # The host can settle without its own final transcript copy.
                     # Use only this confirmed input's bounded tail, never the
@@ -20868,14 +20881,12 @@ class _PipeTurn:
                     history = await _history_once_connected(
                         self.conn, self.session_key, "settled saved input", limit=RUN_HISTORY_LIMIT)
                     span = _history_span_messages(history, idem) or _history_steered_tail(history, idem)
-                if span or changed is None:
-                    await self._queue_boundary({"idem": idem, "into": run}, late=True, span=span)
-                    return
+                if span is not None or changed is None:
+                    return {"idem": idem, "into": run}, {"late": True, "span": span}
             if _history_ran(history, idem):
                 span = _history_run_messages(history, idem)
                 if span is not None:
-                    await self._queue_boundary({"idem": idem}, late=True, span=span, standalone=True)
-                    return
+                    return {"idem": idem}, {"late": True, "span": span, "standalone": True}
             if changed is None:
                 await asyncio.shield(self.queue_proof)
                 continue
@@ -20918,6 +20929,8 @@ class _PipeTurn:
         }
         if late:
             fields = {"done": True}
+            if span == []:
+                fields["content"] = ui_text("sent_with_next", self.lang)
             if span:
                 part = _history_renderer(span, self.lang)
                 fields.update(content=part.text.strip(), output=part.finished_output())
@@ -20956,7 +20969,8 @@ class _PipeTurn:
         self.steered_span_run = idem
         self.text = "\n\n".join(m["content"] for m in queued)
         self.conn.register_run_target(self.session_key, run, chat, new, thinking=self.resolved_thinking,
-            request_task_id=_owui_request_run_id(self.__metadata__), span_run=idem, show_thinking=self.show_thinking)
+            request_task_id=_owui_request_run_id(self.__metadata__), span_run=idem,
+            before=self.steered_replies_before(), show_thinking=self.show_thinking)
         _remember_reply_run(chat, new, self.__metadata__)
         self._listen_queue()
         try:
@@ -22511,6 +22525,11 @@ class _PipeTurn:
         """`maybe_answer_user_input` for the held prompt, which a message sent
         meanwhile can leave unanswered (`leave_question`), as 0.13.3's Send now
         closed the card before it ended the request (ELI-509)."""
+        if getattr(self, "queue_saved_during_reply", False) and self.queue_listener:
+            from open_webui.utils.subagents import get_queued_messages
+            chat, uid, reply = self.queue_listener[1]
+            if await get_queued_messages(chat, uid, reply):
+                return UserInputResult(False, None)
         ask = asyncio.ensure_future(self.maybe_answer_user_input(self.pending_prompt_text))
         self.question_left = asyncio.Event()
         self.question_ask, self.question_leaving = ask, False

@@ -334,7 +334,12 @@ def _install_queue_listener():
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
             if notify:
-                notify()
+                try:
+                    notify()
+                except Exception as ex:
+                    # OWUI has already committed. Never turn its success into
+                    # an HTTP failure that could trigger another submission.
+                    pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
     queue_user_message._oc_queue_listeners = listeners
