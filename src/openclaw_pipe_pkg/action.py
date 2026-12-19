@@ -88,7 +88,10 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   // sends none, and then every page shows it (the dialog-id guard on each
   // fill and the Action's one-follow-per-dialog rule bound that).
   if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
-  const existing = document.getElementById('openclaw-status-modal-root');
+  const opening = IDENTITY.openId && window.__openclawComposerBtn?.opening?.();
+  const pending = opening && opening.accept(IDENTITY);
+  if (IDENTITY.openId && !pending) return;
+  const existing = !pending && document.getElementById('openclaw-status-modal-root');
   if (existing) {
     // A dialog replaced by this one is dismissed too: tell the Action, so its
     // follow stops reading for a dialog nobody sees (like closeDialog does).
@@ -192,26 +195,20 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     if (f) f.textContent = 'Updated ' + clockTime(fetchedAt) + ' · via ' + source;
   }
 
-  // Fetches back to this same Action (same-origin, unsandboxed execute
-  // context -- no iframe/postMessage plumbing needed) with a synthetic
-  // mode="compact" marker. Reads OWUI's own stored auth token directly
-  // (confirmed against OWUI's frontend source: it keeps its bearer token
-  // at localStorage['token']) rather than assuming cookie auth. The
-  // chat/message/session identity is the *original* click's (captured at
-  // open time, in IDENTITY -- these never change over the dialog's
-  // lifetime and never need an RPC, unlike everything else here), so the
-  // Python side's __event_emitter__ calls for this follow-up route back
-  // to this same open tab. The fetch response itself is ignored -- all UI
-  // updates arrive as separate execute events pushed from the Python side
-  // as the compact operation progresses.
+  // Same-origin cookies authenticate 0.14.2+. Never mask one with Bearer null.
+  function actionHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const token = localStorage.getItem('token');
+      if (token) headers.Authorization = 'Bearer ' + token;
+    } catch (_) { /* same-origin cookie */ }
+    return headers;
+  }
+
   function triggerCompact() {
-    const token = localStorage.getItem('token');
     fetch('/api/chat/actions/openclaw_status_action', {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Content-Type': 'application/json',
-      },
+      headers: actionHeaders(),
       body: JSON.stringify({
         model: IDENTITY.owuiModel,
         chat_id: IDENTITY.chatId,
@@ -287,10 +284,7 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     }
     return fetch('/api/chat/actions/openclaw_status_action', {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + localStorage.getItem('token'),
-        'Content-Type': 'application/json',
-      },
+      headers: actionHeaders(),
       body: JSON.stringify(Object.assign({
         model: IDENTITY.owuiModel,
         chat_id: IDENTITY.chatId,
@@ -1075,10 +1069,10 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     fillDrawer: fillDrawer, statusChip: statusChip, oneLine: oneLine, clampLines: clampLines,
     countLabel: countLabel, collapsible: collapsible, listRow: listRow, timeCell: timeCell,
     elapsedCell: elapsedCell, noteEl: noteEl, sectionError: sectionError, skeletons: skeletons,
-    askAction: askAction,
+    askAction: askAction, closeDialog: closeDialog, current: () => !opening || opening.valid(),
   };
 
-  const root = document.createElement('div');
+  const root = pending || document.createElement('div');
   root.id = 'openclaw-status-modal-root';
   root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
   root.style.background = 'rgba(0,0,0,0.4)';
@@ -1105,6 +1099,7 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   function closeDialog() {
     if (!root.isConnected) return;
     root.remove();
+    if (window.__openclawStatus?.identity === IDENTITY) window.__openclawStatus = null;
     document.removeEventListener('keydown', onKey);
     if (IDENTITY.dialogId) askAction({ mode: 'status-closed' }).catch(function() {});
   }
@@ -1173,7 +1168,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   }, 1000);
   window.__openclawStatusTicker = ticker;
 
-  document.body.appendChild(root);
+  if (opening) opening.dismiss = closeDialog;
+  if (!pending) document.body.appendChild(root);
 })();
 """
 
@@ -2410,7 +2406,7 @@ def _for_dialog(code: str, dialog_id) -> str:
     Open WebUI emits to every page of the user, so each fill names its dialog:
     a page with no dialog, or another one, ignores it (ELI-600)."""
     return ("(function(){const S=window.__openclawStatus;"
-            f"if(!S||!S.identity||S.identity.dialogId!=={_json_for_js(dialog_id)})return;"
+            f"if(!S||!S.identity||(S.current&&!S.current())||S.identity.dialogId!=={_json_for_js(dialog_id)})return;"
             f"{code}\n}})();")
 
 
@@ -3416,6 +3412,7 @@ class Action:
                 "owuiModel": body.get("model"),
                 "dialogId": dialog_id,
                 "pageId": body.get("page_id"),
+                "openId": body.get("open_id"),
                 "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, session_key),
                 "subagentPollMs": int(_SUBAGENT_POLL_INTERVAL_S * 1000),
                 "backgroundPollMs": int(_BACKGROUND_POLL_INTERVAL_S * 1000),

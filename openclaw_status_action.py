@@ -7315,7 +7315,7 @@ async def _live_output(request, chat_id: str | None, message_id: str | None) -> 
 # code, and a user message never streams, so no reply gets clobbered.
 # ---------------------------------------------------------------------------
 
-_COMPOSER_BUTTON_VERSION = "15"
+_COMPOSER_BUTTON_VERSION = "16"
 
 # Status Action id (install_action.py FUNCTION_ID) and the default Pipe id;
 # a Pipe under another id adds its own prefixes.
@@ -7384,7 +7384,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     // MutationObserver stays quiet: ELI-582).
     lastPath: null,
     poll: null,
-    busy: false,
+    opening: null,
     inserts: [],
     // The window width at which the button last did not fit in the chip row;
     // up to that width it sits in the left group instead.
@@ -7416,8 +7416,13 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     schedule();
   }
 
-  function token() {
-    try { return localStorage.getItem('token') || ''; } catch (e) { return ''; }
+  function actionHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const token = localStorage.getItem('token');
+      if (token) headers.Authorization = 'Bearer ' + token;
+    } catch (_) { /* same-origin cookie */ }
+    return headers;
   }
 
   function currentChatId() {
@@ -7473,10 +7478,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   function postAction(body) {
     return fetch('/api/chat/actions/' + CFG.actionId, {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + token(),
-        'Content-Type': 'application/json',
-      },
+      headers: actionHeaders(),
       body: JSON.stringify(Object.assign({ page_id: state.pageId }, body)),
     }).then(function (r) {
       if (r && !r.ok) {
@@ -7530,7 +7532,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if (!model) return Promise.reject(new Error('no OpenClaw model to ask'));
     return fetch('/api/chat/actions/' + CFG.actionId, {
       method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json' },
+      headers: actionHeaders(),
       body: JSON.stringify({ mode: CHAT_INFO_MODE, model: model, chat_id: chatId, id: CHAT_INFO_MODE,
                              session_id: state.sessionId || 'openclaw-composer', page_id: state.pageId }),
     }).then(function (r) {
@@ -7609,30 +7611,79 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     };
   }
 
-  function openStatus(btn) {
-    if (state.busy) return;
+  // Paint a fresh shell synchronously. Only this click may upgrade it to
+  // the server-rendered panel. A pending HTTP response never holds the button.
+  function beginOpen(chatId) {
+    if (state.opening) state.opening.close();
+    const root = document.createElement('div');
+    root.id = 'openclaw-status-modal-root';
+    root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
+    root.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4)';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-label', 'Claw');
+    root.setAttribute('aria-busy', 'true');
+    root.innerHTML = '<div style="width:min(380px,88vw);background:Canvas;color:CanvasText;padding:20px;border-radius:16px">'
+      + '<button type="button" aria-label="Close" style="float:right;font-size:20px">×</button>'
+      + '<strong>Claw</strong><div role="status" style="padding:24px 0">Loading status…</div></div>';
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const opening = { id, chatId, root, close, valid, accept };
+    function valid() {
+      return state.opening === opening && currentChatId() === chatId && root.isConnected !== false;
+    }
+    function key(e) { if (e.key === 'Escape') close(); }
+    function close() {
+      if (state.opening !== opening) return;
+      state.opening = null;
+      document.removeEventListener('keydown', key);
+      if (opening.dismiss) opening.dismiss();
+      else root.remove();
+    }
+    function accept(identity) {
+      if (!valid() || opening.accepted || identity.openId !== id || identity.chatId !== chatId) return null;
+      opening.accepted = true;
+      document.removeEventListener('keydown', key);
+      root.onclick = null;
+      root.removeAttribute('aria-busy');
+      root.replaceChildren();
+      return root;
+    }
+    const previous = document.getElementById(root.id);
+    if (previous) {
+      if (window.__openclawStatus?.closeDialog) window.__openclawStatus.closeDialog();
+      else previous.remove();
+    }
+    state.opening = opening;
+    root.onclick = function(e) { if (e.target === root || e.target.closest('button')) close(); };
+    document.addEventListener('keydown', key);
+    document.body.appendChild(root);
+    return opening;
+  }
+
+  function sendOpen(opening, body) {
+    if (!opening.valid()) return;
+    if (!body) throw new Error('this chat has no OpenClaw message yet');
+    return postAction(Object.assign({ open_id: opening.id }, body));
+  }
+
+  function failedOpen(opening, err) {
+    if (!opening.valid() || opening.accepted) return;
+    opening.close();
+    console.warn('[openclaw-composer] status failed', err);
+    toast('OpenClaw status: ' + ((err && err.message) || err));
+  }
+
+  function openStatus() {
     const chatId = currentChatId();
     if (!chatId) return;
-    state.busy = true;
-    btn.style.opacity = '0.6';
+    const opening = beginOpen(chatId);
     const known = bodyFromPage(chatId, latestUserMessageId(), latestReplyModel());
     (known ? Promise.resolve(known) : chatInfo(chatId).then(function (info) {
       return actionBody(chatId, info);
     }, function (err) {
       const body = fallbackBody(chatId, null);
       if (!body) throw err;
-      console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
       return body;
-    })).then(function (body) {
-      if (!body) throw new Error('this chat has no OpenClaw message yet');
-      return postAction(body);
-    }).catch(function (err) {
-      console.warn('[openclaw-composer] status failed', err);
-      toast('OpenClaw status: ' + ((err && err.message) || err));
-    }).then(function () {
-      state.busy = false;
-      btn.style.opacity = '';
-    });
+    })).then(body => sendOpen(opening, body)).catch(err => failedOpen(opening, err));
   }
 
   // Capture phase, so it runs before Open WebUI's own click handler on the
@@ -7644,14 +7695,11 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     const message = btn ? btn.closest('[id^="message-"]') : null;
     if (!chatId || passThrough) return;
     const body = bodyFromPage(chatId, messageIdOf(btn), modelOfMessage(message));
-    const failed = function (err) {
-      console.warn('[openclaw-composer] status failed', err);
-      toast('OpenClaw status: ' + ((err && err.message) || err));
-    };
     if (body) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      postAction(body).catch(failed);
+      const opening = beginOpen(chatId);
+      sendOpen(opening, body).catch(err => failedOpen(opening, err));
       return;
     }
     // The page does not know the model (no delivery for this chat yet, no avatar
@@ -7663,9 +7711,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if ((avatar && !isOpenclawModel(avatar)) || (known && !known.ok)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const opening = beginOpen(chatId);
     chatInfo(chatId).then(function (info) {
+      if (!opening.valid()) return;
       const own = actionBody(chatId, info, messageIdOf(btn));
-      if (own) return postAction(own);
+      if (own) return sendOpen(opening, own);
+      opening.close();
       // Not an OpenClaw chat after all: Open WebUI's handler, as if we had not been here.
       state.cache[chatId] = { ok: false, at: Date.now() };
       passThrough = true;
@@ -7675,8 +7726,8 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
       const own = fallbackBody(chatId, messageIdOf(btn));
       if (!own) throw err;
       console.warn('[openclaw-composer] chat info failed, opening status anyway', err);
-      return postAction(own);
-    }).catch(failed);
+      return sendOpen(opening, own);
+    }).catch(err => failedOpen(opening, err));
   }
 
   function makeButton() {
@@ -7828,6 +7879,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   function ensure() {
+    if (state.opening && !state.opening.valid()) state.opening.close();
     if (state.dead) return;
     state.lastPath = location.pathname;
     const chatId = currentChatId();
@@ -7888,6 +7940,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   function teardown() {
+    if (state.opening) state.opening.close();
     if (state.observer) state.observer.disconnect();
     state.observer = null;
     if (state.timer) clearTimeout(state.timer);
@@ -7922,6 +7975,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
       },
       actionBody: actionBody,
       openStatus: openStatus,
+      opening: () => state.opening,
     };
     state.observer = new MutationObserver(schedule);
     state.observer.observe(document.body, { childList: true, subtree: true });
@@ -8113,7 +8167,10 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   // sends none, and then every page shows it (the dialog-id guard on each
   // fill and the Action's one-follow-per-dialog rule bound that).
   if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
-  const existing = document.getElementById('openclaw-status-modal-root');
+  const opening = IDENTITY.openId && window.__openclawComposerBtn?.opening?.();
+  const pending = opening && opening.accept(IDENTITY);
+  if (IDENTITY.openId && !pending) return;
+  const existing = !pending && document.getElementById('openclaw-status-modal-root');
   if (existing) {
     // A dialog replaced by this one is dismissed too: tell the Action, so its
     // follow stops reading for a dialog nobody sees (like closeDialog does).
@@ -8217,26 +8274,20 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     if (f) f.textContent = 'Updated ' + clockTime(fetchedAt) + ' · via ' + source;
   }
 
-  // Fetches back to this same Action (same-origin, unsandboxed execute
-  // context -- no iframe/postMessage plumbing needed) with a synthetic
-  // mode="compact" marker. Reads OWUI's own stored auth token directly
-  // (confirmed against OWUI's frontend source: it keeps its bearer token
-  // at localStorage['token']) rather than assuming cookie auth. The
-  // chat/message/session identity is the *original* click's (captured at
-  // open time, in IDENTITY -- these never change over the dialog's
-  // lifetime and never need an RPC, unlike everything else here), so the
-  // Python side's __event_emitter__ calls for this follow-up route back
-  // to this same open tab. The fetch response itself is ignored -- all UI
-  // updates arrive as separate execute events pushed from the Python side
-  // as the compact operation progresses.
+  // Same-origin cookies authenticate 0.14.2+. Never mask one with Bearer null.
+  function actionHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      const token = localStorage.getItem('token');
+      if (token) headers.Authorization = 'Bearer ' + token;
+    } catch (_) { /* same-origin cookie */ }
+    return headers;
+  }
+
   function triggerCompact() {
-    const token = localStorage.getItem('token');
     fetch('/api/chat/actions/openclaw_status_action', {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Content-Type': 'application/json',
-      },
+      headers: actionHeaders(),
       body: JSON.stringify({
         model: IDENTITY.owuiModel,
         chat_id: IDENTITY.chatId,
@@ -8312,10 +8363,7 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     }
     return fetch('/api/chat/actions/openclaw_status_action', {
       method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + localStorage.getItem('token'),
-        'Content-Type': 'application/json',
-      },
+      headers: actionHeaders(),
       body: JSON.stringify(Object.assign({
         model: IDENTITY.owuiModel,
         chat_id: IDENTITY.chatId,
@@ -9100,10 +9148,10 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
     fillDrawer: fillDrawer, statusChip: statusChip, oneLine: oneLine, clampLines: clampLines,
     countLabel: countLabel, collapsible: collapsible, listRow: listRow, timeCell: timeCell,
     elapsedCell: elapsedCell, noteEl: noteEl, sectionError: sectionError, skeletons: skeletons,
-    askAction: askAction,
+    askAction: askAction, closeDialog: closeDialog, current: () => !opening || opening.valid(),
   };
 
-  const root = document.createElement('div');
+  const root = pending || document.createElement('div');
   root.id = 'openclaw-status-modal-root';
   root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
   root.style.background = 'rgba(0,0,0,0.4)';
@@ -9130,6 +9178,7 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   function closeDialog() {
     if (!root.isConnected) return;
     root.remove();
+    if (window.__openclawStatus?.identity === IDENTITY) window.__openclawStatus = null;
     document.removeEventListener('keydown', onKey);
     if (IDENTITY.dialogId) askAction({ mode: 'status-closed' }).catch(function() {});
   }
@@ -9198,7 +9247,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   }, 1000);
   window.__openclawStatusTicker = ticker;
 
-  document.body.appendChild(root);
+  if (opening) opening.dismiss = closeDialog;
+  if (!pending) document.body.appendChild(root);
 })();
 """
 
@@ -10435,7 +10485,7 @@ def _for_dialog(code: str, dialog_id) -> str:
     Open WebUI emits to every page of the user, so each fill names its dialog:
     a page with no dialog, or another one, ignores it (ELI-600)."""
     return ("(function(){const S=window.__openclawStatus;"
-            f"if(!S||!S.identity||S.identity.dialogId!=={_json_for_js(dialog_id)})return;"
+            f"if(!S||!S.identity||(S.current&&!S.current())||S.identity.dialogId!=={_json_for_js(dialog_id)})return;"
             f"{code}\n}})();")
 
 
@@ -11441,6 +11491,7 @@ class Action:
                 "owuiModel": body.get("model"),
                 "dialogId": dialog_id,
                 "pageId": body.get("page_id"),
+                "openId": body.get("open_id"),
                 "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, session_key),
                 "subagentPollMs": int(_SUBAGENT_POLL_INTERVAL_S * 1000),
                 "backgroundPollMs": int(_BACKGROUND_POLL_INTERVAL_S * 1000),
