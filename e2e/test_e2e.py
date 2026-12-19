@@ -1187,12 +1187,10 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
         # a Send now hands over has shown nothing, and the message queues.
         _until("the running reply showing the run",
                lambda: "E2E_LATE_PART_1" in _output_text(page.streamed(held)), timeout_s=60, every_s=0.2)
-        # What Send now does: Open WebUI cancels the running reply, then sends.
-        _stop_chat(token, chat_id)
+        # These are independent API requests, not native Stop or Send now.
         tomato = _post_turn(token, chat_id, f"say tomato-{word}", model=CLI_MODEL)
         _until("Claude Code past the send, at its next boundary", lambda: logged(f"boundary {word}"),
                timeout_s=60, every_s=0.2)
-        _stop_chat(token, chat_id)
         blue = _post_turn(token, chat_id, f"say blue-{word}", model=CLI_MODEL)
         _until("the blue message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[blue].get("statusHistory")), timeout_s=60, every_s=0.2)
@@ -1249,12 +1247,10 @@ def test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once(token)
     try:
         _until("the running reply showing the run",
                lambda: "E2E_LATE_PART_1" in _output_text(page.streamed(held)), timeout_s=60, every_s=0.2)
-        # Both sent before Claude Code reaches its next boundary, each with a Send now.
-        _stop_chat(token, chat_id)
+        # Both sent before Claude Code reaches its next boundary, without Stop.
         tomato = _post_turn(token, chat_id, f"add tomatoes-{word}", model=CLI_MODEL)
         _until("the tomatoes message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[tomato].get("statusHistory")), timeout_s=60, every_s=0.2)
-        _stop_chat(token, chat_id)
         milk = _post_turn(token, chat_id, f"remove milk-{word}", model=CLI_MODEL)
         _until("the milk message sent into the turn", lambda: STEER_PENDING in json.dumps(
             _chat_messages(token, chat_id)[milk].get("statusHistory")), timeout_s=60, every_s=0.2)

@@ -3274,7 +3274,7 @@ class _GatewayConnection:
         run_id = idem[:-len(":user")]
         pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
         if pickup is not None:
-            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            pickup(into)
             return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return

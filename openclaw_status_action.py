@@ -5084,7 +5084,7 @@ class _GatewayConnection:
         run_id = idem[:-len(":user")]
         pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
         if pickup is not None:
-            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            pickup(into)
             return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
@@ -11363,6 +11363,9 @@ ICON_URL = (
 )
 
 
+_STATUS_OPEN_MODE = "status"
+
+
 class Action:
     class Valves(BaseModel):
         GATEWAY_URL: str = Field(
@@ -11437,6 +11440,8 @@ class Action:
             return await self._run_background_rows(body, __user__, __event_emitter__)
         if mode == _SCHEDULED_ROWS_MODE:
             return await self._run_scheduled_rows(body, __user__, __event_emitter__)
+        if mode and mode != _STATUS_OPEN_MODE:
+            return {"status": "error", "detail": "Unknown action. Reload the tab."}
         if mode is None:
             marker = _SUBAGENT_TASK_ID_MARKER_RE.search(body.get("content") or "")
             if marker:

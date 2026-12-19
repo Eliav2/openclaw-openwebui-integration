@@ -3253,6 +3253,9 @@ ICON_URL = (
 )
 
 
+_STATUS_OPEN_MODE = "status"
+
+
 class Action:
     class Valves(BaseModel):
         GATEWAY_URL: str = Field(
@@ -3327,6 +3330,8 @@ class Action:
             return await self._run_background_rows(body, __user__, __event_emitter__)
         if mode == _SCHEDULED_ROWS_MODE:
             return await self._run_scheduled_rows(body, __user__, __event_emitter__)
+        if mode and mode != _STATUS_OPEN_MODE:
+            return {"status": "error", "detail": "Unknown action. Reload the tab."}
         if mode is None:
             marker = _SUBAGENT_TASK_ID_MARKER_RE.search(body.get("content") or "")
             if marker:

@@ -8759,7 +8759,7 @@ class _GatewayConnection:
         run_id = idem[:-len(":user")]
         pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
         if pickup is not None:
-            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            pickup(into)
             return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
@@ -19481,6 +19481,7 @@ _SEND_NOW_HOLD_S = 120.0
 CANCEL_SEND_NOW = "send_now"
 _STEER_ASSISTANT = "assistant"
 _STEER_PROBE_SECONDS = 8
+_QUEUE_PROOF_WINDOW_S = 120  # retain the exact commit waiter after the stream closes
 
 # The agent stream a Codex-runtime run reports its items on, images included.
 CODEX_ITEM_STREAM = "codex_app_server.item"
@@ -20536,7 +20537,8 @@ class _PipeTurn:
 
     # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
     internal_type: str | None = None
-    queue_output = None
+    queue_output = pickup_job = queue_proof = None
+    pickup_again = False
 
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
@@ -20667,10 +20669,16 @@ class _PipeTurn:
             self.queue_claim = None
 
     def _close_steering(self):
+        if not hasattr(self, "steer_closed") or self.steer_closed.is_set():
+            return
+        self.steer_closed.set()
+        if self.pickup_job and not self.pickup_job.done():
+            self.pickup_job.cancel()
         self._unlisten_queue()
-        self._clear_claim()
-        if hasattr(self, "steer_closed"):
-            self.steer_closed.set()
+        if self.queue_claim and self.queue_proof:
+            self.settle_pickup = spawn_background(self._late_queue_commit())
+        else:
+            self._clear_claim()
 
     def _queue_active(self, run):
         return (self.queue_listener and not self.steer_closed.is_set() and not self.ended
@@ -20678,24 +20686,43 @@ class _PipeTurn:
                 and not getattr(self.steer_task, "cancelling", lambda: False)()
                 and self.conn.live_runs(self.session_key) == {run})
 
-    async def _claim_queue(self, queued, idem, *, restore=False):
+    def _schedule_pickup(self):
+        # send_section can be held by another call waiting for THIS run to finish.
+        # Never await admission, describe, or the send response from the event reader.
+        if self.pickup_job and not self.pickup_job.done():
+            self.pickup_again = True
+            return
+        self.pickup_job = spawn_background(self._drain_notices())
+
+    async def _drain_notices(self):
+        while self.queue_listener and not self.steer_closed.is_set():
+            self.pickup_again = False
+            try:
+                await self._pickup_queue()
+            except Exception as ex:
+                pipe_log(f"OWUI queue read failed: {type(ex).__name__}")
+            if not self.pickup_again:
+                break
+
+    async def _claim_queue(self, queued, idem, *, restore=False, key=None):
         """Compare and claim the exact persisted leaves under OWUI's own locks. A lost
         RPC response must not cause OWUI's idle drain to send an input twice."""
         from open_webui.models.chat_messages import ChatMessages
         from open_webui.models.chats import Chats
         from open_webui.utils.subagents import _parent_locks, has_pending_tool_approval
-        chat, user, reply = self.queue_listener[1]
+        chat, user, reply = key or self.queue_listener[1]
         pending = {"status": "pending"}
         claimed = {"status": "openclaw_unconfirmed", "request": idem}
         async with _parent_locks.setdefault(chat, asyncio.Lock()):
             async with Chats._chat_transaction(chat) as (db, row):
-                if not row or row.user_id != user or row.current_message_id != reply:
+                if not row or row.user_id != user or (not restore and row.current_message_id != reply):
                     return False
                 ids = [m["id"] for m in queued]
                 by_id = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, *ids], db=db) or {}
                 parent = by_id.get(reply) or {}
-                if (parent.get("role") != _STEER_ASSISTANT or parent.get("done") is not False
-                        or has_pending_tool_approval(parent.get("output")) or len(set(ids)) != len(ids)):
+                if (parent.get("role") != _STEER_ASSISTANT or len(set(ids)) != len(ids)
+                        or (not restore and (parent.get("done") is not False
+                                             or has_pending_tool_approval(parent.get("output"))))):
                     return False
                 for item in queued:
                     msg = by_id.get(item["id"]) or {}
@@ -20730,34 +20757,87 @@ class _PipeTurn:
                                         thinking=self.resolved_thinking, idempotency_key=idem)
         params.update(queueMode="steer", suppressCommandInterpretation=True)
 
+        key = (chat, user, reply)
+
+        async def release():
+            if await self._claim_queue(queued, idem, restore=True, key=key):
+                self._clear_claim()
+                return
+            pipe_log("OWUI queue: could not release the matching claim")
+            await self._warn_unconfirmed()
+
         async def admit_once():
             if not self._queue_active(run) or not await self._steer_probe():
                 return False
             if self.gateway_active_run_ids and self.gateway_active_run_ids != [run]:
                 return False
-            if not self._queue_active(run) or not await self._claim_queue(queued, idem):
-                return False
             if not self._queue_active(run):
-                await self._claim_queue(queued, idem, restore=True)
+                return False
+            try:
+                if not await _uncancellable(self._claim_queue(queued, idem, key=key)):
+                    return False
+            except asyncio.CancelledError:
+                # The DB write finishes under shield. This code has not dispatched.
+                if await self._claimed_here(chat, user, reply, queued, idem):
+                    await _uncancellable(release())
+                raise
+            if not self._queue_active(run):
+                await _uncancellable(release())
                 return False
             self.queue_claim = idem, run, queued
+            self.queue_claim_key = key
+            proof = self.queue_proof = asyncio.get_running_loop().create_future()
+
+            def confirmed(into):
+                if into != run or proof.done():
+                    return
+                proof.set_result(into)
+                if not self.steer_closed.is_set():
+                    self.queue.put_control({"type": _QUEUE_NOTICE, "idem": idem, "into": into})
+
             if not hasattr(conn, "_queue_commits"):
                 conn._queue_commits = {}
-            conn._queue_commits[sk, idem] = self.queue
+            # A separate turn writer would otherwise create a third bubble
+            # from the steer run's terminal frame (especially across reload).
+            conn.mark_delivered_live(sk, idem)
+            conn._queue_commits[sk, idem] = confirmed
             return True
 
         try:
             async with conn.send_section(sk):
                 await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
         except GatewayError as ex:
-            if self.queue_claim and ex.error.get("retryable") is True:
-                await self._claim_queue(queued, idem, restore=True)
-                self._clear_claim()
+            if (self.queue_claim and self.queue_claim[0] == idem and not self.queue_proof.done()
+                    and (ex.error.get("retryable") is True or ex.error.get("code") == GATEWAY_NOT_READY_CODE)):
+                await _uncancellable(release())
             pipe_log("OWUI queue: Gateway refused pickup; no automatic steer retry")
         except Exception as ex:
             pipe_log(f"OWUI queue: awaiting delivery proof after {type(ex).__name__}")
 
-    async def _queue_boundary(self, msg):
+    async def _late_queue_commit(self):
+        """A terminal frame can precede proof. Keep the exact waiter through the
+        transcript-settle window, with no retry or delay of Stop."""
+        try:
+            if not self.queue_proof.done():
+                idem, run, _ = self.queue_claim
+                try:
+                    hist = await self.conn.session_history(self.session_key, limit=RUN_HISTORY_LIMIT)
+                    if not self.queue_proof.done() and _history_steer_target(hist, idem) == run:
+                        self.queue_proof.set_result(run)
+                except Exception as ex:
+                    pipe_log(f"Queue confirmation via transcript unavailable: {type(ex).__name__}")
+            await asyncio.wait_for(asyncio.shield(self.queue_proof), timeout=_QUEUE_PROOF_WINDOW_S)
+            if self.queue_claim:
+                idem, run, _ = self.queue_claim
+                await self._queue_boundary({"idem": idem, "into": run}, late=True)
+        except asyncio.TimeoutError:
+            pipe_log("OWUI queue: no matching proof in settlement window")
+        except Exception as ex:
+            pipe_log(f"OWUI queue late settlement failed: {type(ex).__name__}")
+        finally:
+            self._clear_claim()
+
+    async def _queue_boundary(self, msg, *, late=False):
         """Only a committed user event naming the exact host run proves a steer.
         Keep the original HTTP task (including native cancellation); the new
         assistant gets the rest via OWUI's emitter, like a kept-message replay."""
@@ -20768,7 +20848,7 @@ class _PipeTurn:
             return
         from open_webui.models.users import Users
         from open_webui.utils.subagents import insert_queued_turn
-        chat, uid, reply = self.queue_listener[1]
+        chat, uid, reply = self.queue_claim_key
         user = await Users.get_user_by_id(uid)
         if not user or user.id != uid or not await self._claimed_here(chat, uid, reply, queued, idem):
             return
@@ -20779,20 +20859,33 @@ class _PipeTurn:
         self._clear_claim()
         self._unlisten_queue()
         new = turn["assistant_message"]["id"]
-        await self._move_pending(chat, uid, reply, new)
+        self.steered_earlier = {
+            "chat_id": chat, "message_id": reply, "request_task_id": meta["run_id"],
+            "span_run": getattr(self, "steered_span_run", None) or run, "before": self.steered_replies_before(),
+        }
+        if late:
+            await self._persist_queue_reply(chat, new, {"done": True})
+            await _settle_steered_replies(self.conn, self.session_key, [
+                *self.steered_replies_before(), {"chat_id": chat, "message_id": new, "span_run": idem}
+            ], lang=self.lang)
+            emit = await _pending_emitter(chat, new, uid)
+            await emit({"type": "chat:reload"})
+            return
         previous = self.renderer
         previous_key = (chat, reply)
         if _live_replies().get(previous_key) is previous:
             _live_replies().pop(previous_key, None)
-        await self._save_queue_output()
-        if self.queue_output is None:
-            # The first reply's SSE middleware still owns its final save.
-            await _owui_upsert_message(chat, reply, {"done": True})
+        prior_output, prior_text = self.queue_output, getattr(self, "queue_text", "")
+        # Commit the output destination synchronously. Subsequent storage or
+        # socket failures cannot route tokens back to the original middleware.
         self.owui_message_id = new
         self.__metadata__ = {**self.__metadata__, "message_id": new, "user_message_id": turn["user_message"]["id"]}
         if self.turn.reply:
             self.turn.reply["message_id"] = new
-        self.__event_emitter__ = await _pending_emitter(chat, new, uid)
+        async def emit(event):
+            emitter = await _pending_emitter(chat, new, uid)
+            await emitter(event)
+        self.__event_emitter__ = emit
         self.queue_output = []
         self.queue_text = ""
         self.renderer = _TurnRenderer(self.lang)
@@ -20808,6 +20901,15 @@ class _PipeTurn:
             request_task_id=_owui_request_run_id(self.__metadata__), span_run=idem, show_thinking=self.show_thinking)
         _remember_reply_run(chat, new, self.__metadata__)
         self._listen_queue()
+        try:
+            await self._move_pending(chat, uid, reply, new)
+        except Exception as ex:
+            pipe_log(f"OWUI queue: sibling migration failed: {type(ex).__name__}; re-reading")
+            await self._move_pending(chat, uid, reply, new)
+        fields = {"done": True}
+        if prior_output is not None:
+            fields.update(output=prior_output, content=prior_text)
+        await self._persist_queue_reply(chat, reply, fields)
         await self.__event_emitter__({"type": "chat:reload"})
 
     async def _move_pending(self, chat, uid, reply, new):
@@ -20862,11 +20964,19 @@ class _PipeTurn:
             for event in _relay_output_events(before, self.queue_output):
                 await self.__event_emitter__({"type": "response:completion", "data": event})
 
+    @staticmethod
+    async def _persist_queue_reply(chat, reply, fields):
+        # A falsy return is a failed save in OWUI. Only retry the idempotent
+        # local snapshot, never the Gateway send or the queued-turn insert.
+        if not await _owui_upsert_message(chat, reply, fields):
+            if not await _owui_upsert_message(chat, reply, fields):
+                raise RuntimeError("OWUI queue reply save failed")
+
     async def _save_queue_output(self):
         if self.queue_output is None or self.turn.handed_over:
             return
         fields = {"content": self.queue_text, "output": self.queue_output, "done": True}
-        await _owui_upsert_message(self.owui_origin_chat_id, self.owui_message_id, fields)
+        await self._persist_queue_reply(self.owui_origin_chat_id, self.owui_message_id, fields)
         await _emit_completion(self.__event_emitter__, fields)
 
     async def prepare(self):
@@ -21711,13 +21821,13 @@ class _PipeTurn:
                                         await _uncancellable(self._queue_boundary(msg))
                                 elif msg.get("reply") == self.owui_message_id and self.queue_listener:
                                     self.queue_dirty = False
-                                    await self._pickup_queue()
+                                    self._schedule_pickup()
                             except Exception as ex:
                                 pipe_log(f"OWUI queue pickup failed: {type(ex).__name__}")
                             continue
                         if self.queue_deferred and self.queue_listener and self._queue_active(self.our_run_id):
                             self.queue_deferred = False
-                            await self._pickup_queue()
+                            self._schedule_pickup()
 
                         if msg.get("type") == _ROW_MARKER_TYPE and self.awaiting_owner:
                             async for chunk in self.on_owner_row(msg):
@@ -21839,7 +21949,10 @@ class _PipeTurn:
                                 await self.show_maps()
                                 if self.queued_boundary and not self.renderer._active_tool_names:
                                     boundary, self.queued_boundary = self.queued_boundary, None
-                                    await _uncancellable(self._queue_boundary(boundary))
+                                    try:
+                                        await _uncancellable(self._queue_boundary(boundary))
+                                    except Exception as ex:
+                                        pipe_log(f"OWUI queue boundary failed: {type(ex).__name__}")
                                 if _is_background_agent_launch(name, _tool_result_text(data.get("result", {})),
                                                                data.get("isError") is True):
                                     self.background_agents += 1
@@ -21880,9 +21993,7 @@ class _PipeTurn:
                     await self.show_maps(final=True)
 
         finally:
-            if self.queue_claim:
-                pipe_log("OWUI queue: no matching steer confirmation; never replay an uncertain input")
-                await self._warn_unconfirmed()
+            uncertain = bool(self.queue_claim and self.queue_proof and not self.queue_proof.done())
             self._close_steering()
             live_key = (self.owui_origin_chat_id, self.owui_message_id)
             if all(live_key) and _live_replies().get(live_key) is self.renderer:
@@ -21923,6 +22034,8 @@ class _PipeTurn:
                 stopped = ui_text("stopped", self.lang)
                 closing = (status_lines + [self.stopped_line()] if self.stopped_shown
                            else status_lines or [""])
+                if uncertain:
+                    closing.append(ui_text("queue_unconfirmed", self.lang))
                 if self.end_snapshot_follows():
                     # The end snapshot's own write saves them: a row save less.
                     emit = await self.unsaved_emitter()

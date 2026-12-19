@@ -2,7 +2,11 @@ import inspect
 import os
 import unittest
 
-import openclaw_pipe as oc
+from _test_stubs import install_stubs
+
+install_stubs()
+
+import openclaw_pipe as oc  # noqa: E402
 
 
 class QueueContract(unittest.TestCase):
@@ -73,7 +77,8 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                                   None, None, None, "", None, oc._TurnState())
         t.owui_origin_user_id, t.owui_origin_chat_id, t.owui_message_id = "u", "chat", "r"
         t.channel_id = t.internal_type = t.resolved_thinking = None
-        t.conn = NS(send_request=self.send, register_run_target=Mock(), send_section=lambda sk: nullcontext(),
+        t.conn = NS(send_request=self.send, register_run_target=Mock(), mark_delivered_live=Mock(),
+                    send_section=lambda sk: nullcontext(),
                     live_runs=lambda sk: {"run"})
         t.session_key, t._our_run_id = "sk", "run"
         t.ended = t.aborted = t.done = t.show_thinking = False
@@ -83,6 +88,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         t._session_run_active = AsyncMock(return_value=True)
         t._listen_queue()
         self.addCleanup(t._close_steering)
+        self.addCleanup(t._clear_claim)
 
     async def test_saved_signal_is_scoped_and_coalesced(self):
         from types import SimpleNamespace as NS
@@ -107,14 +113,16 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.send.await_args.args[1]["message"], "same\n\nsame")
         self.insert.assert_not_awaited()
         idem = t.queue_claim[0]
+        t.conn.mark_delivered_live.assert_called_once_with("sk", idem)
         for target in ("wrong", "run", "run"):
             oc._GatewayConnection._on_user_message_committed(t.conn, "sk", {
                 "role": "user", "__openclaw": {"idempotencyKey": idem + ":user", "steerTargetRunId": target}})
-            msg = t.queue.get_nowait()
-            await t._queue_boundary(msg)
             if target == "wrong":
+                self.assertTrue(t.queue.empty())
                 self.insert.assert_not_awaited()
             else:
+                msg = t.queue.get_nowait()
+                await t._queue_boundary(msg)
                 await t._queue_boundary(msg)
                 break
         self.insert.assert_awaited_once()
@@ -248,3 +256,73 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(req["queueMode"], "steer")
         self.assertFalse(set(req).intersection(oc.ADMIN_ONLY_SEND_FIELDS))
         self.assertIn("same\n\nsame", req["message"])
+
+    async def test_blocked_send_lock_cannot_block_reader_or_revive_after_stop(self):
+        import asyncio
+        lock = asyncio.Lock()
+        await lock.acquire()
+        self.t.conn.send_section = lambda sk: lock
+        self.t._schedule_pickup()
+        await asyncio.sleep(0)
+        self.assertFalse(self.t.pickup_job.done())
+        self.t._close_steering()
+        lock.release()
+        await asyncio.gather(self.t.pickup_job, return_exceptions=True)
+        self.send.assert_not_awaited()
+
+    async def test_known_disconnected_before_rpc_releases_pending(self):
+        self.send.side_effect = oc.GatewayError("not connected", error={"code": oc.GATEWAY_NOT_READY_CODE})
+        await self.t._pickup_queue()
+        self.assertIsNone(self.t.queue_claim)
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+
+    async def test_migration_error_does_not_lose_the_confirmed_target(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        await t._pickup_queue()
+        t._move_pending = AsyncMock(side_effect=[RuntimeError("db"), None])
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)):
+            await t._queue_boundary({"idem": t.queue_claim[0], "into": "run"})
+        self.assertEqual(t.owui_message_id, "new")
+        self.assertEqual(t.steered_replies_before()[0]["message_id"], "r")
+        self.insert.assert_awaited_once()
+        self.send.assert_awaited_once()
+
+    async def test_failed_save_does_not_emit_done(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        t.queue_output, t.queue_text = [], "kept"
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=None)):
+            with self.assertRaises(RuntimeError):
+                await t._save_queue_output()
+        t.__event_emitter__.assert_not_awaited()
+
+    async def test_matching_commit_after_host_end_settles_both_without_resend(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        await t._pickup_queue()
+        idem = t.queue_claim[0]
+        with patch.object(oc, "_settle_steered_replies", AsyncMock()) as settle, \
+                patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)):
+            t._close_steering()
+            oc._GatewayConnection._on_user_message_committed(t.conn, "sk", {"role": "user",
+                "__openclaw": {"idempotencyKey": idem + ":user", "steerTargetRunId": "run"}})
+            for _ in range(50):
+                if settle.await_count:
+                    break
+                await asyncio.sleep(0)
+            settle.assert_awaited_once()
+            refs = settle.await_args.args[2]
+            self.assertEqual([r["span_run"] for r in refs], ["run", idem])
+            self.insert.assert_awaited_once()
+            self.send.assert_awaited_once()
+            self.assertFalse(t.conn._queue_commits)
+
+    async def test_deferred_queue_failure_never_ends_stream(self):
+        from unittest.mock import AsyncMock
+        self.mod.get_queued_messages = AsyncMock(side_effect=RuntimeError("db"))
+        self.t._schedule_pickup()
+        await self.t.pickup_job
+        self.assertFalse(self.t.ended)
+        self.send.assert_not_awaited()

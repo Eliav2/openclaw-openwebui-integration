@@ -43,6 +43,8 @@ A waiting reply is not an orphan: the [orphaned reply sweep](#open-webui-restart
 
 ## Messages sent while the agent works
 
+After upgrading, reload existing tabs once to discard the previous click listener.
+
 With **Settings > Interface > Enable Message Queue** on in a saved chat, send text normally. No second click is needed. Open WebUI saves it in the queue. The Pipe reads pending text in order, sends it to the active run, and waits for confirmation naming that run. The first reply stays above your message. The agent continues under your message, without a second request to the model. Several messages read together appear as one message separated by blank lines.
 
 Attachments, commands and pending approvals stay with Open WebUI. A chat without a matching local running reply also keeps its native queue. On servers with several server processes, a save in a different process may not notify the active reply; Open WebUI answers pending messages after the run. Temporary chats and chats with the queue disabled keep their native controls. [Send now](#send-now) is not a shortcut for steering.

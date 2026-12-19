@@ -904,6 +904,7 @@ def test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_ans
 
 def test_phone_queue_steers_without_an_action_or_cancel(page, token):
     """The native phone composer is the only input. No click or Action is involved."""
+    original_size = page.viewport_size
     page.set_viewport_size({"width": 390, "height": 844})
     unexpected = []
 
@@ -922,6 +923,7 @@ def test_phone_queue_steers_without_an_action_or_cancel(page, token):
         assert not unexpected
         assert sum("BROWSER_SENDNOW_ANSWER" in t for t in _user_texts(page)) == 1
     finally:
+        page.set_viewport_size(original_size)
         page.remove_listener("request", observe)
 
 
@@ -1087,8 +1089,10 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
     # message's answer or says it went in with the next one.
     reached = [next(n for n, text in enumerate(requests) if w in text) for w in words]
     assert reached == sorted(reached), f"the messages reached the agent out of order: {reached}"
+    saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
+    submitted = "\n".join(m.get("content", "") for m in saved.values() if m["role"] == "user")
     for word in words:
-        assert "\n".join(_user_texts(page)).count(word) == 1
+        assert submitted.count(word) == 1
     assert all("Queued: waiting" not in r["text"] for r in _replies(page))
     shown = (_user_texts(page), [r["text"] for r in _replies(page)])
     _saved_whole(page, token, "E2E_HOLD_END")
