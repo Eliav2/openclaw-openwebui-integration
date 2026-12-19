@@ -505,9 +505,16 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
 
     if "session_status" in user_text and "model line" in user_text:
         if tool_results:
-            line = next((ln.strip() for ln in "\n".join(tool_results).splitlines()
-                         if "Model:" in ln), "E2E_NO_MODEL_LINE")
-            return {"text": line}
+            # Return only the reported model, not auth/config annotations or
+            # the deferred tool's JSON wrapper. Never infer it from the request.
+            refs = []
+            for result in tool_results:
+                try:
+                    result = _text_of(json.loads(result)["result"]["content"])
+                except (ValueError, KeyError, TypeError):
+                    pass  # direct session_status text
+                refs.extend(re.findall(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)", result))
+            return {"text": f"Model: {refs[0]}" if len(refs) == 1 else "E2E_NO_MODEL_LINE"}
         call = _call("session_status", offered)
         if call:
             return call
