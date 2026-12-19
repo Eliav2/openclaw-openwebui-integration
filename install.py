@@ -964,6 +964,21 @@ def verify_route_fallback(client: OwuiClient, nonce: str) -> bool:
     return False
 
 
+# OWUI 0.14.0 joins str(chunk) for a non-streaming generator. Recognize only
+# the Pipe's matched status call/output pair, not arbitrary prefixes. Consume
+# the output as one quoted string, never as an answer or executable Python.
+_STATUS_EVENTS = re.compile(
+    r"\{'type': 'response\.output_item\.added', 'output_index': 1073741824, 'item': "
+    r"\{'type': 'function_call', 'id': '(?P<call>[\w:.-]+)', 'name': 'session_status', "
+    r"'arguments': '\{\}', 'status': 'in_progress'\}\}"
+    r"\{'type': 'response\.output_item\.added', 'output_index': 1073741824, 'item': "
+    r"\{'type': 'function_call_output', 'id': 'fco_(?P=call)', 'call_id': '(?P=call)', "
+    r"'output': \[\{'type': 'output_text', 'text': "
+    r"""(?:'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")"""
+    r"\}\], 'status': 'completed'\}\}"
+)
+
+
 def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False) -> bool:
     """Verify the model-override route works for a dynamically discovered
     (non-default) model. Replaces the old hardcoded-"chatgpt" preset test,
@@ -1014,7 +1029,9 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False) -> bool:
     )
     if not isinstance(content, str) or not content.strip():
         return False
-    if re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), content.strip()):
+    events = _STATUS_EVENTS.match(content)
+    answer = content[events.end():] if events else content
+    if re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), answer.strip()):
         info(f"Route smoke test passed ({expected_key})")
         return True
 
