@@ -1741,6 +1741,8 @@ class Scenes:
         self._send_while_busy(page, "Cache rebuild")
         page.evaluate("() => document.getElementById('shot-no-toasts')?.remove()")
         page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=30_000)
+        page.locator('button[aria-label="Send now"]').first.wait_for(state="hidden", timeout=5000)
+        page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=5000)
         self.s.shot(page, "message-sent-mid-run")
         # The kept run's text shows once (ELI-158: the writer's takeover once
         # spliced in a second copy).
