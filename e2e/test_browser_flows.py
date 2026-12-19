@@ -1094,6 +1094,12 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
     for word in words:
         assert submitted.count(word) == 1
     assert all("Queued: waiting" not in r["text"] for r in _replies(page))
+    # Wait for the transcript split, not just the first all-done frame. A
+    # duplicate answer persisting in the open tab is a failure before reload.
+    _wait(page, _reply_js(-1, f"all.every(a => a.done) && !all[0].text.includes({json.dumps(words[0])})"
+                              f" && r.text.includes({json.dumps(answer)})"
+                              " && !all.some(a => a.text.includes('unconfirmed'))"),
+          "the live branch shows the settled split without a duplicate or stale delivery warning", 60_000)
     shown = (_user_texts(page), [r["text"] for r in _replies(page)])
     _saved_whole(page, token, "E2E_HOLD_END")
     _reload(page)

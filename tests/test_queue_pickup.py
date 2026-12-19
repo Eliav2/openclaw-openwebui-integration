@@ -343,3 +343,45 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.await_args.args[2]["content"], "answer from independent run")
             self.insert.assert_awaited_once()
             self.send.assert_awaited_once()
+
+    async def test_warn_only_when_settlement_expires(self):
+        from unittest.mock import AsyncMock
+        t = self.t
+        t._settle_saved_input = AsyncMock(side_effect=__import__("asyncio").TimeoutError())
+        t._warn_unconfirmed = AsyncMock()
+        await t._late_queue_commit()
+        t._warn_unconfirmed.assert_awaited_once()
+
+    async def test_question_modal_is_released_by_the_saved_event_not_the_blocked_reader(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        t = self.t
+        t.question_in_modal = True
+        t.leave_question = AsyncMock()
+        await self.mod.queue_user_message(None, "chat", self.user, {"id": "a"}, "r")
+        await asyncio.sleep(0)
+        t.leave_question.assert_awaited_once()
+        self.send.assert_not_awaited()
+
+    async def test_proof_after_disconnect_waits_for_transcript_content(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        await t._pickup_queue()
+        added = asyncio.Event()
+        t.conn.session_message_event = lambda _: added
+        t.conn.session_history = AsyncMock(return_value={"messages": []})
+        t.conn.reconnecting = False
+        t.queue_proof.set_result("run")
+        t._queue_boundary = AsyncMock()
+        handler = asyncio.create_task(t._settle_saved_input())
+        try:
+            await asyncio.sleep(0)
+            t._queue_boundary.assert_not_awaited()
+            with patch.object(oc, "_history_span_messages", return_value=[{"role": "assistant", "content": "ok"}]):
+                added.set()
+                await asyncio.wait_for(handler, 1)
+            self.assertEqual(t._queue_boundary.await_args.kwargs["span"][0]["content"], "ok")
+        finally:
+            handler.cancel()
+            await asyncio.gather(handler, return_exceptions=True)

@@ -20649,6 +20649,11 @@ class _PipeTurn:
         self.queue_dirty = False
 
         def notify():
+            # A question modal is awaited by the consumer itself. Leave it
+            # unanswered so native drain can start the saved follow-up.
+            if getattr(self, "question_in_modal", False) and not self.steer_closed.is_set():
+                spawn_background(self.leave_question(HANDOVER_PARK_TIMEOUT_S))
+                return
             if not self.queue_dirty and not self.steer_closed.is_set():
                 self.queue_dirty = True
                 self.queue.put_control({"type": _QUEUE_NOTICE, "reply": key[-1]})
@@ -20814,15 +20819,26 @@ class _PipeTurn:
         except Exception as ex:
             pipe_log(f"OWUI queue: awaiting delivery proof after {type(ex).__name__}")
 
+    async def _settle_and_refresh(self, refs):
+        await _settle_steered_replies(self.conn, self.session_key, refs, lang=self.lang)
+        if self.queue_output is not None:
+            # The original middleware can have sent a final whole-run snapshot
+            # before the transcript split. Refresh the entire affected branch.
+            await self.__event_emitter__({"type": "chat:reload"})
+
     async def _late_queue_commit(self):
         """A terminal frame can precede proof. Keep the exact waiter through the
         transcript-settle window, with no retry or delay of Stop."""
         try:
             await asyncio.wait_for(self._settle_saved_input(), timeout=_QUEUE_PROOF_WINDOW_S)
+            if self.queue_claim:
+                await self._warn_unconfirmed()
         except asyncio.TimeoutError:
             pipe_log("OWUI queue: no matching proof in settlement window")
+            await self._warn_unconfirmed()
         except Exception as ex:
             pipe_log(f"OWUI queue late settlement failed: {type(ex).__name__}")
+            await self._warn_unconfirmed()
         finally:
             self._clear_claim()
 
@@ -20842,8 +20858,9 @@ class _PipeTurn:
                 return
             if self.queue_proof.done() or target == run:
                 span = _history_span_messages(history, idem)
-                await self._queue_boundary({"idem": idem, "into": run}, late=True, span=span)
-                return
+                if span or changed is None:
+                    await self._queue_boundary({"idem": idem, "into": run}, late=True, span=span)
+                    return
             if _history_ran(history, idem):
                 span = _history_run_messages(history, idem)
                 if span is not None:
@@ -20854,7 +20871,8 @@ class _PipeTurn:
                 continue
             event = asyncio.create_task(changed.wait())
             try:
-                await asyncio.wait({event, self.queue_proof}, return_when=asyncio.FIRST_COMPLETED)
+                waits = {event} if self.queue_proof.done() else {event, self.queue_proof}
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 event.cancel()
                 await asyncio.gather(event, return_exceptions=True)
@@ -22000,8 +22018,6 @@ class _PipeTurn:
                                      f"title={str(data.get('title',''))[:50]}")
 
                 except (asyncio.CancelledError, GeneratorExit) as stop:
-                    if self.queue_claim:
-                        spawn_background(self._warn_unconfirmed())
                     self._close_steering()
                     await self.park(stop)
                     raise
@@ -22022,7 +22038,6 @@ class _PipeTurn:
                     await self.show_maps(final=True)
 
         finally:
-            uncertain = bool(self.queue_claim and self.queue_proof and not self.queue_proof.done())
             self._close_steering()
             live_key = (self.owui_origin_chat_id, self.owui_message_id)
             if all(live_key) and _live_replies().get(live_key) is self.renderer:
@@ -22063,8 +22078,6 @@ class _PipeTurn:
                 stopped = ui_text("stopped", self.lang)
                 closing = (status_lines + [self.stopped_line()] if self.stopped_shown
                            else status_lines or [""])
-                if uncertain:
-                    closing.append(ui_text("queue_unconfirmed", self.lang))
                 if self.end_snapshot_follows():
                     # The end snapshot's own write saves them: a row save less.
                     emit = await self.unsaved_emitter()
@@ -22682,11 +22695,11 @@ class _PipeTurn:
 
         if getattr(self, "steered_span_run", None) and not self.aborted:
             # Only the transcript shows where this message went in on claude-cli.
-            spawn_background(_settle_steered_replies(self.conn, self.session_key, [
+            spawn_background(self._settle_and_refresh([
                 *self.steered_replies_before(),
                 {"chat_id": self.owui_origin_chat_id, "message_id": self.owui_message_id,
                  "request_task_id": _owui_request_run_id(self.__metadata__),
-                 "span_run": self.steered_span_run}], lang=self.lang))
+                 "span_run": self.steered_span_run}]))
 
         if not self.aborted and self.text_yielded:
             spawn_background(
