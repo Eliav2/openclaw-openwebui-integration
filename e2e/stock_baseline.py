@@ -89,6 +89,9 @@ def observe(browser, output, width, theme, rtl):
             mount_ms=round((mounted - start) * 1000),
             filled_ms=round((filled - start) * 1000),
         )
+        row["initial_focus"] = modal.evaluate("el => el.contains(document.activeElement)")
+        row["direction"] = modal.evaluate("el => getComputedStyle(el).direction") == ("rtl" if rtl else "ltr")
+        row["no_demo"] = not page.get_by_role("button", name=re.compile("demo", re.I)).count()
         page.screenshot(path=output / f"{label}-status.png")
         child = page.locator(
             "#openclaw-status-section-subagents button", has_text="E2E_CHILDTASK"
@@ -128,6 +131,7 @@ def observe(browser, output, width, theme, rtl):
             '#openclaw-drawer-task [data-openclaw-block-text]').scrollTop>0""")
         row["scrolled"] = "touch" if phone else "wheel"
         page.keyboard.press("Escape")
+        drawer.wait_for(state="hidden")
         row["drawer_closed"] = not drawer.is_visible()
         row["status_preserved"] = modal.is_visible()
         row["child_focus_restored"] = child.count() > 0 and child.evaluate(
@@ -135,6 +139,7 @@ def observe(browser, output, width, theme, rtl):
         )
         if modal.is_visible():
             page.keyboard.press("Escape")
+            modal.wait_for(state="hidden")
         row["composer_focus_restored"] = button.evaluate(
             "e=>e===document.activeElement"
         )
@@ -173,3 +178,12 @@ if __name__ == "__main__":
                 for rtl in (False, True):
                     observe(browser, output, width, theme, rtl)
         browser.close()
+
+    required = ("initial_focus", "direction", "no_demo", "drawer_closed", "status_preserved",
+                "child_focus_restored", "composer_focus_restored", "single_focus_restored")
+    failures = {}
+    for case in sorted(output.glob("*.json")):
+        data = json.loads(case.read_text())
+        failures[case.stem] = [key for key in required if not data[key]]
+    print("Matrix failures:", failures)
+    assert len(failures) == 8 and not any(failures.values()), failures
