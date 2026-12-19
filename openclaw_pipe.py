@@ -212,7 +212,7 @@ UI_TEXT = {
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
     "queue_accepted": {"en": "Sent to the Gateway. Waiting for the agent.",
-                       "he": "נשלח ל־Gateway. ממתין לסוכן."},
+                       "he": "השרת קיבל את ההודעה."},
     "queue_save_failed": {"en": "Delivered. Reply save failed.",
                           "he": "נמסר. שמירת התשובה נכשלה."},
     "queue_unconfirmed": {"en": "Unconfirmed. Check chat before resending.",

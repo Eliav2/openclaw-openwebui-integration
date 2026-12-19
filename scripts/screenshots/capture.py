@@ -843,10 +843,13 @@ class Shooter:
         """The viewport, one element, or a clip (JS-computed or given), as <name>-light.png.
         `animations="allow"` keeps a hint that is fading out on screen ("disabled" ends its fade)."""
         # A toast from another chat's reply is never the subject of a shot.
-        page.evaluate("""() => { if (document.getElementById('shot-no-toasts')) return;
-          const s = document.createElement('style'); s.id = 'shot-no-toasts';
-          s.textContent = '[data-sonner-toaster], section[aria-label^="Notifications"] { display: none !important; }';
-          document.head.appendChild(s); }""")
+        if name == "message-sent-mid-run":
+            page.evaluate("() => document.getElementById('shot-no-toasts')?.remove()")
+        else:
+            page.evaluate("""() => { if (document.getElementById('shot-no-toasts')) return;
+              const s = document.createElement('style'); s.id = 'shot-no-toasts';
+              s.textContent = '[data-sonner-toaster], section[aria-label^="Notifications"] { display: none !important; }';
+              document.head.appendChild(s); }""")
         self.check_text(page, name, text_selector or selector, allow)
         if self.quiet:
             print(f"  skipped {name} (not selected)", flush=True)
@@ -1736,6 +1739,7 @@ class Scenes:
 
     def _capture_sent_mid_run(self, page: Page) -> None:
         self._send_while_busy(page, "Cache rebuild")
+        page.evaluate("() => document.getElementById('shot-no-toasts')?.remove()")
         page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=30_000)
         self.s.shot(page, "message-sent-mid-run")
         # The kept run's text shows once (ELI-158: the writer's takeover once
