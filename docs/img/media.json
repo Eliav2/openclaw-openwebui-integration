@@ -178,42 +178,6 @@
         "chrome": "0cb6f5daf6a977c9"
       }
     },
-    "demos/send-now.gif": {
-      "sha": "b61d1c5f2c10ac25",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
-    "demos/send-now.mp4": {
-      "sha": "7ef952f103077cea",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
-    "demos/send-now.webm": {
-      "sha": "c55b9af20a01ba3c",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
-    "demos/sent-mid-run.gif": {
-      "sha": "9236c30d22ad9118",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
-    "demos/sent-mid-run.mp4": {
-      "sha": "2ec6d1134251c41c",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
-    "demos/sent-mid-run.webm": {
-      "sha": "93aafcb1d17488d4",
-      "groups": {
-        "chrome": "0cb6f5daf6a977c9"
-      }
-    },
     "demos/status-dialog.gif": {
       "sha": "c88d1a0f3d81fbd7",
       "groups": {
@@ -378,6 +342,12 @@
         "chrome": "0cb6f5daf6a977c9"
       }
     },
+    "message-sent-mid-run-light.png": {
+      "sha": "e611b9be3b23d6b6",
+      "groups": {
+        "chrome": "0cb6f5daf6a977c9"
+      }
+    },
     "model-picker-light.png": {
       "sha": "6ec0e7174c76a65b",
       "groups": {
@@ -396,14 +366,14 @@
         "chrome": "0cb6f5daf6a977c9"
       }
     },
-    "queued-together-light.png": {
-      "sha": "07cdc44ab0d7ca36",
+    "secret-request-light.png": {
+      "sha": "8ffb3d02cb6301f9",
       "groups": {
         "chrome": "0cb6f5daf6a977c9"
       }
     },
-    "secret-request-light.png": {
-      "sha": "8ffb3d02cb6301f9",
+    "send-now-light.png": {
+      "sha": "58c11ad9c3b9f29e",
       "groups": {
         "chrome": "0cb6f5daf6a977c9"
       }

@@ -1822,6 +1822,8 @@ class Scenes:
         """Record the native arrow for an item waiting in WebUI's queue."""
         self._send_while_busy(page, "Cache rebuild, send now")
         page.locator('button[aria-label="Send now"]').first.click(timeout=30_000)
+        wait_js(page, f"() => {FIRST_ASSISTANT}.innerText.includes('Stopped')",
+                "the native cancel marked the original reply stopped", 30_000)
         self.s.shot(page, "send-now")
 
     def map_phone(self, page: Page) -> None:

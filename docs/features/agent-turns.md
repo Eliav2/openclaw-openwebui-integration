@@ -78,10 +78,6 @@ To watch a sub-agent while it works, open it from the [Status dialog](./status.m
 - **Send now** is Open WebUI's native cancel action, not steering.
 - **Messages during an agent-started reply** wait for Open WebUI to answer them. Only an active reply to a message you sent in this chat can pick up [queued text while working](./reliability.md#messages-sent-while-the-agent-works).
 
-The older behavior below is **not** how to steer today. The arrow now stops the reply.
-
-<img src="../img/demos/send-now.gif" alt="On a Gateway before OpenClaw 2026.10.10: a second message sent while a reply runs waits in Open WebUI's queue; Send now posts it at once, marked queued until the first reply finishes, and then it gets its own reply" width="800">
-
 ## Images, files and questions
 
 A `MEDIA:` line in such a reply becomes an attached image or file, as in [your own replies](./chat.md#images-and-files-from-the-agent). The upload is stored as the chat owner's, as in your own replies, so it opens for the person whose chat it is. The same holds when a background task finishes and the agent answers it: an image the Gateway delivered to the chat for the task (an `image_generate` that completes later) is in that reply, with every part of the agent's text, the text it wrote before a tool call and the final text after it.

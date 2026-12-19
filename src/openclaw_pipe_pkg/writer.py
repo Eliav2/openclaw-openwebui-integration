@@ -2346,7 +2346,7 @@ class _TurnWriter:
         try:
             await self._done.wait()
         except asyncio.CancelledError:
-            if not self.closed:
+            if not self.closed and not owui_shutting_down():
                 spawn_background(self._stopped())
             raise
 

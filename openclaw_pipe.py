@@ -13657,7 +13657,7 @@ class _TurnWriter:
         try:
             await self._done.wait()
         except asyncio.CancelledError:
-            if not self.closed:
+            if not self.closed and not owui_shutting_down():
                 spawn_background(self._stopped())
             raise
 
@@ -19513,7 +19513,7 @@ async def _settle_cancel_intent(conn, session_key, run_id, chat_id, event_call,
                                 message_id=None, task_id=None):
     """Only an explicit internal handover is not a native cancel."""
     # A non-OWUI stream with no request id and no page keeps the API disconnect policy.
-    intent = "stop" if task_id or event_call else None
+    intent = "stop" if (task_id or event_call) and not owui_shutting_down() else None
     if conn.take_handover_cancel(session_key, task_id):
         intent = CANCEL_SEND_NOW
     if intent == "stop" and chat_id and message_id:
@@ -20818,18 +20818,7 @@ class _PipeTurn:
         """A terminal frame can precede proof. Keep the exact waiter through the
         transcript-settle window, with no retry or delay of Stop."""
         try:
-            if not self.queue_proof.done():
-                idem, run, _ = self.queue_claim
-                try:
-                    hist = await self.conn.session_history(self.session_key, limit=RUN_HISTORY_LIMIT)
-                    if not self.queue_proof.done() and _history_steer_target(hist, idem) == run:
-                        self.queue_proof.set_result(run)
-                except Exception as ex:
-                    pipe_log(f"Queue confirmation via transcript unavailable: {type(ex).__name__}")
-            await asyncio.wait_for(asyncio.shield(self.queue_proof), timeout=_QUEUE_PROOF_WINDOW_S)
-            if self.queue_claim:
-                idem, run, _ = self.queue_claim
-                await self._queue_boundary({"idem": idem, "into": run}, late=True)
+            await asyncio.wait_for(self._settle_saved_input(), timeout=_QUEUE_PROOF_WINDOW_S)
         except asyncio.TimeoutError:
             pipe_log("OWUI queue: no matching proof in settlement window")
         except Exception as ex:
@@ -20837,14 +20826,49 @@ class _PipeTurn:
         finally:
             self._clear_claim()
 
-    async def _queue_boundary(self, msg, *, late=False):
+    async def _settle_saved_input(self):
+        """Subscribe before reading. A closing frame bearing the input's own ID
+        proves a separate answer, NOT a steer; never fabricate a host match."""
+        idem, run, _ = self.queue_claim
+        while True:
+            subscribe = getattr(self.conn, "session_message_event", None)
+            changed = subscribe(self.session_key) if subscribe else None
+            history = {}
+            if hasattr(self.conn, "session_history"):
+                history = await _history_once_connected(
+                    self.conn, self.session_key, "saved input", limit=RUN_HISTORY_LIMIT)
+            target = _history_steer_target(history, idem)
+            if target and target != run:
+                return
+            if self.queue_proof.done() or target == run:
+                span = _history_span_messages(history, idem)
+                await self._queue_boundary({"idem": idem, "into": run}, late=True, span=span)
+                return
+            if _history_ran(history, idem):
+                span = _history_run_messages(history, idem)
+                if span is not None:
+                    await self._queue_boundary({"idem": idem}, late=True, span=span, standalone=True)
+                    return
+            if changed is None:
+                await asyncio.shield(self.queue_proof)
+                continue
+            event = asyncio.create_task(changed.wait())
+            try:
+                await asyncio.wait({event, self.queue_proof}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                event.cancel()
+                await asyncio.gather(event, return_exceptions=True)
+
+    async def _queue_boundary(self, msg, *, late=False, span=None, standalone=False):
         """Only a committed user event naming the exact host run proves a steer.
         Keep the original HTTP task (including native cancellation); the new
         assistant gets the rest via OWUI's emitter, like a kept-message replay."""
         if not self.queue_claim:
             return
         idem, run, queued = self.queue_claim
-        if msg.get("idem") != idem or msg.get("into") != run or self.our_run_id != run:
+        if msg.get("idem") != idem or self.our_run_id != run:
+            return
+        if (standalone and (not late or span is None)) or (not standalone and msg.get("into") != run):
             return
         from open_webui.models.users import Users
         from open_webui.utils.subagents import insert_queued_turn
@@ -20864,10 +20888,15 @@ class _PipeTurn:
             "span_run": getattr(self, "steered_span_run", None) or run, "before": self.steered_replies_before(),
         }
         if late:
-            await self._persist_queue_reply(chat, new, {"done": True})
-            await _settle_steered_replies(self.conn, self.session_key, [
-                *self.steered_replies_before(), {"chat_id": chat, "message_id": new, "span_run": idem}
-            ], lang=self.lang)
+            fields = {"done": True}
+            if span:
+                part = _history_renderer(span, self.lang)
+                fields.update(content=part.text.strip(), output=part.finished_output())
+            await self._persist_queue_reply(chat, new, fields)
+            if not standalone:
+                await _settle_steered_replies(self.conn, self.session_key, [
+                    *self.steered_replies_before(), {"chat_id": chat, "message_id": new, "span_run": idem}
+                ], lang=self.lang)
             emit = await _pending_emitter(chat, new, uid)
             await emit({"type": "chat:reload"})
             return

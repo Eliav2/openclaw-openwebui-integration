@@ -326,3 +326,20 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await self.t.pickup_job
         self.assertFalse(self.t.ended)
         self.send.assert_not_awaited()
+
+    async def test_independently_finished_input_is_recovered_not_resent(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        await t._pickup_queue()
+        idem = t.queue_claim[0]
+        t.conn.reconnecting = False
+        t.conn.session_history = AsyncMock(return_value={"messages": [
+            {"role": "user", "idempotencyKey": idem + ":user", "content": "same"},
+            {"role": "assistant", "__openclaw": {"runId": idem}, "stopReason": "stop",
+             "content": [{"type": "text", "text": "answer from independent run"}]}]})
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)) as saved:
+            t._close_steering()
+            await __import__("asyncio").wait_for(t.settle_pickup, 1)
+            self.assertEqual(saved.await_args.args[2]["content"], "answer from independent run")
+            self.insert.assert_awaited_once()
+            self.send.assert_awaited_once()

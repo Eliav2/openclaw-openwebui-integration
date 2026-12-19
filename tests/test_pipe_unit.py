@@ -11031,6 +11031,13 @@ class TurnWriterEndTests(_TurnWriterCase):
         await self.cancel_from_the_page(w, "stop")
         self.assertEqual(at_done, [True])
 
+    async def test_server_shutdown_is_not_a_native_stop(self):
+        w = await self.opened_writer()
+        with mock.patch.object(openclaw_pipe, "owui_shutting_down", return_value=True):
+            await self.cancel_from_the_page(w, None)
+        self.assertFalse(w.closed)
+        self.assertFalse(any(m in ("chat.abort", "sessions.abort") for m, _ in self.sent))
+
     async def test_stop_aborts_the_run_and_finalizes_what_it_has(self):
         w = await self.opened_writer()
         await self.cancel_from_the_page(w, "stop")

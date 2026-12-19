@@ -51,11 +51,7 @@ Attachments, commands and pending approvals stay with Open WebUI. A chat without
 
 The Pipe listens to the saved-message hook and checks the queue once at reply start. There is no browser script for steering. If the Gateway cannot confirm an input after dispatch, the Pipe does not submit it again automatically. Check the transcript before resending.
 
-On earlier versions the follow-up could wait for the whole reply. These recordings show the older queue and reply layout, not the current controls:
-
-<img src="../img/demos/sent-mid-run.gif" alt="Earlier version showing a message sent while a reply runs" width="800">
-
-<img src="../img/queued-together-light.png" alt="Earlier version showing three messages waiting together" width="320">
+<img src="../img/message-sent-mid-run-light.png" alt="The queued follow-up above the composer while a command runs" width="320">
 
 ## Reload mid-reply
 
@@ -140,6 +136,8 @@ Valve: [`SEND_STOP_ON_CANCEL`](../configuration.md#send_stop_on_cancel) (on).
 ## Send now
 
 The arrow is Open WebUI's own **Send now**: it cancels the running reply and answers messages still pending. **Stop** also cancels the active reply. Neither action is intercepted. To add an instruction without stopping, send it with the message queue enabled and leave the arrow alone.
+
+<img src="../img/send-now-light.png" alt="Open WebUI marks the running reply stopped after Send now" width="320">
 
 ## Redeploys
 
