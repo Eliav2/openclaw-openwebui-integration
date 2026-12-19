@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -55,7 +56,7 @@ DEFAULT_MODEL_ID = f"{FUNCTION_ID}.default"
 # The Gateway session each smoke test runs in. Open WebUI drops a `metadata` field from the
 # request and answers 404 to a top-level `chat_id` that names no chat, but passes a top-level
 # `session_id` on to the Pipe, which uses it as its session when there is no chat id. Without
-# one the Pipe starts a new session on every deploy. One id per smoke and UTC day reuses a
+# one the Pipe starts a new session on every deploy. The basic test alone reuses a
 # session within the day and keeps it from growing for good: every turn of a session resends
 # its whole history, so a session that never ended would cost more with each deploy.
 SMOKE_SESSION_PREFIX = "install-smoke"
@@ -266,6 +267,7 @@ class OwuiClient:
         )
         if status != HTTPStatus.OK or not isinstance(payload, dict):
             raise SystemExit(f"OWUI login failed: {payload}")
+        self.user_id = payload.get("id")
         self.token = payload.get("token") or payload.get("access_token")
         if not self.token:
             raise SystemExit(f"OWUI login did not return a token: {payload}")
@@ -870,7 +872,99 @@ def smoke_test(client: OwuiClient, *, repair_pairing: bool = False,
     return False
 
 
-def route_smoke_test(client: OwuiClient) -> bool:
+OPUS = "anthropic/claude-opus-5-5"
+ASTRA = "openai/gpt-6.3-astra"
+ASTRA_PROVIDER, ASTRA_MODEL = ASTRA.split("/")
+ROUTE_STEPS = 2
+USER_ROLE = "user"
+ASSISTANT_ROLE = "assistant"
+DELIVERY_MIRROR = "delivery-mirror"
+FINAL_STOP = "stop"
+TEXT_PART = "text"
+TOOL_RESULT = "toolResult"
+STATUS_TOOL = "session_status"
+DECISION_EVENT = "model_fallback_decision"
+
+
+def route_proof(key: str, nonce: str, history: dict, events: list) -> bool:
+    """No inference from prose, a sticky fallback, or another run's success."""
+    if (history.get("sessionKey") != key or not history.get("sessionId")
+            or history.get("hasMore") is not False or len(events) != ROUTE_STEPS):
+        return False
+    failed, succeeded = events
+    rid = failed.get("runId", "")
+    if not re.fullmatch(rf"msg-{re.escape(nonce)}-\d+\.\d+", rid):
+        return False
+    common = dict(event=DECISION_EVENT, sessionId=history["sessionId"], runId=rid,
+                  requestedProvider="anthropic", requestedModel="claude-opus-5-5",
+                  fallbackStepFromModel=OPUS, fallbackStepToModel=ASTRA,
+                  fallbackStepFromFailureReason="rate_limit")
+    first = dict(common, decision="candidate_failed", attempt=1, candidateProvider="anthropic",
+                 candidateModel="claude-opus-5-5", candidateRouteOrigin="requested",
+                 reason="rate_limit", status=HTTPStatus.TOO_MANY_REQUESTS)
+    second = dict(common, decision="candidate_succeeded", attempt=2, candidateProvider=ASTRA_PROVIDER,
+                  candidateModel=ASTRA_MODEL, candidateRouteOrigin="configured-fallback",
+                  fallbackStepFinalOutcome="succeeded")
+    for actual, required, primary in ((failed, first, True), (succeeded, second, False)):
+        if (actual.get("fallbackConfigured") is not True or actual.get("isPrimary") is not primary
+                or actual.get("requestedModelMatched") is not primary
+                or any(actual.get(k) != v for k, v in required.items())):
+            return False
+
+    messages = history.get("messages", [])
+    if not messages or messages[0].get("role") != USER_ROLE:
+        return False
+    # Gateway can add context rows to a user turn. Only one submitted input is allowed.
+    inputs = [m["idempotencyKey"] for m in messages if m.get("role") == USER_ROLE and m.get("idempotencyKey")]
+    if inputs != [rid + ":user"]:
+        return False
+    for m in messages:
+        run = m.get("__openclaw", {}).get("runId")
+        if run != rid and (run or m.get("role") != USER_ROLE):
+            return False
+    # Commentary also has stopReason=stop. The provider's answer has a distinct
+    # commit key. A subsequent delivery mirror isn't another model answer.
+    replies = [m for m in messages if m.get("role") == ASSISTANT_ROLE and m.get("model") != DELIVERY_MIRROR]
+    finals = [m for m in replies if m.get("idempotencyKey", "").endswith(":assistant")]
+    if len(finals) != 1 or finals[0] is not replies[-1]:
+        return False
+    final = finals[0]
+    return (final.get("provider") == ASTRA_PROVIDER and final.get("model") == ASTRA_MODEL
+            and final.get("stopReason") == FINAL_STOP
+            and any(c.get("type") == TEXT_PART and c.get("text", "").strip() for c in final["content"])
+            and any(m.get("role") == TOOL_RESULT and m.get("toolName") == STATUS_TOOL
+                    and m.get("isError") is False for m in messages[:messages.index(final)]))
+
+
+def verify_route_fallback(client: OwuiClient, nonce: str) -> bool:
+    """Local Gateway only. A remote/missing log or incomplete history cannot attest a fallback."""
+    try:
+        if not client.user_id:
+            return False
+        key = f"agent:main:openwebui-{client.user_id}-{nonce}".lower()
+        params = json.dumps({"sessionKey": key, "limit": 100})
+        result = subprocess.run(["openclaw", "gateway", "call", "chat.history", "--json", "--params", params],
+                                check=True, timeout=30, capture_output=True)
+        history = json.loads(result.stdout)
+        state = Path(os.environ.get("OPENCLAW_STATE_DIR") or Path.home() / ".openclaw")
+        path = state / "logs" / f"openclaw-{datetime.now().date()}.log"
+        events = []
+        with path.open(encoding="utf-8") as log:
+            for line in log:
+                if nonce in line:
+                    event = json.loads(line).get("1")
+                    if isinstance(event, dict) and event.get("event") == DECISION_EVENT:
+                        events.append(event)
+        if route_proof(key, nonce, history, events):
+            info(f"Route smoke test passed (verified fallback) {events[0]['runId']} session={history['sessionId']}: "
+                 f"{OPUS} rate_limit (429) -> configured {ASTRA}, final {ASTRA}")
+            return True
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError):
+        pass
+    return False
+
+
+def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False) -> bool:
     """Verify the model-override route works for a dynamically discovered
     (non-default) model. Replaces the old hardcoded-"chatgpt" preset test,
     which no longer applies now that presets are discovered dynamically
@@ -888,6 +982,7 @@ def route_smoke_test(client: OwuiClient) -> bool:
         warn("Route smoke test skipped: no non-default model currently registered")
         return True
     expected_key = candidate.split(".", 1)[1]
+    nonce = f"{ROUTE_SMOKE_SESSION_PREFIX}-{secrets.token_hex(16)}"
 
     status, payload = client.request(
         "POST",
@@ -904,7 +999,7 @@ def route_smoke_test(client: OwuiClient) -> bool:
                 }
             ],
             "stream": False,
-            "session_id": smoke_session_id(ROUTE_SMOKE_SESSION_PREFIX),
+            "session_id": nonce,
         },
         timeout=120,
     )
@@ -917,11 +1012,15 @@ def route_smoke_test(client: OwuiClient) -> bool:
         .get("message", {})
         .get("content", "")
     )
-    if expected_key in content:
+    if not isinstance(content, str) or not content.strip():
+        return False
+    if re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), content.strip()):
         info(f"Route smoke test passed ({expected_key})")
         return True
 
-    fail(f"Route smoke failed for {expected_key}: {content[:500]}")
+    if basic_ok and expected_key == OPUS and verify_route_fallback(client, nonce):
+        return True
+    fail(f"Route smoke failed for {expected_key}: no exact answer or verified fallback ({nonce})")
     return False
 
 
@@ -1023,7 +1122,7 @@ def execute(command: str, cfg: Config) -> None:
         section("Smoke test")
         ok = smoke_test(client, repair_pairing=cfg.auto_approve, valves=valves)
         section("Route smoke test")
-        route_ok = route_smoke_test(client)
+        route_ok = route_smoke_test(client, basic_ok=ok)
         raise SystemExit(0 if ok and route_ok else 1)
 
     if command == "healthcheck":
@@ -1033,7 +1132,7 @@ def execute(command: str, cfg: Config) -> None:
         valves = get_valves(client)
         smoke_ok = smoke_test(client, repair_pairing=cfg.auto_approve, valves=valves)
         section("Route smoke test")
-        route_ok = route_smoke_test(client)
+        route_ok = route_smoke_test(client, basic_ok=smoke_ok)
         raise SystemExit(0 if status_ok and smoke_ok and route_ok else 1)
 
 

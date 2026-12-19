@@ -299,7 +299,7 @@ class _OwuiChatCompletions:
         if body.get("chat_id"):
             return 404, {"detail": "not found"}
         self.sessions.append(body.get("session_id") or f"owui-random-{len(self.sessions)}")
-        return 200, {"choices": [{"message": {"content": "OK_CONFIG_TEST other"}}]}
+        return 200, {"choices": [{"message": {"content": "other" if body["session_id"].startswith("install-route-") else "OK_CONFIG_TEST"}}]}
 
 
 class SmokeSessionTests(unittest.TestCase):
@@ -431,7 +431,7 @@ class RouteEvidenceTests(unittest.TestCase):
                  fallbackStepFinalOutcome="succeeded", requestedModelMatched=False, isPrimary=False),
         ]
         self.msgs = [
-            dict(role="user"),
+            dict(role="user", idempotencyKey=rid + ":user"),
             dict(role="toolResult", toolName="session_status", isError=False),
             dict(role="assistant", provider="openai", model="gpt-6.3-astra", stopReason="stop",
                  content=[dict(type="text", text="🧠 Model: openai/gpt-6.3-astra")],
@@ -475,3 +475,31 @@ class RouteEvidenceTests(unittest.TestCase):
             ]
             with patch.object(inst, "verify_route_fallback", return_value=evidence):
                 self.assertEqual(inst.route_smoke_test(client, basic_ok=basic), expected)
+
+    def test_local_history_and_log_must_agree(self):
+        import json
+        from unittest.mock import Mock, patch
+        nonce = "install-route-smoke-abc"
+        client = Mock(user_id="u")
+        with tempfile.TemporaryDirectory() as root, patch.dict(inst.os.environ, {"OPENCLAW_STATE_DIR": root}), \
+                patch.object(inst.subprocess, "run") as call:
+            call.return_value.stdout = json.dumps(self.history)
+            path = Path(root) / "logs" / f"openclaw-{inst.datetime.now().date()}.log"
+            path.parent.mkdir()
+            self.assertFalse(inst.verify_route_fallback(client, nonce))
+            path.write_text("".join(json.dumps({"1": e}) + "\n" for e in self.events))
+            self.assertTrue(inst.verify_route_fallback(client, nonce))
+            self.assertFalse(inst.verify_route_fallback(client, nonce + "-different"))
+            call.return_value.stdout = b"not history"
+            self.assertFalse(inst.verify_route_fallback(client, nonce))
+
+    def test_direct_model_line_not_a_mention(self):
+        from unittest.mock import Mock
+        client = Mock()
+        for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", True),
+                               ("Switched from anthropic/claude-opus-5-5 to Astra", False)]:
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
+                (200, {"choices": [{"message": {"content": answer}}]}),
+            ]
+            self.assertEqual(inst.route_smoke_test(client), passed)

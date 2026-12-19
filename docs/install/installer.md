@@ -138,7 +138,9 @@ Supported Open WebUI and OpenClaw versions: [Versions](../versions.md).
 10. Run an end-to-end smoke test through `/api/chat/completions`: it asks the agent to reply with a fixed word. If the reply says **pairing required** and the local `openclaw` CLI is available, it approves the matching pending pairing request and tries again.
 11. Run a route smoke test: it picks one discovered (non-default) model and asks the agent which model it is running on, to prove that picking a model in Open WebUI reaches the agent.
 
-The command exits 0 only when both smoke tests pass. The smoke tests are two real messages to your agent. They create no chat in Open WebUI: each runs in a Gateway session of its own (`install-smoke-<UTC date>` and `install-route-smoke-<UTC date>`), which every later run that day reuses.
+The command exits 0 only when both smoke tests pass. The smoke tests are two real messages to your agent. They create no chat in Open WebUI: the basic check reuses `install-smoke-<UTC date>`; each route check uses a fresh `install-route-smoke-<random id>` so it cannot inherit a prior fallback.
+
+The route check accepts the requested model line. One exception requires a passing basic check and local Gateway evidence: Anthropic Opus 5.5 returned HTTP 429 (rate limit), then the configured OpenAI GPT-6.3 Astra fallback succeeded and produced the final answer. The installer matches the two Gateway log decisions to the same run and session in `chat.history`. A fallback mentioned in a reply is not proof. Missing or ambiguous records, a remote Gateway without local logs, or an already active fallback cannot pass this exception.
 
 Step 4 is why re-running this is safe: the function is never deleted and recreated, so `DEVICE_IDENTITY` survives and you never re-approve the device.
 
