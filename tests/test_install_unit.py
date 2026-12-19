@@ -304,7 +304,7 @@ class _OwuiChatCompletions:
 
 class SmokeSessionTests(unittest.TestCase):
     """The smokes name their Gateway session in the field Open WebUI passes on, so a deploy
-    reuses one session per smoke instead of starting a new Opus session each time."""
+    reuses the basic session but cannot inherit a prior route fallback."""
 
     def run_smokes(self, runs=2):
         from datetime import datetime, timezone
@@ -317,11 +317,11 @@ class SmokeSessionTests(unittest.TestCase):
                 self.assertTrue(inst.route_smoke_test(owui))
         return owui
 
-    def test_repeated_deploys_reuse_one_session_per_smoke(self):
+    def test_basic_reuses_daily_session_but_route_is_fresh(self):
         owui = self.run_smokes()
         smoke, route = owui.sessions[0::2], owui.sessions[1::2]
         self.assertEqual(len(set(smoke)), 1, smoke)
-        self.assertEqual(len(set(route)), 1, route)
+        self.assertEqual(len(set(route)), 2, route)
 
     def test_a_new_utc_day_starts_a_new_session(self):
         from datetime import datetime, timezone
@@ -412,3 +412,66 @@ class HandoverStatusTests(unittest.TestCase):
         self.assertTrue(inst.handover_status("0.13.4").startswith("ok"))
         self.assertTrue(inst.handover_status("0.14.0").startswith("unverified"))
         self.assertTrue(inst.handover_status(None).startswith("unknown"))
+
+
+class RouteEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.key = "agent:main:openwebui-u-install-route-smoke-abc"
+        rid = "msg-install-route-smoke-abc-123.45"
+        common = dict(event="model_fallback_decision", runId=rid, sessionId="fresh",
+                      requestedProvider="anthropic", requestedModel="claude-opus-5-5",
+                      fallbackConfigured=True, fallbackStepFromModel="anthropic/claude-opus-5-5",
+                      fallbackStepToModel="openai/gpt-6.3-astra", fallbackStepFromFailureReason="rate_limit")
+        self.events = [
+            dict(common, decision="candidate_failed", attempt=1, candidateProvider="anthropic",
+                 candidateModel="claude-opus-5-5", candidateRouteOrigin="requested",
+                 reason="rate_limit", status=429, requestedModelMatched=True, isPrimary=True),
+            dict(common, decision="candidate_succeeded", attempt=2, candidateProvider="openai",
+                 candidateModel="gpt-6.3-astra", candidateRouteOrigin="configured-fallback",
+                 fallbackStepFinalOutcome="succeeded", requestedModelMatched=False, isPrimary=False),
+        ]
+        self.msgs = [
+            dict(role="user"),
+            dict(role="toolResult", toolName="session_status", isError=False),
+            dict(role="assistant", provider="openai", model="gpt-6.3-astra", stopReason="stop",
+                 content=[dict(type="text", text="🧠 Model: openai/gpt-6.3-astra")],
+                 idempotencyKey="codex:turn:assistant"),
+        ]
+        for m in self.msgs:
+            m["__openclaw"] = {"runId": rid}
+        self.history = dict(sessionId="fresh", sessionKey=self.key, hasMore=False, messages=self.msgs)
+
+    def proof(self):
+        return inst.route_proof(self.key, "install-route-smoke-abc", self.history, self.events)
+
+    def test_configured_rate_limit_only(self):
+        self.assertTrue(self.proof())
+        for obj, field, bad in [
+            (self.events[0], "reason", "timeout"), (self.events[0], "status", 503),
+            (self.events[1], "fallbackConfigured", False), (self.events[1], "candidateRouteOrigin", "requested"),
+            (self.events[0], "requestedModel", "other"), (self.events[1], "candidateModel", "other"),
+            (self.events[1], "runId", "foreign"), (self.events[1], "attempt", 1),
+            (self.history, "sessionId", "other"), (self.history, "hasMore", True),
+            (self.msgs[-1], "provider", "other"), (self.msgs[-1], "model", "other"),
+            (self.msgs[-1], "stopReason", "error"), (self.msgs[-1], "content", []),
+            (self.msgs[1], "isError", True), (self.msgs[1], "__openclaw", {"runId": "old"}),
+        ]:
+            with self.subTest(field=field):
+                previous, obj[field] = obj[field], bad
+                self.assertFalse(self.proof())
+                obj[field] = previous
+        for events in [[], self.events[1:], self.events[::-1], self.events * 2]:
+            self.assertFalse(inst.route_proof(self.key, "install-route-smoke-abc", self.history, events))
+        self.msgs.append(self.msgs[-1])
+        self.assertFalse(self.proof())
+
+    def test_no_text_only_fallback_or_failed_basic(self):
+        from unittest.mock import Mock, patch
+        client = Mock(user_id="u")
+        for basic, evidence, expected in [(False, True, False), (True, False, False), (True, True, True)]:
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
+                (200, {"choices": [{"message": {"content": "Checking the current session.\nModel: openai/gpt-6.3-astra"}}]}),
+            ]
+            with patch.object(inst, "verify_route_fallback", return_value=evidence):
+                self.assertEqual(inst.route_smoke_test(client, basic_ok=basic), expected)
