@@ -44,11 +44,13 @@ class SteerDOM(unittest.TestCase):
             const body=JSON.parse(opts.body);
             if (body.mode === 'steer-text') {
               window.posts++;
-              throw Error('ambiguous');
+              if (!window.success) throw Error('ambiguous');
+              window.state.receipts=[{status:'steered',text:'queued'}];
+              return {ok:true,json:async()=>({status:'ok'})};
             }
             window.reads++;
             if(window.absent) return {ok:false,status:404};
-            if(window.failOnce) { window.failOnce=false; throw Error('offline'); }
+            if(window.failure) return {ok:false,status:window.failure};
             return {ok:true,json:async()=>window.state};
           };
         }""")
@@ -58,15 +60,39 @@ class SteerDOM(unittest.TestCase):
             self.page.add_script_tag(content=pipe._steer_hook("chat", "r", "model", "sid"))
         self.page.wait_for_function("window.reads > 0")
 
-    def test_unbound_lookup_error_releases_but_post_error_does_not(self):
+    def _check_lookup_failure(self, status):
         p = self.page
         self.install()
-        p.evaluate("window.failOnce=true; window.state.pending=[{id:'a', text:'queued'}]")
+        p.evaluate("code => {window.reads=0; window.failure=code;}", status)
+        p.click("button")
+        p.locator("[data-oc-steer-note]").filter(has_text="Check delivery").wait_for()
+        self.assertEqual(p.evaluate("[reads,posts,native]"), [1, 0, 0])
+        # Recovery alone must not bind/send. The next explicit click can
+        # confirm the row (busy released), but is not a delivery request.
+        p.evaluate("window.failure=0; window.state.pending=[{id:'a',text:'queued'}]")
+        self.assertEqual(p.evaluate("[reads,posts,native]"), [1, 0, 0])
         p.click("button")
         p.wait_for_selector("[data-oc-steer-ready]")
+        self.assertEqual(p.evaluate("[reads,posts,native]"), [2, 0, 0])
         p.click("button")
         p.click("button")
         self.assertEqual(p.evaluate("[native,posts]"), [0, 1])
+
+    def test_unbound_lookup_403_only_retries_on_explicit_click(self):
+        self._check_lookup_failure(403)
+
+    def test_unbound_lookup_500_only_retries_on_explicit_click(self):
+        self._check_lookup_failure(500)
+
+    def test_delivery_refreshes_receipt_once(self):
+        p = self.page
+        p.evaluate("window.success=true; window.state.pending=[{id:'a',text:'queued'}]")
+        self.install()
+        p.wait_for_selector("[data-oc-steer-ready]")
+        p.evaluate("window.reads=0")
+        p.click("button")
+        p.locator("[data-oc-steer-receipts]").filter(has_text="Steer sent: queued").wait_for()
+        self.assertEqual(p.evaluate("[reads,posts,native]"), [1, 1, 0])
 
     def test_absent_action_native(self):
         self.page.evaluate("window.absent=true")

@@ -1171,7 +1171,7 @@ if (!window.__ocStockSteer) {
     const current = last && last.id === 'message-' + target.id;
     return {target,root,last,current,replies};
   }
-  async function post(target, data) {
+  async function post(target, data, detectSupport = false) {
     const {actionId,...context} = target;
     const headers = {'Content-Type':'application/json'};
     const token = localStorage.getItem('token');
@@ -1181,7 +1181,7 @@ if (!window.__ocStockSteer) {
       body:JSON.stringify({...context,...data})
     });
     if (!response.ok) {
-      if (data.mode === 'steer-state' && [400,403,404].includes(response.status)) unsupported.add(target);
+      if (detectSupport && [400,403,404].includes(response.status)) unsupported.add(target);
       throw new Error('Check delivery before resending.');
     }
     const result = await response.json();
@@ -1214,11 +1214,11 @@ if (!window.__ocStockSteer) {
     if (el.textContent !== text) el.textContent = text;
   }
   let serial = 0;
-  async function refresh() {
+  async function refresh(confirmOnly = false) {
     const page = active();
     if (!page) return;
     const {target,last,current,replies} = page, ticket = ++serial;
-    const previous = [...replies].map(e => e.closest('[id^="message-"]'))
+    const previous = confirmOnly ? [] : [...replies].map(e => e.closest('[id^="message-"]'))
       .filter(e => e && (!current || e !== last) && !readHistory.has(e));
     const key = e => e.id.slice('message-'.length);
     // Bind the keyed Svelte row once. Never resolve an old click by text again.
@@ -1227,7 +1227,7 @@ if (!window.__ocStockSteer) {
     let data;
     for (let start = 0; start === 0 || start < previous.length; start += historyBatch) {
       const batch = previous.slice(start,start + historyBatch);
-      const snapshot = await post(target, {mode:'steer-state',historyIds:batch.map(key)});
+      const snapshot = await post(target, {mode:'steer-state',historyIds:batch.map(key)}, !confirmOnly);
       if (ticket !== serial || active()?.target !== target) return;
       unsupported.delete(target);
       for (const el of batch) {
@@ -1276,14 +1276,22 @@ if (!window.__ocStockSteer) {
     e.stopImmediatePropagation();
     if (b.disabled || busy.has(row)) return;
     busy.add(row);
-    try {
-      const binding = bindings.get(row);
-      if (!binding || binding.reply !== target.id || binding.chat !== target.chat_id ||
-          binding.queuedText !== row.querySelector('p.truncate')?.textContent) {
+    const binding = bindings.get(row);
+    if (!binding || binding.reply !== target.id || binding.chat !== target.chat_id ||
+        binding.queuedText !== row.querySelector('p.truncate')?.textContent) {
+      // Confirmation is one read, not a delivery. A failed lookup must
+      // neither retry nor turn the next click into a native chat cancel.
+      try {
         note(row,'Not sent. Wait for confirmation or edit duplicate text.');
-        try { await refresh(); } finally { busy.delete(row); }
-        return;
+        await refresh(true);
+      } catch (err) {
+        note(row, String(err.message || err));
+      } finally {
+        busy.delete(row);
       }
+      return;
+    }
+    try {
       note(row,'Waiting for the running reply…');
       const {pendingId,queuedText,requestId} = binding;
       await post(target, {mode:'steer-text',pendingId,queuedText,requestId});
