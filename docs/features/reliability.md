@@ -53,6 +53,8 @@ The Pipe listens to the saved-message hook and checks the queue once at reply st
 
 <img src="../img/message-sent-mid-run-light.png" alt="The queued follow-up above the composer while a command runs" width="320">
 
+If you switch branches while the agent is reading your message, its answer stays on the original branch. A late answer is saved together with the message it answers. If saving fails, the Pipe retries the local write once, without sending your message again. **Delivered. Reply save failed.** means the agent received the message but the reply could not be saved.
+
 ## Reload mid-reply
 
 Reload the page mid-reply, or open the chat on another device, and you see the answer so far instead of an empty reply. Open WebUI keeps the in-progress reply itself and shows it on reload.
