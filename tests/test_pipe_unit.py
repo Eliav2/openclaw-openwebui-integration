@@ -46,7 +46,7 @@ from openclaw_pipe import (
     ACTION_RUN_PREFIX, TURN_NS, _run_id_sent_at, parse_pipe_run_id, pipe_run_id, turn_message_id,
     _claim_turn_message, _register_turn_writer, _retire_turn_writer,
     MAX_TURN_RESUMES, next_continuation, turn_owner,
-    recovery_source_run, run_message_id, _TurnWriter, _INTENT_HOOK_JS,
+    recovery_source_run, run_message_id, _TurnWriter,
     resumed_source_run, resumes_a_crash, resumes_a_restart_run, _runs_kept_open, _turn_writer_for_locked,
     _history_to_a_user_turn, _keep_cut_replies_open_for_a_resume, _await_recovery_turn, shows_context_fill,
     _turn_route_now, _turn_after_hello, _turn_resync, _history_span_messages, _turn_settled,
@@ -1743,10 +1743,6 @@ class ParkedCancelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(claimed["run_id"])
         self.assertEqual(calls, [])
 
-    def test_intent_query_names_its_chat(self):
-        from openclaw_pipe import _intent_query_js
-        self.assertIn('"chat-1"', _intent_query_js("chat-1"))
-
     def test_pipe_claims_before_model_patch(self):
         # The claim comes before sessions.patch (10 s+); the cancel handler parks.
         src = inspect.getsource(openclaw_pipe._PipeTurn)
@@ -1896,8 +1892,7 @@ class _TurnCase(unittest.IsolatedAsyncioTestCase):
             self.emitted.append(event)
 
         async def event_call(event):
-            # The page's answer to `_intent_query_js`.
-            return intent
+            raise AssertionError("Do not query the page on cancel")
 
         content = text if image is None else [
             {"type": "text", "text": text},
@@ -2760,6 +2755,8 @@ class NoDroppedMessagesTests(_TurnCase):
         """A drop right after reply 1 registered, then two Send nows: no line shows twice. With no
         message to hand over, lost lines stay lost (see GapHandoverReplayTests)."""
         armed = self._hold_parked_timers()
+        # Only the server's internal handover may preserve a cancelled run.
+        self.conn.take_handover_cancel = mock.Mock(return_value=True)
         r1 = self._reply("count to 30", "m1", intent="send_now")
         first = asyncio.ensure_future(r1.__anext__())
         await self._until_registered("run-1")
@@ -2839,6 +2836,8 @@ class NoDroppedMessagesTests(_TurnCase):
     async def test_send_now_answer_survives_a_slow_follow_up(self):
         # A follow-up 3.4 s after the cancel must not find the run already aborted.
         self.pipe.valves.INTERRUPT_GRACE_SECONDS = 0.05
+        # Only the server's internal handover may preserve a cancelled run.
+        self.conn.take_handover_cancel = mock.Mock(return_value=True)
         r1 = self._reply("count", "m1", intent="send_now")
         first = asyncio.ensure_future(r1.__anext__())
         await self._until_registered("run-1")
@@ -2854,22 +2853,8 @@ class NoDroppedMessagesTests(_TurnCase):
         await r2.aclose()
         self.assertIn("2", out)
         self.assertNotIn("abort", self.rpc)
-        self.assertTrue(any(e.get("type") == "execute" for e in self.emitted),
-                        "the page hook is installed at turn start")
-
-    async def test_the_turn_tells_the_page_this_chats_auto_send_setting(self):
-        self.pipe.valves.AUTO_SEND_WHILE_RUNNING = False
-        r = self._reply("count", "m1")
-        first = asyncio.ensure_future(r.__anext__())
-        await self._until_registered("run-1")
-        q = self._queue("run-1")
-        q.put_nowait(self._delta("run-1", "1\n"))
-        q.put_nowait(self._final("run-1"))
-        await first
-        async for _chunk in r:
-            pass
         codes = [e["data"]["code"] for e in self.emitted if e.get("type") == "execute"]
-        self.assertTrue(any('window.__ocAutoSend["chat-1"] = false' in c for c in codes), codes)
+        self.assertFalse(any("__ocIntentHook" in c or "__ocStockSteer" in c for c in codes))
 
     async def test_stop_answer_stops_without_waiting(self):
         self.pipe.valves.INTERRUPT_GRACE_SECONDS = 30
@@ -2891,69 +2876,15 @@ class NoDroppedMessagesTests(_TurnCase):
         # Nothing adds to it after a restart.
         self.assertEqual(marked, [("chat-1", "m1")])
 
-    async def _interrupted_during_settle(self):
-        """A reply cut while its run streams, whose closing is cancelled again while the page's
-        answer is in flight. Returns the future the page answers through."""
-        self.pipe.valves.INTERRUPT_GRACE_SECONDS = 30
-        answer = asyncio.get_running_loop().create_future()
-
-        async def event_call(event):
-            code = (event.get("data") or {}).get("code", "")
-            if "const i = all[c]" in code:   # the intent query
-                return await answer
-            return True                  # the hook install at turn start
-        body = {"model": "openclaw_gateway.default", "messages": [{"role": "user", "content": "count"}]}
-        r1 = self.pipe._pipe_impl(body, lambda e: asyncio.sleep(0),
-                                  __metadata__={"chat_id": "chat-1", "user_id": "u1", "message_id": "m1"},
-                                  __event_call__=event_call)
-        first = asyncio.ensure_future(r1.__anext__())
-        await self._spin()
-        self.assertIn(f"{self.SK}:run-1", self.conn._consumers)
-        self.active = True
-        self._queue("run-1").put_nowait(self._delta("run-1", "1\n"))
-        await first
-        closing = asyncio.ensure_future(r1.aclose())
-        await self._spin()
-        closing.cancel()   # the cancelled reply is interrupted again, mid-settle
-        await asyncio.gather(closing, return_exceptions=True)
-        return answer
-
-    async def test_a_stop_answer_holds_when_the_cancelled_reply_is_interrupted(self):
-        """ELI-95: a second interruption on the close path keeps the Stop a Stop."""
-        answer = await self._interrupted_during_settle()
-        r2 = self._reply("next", "m2")
-        nxt = asyncio.ensure_future(r2.__anext__())
-        await self._spin()
-        self.assertIn(self.SK, self.conn._pending_cancel_aborts,
-                      "the next message waits for the page's answer")
-        answer.set_result("stop")
-        await self._spin()
-        self.assertIn("abort", self.rpc, "the stopped run is aborted")
-        self.assertNotIn(self.SK, self.conn._pending_cancel_aborts)
-        self._settled(False)   # the Gateway settles the aborted run
-        await self._spin()
-        self.assertIn(f"{self.SK}:run-2", self.conn._consumers)
-        self.assertEqual(self.sent[-1], "next", "the next message starts its own run")
-        nxt.cancel()
-        await asyncio.gather(nxt, return_exceptions=True)
-        await r2.aclose()
-
-    async def test_a_send_now_answer_is_adopted_when_the_cancelled_reply_is_interrupted(self):
-        answer = await self._interrupted_during_settle()
-        r2 = self._reply("next", "m2")
-        nxt = asyncio.ensure_future(r2.__anext__())
-        await self._spin()
-        self.assertIn(self.SK, self.conn._pending_cancel_aborts,
-                      "the next message waits for the page's answer")
-        self.assertFalse(nxt.done())
-        answer.set_result("send_now")
-        self._queue("run-1").put_nowait(self._delta("run-1", "2\n"))
-        out = await asyncio.wait_for(nxt, 2)   # bounds the test only
-        while "2" not in out:
-            out += await asyncio.wait_for(r2.__anext__(), 2)
-        self.assertIn("2", out)
-        self.assertNotIn("abort", self.rpc)
-        await r2.aclose()
+    async def test_native_cancel_never_calls_page_even_when_followed_by_input(self):
+        for task in ("owui-run", None):
+            conn = mock.Mock()
+            conn.take_handover_cancel.return_value = False
+            call = mock.AsyncMock(return_value="send_now")
+            with mock.patch.object(openclaw_pipe, "_mark_stopped", mock.AsyncMock()):
+                await openclaw_pipe._settle_cancel_intent(conn, self.SK, "r", "c", call, "m", task)
+            call.assert_not_awaited()
+            self.assertEqual(conn.settle_parked_turn.call_args.args[-1], "stop")
 
     async def test_adopted_run_closing_text_is_not_appended_again(self):
         # The closer carries the whole text; diff it against the run's baseline.
@@ -11082,11 +11013,9 @@ class TurnWriterEndTests(_TurnWriterCase):
         for _ in range(200):
             await asyncio.sleep(0)
 
-    async def test_the_writer_installs_the_page_intent_hook_when_it_opens_m(self):
+    async def test_the_writer_installs_no_cancel_hook(self):
         await self.opened_writer()
-        codes = [e["data"]["code"] for e in self.owui.events("execute")]
-        self.assertTrue(any(_INTENT_HOOK_JS in c and 'window.__ocAutoSend["c1"] = false' in c
-                            for c in codes), codes)
+        self.assertFalse(self.owui.events("execute"))
 
     async def test_a_stopped_reply_is_marked_before_its_done_save(self):
         """The Stop mark is there when M is saved done, so a restart cannot add to it (#282)."""
@@ -11102,12 +11031,17 @@ class TurnWriterEndTests(_TurnWriterCase):
         await self.cancel_from_the_page(w, "stop")
         self.assertEqual(at_done, [True])
 
+    async def test_server_shutdown_is_not_a_native_stop(self):
+        w = await self.opened_writer()
+        with mock.patch.object(openclaw_pipe, "owui_shutting_down", return_value=True):
+            await self.cancel_from_the_page(w, None)
+        self.assertFalse(w.closed)
+        self.assertFalse(any(m in ("chat.abort", "sessions.abort") for m, _ in self.sent))
+
     async def test_stop_aborts_the_run_and_finalizes_what_it_has(self):
         w = await self.opened_writer()
         await self.cancel_from_the_page(w, "stop")
-        (_e, call, sid), = self.owui.calls
-        self.assertEqual((sid, call["message_id"]), ("sid-1", "m1"),
-                         "only a tab showing this chat is asked, about M")
+        self.assertFalse(self.owui.calls)
         self.assertIn(("chat.abort", {"sessionKey": self.KEY, "runId": self.RUN}), self.sent)
         self.assertIs(self.m()["done"], True)
         self.assertTrue(w.closed)
@@ -11227,23 +11161,12 @@ class TurnWriterEndTests(_TurnWriterCase):
                                          ("message", "\n\nRan again.")])
         self.assertEqual(self.m()["content"], "Checking the history.\n\nRan again.")
 
-    async def test_send_now_keeps_writing_the_agent_turn(self):
-        """DESIGN case 8: Send now cancels the task but the run keeps its message to the end; the
-        queued message runs after (case 7)."""
+    async def test_native_send_now_is_a_cancel_even_without_a_page(self):
         w = await self.opened_writer()
         await self.cancel_from_the_page(w, "send_now")
-        self.assertNotIn("chat.abort", [m for m, _ in self.sent])
-        self.assertFalse(w.closed)
-        await w.feed(_delta("\n\nFound it."))
-        await w.end({"status": "done", "hasActiveRun": False, "lastRunId": self.RUN})
-        self.assertIs(self.m()["done"], True)
-        self.assertEqual(self.m()["content"], "Reading them.\n\nFound it.")
-
-    async def test_an_unknown_intent_keeps_writing(self):
-        w = await self.opened_writer()
-        await self.cancel_from_the_page(w, None)
-        self.assertNotIn("chat.abort", [m for m, _ in self.sent])
-        self.assertFalse(w.closed)
+        self.assertIn("chat.abort", [m for m, _ in self.sent])
+        self.assertTrue(w.closed)
+        self.assertFalse(self.owui.calls)
 
     async def finalize_with_usage_lines(self, steered, version="2026.11.10"):
         lines = mock.AsyncMock(return_value=[])
@@ -13785,201 +13708,6 @@ class DeletedChatAgentRunTests(_RoutingCase):
         self.assertEqual(len(gone), 1, self.logged)
 
 
-class IntentHookStopIconTests(unittest.TestCase):
-    """The page hook also matches the Stop icon, not only the English aria-label. Fixture:
-    scripts/extract_owui_stop_button.py."""
-
-    FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
-                           "test_fixture_owui_stop_button.json")
-
-    @staticmethod
-    def _is_composer_stop(template: str) -> bool:
-        """The round icon button: `bg-white` up to 0.13, `bg-base-0` from 0.14.0, with the SVG path."""
-        return "<path" in template and re.match(r'<button class="bg-[^"]*rounded-full', template) is not None
-
-    def test_the_hook_matches_the_composer_stop_icon(self):
-        marker = re.search(r"STOP_ICON = '([^']+)'", openclaw_pipe._INTENT_HOOK_JS).group(1)
-        templates = [t["template"] for t in json.load(open(self.FIXTURE))["templates"]]
-        composer = [t for t in templates if self._is_composer_stop(t)]
-        # 0.13: two (one per input variant); 0.14.0 renamed the grays to `base-N` and keeps one shared button
-        self.assertGreaterEqual(len(composer), 1, "the composer's Stop button")
-        for t in composer:
-            self.assertIn(f'd="{marker}', t)
-
-    def test_a_stop_click_in_another_language_is_recorded_as_stop(self):
-        """Under node with a stub page: a Hebrew-labelled Stop click records "stop"."""
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("no node")
-        script = textwrap.dedent("""
-            const listeners = {};
-            const mkPath = (d) => ({ getAttribute: (k) => (k === 'd' ? d : null) });
-            const button = (label, d) => ({
-              id: '', getAttribute: (k) => (k === 'aria-label' ? label : null),
-              querySelectorAll: () => (d ? [mkPath(d)] : []),
-              closest() { return this; },
-            });
-            const D = process.argv[2];
-            const stop = button('\u05e2\u05e6\u05d5\u05e8', D);
-            global.window = {};
-            global.location = { pathname: '/c/chat-1' };
-            global.document = {
-              addEventListener: (k, f) => { listeners[k] = f; },
-              querySelectorAll: () => [stop],
-            };
-            const hook = new Function(process.argv[1]);
-            hook();
-            listeners.click({ target: stop });
-            console.log(JSON.stringify({ intent: window.__ocIntents['chat-1'].kind }));
-        """)
-        tpl = next(t["template"] for t in json.load(open(self.FIXTURE))["templates"]
-                   if self._is_composer_stop(t["template"]))
-        d = re.search(r' d="([^"]+)"', tpl).group(1)
-        out = subprocess.run([node, "-e", script, openclaw_pipe._INTENT_HOOK_JS, d],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout)["intent"], "stop")
-
-    def test_no_english_only_running_check_is_left(self):
-        self.assertNotIn('querySelector(\'button[aria-label="Stop"]', openclaw_pipe._INTENT_HOOK_JS)
-
-
-class IntentOfOneStopTests(unittest.TestCase):
-    """ELI-198: one Stop cancels every task of the chat; each must hear "stop" from the page, so
-    the query does not clear the record."""
-
-    def run_page(self, steps: list) -> list:
-        """Plays `steps`: ["stop"] clicks Stop, ["submit", running] submits, ["query"] runs the
-        intent query. Returns the query answers."""
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("no node")
-        script = textwrap.dedent("""
-            const [hook, query, steps] = JSON.parse(process.argv[1]);
-            const listeners = {};
-            let running = true;
-            const stop = { id: 'stop-response-button', getAttribute: () => null,
-                           querySelectorAll: () => [], closest() { return this; } };
-            const input = { closest: (sel) => (sel === '#chat-input' ? input : null) };
-            const form = { contains: (el) => el === input, querySelector: () => input,
-                           closest: () => null };
-            global.window = {};
-            global.location = { pathname: '/c/chat-1' };
-            global.document = {
-              addEventListener: (k, f) => { listeners[k] = f; },
-              querySelectorAll: (sel) => (sel === 'button' && running ? [stop] : []),
-              querySelector: (sel) => (sel === '#chat-input' ? input : null),
-            };
-            new Function(hook)();
-            const answers = [];
-            for (const s of steps) {
-              if (s[0] === 'stop') listeners.click({ target: stop });
-              else if (s[0] === 'submit') { running = s[1]; if (listeners.submit) listeners.submit({ target: form }); }
-              else answers.push(new Function(query)());
-            }
-            console.log(JSON.stringify(answers));
-        """)
-        args = [openclaw_pipe._INTENT_HOOK_JS, openclaw_pipe._intent_query_js("chat-1"), steps]
-        out = subprocess.run([node, "-e", script, json.dumps(args)], capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
-
-    def test_one_stop_answers_every_task_it_cancelled(self):
-        self.assertEqual(self.run_page([["stop"], ["query"], ["query"]]), ["stop", "stop"])
-
-    def test_a_new_message_ends_the_stop(self):
-        """A cancel after the next message is not that Stop's."""
-        self.assertEqual(self.run_page([["stop"], ["query"], ["submit", False], ["query"]]), ["stop", "none"])
-
-    def test_a_message_queued_while_a_reply_runs_keeps_it(self):
-        self.assertEqual(self.run_page([["stop"], ["submit", True], ["query"]]), ["stop"])
-
-
-class AutoSendHookTests(unittest.TestCase):
-    """AUTO_SEND_WHILE_RUNNING: a message Open WebUI queues during a reply is sent at once via its
-    Send now, marked so the run is kept. Under node with a stub page."""
-
-    SEND_NOW_ICON = "M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"
-
-    def run_page(self, chat_flags: dict, steps: list, path="/c/chat-1") -> dict:
-        """Install the hooks once per `chat_flags` entry, then play `steps`: ["queue"], ["user",
-        id], ["mutate"]. Returns the clicks per queued item and the intents."""
-        import shutil
-        import subprocess
-        node = shutil.which("node")
-        if node is None:
-            self.skipTest("no node")
-        script = textwrap.dedent("""
-            const [codes, steps, path, icon] = JSON.parse(process.argv[1]);
-            let observer = null;
-            const queue = [], users = [], clicks = [];
-            global.MutationObserver = class { constructor(f) { observer = f; } observe() {} };
-            global.window = {};
-            global.location = { pathname: path };
-            global.document = {
-              body: {},
-              addEventListener() {},
-              querySelectorAll(sel) {
-                if (sel.startsWith('.user-message')) return users.map((id) => ({ id: 'message-' + id }));
-                return [];
-              },
-              querySelector(sel) {
-                const item = queue[0];
-                if (!item || !sel.includes(':not([disabled])') || !sel.includes('path[d="' + icon + '"]')) return null;
-                return { closest: () => ({ click() { clicks.push(item.n); } }) };
-              },
-            };
-            for (const c of codes) new Function(c)();
-            let n = 0;
-            for (const s of steps) {
-              if (s[0] === 'queue') queue.push({ n: ++n });
-              else if (s[0] === 'user') { users.push(s[1]); queue.shift(); }
-              observer();
-            }
-            console.log(JSON.stringify({ clicks, intents: window.__ocIntents || {} }));
-        """)
-        codes = [openclaw_pipe._page_hooks_js(chat, on) for chat, on in chat_flags.items()]
-        out = subprocess.run([node, "-e", script, json.dumps([codes, steps, path, self.SEND_NOW_ICON])],
-                             capture_output=True, text=True, timeout=30)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return json.loads(out.stdout)
-
-    def test_a_queued_message_is_sent_at_once_as_send_now(self):
-        got = self.run_page({"chat-1": True}, [["user", "u1"], ["queue"]])
-        self.assertEqual(got["clicks"], [1])
-        self.assertEqual(got["intents"]["chat-1"]["kind"], "send_now")
-
-    def test_the_next_queued_message_waits_until_the_last_one_is_in_the_chat(self):
-        """Open WebUI ignores Send now while submitting; the next click waits."""
-        got = self.run_page({"chat-1": True}, [
-            ["user", "u1"], ["queue"], ["queue"], ["mutate"], ["user", "u2"]])
-        self.assertEqual(got["clicks"], [1, 2])
-
-    def test_a_second_queued_message_is_not_clicked_while_the_first_is_in_flight(self):
-        got = self.run_page({"chat-1": True}, [["user", "u1"], ["queue"], ["queue"], ["mutate"]])
-        self.assertEqual(got["clicks"], [1])
-
-    def test_off_leaves_the_message_in_open_webuis_queue(self):
-        got = self.run_page({"chat-1": False}, [["user", "u1"], ["queue"]])
-        self.assertEqual(got["clicks"], [])
-        self.assertEqual(got["intents"], {})
-
-    def test_a_chat_the_pipe_never_flagged_is_left_alone(self):
-        """A chat on another model gets no hooks, so no flag."""
-        got = self.run_page({"chat-1": True}, [["user", "u1"], ["queue"]], path="/c/chat-2")
-        self.assertEqual(got["clicks"], [])
-
-    def test_queue_is_native_by_default_and_steering_requires_opt_in(self):
-        self.assertIs(openclaw_pipe.Pipe.Valves().AUTO_SEND_WHILE_RUNNING, False)
-        self.assertIs(openclaw_pipe._auto_send_on(types.SimpleNamespace()), False)
-        self.assertIs(openclaw_pipe._auto_send_on(
-            types.SimpleNamespace(AUTO_SEND_WHILE_RUNNING=True)), True)
-
-
 class RunSpanTests(unittest.TestCase):
     """A run's messages in chat.history never include another run's."""
 
@@ -15490,6 +15218,8 @@ class GapHandoverReplayTests(_RoutingCase):
         reply 2 and run 1's id. `cancel_event`: `chat:tasks:cancel` reaches the tab first
         (`self.cancel_at`, `self.cancelled_output`). Run 1 went out at another model, so MSG2
         is not steered into it (2026.10.10+) and waits for it: ELI-158's case."""
+        # Only the server's internal handover may preserve a cancelled run.
+        self.conn.take_handover_cancel = mock.Mock(return_value=True)
         first = await self.start_reply("count to 20", self.M1, intent="send_now")
         run1 = self.run
         self.frame(_delta(self._nums(1, 10)))

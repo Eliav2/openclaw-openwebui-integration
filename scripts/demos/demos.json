@@ -390,66 +390,6 @@
       ]
     },
     {
-      "name": "send-now",
-      "pipe_valves": {
-        "AUTO_SEND_WHILE_RUNNING": false
-      },
-      "steps": [
-        {
-          "do": "type",
-          "text": "Refresh the forecast cache.",
-          "key_ms": 35
-        },
-        {
-          "do": "send"
-        },
-        {
-          "do": "wait",
-          "js": "() => !![...document.querySelectorAll('.chat-assistant')].pop()?.querySelector('[role=button] .shimmer')"
-        },
-        {
-          "do": "type",
-          "text": "Which branch am I on?",
-          "key_ms": 35
-        },
-        {
-          "do": "send"
-        },
-        {
-          "do": "wait",
-          "js": "() => !!document.querySelector('button[aria-label=\"Send now\"]')"
-        },
-        {
-          "do": "pause",
-          "ms": 400
-        },
-        {
-          "do": "keys",
-          "keys": [
-            "Send now"
-          ],
-          "ms": 1200
-        },
-        {
-          "do": "click",
-          "selector": "button[aria-label=\"Send now\"] >> nth=0"
-        },
-        {
-          "do": "wait",
-          "js": "() => { const a = [...document.querySelectorAll('.chat-assistant')]; return a.length >= 2 && a.some(e => e.innerText.includes('The cache is fresh')) && a[a.length - 1].innerText.includes(\"You're on main\"); }",
-          "show_ms": 3500
-        },
-        {
-          "do": "wait_reply_done",
-          "show_ms": 1000
-        },
-        {
-          "do": "pause",
-          "ms": 400
-        }
-      ]
-    },
-    {
       "name": "status-dialog",
       "cover_ms": 1200,
       "steps": [
@@ -641,41 +581,6 @@
         {
           "do": "pause",
           "ms": 1800
-        }
-      ]
-    },
-    {
-      "name": "sent-mid-run",
-      "steps": [
-        {
-          "do": "type",
-          "text": "Refresh the forecast cache."
-        },
-        {
-          "do": "send"
-        },
-        {
-          "do": "wait",
-          "js": "() => !![...document.querySelectorAll('.chat-assistant')].pop()?.querySelector('[role=button] .shimmer')"
-        },
-        {
-          "do": "type",
-          "text": "Which branch am I on?"
-        },
-        {
-          "do": "send"
-        },
-        {
-          "do": "wait",
-          "js": "() => { const a = [...document.querySelectorAll('.chat-assistant')]; return a.length >= 2 && a.some(e => e.innerText.includes('The cache is fresh')) && a[a.length - 1].innerText.includes(\"You're on main\"); }",
-          "show_ms": 3500
-        },
-        {
-          "do": "wait_reply_done"
-        },
-        {
-          "do": "pause",
-          "ms": 800
         }
       ]
     },

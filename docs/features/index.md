@@ -70,13 +70,12 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 
 - [**Persistent connection**](./reliability.md#persistent-connection): one shared WebSocket, reconnecting on its own with backoff
 - [**Messages kept while the Gateway is down**](./reliability.md#messages-kept-while-the-gateway-is-down): a message sent while the Gateway is down waits in the chat ("Waiting for the gateway…") and is delivered, in order and once, with the time you sent it, when the Gateway is back, also across an Open WebUI restart
-- [**Messages while the agent works**](./reliability.md#messages-sent-while-the-agent-works): follow Open WebUI’s message queue by default, or opt into immediate steering
+- [**Messages while the agent works**](./reliability.md#messages-sent-while-the-agent-works): send queued text to the active run at its next step
 - [**Reload and restart safety**](./reliability.md#reload-mid-reply): reload mid-reply and the partial answer is still there; a restart of [Open WebUI](./reliability.md#open-webui-restarts) or [the Gateway](./reliability.md#gateway-restarts) mid-reply continues the same reply
 - [**No split replies**](./reliability.md#a-reply-that-ends-before-its-run): a reply whose stream ends early is finished in place, rebuilt from the run's transcript, instead of leaving its tail in a second message
 - [**Recovery from lost events**](./reliability.md#lost-events): lost events are filled in from the Gateway's transcript, and silence is never mistaken for the end
 - [**Stop that actually stops**](./reliability.md#stop): aborts the run and kills the tool that is still running
-- [**Steer queued text**](./reliability.md#send-now): send a queued text through the paired Status Action without a chat-wide Stop.
-- [**Send now keeps the run**](./reliability.md#send-now): Send now continues the running reply and then answers your message, instead of killing it
+- [**Send now**](./reliability.md#send-now): Open WebUI stops the current reply and answers pending messages
 - [**Clean redeploys**](./reliability.md#redeploys): a redeploy never leaves a duplicate connection writing every message twice
 - [**Background tasks skipped**](./reliability.md#open-webui-background-tasks): Open WebUI's own title, tag, follow-up, emoji and autocomplete calls never reach your agent
 - [**Continue Response handled**](./reliability.md#continue-response): Open WebUI's Continue button leaves a finished reply as it was and says why, instead of sending the agent its own reply

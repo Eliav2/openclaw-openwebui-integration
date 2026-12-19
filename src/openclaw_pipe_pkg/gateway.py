@@ -46,6 +46,7 @@ def _is_owner_user(owners: frozenset, user_id, email) -> bool:
 RUN_SEND, RUN_ABORT, RUN_PATCH = "chat.send", "chat.abort", "sessions.patch"
 # chat.send fields the Gateway accepts only from an operator.admin connection.
 # See `_non_owner_send_params`.
+_QUEUE_NOTICE = "owui.queue.saved"
 ADMIN_ONLY_SEND_FIELDS = (
     "systemInputProvenance",
     "systemProvenanceReceipt",
@@ -3027,7 +3028,7 @@ class _GatewayConnection:
     def _serving(self) -> bool:
         """Work a retired connection still owes (ELI-172)."""
         return (any(not getattr(c, "steered", False) for c in self._consumers.values())
-                or bool(self._open_send_sections))
+                or bool(self._open_send_sections) or bool(getattr(self, "_queue_commits", None)))
 
     def _close_if_retired_and_idle(self) -> None:
         if self._retired and not self._serving():
@@ -3271,6 +3272,10 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
+        if pickup is not None:
+            pickup(into)
+            return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
@@ -3446,8 +3451,8 @@ class _GatewayConnection:
         `carried`/`attachments` are accepted but unsent messages; `run_text`
         holds dedup baselines, since closing events repeat the whole text;
         `waiting` replies are ended by the claimer or a release (ELI-188).
-        `settle` asks the browser which button it was, in a background task
-        (ELI-95); without it `grace_s` decides. Unclaimed, the run is aborted
+        `settle` distinguishes native cancellation from internal handover.
+        Unidentified disconnects use `grace_s`. Unclaimed, the run is aborted
         and `on_stop` called: a claimed run was no Stop (ELI-512 P1-6).
 
         Synchronous on purpose: it runs on the cancel path, where an await can

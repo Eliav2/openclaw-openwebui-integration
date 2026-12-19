@@ -152,8 +152,8 @@ SHARDS = {
     ],
     # The rest of the browser flows.
     "4": [
-        f"{BROWSER}::test_send_now_on_a_queued_message_keeps_the_running_reply",
-        f"{BROWSER}::test_a_reply_interrupted_while_queued_says_its_message_went_with_the_next",
+        f"{BROWSER}::test_phone_queue_steers_without_an_action_or_cancel",
+        f"{BROWSER}::test_identical_queued_messages_are_not_deduplicated_by_text",
         f"{BROWSER}::test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together",
         f"{BROWSER}::test_stop_after_send_now_stops_the_run",
         f"{BROWSER}::test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped",

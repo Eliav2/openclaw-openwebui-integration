@@ -59,15 +59,6 @@ def _hides_cron_run_output() -> bool:
     return _openclaw_version() >= (2026, 11, 5)
 
 
-STEER_PENDING = "it reads it at its next step"  # texts.py UI_TEXT "steer_pending", English
-
-
-def _steer_pending_js(index: int) -> str:
-    """Reply `index` says its message went to the Gateway, to be steered
-    into the running run."""
-    return f"() => {_message_text_js(index)}.includes({json.dumps(STEER_PENDING)})"
-
-
 @pytest.fixture(scope="module")
 def token():
     return capture.signin()
@@ -271,7 +262,6 @@ def test_an_ask_user_question_asked_with_no_tab_open_shows_when_the_chat_is_open
                     "the reply with the tool's answer", TURN_MS)
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_question_left_for_a_new_message_ends_its_reply(page):
     """ELI-200: with the question card open, a new message is sent instead
     of an answer. The card goes, the question stays in its reply as text,
@@ -843,34 +833,25 @@ def _ends_like_the_answer(page, token: str, run: str) -> None:
     assert "\U0001f9e0" not in shown, shown[-200:]
 
 
-@pytest.fixture
-def immediate_steering(token):
-    old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=True)
-    try:
-        yield
-    finally:
-        capture.pipe_valves(token, **old)
+def _queue_text(page, text):
+    """Wait for native commit, never for a client-injected marker."""
+    with page.expect_response(lambda r: r.request.method == "POST"
+                              and "/api/chat/completions" in r.url) as saved:
+        _type_and_send(page, text)
+    assert saved.value.ok and saved.value.json().get("queued"), "OWUI did not queue this input"
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_sent_while_a_reply_runs_is_in_the_chat_at_once(page, token):
-    """Sent while busy (AUTO_SEND_WHILE_RUNNING explicitly on): the message
-    shows in the chat right away, not in Open WebUI's queue above the
-    composer, while the reply is still being written; that reply is not
-    stopped and finishes, then the message gets its own answer."""
+    """Queueing does not interrupt the running reply; its continuation is saved."""
     run = _slow("BROWSER_BUSY", 20)
     capture.new_chat(page)
     capture.send(page, "E2E_SLOW:20 BROWSER_BUSY")
     _wait(page, _reply_js(0, "r.text.includes('BROWSER_BUSY slow-1 slow-2')"), "the reply part way through")
-    _type_and_send(page, "E2E_ECHO: BROWSER_BUSY_ANSWER")
-    _wait(page, f"() => {_user_message_js('BROWSER_BUSY_ANSWER')}"
-                f" && !document.querySelector('button path[d=\"{capture.SEND_NOW_ICON}\"]')"
-                f" && ({_reply_js(0, '!r.text.includes(' + json.dumps(run) + ')')})()",
-          "the new message in the chat while the first reply is still being written")
+    _queue_text(page, "E2E_ECHO: BROWSER_BUSY_ANSWER")
+    assert "Stopped" not in _replies(page)[0]["text"]
     _both_answered(page, token, run, "BROWSER_BUSY_ANSWER")
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_queued_behind_a_run_waits_out_a_socket_drop(page, token):
     """ELI-199: a message waits behind a run the Pipe keeps going in its own
     reply, and the Pipe's Gateway socket drops (1006, the Gateway itself
@@ -882,10 +863,7 @@ def test_a_message_queued_behind_a_run_waits_out_a_socket_drop(page, token):
     capture.new_chat(page)
     capture.send(page, "E2E_SLOW:20 BROWSER_DROP")
     _wait(page, _reply_js(0, "r.text.includes('BROWSER_DROP slow-1 slow-2')"), "the reply part way through")
-    _type_and_send(page, "E2E_ECHO: BROWSER_DROP_ANSWER")
-    # Sent at once, to be steered into the run: the drop comes while its
-    # reply waits for the run to take it in.
-    _wait(page, _steer_pending_js(-1), "the new message sent, to be steered into the run")
+    _queue_text(page, "E2E_ECHO: BROWSER_DROP_ANSWER")
     dropped = [d for d in socket_drop.drop() if "fd" in d]
     assert dropped, "no Gateway connection of Open WebUI was dropped"
     _wait(page, _reply_js(-1, "all.length === 2 && r.done"), "the queued message's reply done")
@@ -924,45 +902,31 @@ def test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_ans
     _wait(page, _reply_js(0, "r.done && r.text.includes('BROWSER_KEPT')"), "the answer after a reload", 60_000)
 
 
-def test_send_now_on_a_queued_message_keeps_the_running_reply(page, token):
-    """A stock queue arrow sends the selected ID once; no chat cancel or new reply."""
-    run = _slow("BROWSER_SENDNOW", 20)
-    old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=False)
-    cancels, sends = [], []
+def test_phone_queue_steers_without_an_action_or_cancel(page, token):
+    """The native phone composer is the only input. No click or Action is involved."""
+    original_size = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    unexpected = []
 
     def observe(request):
-        if request.url.endswith("/runs/cancel"):
-            cancels.append(request.url)
-        if "/api/chat/actions/" in request.url and request.method == "POST":
-            body = request.post_data_json or {}
-            if body.get("mode") == "steer-text":
-                sends.append(body["pendingId"])
+        if request.url.endswith("/runs/cancel") or (
+                "/api/chat/actions/" in request.url and "steer-" in (request.post_data or "")):
+            unexpected.append(request.url)
 
     page.on("request", observe)
     try:
         capture.new_chat(page)
         capture.send(page, "E2E_SLOW:20 BROWSER_SENDNOW")
         _wait(page, _reply_js(0, "r.text.includes('BROWSER_SENDNOW slow-1 slow-2')"), "the reply part way through")
-        _type_and_send(page, "E2E_ECHO: BROWSER_SENDNOW_ANSWER")
-        row = page.locator("[data-oc-steer-ready]").first
-        row.wait_for(timeout=30_000)
-        mid = row.get_attribute("data-oc-steer-ready")
-        assert mid and not page.evaluate(f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}")
-        row.locator('button[aria-label="Send now"]').click()
-        _saved_whole(page, token, run)
-        assert not cancels and sends == [mid]
-        _reload(page)
-        originals = [m for m in _saved_replies(page, token) if run in (m.get("content") or "")]
-        assert len(originals) == 1
-        receipts = originals[0]["meta"]["openclaw_steers"]
-        assert list(receipts) == [mid] and receipts[mid]["status"] == "steered"
-        assert receipts[mid]["text"] == "E2E_ECHO: BROWSER_SENDNOW_ANSWER"
+        _queue_text(page, "E2E_ECHO: BROWSER_SENDNOW_ANSWER")
+        _both_answered(page, token, _slow("BROWSER_SENDNOW", 20), "BROWSER_SENDNOW_ANSWER")
+        assert not unexpected
+        assert sum("BROWSER_SENDNOW_ANSWER" in t for t in _user_texts(page)) == 1
     finally:
+        page.set_viewport_size(original_size)
         page.remove_listener("request", observe)
-        capture.pipe_valves(token, **old)
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_message_sent_from_a_second_tab_keeps_the_running_reply(page, token):
     """A plain send from another tab (or the phone) on the same chat while
     tab A streams (ELI-210): the running reply goes on to its end, ends with
@@ -986,17 +950,6 @@ def test_a_message_sent_from_a_second_tab_keeps_the_running_reply(page, token):
     _ends_like_the_answer(page, token, run)
 
 
-def _taken_over(page, token: str) -> None:
-    """Wait for the Pipe's writer to hold the running reply: its handover
-    write, the reply saved as it stood then and not done."""
-    deadline = time.time() + TURN_MS / 1000
-    while not any((m.get("meta") or {}).get("openclaw_writer") and m.get("done") is False
-                  for m in _saved_replies(page, token)):
-        assert time.time() < deadline, "the Pipe's writer never took the running reply over"
-        time.sleep(0.2)
-
-
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole(page, token):
     """A tab that loads the chat while the Pipe's writer saves the running
     reply (ELI-340): its chat GET read the reply before the save and found no
@@ -1035,8 +988,7 @@ def test_a_tab_that_loads_the_chat_across_the_running_replys_save_shows_it_whole
     try:
         other.goto(page.url)
         other.wait_for_selector("#chat-input", timeout=60_000)
-        _type_and_send(other, "E2E_ECHO: BROWSER_ACROSS_ANSWER")
-        _taken_over(page, token)
+        _queue_text(other, "E2E_ECHO: BROWSER_ACROSS_ANSWER")
         page.route(chat_get, hold)
         page.reload()
         # From 0.13.5 the tab joins the room, and refreshes, only once its load is
@@ -1078,48 +1030,23 @@ def _message_text_js(index: int) -> str:
             f"const m = a && a.closest('[id^=\"message-\"]'); return m ? m.innerText : ''; }})()")
 
 
-def _says_where_its_message_went(page, index: int, note: str) -> None:
-    """Reply `index`, cancelled before it sent its message, is done and
-    says `note`; no "Queued" is left on it, also after a reload."""
-    queued = "Queued: waiting"
-    for when in ("", " after a reload"):
-        _wait(page, f"() => {_message_text_js(index)}.includes({json.dumps(note)})",
-              f"the interrupted reply saying {note!r}{when}", 60_000)
-        shown = page.evaluate(f"() => {_message_text_js(index)}")
-        assert queued not in shown, f"the interrupted reply still says Queued{when}: {shown[-200:]!r}"
-        assert _replies(page)[index]["done"], f"the interrupted reply is not done{when}"
-        if not when:
-            _reload(page)
-
-
-@pytest.mark.usefixtures("immediate_steering")
-def test_a_reply_interrupted_while_queued_says_its_message_went_with_the_next(page):
-    """Send twice while a reply runs (ELI-188): the 2nd reply, waiting
-    behind the run, is interrupted by the 3rd message, which takes its
-    message along. The 2nd reply must not say "Queued" forever with no text:
-    it says its message went with the next one, which answers it."""
-    run = _slow("BROWSER_TWICE", 15)
+def test_identical_queued_messages_are_not_deduplicated_by_text(page):
     capture.new_chat(page)
     capture.send(page, "E2E_SLOW:15 BROWSER_TWICE")
     _wait(page, _reply_js(0, "r.text.includes('BROWSER_TWICE slow-1 slow-2')"), "the reply part way through")
-    _type_and_send(page, "E2E_ECHO: BROWSER_TWICE_A")
-    # Steered into the run at its next boundary, both reach the model
-    # together; the newest one is answered.
-    answer = "BROWSER_TWICE_B"
-    _wait(page, _steer_pending_js(-1), "the 2nd message sent, to be steered into the run")
-    _type_and_send(page, "E2E_ECHO: BROWSER_TWICE_B")
-    _wait(page, _reply_js(-1, "all.length === 3 && all[0].done && r.done"
-                              f" && r.text.includes({json.dumps(answer)})"),
-          "the 3rd reply answering the 2nd message")
-    assert _replies(page)[0]["text"].count(run) == 1
-    _says_where_its_message_went(page, 1, "sent together with your next one")
+    for _ in range(2):
+        _queue_text(page, "E2E_ECHO: BROWSER_TWICE_A")
+    _wait(page, _reply_js(-1, "all.length >= 2 && all.every(a => a.done) && r.text.includes('BROWSER_TWICE_A')"),
+          "the queued answers")
+    _reload(page)
+    _wait(page, """() => [...document.querySelectorAll('.user-message')].map(x => x.innerText)
+        .join(' ').split('BROWSER_TWICE_A').length === 3""", "both submitted IDs survived")
 
 
 def _user_texts(page) -> list:
     return page.evaluate("() => [...document.querySelectorAll('.user-message')].map(m => m.innerText.trim())")
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(page, token):
     """Three messages sent from three other tabs while a reply runs wait
     behind its run. Once it ends they go to the agent as one turn, in the
@@ -1144,16 +1071,11 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
             tabs.append(other)
             other.goto(page.url)
             other.wait_for_selector("#chat-input", timeout=60_000)
-            _type_and_send(other, f"E2E_ECHO: {word}")
-            # In the tab that sent it: from Open WebUI 0.13.4 nothing cancels this tab's
-            # running reply (no Send now), and a tab whose own reply runs shows another
-            # tab's message only once that reply ends (Chat.svelte mergeChatMessages).
-            _wait(other, f"() => {_user_message_js(word)}", f"{word} in the chat")
-        _wait(tabs[-1], _steer_pending_js(-1), "the last message waiting")
+            _queue_text(other, f"E2E_ECHO: {word}")
         open(gate, "w").close()
         # Steered (separate messages, or merged into one from 2026.11.6), the fake model answers the newest: its last echo marker.
         answer = words[2]
-        _wait(page, _reply_js(-1, f"all.length === 4 && all.every(a => a.done) && r.text.includes({json.dumps(answer)})"),
+        _wait(page, _reply_js(-1, f"all.length >= 2 && all.every(a => a.done) && r.text.includes({json.dumps(answer)})"),
               "the last message's reply answering all three")
     finally:
         open(gate, "w").close()
@@ -1167,33 +1089,27 @@ def test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together(
     # message's answer or says it went in with the next one.
     reached = [next(n for n, text in enumerate(requests) if w in text) for w in words]
     assert reached == sorted(reached), f"the messages reached the agent out of order: {reached}"
-    for index, word in enumerate(words, start=1):
-        _wait(page, f"() => [{json.dumps(word)}, 'sent together with your next one']"
-                    f".some(t => {_message_text_js(index)}.includes(t))",
-              f"reply {index} answering {word} or saying where it went", 60_000)
-        assert "Queued: waiting" not in page.evaluate(f"() => {_message_text_js(index)}")
+    saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
+    submitted = "\n".join(m.get("content", "") for m in saved.values() if m["role"] == "user")
+    for word in words:
+        assert submitted.count(word) == 1
+    assert all("Queued: waiting" not in r["text"] for r in _replies(page))
+    # Wait for the transcript split, not just the first all-done frame. A
+    # duplicate answer persisting in the open tab is a failure before reload.
+    _wait(page, _reply_js(-1, f"all.every(a => a.done) && !all[0].text.includes({json.dumps(words[0])})"
+                              f" && r.text.includes({json.dumps(answer)})"
+                              " && !all.some(a => a.text.includes('unconfirmed'))"),
+          "the live branch shows the settled split without a duplicate or stale delivery warning", 60_000)
     shown = (_user_texts(page), [r["text"] for r in _replies(page)])
     _saved_whole(page, token, "E2E_HOLD_END")
     _reload(page)
-    _wait(page, _reply_js(-1, "all.length === 4 && all.every(a => a.done)"), "the four replies after a reload", 60_000)
+    _wait(page, _reply_js(-1, "all.length >= 2 && all.every(a => a.done)"), "the four replies after a reload", 60_000)
     assert (_user_texts(page), [r["text"] for r in _replies(page)]) == shown, "the chat changed on a reload"
     os.remove(gate)
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_stop_after_send_now_stops_the_run(page, token):
-    """Stop after Send now (ELI-198): the running reply's run goes on in its
-    message (the turn writer holds it) and the new message waits behind it.
-    Stop cancels both, and both ask the page which button it was; the first
-    to ask took the answer, so the run went on and filled the stopped reply
-    later. The scripted run waits for a file this test writes only after
-    checking that the run is over.
-
-    The run is held while the model writes, not in a tool (#491): from OpenClaw
-    2026.12.7 a message steered in while a command runs can move the command to
-    the background and be answered at once, so its waiting line may come and go
-    between two looks and nothing is left for Stop (1 in 3 runs on 12.12 and
-    12.13 alike, measured)."""
+    """Native Stop interrupts the active task even with a queued item."""
     hold_token = f"sn{os.getpid()}_{len(_fake_llm_requests())}"
     # e2e/fake_llm.py hold_file
     hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
@@ -1201,10 +1117,7 @@ def test_stop_after_send_now_stops_the_run(page, token):
     try:
         capture.send(page, f"E2E_HOLD_WRITE {hold_token}")
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "the reply being written")
-        _type_and_send(page, "E2E_ECHO: BROWSER_STOP_AFTER_SEND_NOW")
-        # Steered, the new message's reply waits for the run to take it in.
-        _wait(page, _steer_pending_js(1),
-              "the new message's reply queued behind the run")
+        _queue_text(page, "E2E_ECHO: BROWSER_STOP_AFTER_SEND_NOW")
         stop = page.locator('button[aria-label="Stop"]')
         stop.wait_for(timeout=30_000)
         stop.click()
@@ -1217,25 +1130,12 @@ def test_stop_after_send_now_stops_the_run(page, token):
     finally:
         open(hold, "w").close()
     assert not active, "the run went on after Stop: the session still had a running run"
-    # Neither the stopped run nor the stopped message may have an assistant reply, at the Gateway or saved in
-    # the chat (CodeRabbit on #492): not only what the page shows. Waited on state: both replies done on the
-    # page and saved done, so their Stop is persisted before the saved chat is read.
-    _wait(page, _reply_js(-1, "all.length >= 2 && all.every(a => a.done)"), "both stopped replies done", 60_000)
-    deadline = time.monotonic() + 60
-    while True:
-        saved = capture.api("GET", f"/api/v1/chats/{_chat_id(page)}", token=token)["chat"]["history"]["messages"]
-        ours = [m for m in saved.values() if m.get("role") == "assistant"]
-        if len(ours) >= 2 and all(m.get("done") is True for m in ours):
-            break
-        assert time.monotonic() < deadline, f"the stopped replies were not saved done: {[m.get('done') for m in ours]}"
-        time.sleep(0.5)
+    # OWUI can drain a still-pending message after Stop. It must not revive the old run.
+    _wait(page, _reply_js(0, "r.done"), "the stopped reply", 60_000)
     history = capture.gateway_call("chat.history", {"sessionKey": key, "limit": 50}).get("messages") or []
-    answers = [json.dumps(m.get("content")) for m in history if m.get("role") == "assistant"]
-    assert not any("E2E_HOLD_END" in a for a in answers), "the stopped run still answered"
-    assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a for a in answers), "the stopped message was answered at the Gateway"
-    saved_answers = [str(m.get("content")) for m in ours]
-    assert not any("BROWSER_STOP_AFTER_SEND_NOW" in a or "E2E_HOLD_END" in a for a in saved_answers), \
-        f"a stopped reply was saved with an answer: {saved_answers}"
+    answers = [str(m.get("content")) for m in history if m.get("role") == "assistant"]
+    assert not any("E2E_HOLD_END" in a for a in answers)
+    assert sum("BROWSER_STOP_AFTER_SEND_NOW" in a for a in answers) <= 1
     os.remove(hold)
 
 
@@ -1257,7 +1157,6 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
     """Release the tool on a pending Steer, not on a user bubble that never appears."""
     hold_token = f"p16{os.getpid()}_{len(_fake_llm_requests())}"
     hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
-    old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=False)
     cancels = []
 
     def observe(request):
@@ -1271,38 +1170,17 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
             capture.send(page, f"E2E_HOLD {hold_token}")
             _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
             original = _replies(page)[0]["id"]
-            _type_and_send(page, "E2E_ECHO: BROWSER_CORRECTION")
-            row = page.locator("[data-oc-steer-ready]").first
-            row.wait_for(timeout=30_000)
-            mid = row.get_attribute("data-oc-steer-ready")
-            assert mid
-            row.locator('button[aria-label="Send now"]').click()
-            row.locator("[data-oc-steer-note]").filter(has_text="Waiting for the running reply").wait_for(
-                timeout=10_000)
-            # The local note precedes the HTTP request. Release only once the
-            # server has actually claimed this ID on the still-running reply.
-            deadline = time.monotonic() + 10
-            while True:
-                saved = _saved_replies(page, token)
-                claim = next((m for m in saved if m.get("id") == original.removeprefix("message-")), {})
-                if mid in ((claim.get("meta") or {}).get("openclaw_steers") or {}):
-                    assert not claim.get("done")
-                    break
-                assert time.monotonic() < deadline, "Steer never claimed the queued ID"
-                page.wait_for_timeout(200)
+            _queue_text(page, "E2E_ECHO: BROWSER_CORRECTION")
             assert not cancels and not _replies(page)[0]["done"]
         finally:
             open(hold, "w").close()
 
         def complete(message):
-            receipt = ((message.get("meta") or {}).get("openclaw_steers") or {}).get(mid) or {}
             return (message.get("id") == original.removeprefix("message-")
-                    and receipt.get("text") == "E2E_ECHO: BROWSER_CORRECTION"
-                    and receipt.get("status") == "steered"
                     and any(item.get("type") == "function_call_output" and "e2e-hold-released" in str(item)
                             for item in message.get("output") or []))
 
-        _saved_whole(page, token, "original reply with completed tool and Steer receipt", whole=complete)
+        _saved_whole(page, token, "original reply with completed tool", whole=complete)
         assert not cancels
         assert "Stopped" not in _saved_status_lines(page, token, original)
         assert "Stopped" not in page.evaluate(f"() => {_message_text_js(0)}")
@@ -1310,11 +1188,11 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
         _wait(page, _reply_js(0, "r.done"), "the original reply after reload", 60_000)
         assert _replies(page)[0]["id"] == original
         assert "Stopped" not in page.evaluate(f"() => {_message_text_js(0)}")
-        page.locator("[data-oc-steer-receipts]").filter(has_text="BROWSER_CORRECTION").first.wait_for(
-            timeout=30_000)
+        _wait(page, _reply_js(-1, "all.length === 2 && r.done && r.text.includes('BROWSER_CORRECTION')"),
+              "continued answer after the tool")
+        assert sum("BROWSER_CORRECTION" in t for t in _user_texts(page)) == 1
     finally:
         page.remove_listener("request", observe)
-        capture.pipe_valves(token, **old)
         if os.path.exists(hold):
             os.remove(hold)
 
@@ -1339,7 +1217,6 @@ def _reload_mid(page, reply: int, word: str, full: str) -> tuple:
     return before, after
 
 
-@pytest.mark.usefixtures("immediate_steering")
 def test_a_reload_mid_reply_shows_the_answer_so_far_and_keeps_going(page, token):
     """Reload mid-reply: after the reload the reply shows the answer so far,
     from its first word, and keeps growing to its end, in one message. Twice:
@@ -1358,10 +1235,7 @@ def test_a_reload_mid_reply_shows_the_answer_so_far_and_keeps_going(page, token)
     assert all(full.startswith(t) for t in after), (
         f"after the reload the reply showed words out of order or with a gap: {_tails(after)}")
 
-    # A message sent now keeps the run going in its own reply, which the
-    # Pipe then writes itself (the run is handed over to it).
-    _type_and_send(page, "E2E_ECHO: BROWSER_RELOAD_ANSWER")
-    _wait(page, f"() => {_user_message_js('BROWSER_RELOAD_ANSWER')}", "the new message in the chat")
+    _queue_text(page, "E2E_ECHO: BROWSER_RELOAD_ANSWER")
     shown = max(int(n) for n in re.findall(r"slow-(\d+)", _from(_seen(page, rid), "BROWSER_RELOAD")[-1]))
     _wait(page, _reply_js(0, f"r.text.includes('slow-{shown + 2} ')"), "the kept reply two words further")
     before, after = _reload_mid(page, 0, "BROWSER_RELOAD", full)

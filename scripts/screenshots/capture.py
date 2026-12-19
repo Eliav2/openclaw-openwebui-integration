@@ -1732,24 +1732,13 @@ class Scenes:
 
     def sent_mid_run(self, page: Page) -> None:
         """Show immediate steering, independent of the installed queue setting."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
-        try:
-            self._capture_sent_mid_run(page)
-        finally:
-            pipe_valves(self.token, **old)
+        self._capture_sent_mid_run(page)
 
     def _capture_sent_mid_run(self, page: Page) -> None:
         self._send_while_busy(page, "Cache rebuild")
-        # The rebuild's card is still running in its own reply (ELI-158: not
-        # marked done, not moved to the next reply).
-        wait_js(page, f"""() => [...document.querySelectorAll('.user-message')]
-                   .some(m => m.innerText.includes('Which branch is this on?'))
-                 && !document.querySelector('button path[d="{SEND_NOW_ICON}"]')
-                 && !document.body.innerText.includes({json.dumps(REBUILD_DONE)})
-                 && {FIRST_ASSISTANT}.querySelectorAll('[role=button] .shimmer').length >= 1
-                 && [...document.querySelectorAll('.chat-assistant')].pop().innerText.includes({json.dumps(STEER_PENDING if self.steers else QUEUED_NOTE)})""",
-                "the new message in the chat while the rebuild's card still runs", 30_000)
-        park_mouse(page)
+        # The server owns the queued input. Until the Gateway confirms,
+        # the original card continues and the queue is above the composer.
+        page.locator('button[aria-label="Send now"]').first.wait_for(timeout=30_000)
         self.s.shot(page, "message-sent-mid-run")
         # The kept run's text shows once (ELI-158: the writer's takeover once
         # spliced in a second copy).
@@ -1777,11 +1766,7 @@ class Scenes:
         wait behind it and go to the agent as one turn. The first two
         replies say their message went with the next; the last answers all
         three."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
-        try:
-            self._capture_queued_together(page, name)
-        finally:
-            pipe_valves(self.token, **old)
+        self._capture_queued_together(page, name)
 
     def _capture_queued_together(self, page: Page, name: str) -> None:
         new_chat(page)
@@ -1814,17 +1799,9 @@ class Scenes:
         wait_js(page, f"() => {{ const m = {LAST_ASSISTANT}.closest('[id^=message-]'); "
                       "return m && m.querySelector('button[aria-label=\"Copy\"]'); }",
                 "the answer finished", 60_000)
-        # The rebuild runs 20 s: a tab slow enough to send after it ended
-        # gets a reply of its own, which is not this scene. The first two
-        # replies are saved when the session settles, which can be after the
-        # reload's fetch; their final push brings the notes to the page then.
-        noted_js = """() => [...document.querySelectorAll('.chat-assistant')].slice(-3, -1)
-          .map(a => a.innerText.includes('sent together with your next one'))"""
-        try:
-            wait_js(page, f"() => {{ const n = ({noted_js})(); return n.length === 2 && n.every(Boolean); }}",
-                    "the two notes", 60_000)
-        except TimeoutError:
-            raise RuntimeError(f"the three messages did not go out together: {page.evaluate(noted_js)}") from None
+        for text in self.QUEUED:
+            wait_js(page, f"() => [...document.querySelectorAll('.user-message')].some(m => m.innerText.includes({json.dumps(text)}))",
+                    "the queued input after reload", 60_000)
         # To the bottom, where Open WebUI hides its scroll-down arrow.
         page.evaluate("() => { const c = document.getElementById('messages-container'); "
                       "if (c) c.scrollTop = c.scrollHeight; }")
@@ -1842,19 +1819,12 @@ class Scenes:
         self._queued_together(page, "queued-together-desktop")
 
     def send_now(self, page: Page) -> None:
-        """AUTO_SEND_WHILE_RUNNING off: Open WebUI queues the message; Send
-        now on it lets the running reply finish, then the new message gets
-        its own answer."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=False)
-        try:
-            self._send_while_busy(page, "Cache rebuild, send now")
-            page.locator('button[aria-label="Send now"]').first.wait_for(timeout=30_000)
-            page.locator('button[aria-label="Send now"]').first.click()
-            self._both_answered(page)
-        finally:
-            pipe_valves(self.token, **old)
+        """Record the native arrow for an item waiting in WebUI's queue."""
+        self._send_while_busy(page, "Cache rebuild, send now")
+        page.locator('button[aria-label="Send now"]').first.click(timeout=30_000)
+        wait_js(page, f"() => {FIRST_ASSISTANT}.innerText.includes('Stopped')",
+                "the native cancel marked the original reply stopped", 30_000)
         self.s.shot(page, "send-now")
-        self._both_persisted(page)
 
     def map_phone(self, page: Page) -> None:
         """The in-chat map on a phone (the screenshot plugin's `map`, a two-day walk in Lisbon that

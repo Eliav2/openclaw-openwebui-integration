@@ -466,14 +466,16 @@ class ComposerWatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await w.tick(now=100.0 + openclaw_pipe._COMPOSER_WATCH_INTERVAL_S), 1)
         self.assertLessEqual(openclaw_pipe._COMPOSER_WATCH_INTERVAL_S * 2, 1.0)
 
-    async def test_the_push_installs_the_stop_send_now_intent_hook(self):
-        """ELI-100 case 8: every OpenClaw chat tab gets the intent hook, so Stop aborts."""
+    async def test_composer_does_not_install_queue_or_stop_hooks(self):
+        """No client-side queue or cancellation interception."""
         pool = {"sidA": {"id": "alice", "chat_ids": ["oc"]}}
         w = _TestWatcher(pool, self.chats)
         await w.tick(now=100.0)
         await w.tick(now=102.0)
         code = w.sent[0][1]["data"]["data"]["code"]
-        self.assertIn("__ocIntentHook", code)
+        self.assertNotIn("__ocIntentHook", code)
+        self.assertNotIn("__ocStockSteer", code)
+        self.assertNotIn("__ocAutoSend", code)
         fd, path = tempfile.mkstemp(suffix=".js")
         with os.fdopen(fd, "w") as fh:
             fh.write(code)
