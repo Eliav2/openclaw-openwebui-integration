@@ -1,0 +1,64 @@
+# Stock composer and Status baseline
+
+From a **detached integration worktree**, with the workspace e2e-local runner,
+Docker, cached Chromium matching requirements-browser.txt, bash and uv. Never
+run start_stack.sh directly on a shared host. Use a fresh root per run.
+The runner uses a separate network namespace, HOME, npm prefix, data, logs
+and anonymous OWUI container. No host ports are published. The gateway and
+scripted model use namespace-local 18789 and 18999. The browser and stock
+OWUI use http://localhost:8080 (also WEBUI_URL and socket Origin).
+
+Run the following in one bash script. Keep stack.out and stack.env private:
+they contain only disposable credentials but are **not** evidence files.
+
+```bash
+set -euo pipefail
+umask 077
+runner=/config/.openclaw/workspace/projects/e2e-local/run.sh
+export E2E_ROOT="$(mktemp -d /tmp/stock-XXXXXX)"
+export E2E_NET="net-${E2E_ROOT##*/}" E2E_OWUI="owui-${E2E_ROOT##*/}"
+export OWUI_IMAGE=ghcr.io/open-webui/open-webui:v0.14.3
+echo "private results: $E2E_ROOT/evidence"
+python3 build.py --check-all
+trap '"$runner" bash e2e/start_stack.sh down' EXIT
+"$runner" bash e2e/start_stack.sh >"$E2E_ROOT/stack.out" 2>&1
+grep '^export ' "$E2E_ROOT/stack.out" | sed 's/^export //' | tr ' ' '\n' >"$E2E_ROOT/stack.env"
+"$runner" uv run --with-requirements requirements-browser.txt python -u e2e/stock_baseline.py
+```
+
+After teardown, retain only evidence/ and remove the disposable root.
+The probe refuses the host network namespace. Each case signs in via the form
+in an empty Chromium context, navigates to the Pipe model and runs the repo's
+scripted E2E_SPAWN_LONG fixture to seed a disposable parent and child.
+No production model, account, chat, token injection or real task is involved.
+Status reads their real sandbox session data. No compact, cancel or other
+management operation is invoked.
+
+The JSON records activation to visible dialog and to context text, in ms
+(one local sample per case, not a performance threshold). The checks require
+a socket upgrade and matching Origin after login, the actual composer button,
+an e2e-default context count, the nested drawer and scrolling its task text.
+Escape and focus outcomes are observations, **not** success assertions.
+RTL here means forced document direction, not translated labels. Touch means
+Chromium emulation, not iOS hardware. Native wheel and simulated swipe exercise
+overflow, not edge navigation or background scroll containment.
+
+For private review, share only reviewed PNGs and JSON from evidence/ privately.
+For a later interactive preview, launch a fresh stack with the same runner
+and a browser inside its namespace, not a public tunnel. Extend observe()
+after the context assertion for new controls when approved. Check top-layer
+Escape, focus return at each level, keyboard traversal, portal stacking,
+backdrop scroll lock, drag dismissal, gesture conflicts and repeat latency
+samples on the actual implementation. No preview server is installed.
+
+## Baseline at c50428b
+
+Stock 0.14.3, Gateway 2026.10.10, Playwright Chromium 1.64.1 package.
+All eight combinations (1366x900 and 390x844, light/dark, LTR/RTL)
+rendered the composer and real Status (fake / e2e-default, 10 / 200k tokens).
+Wheel and touch scrolled the long task. The drawer mounted under body.
+A single Status layer closed with focus on its opener. In all eight nested
+cases Escape closed **both** layers and neither opener regained focus.
+Desktop activation to mount was 14-41 ms, data 97-1900 ms (1900 on the
+first case). Phone activation to mount was 55-77 ms, data 173-242 ms.
+These include Playwright input overhead, not a service latency SLA.
