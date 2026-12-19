@@ -29,6 +29,7 @@ From a local clone:
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -974,9 +975,23 @@ _STATUS_EVENTS = re.compile(
     r"\{'type': 'response\.output_item\.added', 'output_index': 1073741824, 'item': "
     r"\{'type': 'function_call_output', 'id': 'fco_(?P=call)', 'call_id': '(?P=call)', "
     r"'output': \[\{'type': 'output_text', 'text': "
-    r"""(?:'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")"""
+    r"""(?P<status>'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")"""
     r"\}\], 'status': 'completed'\}\}"
 )
+
+
+def _status_agrees(events: re.Match, expected: str) -> bool:
+    # Only decode the single quoted str captured above, never a dict or expression.
+    # Require the canonical representation OWUI gets from str(dict).
+    literal = events["status"]
+    try:
+        text = ast.literal_eval(literal)
+    except (SyntaxError, ValueError):
+        return False
+    if repr(text) != literal or len(re.findall(r"\bModel[ \t]*:", text, re.I)) != 1:
+        return False
+    field = re.search(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)[ \t]*(?:·[^\n]+)?$", text)
+    return field is not None and field[1] == expected
 
 
 def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False) -> bool:
@@ -1031,7 +1046,8 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False) -> bool:
         return False
     events = _STATUS_EVENTS.match(content)
     answer = content[events.end():] if events else content
-    if re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), answer.strip()):
+    direct = re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), answer.strip())
+    if direct and (events is None or _status_agrees(events, expected_key)):
         info(f"Route smoke test passed ({expected_key})")
         return True
 
