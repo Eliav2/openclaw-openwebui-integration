@@ -529,7 +529,7 @@ class RouteEnvelopeTests(unittest.TestCase):
         return "".join(map(str, [call, output, answer]))
 
     def test_nonstreaming_status_events_precede_exact_final(self):
-        for result in ["Model: fake/e2e-default", "Status's output\n```json\n{\"x\": \"}]\"}\n```"]:
+        for result in ["Model: fake/e2e-default", "Status's output\n🧠 Model: fake/e2e-default · Auth: synthetic\n```json\n{\"x\": \"}]\"}\n```"]:
             self.assertTrue(self.check_response(self.envelope("Model: fake/e2e-default", result=result)))
 
     def test_never_match_tool_text_progress_or_unpaired_events(self):
@@ -543,3 +543,27 @@ class RouteEnvelopeTests(unittest.TestCase):
             self.envelope(answer).replace("completed", "failed"),
         ]:
             self.assertFalse(self.check_response(content))
+
+    def test_status_result_must_independently_agree_with_the_exact_answer(self):
+        expected = "Model: fake/e2e-default"
+        other = "Model: other/model"
+        for result, answer in [
+            ("🧠 " + other + " · Auth: synthetic", expected),
+            ("🧠 " + expected + " · " + other, expected),
+            (expected, other), (other, other), (expected + "\n" + expected, expected),
+            ("", expected), ("No model reported", expected), ("Model: ", expected),
+            ("Model:\n" + expected, expected), ("Model: fake/e2e-default-other", expected),
+            (expected + " other/model", expected), ("Not a Model: fake/e2e-default", expected),
+            (expected + "\nMODEL : other/model", expected),
+            ("Model: fake/e2e-default · model: other/model", expected),
+        ]:
+            with self.subTest(result=result, answer=answer):
+                self.assertFalse(self.check_response(self.envelope(answer, result=result)))
+
+    def test_malformed_status_literal_never_becomes_a_plain_answer(self):
+        line = "Model: fake/e2e-default"
+        envelope = self.envelope(line)
+        for broken in [envelope.replace("'text': 'Model:", "'text': 'あ\\xModel:"),
+                       envelope.replace("'text': 'Model:", "'text': Model:"),
+                       envelope.replace("'output_text'", "'other'")]:
+            self.assertFalse(self.check_response(broken))
