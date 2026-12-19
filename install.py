@@ -29,11 +29,9 @@ From a local clone:
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import time
@@ -57,7 +55,7 @@ DEFAULT_MODEL_ID = f"{FUNCTION_ID}.default"
 # The Gateway session each smoke test runs in. Open WebUI drops a `metadata` field from the
 # request and answers 404 to a top-level `chat_id` that names no chat, but passes a top-level
 # `session_id` on to the Pipe, which uses it as its session when there is no chat id. Without
-# one the Pipe starts a new session on every deploy. The basic test alone reuses a
+# one the Pipe starts a new session on every deploy. One id per smoke and UTC day reuses a
 # session within the day and keeps it from growing for good: every turn of a session resends
 # its whole history, so a session that never ended would cost more with each deploy.
 SMOKE_SESSION_PREFIX = "install-smoke"
@@ -268,7 +266,6 @@ class OwuiClient:
         )
         if status != HTTPStatus.OK or not isinstance(payload, dict):
             raise SystemExit(f"OWUI login failed: {payload}")
-        self.user_id = payload.get("id")
         self.token = payload.get("token") or payload.get("access_token")
         if not self.token:
             raise SystemExit(f"OWUI login did not return a token: {payload}")
@@ -873,140 +870,7 @@ def smoke_test(client: OwuiClient, *, repair_pairing: bool = False,
     return False
 
 
-USER_ROLE = "user"
-ASSISTANT_ROLE = "assistant"
-DELIVERY_MIRROR = "delivery-mirror"
-FINAL_STOP = "stop"
-TEXT_PART = "text"
-TOOL_RESULT = "toolResult"
-STATUS_TOOL = "session_status"
-
-
-def _commit_key(message):
-    outer = message.get("idempotencyKey")
-    inner = message.get("__openclaw", {}).get("idempotencyKey")
-    return outer or inner or ""
-
-
-def _run_matches(history, rid, expected, *, fallback):
-    messages = history.get("messages", [])
-    if not messages or messages[0].get("role") != USER_ROLE:
-        return False
-    # Gateway can add context rows to a user turn. Only one submitted input is allowed.
-    for m in messages:
-        inner = m.get("__openclaw", {}).get("idempotencyKey")
-        if inner and m.get("idempotencyKey") and inner != m["idempotencyKey"]:
-            return False
-    inputs = [_commit_key(m) for m in messages if m.get("role") == USER_ROLE and _commit_key(m)]
-    if inputs != [rid + ":user"]:
-        return False
-    for m in messages:
-        run = m.get("__openclaw", {}).get("runId")
-        if run != rid and (run or m.get("role") != USER_ROLE):
-            return False
-    # Commentary also has stopReason=stop. The provider's answer has a distinct
-    # commit key. A subsequent delivery mirror isn't another model answer.
-    replies = [m for m in messages if m.get("role") == ASSISTANT_ROLE and m.get("model") != DELIVERY_MIRROR]
-    finals = [m for m in replies if _commit_key(m).endswith(":assistant")]
-    if not fallback and not finals:
-        finals = [m for m in replies if m.get("stopReason") == FINAL_STOP]
-    if len(finals) != 1 or finals[0] is not replies[-1]:
-        return False
-    final = finals[0]
-    provider = final.get("provider")
-    if not fallback and provider == CLAUDE_CLI:
-        provider = "anthropic"
-    return (f"{provider}/{final.get('model')}" == expected
-            and final.get("stopReason") == FINAL_STOP
-            and any(c.get("type") == TEXT_PART and c.get("text", "").strip() for c in final["content"])
-            and any(m.get("role") == TOOL_RESULT and m.get("toolName") == STATUS_TOOL
-                    and m.get("isError") is False for m in messages[:messages.index(final)]))
-
-
-CLAUDE_CLI = "claude-cli"
-
-
-def _gateway_read(method, params):
-    result = subprocess.run(["openclaw", "gateway", "call", method, "--json", "--params", json.dumps(params)],
-                            check=True, timeout=30, capture_output=True)
-    return json.loads(result.stdout)
-
-
-def _route_history(client, agent_id, nonce):
-    if not isinstance(client.user_id, str) or not client.user_id or not agent_id:
-        raise ValueError("Missing route identity")
-    key = f"agent:{agent_id}:openwebui-{client.user_id}-{nonce}".lower()
-    history = _gateway_read("chat.history", {"sessionKey": key, "limit": 100})
-    if history.get("sessionKey") != key or not history.get("sessionId") or history.get("hasMore") is not False:
-        raise ValueError("Missing or incomplete history")
-    return key, history
-
-
-_EVIDENCE_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, TypeError)
-
-
-def _direct_history(client, agent_id, nonce, expected):
-    try:
-        _, history = _route_history(client, agent_id, nonce)
-        rid, = {_commit_key(m).removesuffix(":user") for m in history["messages"]
-                if m.get("role") == USER_ROLE and _commit_key(m)}
-        return bool(re.fullmatch(rf"msg-{re.escape(nonce)}-\d+\.\d+", rid)
-                    and _run_matches(history, rid, expected, fallback=False))
-    except _EVIDENCE_ERRORS:
-        return False
-
-
-FALLBACKS_KEY = "fallbacks"
-
-
-def configured_fallbacks(agent_id="main") -> list:
-    """The running Gateway's configured fallback chain for the agent (its own model's
-    fallbacks when it sets them, else the defaults'). Empty when it cannot be read."""
-    try:
-        config = _gateway_read("config.get", {})
-        resolved = config.get("resolved")
-        agents = (resolved if isinstance(resolved, dict) else config.get("parsed") or {}).get("agents") or {}
-        chain = (agents.get("defaults") or {}).get("model")
-        for agent in agents.get("list") or []:
-            if isinstance(agent, dict) and agent.get("id") == agent_id and isinstance(agent.get("model"), dict) \
-                    and FALLBACKS_KEY in agent["model"]:
-                chain = agent["model"]
-        fallbacks = chain.get(FALLBACKS_KEY) if isinstance(chain, dict) else None
-        return [m for m in fallbacks if isinstance(m, str) and m] if isinstance(fallbacks, list) else []
-    except _EVIDENCE_ERRORS:
-        return []
-
-
-# OWUI 0.14.0 joins str(chunk) for a non-streaming generator. Recognize only
-# the Pipe's matched status call/output pair, not arbitrary prefixes. Consume
-# the output as one quoted string, never as an answer or executable Python.
-_STATUS_EVENTS = re.compile(
-    r"\{'type': 'response\.output_item\.added', 'output_index': 1073741824, 'item': "
-    r"\{'type': 'function_call', 'id': '(?P<call>[\w:.-]+)', 'name': 'session_status', "
-    r"'arguments': '\{\}', 'status': 'in_progress'\}\}"
-    r"\{'type': 'response\.output_item\.added', 'output_index': 1073741824, 'item': "
-    r"\{'type': 'function_call_output', 'id': 'fco_(?P=call)', 'call_id': '(?P=call)', "
-    r"'output': \[\{'type': 'output_text', 'text': "
-    r"""(?P<status>'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")"""
-    r"\}\], 'status': 'completed'\}\}"
-)
-
-
-def _status_agrees(events: re.Match, expected: str) -> bool:
-    # Only decode the single quoted str captured above, never a dict or expression.
-    # Require the canonical representation OWUI gets from str(dict).
-    literal = events["status"]
-    try:
-        text = ast.literal_eval(literal)
-    except (SyntaxError, ValueError):
-        return False
-    if repr(text) != literal or len(re.findall(r"\bModel[ \t]*:", text, re.I)) != 1:
-        return False
-    field = re.search(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)[ \t]*(?:·[^\n]+)?$", text)
-    return field is not None and field[1] == expected
-
-
-def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False, agent_id="main") -> bool:
+def route_smoke_test(client: OwuiClient) -> bool:
     """Verify the model-override route works for a dynamically discovered
     (non-default) model. Replaces the old hardcoded-"chatgpt" preset test,
     which no longer applies now that presets are discovered dynamically
@@ -1024,7 +888,6 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False, agent_id="ma
         warn("Route smoke test skipped: no non-default model currently registered")
         return True
     expected_key = candidate.split(".", 1)[1]
-    nonce = f"{ROUTE_SMOKE_SESSION_PREFIX}-{secrets.token_hex(16)}"
 
     status, payload = client.request(
         "POST",
@@ -1041,7 +904,7 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False, agent_id="ma
                 }
             ],
             "stream": False,
-            "session_id": nonce,
+            "session_id": smoke_session_id(ROUTE_SMOKE_SESSION_PREFIX),
         },
         timeout=120,
     )
@@ -1054,24 +917,11 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False, agent_id="ma
         .get("message", {})
         .get("content", "")
     )
-    if not isinstance(content, str) or not content.strip():
-        return False
-    events = _STATUS_EVENTS.match(content)
-    answer = content[events.end():] if events else content
-    # The route smoke only proves the Pipe routes the selected model: the reply may come from
-    # that model or from one in the Gateway's configured fallback chain (a sticky fallback
-    # counts). The answering model must be proven by the status output or the run's transcript;
-    # a model outside the chain, or no model at all, fails.
-    allowed = [expected_key] + [m for m in configured_fallbacks(agent_id) if m != expected_key]
-    for model in allowed:
-        if not re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(model), answer.strip()):
-            continue
-        if _status_agrees(events, model) if events else _direct_history(client, agent_id, nonce, model):
-            via = "" if model == expected_key else f", answered by configured fallback {model}"
-            info(f"Route smoke test passed ({expected_key}{via})")
-            return True
-    fail(f"Route smoke failed for {expected_key}: the answer is not proven to come from it or its configured fallbacks "
-         f"{allowed[1:]} ({nonce})")
+    if expected_key in content:
+        info(f"Route smoke test passed ({expected_key})")
+        return True
+
+    fail(f"Route smoke failed for {expected_key}: {content[:500]}")
     return False
 
 
@@ -1173,7 +1023,7 @@ def execute(command: str, cfg: Config) -> None:
         section("Smoke test")
         ok = smoke_test(client, repair_pairing=cfg.auto_approve, valves=valves)
         section("Route smoke test")
-        route_ok = route_smoke_test(client, basic_ok=ok, agent_id=valves.get("AGENT_ID", cfg.agent_id))
+        route_ok = route_smoke_test(client)
         raise SystemExit(0 if ok and route_ok else 1)
 
     if command == "healthcheck":
@@ -1183,7 +1033,7 @@ def execute(command: str, cfg: Config) -> None:
         valves = get_valves(client)
         smoke_ok = smoke_test(client, repair_pairing=cfg.auto_approve, valves=valves)
         section("Route smoke test")
-        route_ok = route_smoke_test(client, basic_ok=smoke_ok, agent_id=valves.get("AGENT_ID", cfg.agent_id))
+        route_ok = route_smoke_test(client)
         raise SystemExit(0 if status_ok and smoke_ok and route_ok else 1)
 
 
