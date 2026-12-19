@@ -700,7 +700,7 @@ class QueueVisibility(unittest.IsolatedAsyncioTestCase):
         room = NS(sio=sio, SESSION_POOL=pool)
         read = AsyncMock(return_value=NS(user_id="owner", current_message_id="answer"))
         watch = oc._queue_visibility(room, read)
-        watch.begin("owner", "c", "claim")
+        watch.begin("owner", "c", "claim", {"old"})
         hook = sio.handlers["/"]["events:chat"]
         event = {"chat_id": "c", "data": {"type": "last_read_at"}}
         pool.update(new={"id": "owner", "rooms": ["chat:c"]},
@@ -714,7 +714,7 @@ class QueueVisibility(unittest.IsolatedAsyncioTestCase):
         await hook("new", event)
         sio.emit.assert_awaited_once_with("events", {"chat_id": "c", "message_id": "answer",
                                              "data": {"type": "chat:reload"}}, to="new")
-        watch.begin("owner", "c", "another")
+        watch.begin("owner", "c", "another", set(pool))
         pool["next"] = {"id": "owner", "rooms": ["chat:c"]}
         watch.committed("owner", "c", "another", "new-answer")
         await hook("next", event)
@@ -731,7 +731,7 @@ class QueueVisibility(unittest.IsolatedAsyncioTestCase):
         read = AsyncMock(return_value=row)
         watch = oc._queue_visibility(room, read)
         self.assertIs(oc._queue_visibility(room, read), watch)
-        watch.begin("u", "c", "q")
+        watch.begin("u", "c", "q", set())
         watch.committed("u", "c", "q", "answer")
         hook = sio.handlers["/"]["events:chat"]
         event = {"chat_id": "c", "data": {"type": "last_read_at"}}
@@ -748,3 +748,59 @@ class QueueVisibility(unittest.IsolatedAsyncioTestCase):
         read.side_effect = None
         await asyncio.gather(hook("sid", event), hook("sid", event))
         sio.emit.assert_awaited_once()
+
+    async def test_room_batch_and_individual_redis_reads_off_loop(self):
+        import threading
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        loop_thread = threading.get_ident()
+        reads = []
+
+        class Pool:
+            def keys(self):
+                raise AssertionError("must not enumerate Redis keys")
+
+            def get(self, sid):
+                reads.append(threading.get_ident())
+                return {"id": "u", "rooms": ["chat:c"]}
+
+        async def batches(room):
+            self.assertEqual(room, "chat:c")
+            yield [("old", {"id": "u", "chat_ids": ["c"]})]
+
+        sio = NS(emit=AsyncMock())
+        room = NS(sio=sio, SESSION_POOL=Pool(), get_session_pool_batches=batches)
+        watch = oc._QueueVisibility(room, AsyncMock(return_value=NS(user_id="u", current_message_id="a")))
+        watch.begin("u", "c", "q", await watch.viewers("u", "c"))
+        watch.committed("u", "c", "q", "a")
+        await watch.loaded("old", "c")
+        sio.emit.assert_not_awaited()
+        await watch.loaded("new", "c")
+        sio.emit.assert_awaited_once()
+        self.assertGreaterEqual(len(reads), 2)
+        self.assertNotIn(loop_thread, reads)
+
+    async def test_newer_claim_survives_each_socket_lookup(self):
+        import asyncio
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock, patch
+        for replace_at in (1, 2):
+            with self.subTest(replace_at=replace_at):
+                room = NS(sio=NS(emit=AsyncMock()), SESSION_POOL={"s": {"id": "u", "rooms": ["chat:c"]}})
+                watch = oc._QueueVisibility(room, AsyncMock(return_value=NS(user_id="u", current_message_id="a")))
+                watch.begin("u", "c", "old", set())
+                watch.committed("u", "c", "old", "a")
+                calls = 0
+
+                async def lookup(fn, sid):
+                    nonlocal calls
+                    calls += 1
+                    if calls == replace_at:
+                        watch.begin("u", "c", "new", set())
+                        watch.committed("u", "c", "new", "b")
+                    return fn(sid)
+
+                with patch.object(asyncio, "to_thread", lookup):
+                    await watch.loaded("s", "c")
+                room.sio.emit.assert_not_awaited()
+                self.assertEqual(watch.entries["u", "c"][2], "b")

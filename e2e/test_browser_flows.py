@@ -1033,13 +1033,29 @@ def _message_text_js(index: int) -> str:
 def test_reload_across_queue_commit(page, token):
     """Replay a GET captured before commit into a page that missed the settlement event."""
     capture.new_chat(page)
-    capture.send(page, "E2E_SLOW:12 RELOAD_HOST")
-    _wait(page, _reply_js(0, "r.text.includes('RELOAD_HOST slow-1 slow-2')"), "host streaming")
-    _queue_text(page, "E2E_ECHO: RELOAD_FIRST")
-    _queue_text(page, "E2E_ECHO: RELOAD_SECOND")
-    path = "/api/v1/chats/" + _chat_id(page)
-    saved = capture.api("GET", path, token=token)["chat"]["history"]["messages"]
-    pending, = [m for m in saved.values() if m["role"] == "user" and "RELOAD_SECOND" in m["content"]]
+    hold = f"reload{os.getpid()}_{len(_fake_llm_requests())}"
+    gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold}")
+    try:
+        capture.send(page, f"E2E_HOLD_WRITE {hold}")
+        _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
+        path = "/api/v1/chats/" + _chat_id(page)
+        _queue_text(page, "E2E_ECHO: RELOAD_FIRST")
+        # POST success only means pending. Until the first claim commits,
+        # a second submission could legitimately be batched with the first.
+        page.wait_for_function("""async path => {
+            const headers = localStorage.token ? {Authorization: 'Bearer ' + localStorage.token} : {};
+            const response = await fetch(path, {headers, cache: 'no-store'});
+            if (!response.ok) throw Error('chat GET ' + response.status);
+            const {messages} = (await response.json()).chat.history;
+            return Object.values(messages).some(m => m.role === 'user' &&
+                m.content === 'E2E_ECHO: RELOAD_FIRST' && m.meta?.status === 'openclaw_unconfirmed' &&
+                m.meta.request === 'owui-steer:' + path.split('/').pop() + ':' + m.id);
+        }""", arg=path, timeout=TURN_MS)
+        _queue_text(page, "E2E_ECHO: RELOAD_SECOND")
+        saved = capture.api("GET", path, token=token)["chat"]["history"]["messages"]
+        pending, = [m for m in saved.values() if m["role"] == "user" and "RELOAD_SECOND" in m["content"]]
+    finally:
+        open(gate, "w").close()
     _wait(page, _reply_js(-1, "all.length === 3 && r.done && r.text.includes('RELOAD_SECOND')"),
           "both queued replies committed")
     final = capture.api("GET", path, token=token)["chat"]["history"]

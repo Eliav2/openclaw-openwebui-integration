@@ -19554,15 +19554,21 @@ class _QueueVisibility:
         self.room, self.read = room, read
         self.entries = collections.OrderedDict()
 
-    def viewing(self, sid, uid, chat):
-        session = self.room.SESSION_POOL.get(sid)
+    @staticmethod
+    def viewing(session, uid, chat):
         return (session and session.get("id") == uid
                 and chat in (_session_chat_ids(session) or ()))
 
-    def begin(self, uid, chat, claim):
-        # Existing viewers receive the normal settlement notification.
+    async def viewers(self, uid, chat):
+        # OWUI scopes Redis to the room and batches the session reads.
+        viewers = set()
+        async for batch in self.room.get_session_pool_batches(room=f"chat:{chat}"):
+            viewers.update(sid for sid, session in batch if self.viewing(session, uid, chat))
+        return viewers
+
+    def begin(self, uid, chat, claim, viewers):
+        # Publish synchronously in claim order, never from a late Redis read.
         key = uid, chat
-        viewers = {sid for sid in list(self.room.SESSION_POOL.keys()) if self.viewing(sid, uid, chat)}
         self.entries[key] = (claim, viewers, None)
         self.entries.move_to_end(key)
         while len(self.entries) > _REPLY_RUNS_MAX:
@@ -19575,14 +19581,19 @@ class _QueueVisibility:
             self.entries[key] = (claim, entry[1], answer)
 
     async def loaded(self, sid, chat):
-        session = self.room.SESSION_POOL.get(sid) or {}
+        candidates = {uid: entry for (uid, cid), entry in self.entries.items()
+                      if cid == chat and entry[2] and sid not in entry[1]}
+        if not candidates:
+            return
+        session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid) or {}
         uid = session.get("id")
         key = uid, chat
-        entry = self.entries.get(key)
-        if not entry or not entry[2] or sid in entry[1] or not self.viewing(sid, uid, chat):
+        entry = candidates.get(uid)
+        if not entry or self.entries.get(key) is not entry or not self.viewing(session, uid, chat):
             return
         row = await self.read(chat)
-        if self.entries.get(key) is not entry or not self.viewing(sid, uid, chat):
+        session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid)
+        if self.entries.get(key) is not entry or not self.viewing(session, uid, chat):
             return
         # Consume once, including a branch change. Never revive an old
         # notification when the reader eventually switches back.
@@ -19621,16 +19632,16 @@ def _queue_visibility(room, read):
     return watch
 
 
-def _watch_queue_load(uid, chat, claim):
+async def _watch_queue_load(uid, chat):
     try:
         import open_webui.socket.main as room
         from open_webui.models.chats import Chats
         watch = _queue_visibility(room, Chats.get_chat_metadata_by_id)
         if watch:
-            watch.begin(uid, chat, claim)
-            return watch
+            return watch, await watch.viewers(uid, chat)
     except Exception as ex:
         pipe_log(f"Queue visibility unavailable: {type(ex).__name__}")
+    return None, None
 
 
 async def _settle_cancel_intent(conn, session_key, run_id, chat_id, event_call,
@@ -20906,6 +20917,9 @@ class _PipeTurn:
                 return False
             if not self._queue_active(run):
                 return False
+            watch, viewers = await _watch_queue_load(user, chat)
+            if not self._queue_active(run):
+                return False
             try:
                 if not await _uncancellable(self._claim_queue(queued, idem, key=key)):
                     return False
@@ -20918,7 +20932,9 @@ class _PipeTurn:
                 return False
             self.queue_claim = idem, run, queued
             self.queue_claim_key = key
-            self.queue_watch = _watch_queue_load(user, chat, idem)
+            self.queue_watch = watch
+            if watch:
+                watch.begin(user, chat, idem, viewers)
             proof = self.queue_proof = asyncio.get_running_loop().create_future()
 
             def confirmed(into):
