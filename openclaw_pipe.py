@@ -19898,6 +19898,7 @@ class _TurnState:
     queue: object = None
     run_text: dict | None = None
     parked: bool = False
+    pickup_in_flight: bool = False
     note_only: bool = False
     embeds: list = field(default_factory=list)   # the whole `embeds` this reply last sent: a continuation keeps them
     limit_parked: bool = False
@@ -20529,7 +20530,7 @@ class Pipe:
                     turn.session_key, turn.run_id, turn.queue, turn.unsent,
                     float(getattr(self.valves, "INTERRUPT_GRACE_SECONDS", 0) or 0),
                     attachments=turn.attachments, internal=turn.internal,
-                    send_stop=self.valves.SEND_STOP_ON_CANCEL,
+                    send_stop=self.valves.SEND_STOP_ON_CANCEL and not turn.pickup_in_flight,
                     run_text=turn.run_text,
                     settle=functools.partial(
                         _settle_cancel_intent, turn.conn, turn.session_key,
@@ -20702,6 +20703,7 @@ class _PipeTurn:
             idem, _, _ = self.queue_claim
             self.conn._queue_commits.pop((self.session_key, idem), None)
             self.queue_claim = None
+            self.turn.pickup_in_flight = False
             if getattr(self.conn, "_retired", False):
                 self.conn._close_if_retired_and_idle()
 
@@ -20709,7 +20711,9 @@ class _PipeTurn:
         if not hasattr(self, "steer_closed") or self.steer_closed.is_set():
             return
         self.steer_closed.set()
-        if self.pickup_job and not self.pickup_job.done():
+        # Cancel preparation only. After admission the single send must
+        # finish, including its explicit refusal/restore path.
+        if not self.queue_claim and self.pickup_job and not self.pickup_job.done():
             self.pickup_job.cancel()
         self._unlisten_queue()
         if self.queue_claim and self.queue_proof:
@@ -20838,6 +20842,7 @@ class _PipeTurn:
             # from the steer run's terminal frame (especially across reload).
             conn.mark_delivered_live(sk, idem)
             conn._queue_commits[sk, idem] = confirmed
+            self.turn.pickup_in_flight = True
             return True
 
         try:
@@ -20863,6 +20868,10 @@ class _PipeTurn:
         transcript-settle window, with no retry or delay of Stop."""
         confirmed = False
         try:
+            if self.pickup_job and not self.pickup_job.done():
+                await asyncio.shield(self.pickup_job)
+            if not self.queue_claim:
+                return
             delivery = await asyncio.wait_for(self._read_saved_proof(), timeout=_QUEUE_PROOF_WINDOW_S)
             confirmed = bool(delivery)
             if delivery:
@@ -22500,7 +22509,9 @@ class _PipeTurn:
         self.conn.park_cancelled_turn(
             self.session_key, self.our_run_id, self.queue, self.turn.unsent, grace_s,
             internal=self.turn.internal,
-            send_stop=self.pipe.valves.SEND_STOP_ON_CANCEL,
+            # Native Stop and Send now both cancel the host. A session-wide
+            # /stop would also abort the separately admitted queue request.
+            send_stop=self.pipe.valves.SEND_STOP_ON_CANCEL and not self.turn.pickup_in_flight,
             attachments=self.turn.attachments,
             run_text={"received": self.renderer.received,
                       "stream": self.assistant_stream_text,

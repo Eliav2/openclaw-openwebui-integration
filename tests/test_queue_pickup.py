@@ -353,6 +353,110 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.t.ended)
         self.send.assert_not_awaited()
 
+    async def _cancel_after_dispatch(self, exc, *, acknowledged=False):
+        import asyncio
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock, Mock
+
+        t = self.t
+        t.pipe = NS(valves=NS(SEND_STOP_ON_CANCEL=True))
+        t.adopted_run_id = None
+        t.maybe_emit_snapshot = AsyncMock()
+        t.conn.park_cancelled_turn = Mock()
+        t.conn.abort, t.conn.send_stop = AsyncMock(), AsyncMock()
+        t.conn.reconnecting = False
+        sent, release = asyncio.Event(), asyncio.Event()
+
+        async def dispatch(*args, **kw):
+            sent.set()
+            await release.wait()
+            return {"runId": idem}
+
+        self.send.side_effect = dispatch
+        t._schedule_pickup()
+        await asyncio.wait_for(sent.wait(), 1)
+        idem = t.queue_claim[0]
+        if acknowledged:
+            release.set()
+            await asyncio.wait_for(t.pickup_job, 1)
+            self.assertFalse(t.queue_proof.done())
+            self.assertEqual(self.rows["a"]["meta"]["status"], "openclaw_unconfirmed")
+
+        async def history(*args, **kwargs):
+            if not t.conn.abort.await_count or t.conn.send_stop.await_count or t.pickup_job.cancelled():
+                return {"messages": []}
+            return {"messages": [
+                {"role": "user", "idempotencyKey": idem + ":user", "content": "same"},
+                {"role": "assistant", "__openclaw": {"runId": idem}, "stopReason": "stop",
+                 "content": [{"type": "text", "text": "queued answer"}]}]}
+
+        t.conn.session_history = history
+        t._close_steering()
+        await t.park(exc)
+        entry = t.conn.park_cancelled_turn.call_args
+        await oc._GatewayConnection._abort_cancelled_run(t.conn, *entry.args[:2], entry.kwargs["send_stop"])
+        release.set()
+        await asyncio.gather(t.pickup_job, return_exceptions=True)
+        await asyncio.wait_for(t.settle_pickup, 1)
+        t.conn.abort.assert_awaited_once_with("sk", "run")
+        t.conn.send_stop.assert_not_awaited()
+        self.assertFalse(t.pickup_job.cancelled())
+        self.assertEqual(self.rows[self.row.current_message_id]["content"], "queued answer")
+        self.consume.assert_awaited_once()
+        self.send.assert_awaited_once()
+
+    async def test_send_now_after_dispatch_preserves_pickup(self):
+        await self._cancel_after_dispatch(GeneratorExit())
+
+    async def test_native_cancel_after_gateway_ack_before_steer_commit(self):
+        # Same event order as both the 21 ms and 542 ms incidents. No sleep:
+        # the RPC has returned but there is still no transcript receipt.
+        import asyncio
+        await self._cancel_after_dispatch(asyncio.CancelledError(), acknowledged=True)
+
+    async def test_stop_after_dispatch_preserves_pickup(self):
+        import asyncio
+        await self._cancel_after_dispatch(asyncio.CancelledError())
+
+    async def test_cancel_then_explicit_refusal_restores_once(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        t._warn_unconfirmed = AsyncMock()
+        sent, release = asyncio.Event(), asyncio.Event()
+
+        async def refuse(*args, **kw):
+            sent.set()
+            await release.wait()
+            raise oc.GatewayError("not admitted", error={"retryable": True})
+
+        self.send.side_effect = refuse
+        with patch.object(oc, "_answer_held_messages") as drain:
+            t._schedule_pickup()
+            await asyncio.wait_for(sent.wait(), 1)
+            t._close_steering()
+            release.set()
+            await asyncio.wait_for(t.settle_pickup, 1)
+            drain.assert_called_once_with("chat", "r")
+        self.send.assert_awaited_once()
+        self.assertIsNone(t.queue_claim)
+        self.assertFalse(t.turn.pickup_in_flight)
+        t._warn_unconfirmed.assert_not_awaited()
+        for mid in ("a", "b"):
+            self.assertEqual(self.rows[mid]["meta"], {"status": "pending"})
+
+    async def test_stop_without_pickup_keeps_configured_fallback(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock, Mock
+        t = self.t
+        t.pipe = NS(valves=NS(SEND_STOP_ON_CANCEL=True))
+        t.adopted_run_id = None
+        t.maybe_emit_snapshot = AsyncMock()
+        t.conn.park_cancelled_turn = Mock()
+        t._close_steering()
+        await t.park(GeneratorExit())
+        self.assertTrue(t.conn.park_cancelled_turn.call_args.kwargs["send_stop"])
+
     async def test_independently_finished_input_is_recovered_not_resent(self):
         from unittest.mock import AsyncMock, patch
         t = self.t
@@ -374,6 +478,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
     async def test_warn_only_when_settlement_expires(self):
         from unittest.mock import AsyncMock
         t = self.t
+        await t._pickup_queue()
         t._read_saved_proof = AsyncMock(side_effect=__import__("asyncio").TimeoutError())
         t._warn_unconfirmed = AsyncMock()
         await t._late_queue_commit()

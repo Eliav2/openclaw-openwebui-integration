@@ -133,6 +133,8 @@ That is what `/stop` is for. With `SEND_STOP_ON_CANCEL` on (the default), the Pi
 
 The run's remaining output is never added to the stopped message later, and never posted as a message of its own. A reply stopped before it said anything is saved as "**Stopped.**" (in your [interface language](./chat.md#status-lines-in-your-language)) after its tool cards, so a reload and the chat show what happened instead of an empty bubble. That text says it, so its "Stopped" status line goes, and the reply says it once. A stopped reply's tool cards read as a finished reply's, with the same headers in your language: Open WebUI marks a card that was still open when you stopped `incomplete` and shows such a card, or a group with one, by the tool's name, so after its save the Pipe closes them, a call that never got its result saying "Stopped".
 
+If the Pipe has already sent a queued message and is waiting for confirmation, Stop and Send now abort only the original run by ID. A session-wide `/stop` could cancel the queued message too. The Pipe waits for evidence of delivery instead of sending it again.
+
 Valve: [`SEND_STOP_ON_CANCEL`](../configuration.md#send_stop_on_cancel) (on).
 
 For API clients that provide neither a request ID nor an event callback, [`INTERRUPT_GRACE_SECONDS`](../configuration.md#interrupt_grace_seconds) sets how long a follow-up can take over after a disconnect. It does not delay Open WebUI's Stop or Send now.
