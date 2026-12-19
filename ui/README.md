@@ -1,0 +1,63 @@
+# Claw Status integration preview
+
+Review only. This is not a second production renderer or a release installer.
+Start with [the isolated browser recipe](../e2e/stock_baseline.md). There is
+no stand-alone page, developer server or synthetic client API. The stock chat
+and real Pipe inject the Claw trigger. The browser signs into a disposable
+Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
+
+## Boundaries and lifecycle
+
+* The existing Action owns identity, checks and reads, not Svelte. The sandbox
+  installer replaces the Python renderer **constants in memory**, by identifier,
+  and fails if one is missing. It compiles the result before any upload. The
+  browser receives an IIFE on open and section data via the existing JSON
+  substitution, execute events and dialog guards. The frontend uses the same
+  Action POST endpoint. No new server route, host plugin, CDN or auth mechanism.
+  The TypeScript contract is compile-time, not a runtime schema validator.
+* The composer owns the opening node. Its valid() checks isConnected, so removing
+  the placeholder during handoff makes the observer dismiss Status. Keep that
+  exact node as the mount host, clear only shell attributes, and remove it after
+  [unmount](https://svelte.dev/docs/svelte/imperative-component-api).
+  The Session instance owns the requests and the existing burst limit.
+  Closing aborts its reads, sends status-closed and unmounts. Timers are
+  [effect resources with teardown](https://svelte.dev/docs/svelte/$effect);
+  computed view data is derived. No system theme or direction override.
+* [Bits UI Dialog](https://bits-ui.com/docs/components/dialog) owns desktop
+  modality, portals, focus scope and Escape. Bits UI 2.24.3 has no Drawer
+  export. [Vaul Svelte](https://github.com/huntabyte/vaul-svelte) 1.0.0-next.7
+  wraps Bits primitives for mobile Root, NestedRoot and Handle. This is a
+  prerelease dependency of the isolated preview only. Handle-only gestures
+  leave native scrolling to task content. Restore the external composer
+  trigger explicitly because it is not a child of the Svelte component.
+  Avoid parallel global Escape listeners or an independent focus trap.
+* [Vite library mode](https://vite.dev/guide/build#library-mode) builds one
+  self-contained bundle. A separate hosted app would bypass OWUI event
+  routing, keyboard handlers and stacking, so it cannot prove integration.
+
+## Evidence and cutover gates
+
+The original UI failed initial focus, keeping Status open on child Escape,
+returning focus to the child row and then returning it to the composer in all
+eight combinations. The new probe checks 390x844 touch and 1366x900 desktop,
+light/dark, host LTR/RTL. It checks the socket origin, actual context data,
+task overflow and scrolling, focus containment, layer ordering, two Escapes,
+single-layer dismissal and phone handle drag. Only synthetic QA images belong
+on the review PR. CI checks compilation and renderer substitution, not this
+private stock matrix.
+
+No cutover until the following have independent parity evidence:
+
+- Owner and restricted users, cross-tab and stale events, old task markers,
+  navigation and toolbar opens, session recovery and slow or failed sources.
+- Compact refusal, timeout, refresh, Thinking preference save and rollback,
+  provider-specific billing, scheduled invalidation, command expansion,
+  child refresh, pagination, failure and deleted child states. This probe
+  deliberately does not mutate settings or compact a chat.
+- Physical-device scroll/drag conflicts, snap and dismissal behavior,
+  assistive technologies and reduced motion. Handle dismissal is tested;
+  a multi-height snap experience is not implemented here.
+- Review runtime validation, the prerelease drawer dependency, bundle transfer
+  per open, and the production packaging path. A later single cutover must
+  remove the old templates, not leave two live paths. No production artifact,
+  dependency pin or stock application has been replaced by this experiment.

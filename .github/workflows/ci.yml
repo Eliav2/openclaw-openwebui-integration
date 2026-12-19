@@ -40,6 +40,14 @@ jobs:
       - name: No new magic numbers or strings (JS and TS, baseline in scripts/lint-js)
         run: scripts/lint-js/run.sh
 
+      - name: Check isolated Status UI and its Action rendering contract
+        working-directory: ui
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun run build
+          python3 ../e2e/stock_ui.py --check-bundle
+
       - name: Shell scripts
         run: shellcheck e2e/*.sh scripts/screenshots/*.sh
 

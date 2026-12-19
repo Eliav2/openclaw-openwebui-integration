@@ -18,6 +18,33 @@ ROOT = "#openclaw-status-modal-root"
 DRAWER = "#openclaw-drawer-root"
 
 
+def settle(layer):
+    layer.evaluate("""async node => {
+      await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+    }""")
+
+
+def assert_trapped(page, layer):
+    for key in ("Shift+Tab", "Tab", "Tab"):
+        page.keyboard.press(key)
+        assert layer.evaluate("el => el.contains(document.activeElement)"), key
+
+
+def drag_down(cdp, modal):
+    handle = modal.locator("[data-vaul-handle]")
+    settle(modal)
+    rect = handle.bounding_box()
+    assert rect
+    x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+    assert handle.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", [x, y])
+    for n in range(13):
+        cdp.send("Input.dispatchTouchEvent", {
+            "type": "touchStart" if n == 0 else "touchMove",
+            "touchPoints": [{"x": x, "y": y + n * 40}],
+        })
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
 def observe(browser, output, width, theme, rtl):
     phone = width == 390
     ctx = browser.new_context(
@@ -27,6 +54,8 @@ def observe(browser, output, width, theme, rtl):
     )
     page = ctx.new_page()
     page.set_default_timeout(20000)
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)[:160]))
     label = f"{width}-{theme}-{'rtl' if rtl else 'ltr'}"
     cdp = ctx.new_cdp_session(page)
     cdp.send("Network.enable")
@@ -92,6 +121,9 @@ def observe(browser, output, width, theme, rtl):
         row["initial_focus"] = modal.evaluate("el => el.contains(document.activeElement)")
         row["direction"] = modal.evaluate("el => getComputedStyle(el).direction") == ("rtl" if rtl else "ltr")
         row["no_demo"] = not page.get_by_role("button", name=re.compile("demo", re.I)).count()
+        settle(modal)
+        assert modal.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert_trapped(page, modal)
         page.screenshot(path=output / f"{label}-status.png")
         child = page.locator(
             "#openclaw-status-section-subagents button", has_text="E2E_CHILDTASK"
@@ -100,6 +132,15 @@ def observe(browser, output, width, theme, rtl):
         drawer = page.locator(DRAWER)
         drawer.wait_for()
         row["portal"] = drawer.evaluate("d=>d.parentElement===document.body")
+        settle(drawer)
+        assert drawer.evaluate("""el => {
+            const z = n => Number(getComputedStyle(n).zIndex);
+            const parent = document.querySelector('#openclaw-status-modal-root');
+            const shade = document.querySelector('.claw-child-scrim');
+            return !!shade && z(parent) < z(shade) && z(shade) < z(el)
+        }""")
+        assert_trapped(page, drawer)
+        before = page.evaluate("window.scrollY")
         drawer.locator('[data-openclaw-more="task"]').click()
         box = page.locator("#openclaw-drawer-task [data-openclaw-block-text]")
         page.wait_for_function("""() => {
@@ -129,6 +170,7 @@ def observe(browser, output, width, theme, rtl):
             page.mouse.wheel(0, 150)
         page.wait_for_function("""() => document.querySelector(
             '#openclaw-drawer-task [data-openclaw-block-text]').scrollTop>0""")
+        assert page.evaluate("window.scrollY") == before
         row["scrolled"] = "touch" if phone else "wheel"
         page.keyboard.press("Escape")
         drawer.wait_for(state="hidden")
@@ -149,10 +191,23 @@ def observe(browser, output, width, theme, rtl):
         page.keyboard.press("Escape")
         modal.wait_for(state="hidden")
         row["single_focus_restored"] = button.evaluate("e=>e===document.activeElement")
+        if phone:
+            button.tap()
+            modal.locator("[data-vaul-handle]").wait_for()
+            drag_down(cdp, modal)
+            modal.wait_for(state="hidden", timeout=4000)
+            expect(button).to_be_focused()
+            row["drag_closed"] = True
+        assert not errors, errors
         print(json.dumps(row))
         (output / f"{label}.json").write_text(json.dumps(row, indent=2))
     except Exception:
-        print(label, page.url.split("?")[0], page.locator("body").inner_text()[-400:])
+        print(label, "Status state:", page.evaluate("""() => ({
+            mounted: !!document.getElementById('openclaw-status-modal-root'),
+            active: document.activeElement?.tagName,
+            sources: Object.keys(window.__openclawStatus?.session?.sections ?? {}),
+            childButtons: document.querySelectorAll('#openclaw-status-section-subagents button').length
+        })"""))
         raise
     finally:
         ctx.close()

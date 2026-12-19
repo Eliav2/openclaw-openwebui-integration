@@ -1,6 +1,6 @@
 # Stock composer and Status baseline
 
-From a **detached integration worktree**, with the workspace e2e-local runner,
+From an **isolated integration worktree**, with the workspace e2e-local runner,
 Docker, cached Chromium matching requirements-browser.txt, bash and uv. Never
 run start_stack.sh directly on a shared host. Use a fresh root per run.
 The runner uses a separate network namespace, HOME, npm prefix, data, logs
@@ -20,9 +20,11 @@ export E2E_NET="net-${E2E_ROOT##*/}" E2E_OWUI="owui-${E2E_ROOT##*/}"
 export OWUI_IMAGE=ghcr.io/open-webui/open-webui:v0.14.3
 echo "private results: $E2E_ROOT/evidence"
 python3 build.py --check-all
+(cd ui && bun install --frozen-lockfile && bun run check && bun run build)
 trap '"$runner" bash e2e/start_stack.sh down' EXIT
 "$runner" bash e2e/start_stack.sh >"$E2E_ROOT/stack.out" 2>&1
 grep '^export ' "$E2E_ROOT/stack.out" | sed 's/^export //' | tr ' ' '\n' >"$E2E_ROOT/stack.env"
+"$runner" uv run e2e/stock_ui.py
 "$runner" uv run --with-requirements requirements-browser.txt python -u e2e/stock_baseline.py
 ```
 
@@ -38,18 +40,19 @@ The JSON records activation to visible dialog and to context text, in ms
 (one local sample per case, not a performance threshold). The checks require
 a socket upgrade and matching Origin after login, the actual composer button,
 an e2e-default context count, the nested drawer and scrolling its task text.
-Escape and focus outcomes are observations, **not** success assertions.
+Escape and focus outcomes are now required assertions. The harness installs the
+preview only in the local namespace. To observe the original red baseline,
+use the pre-preview assertions at commit 4aa779e and skip the UI build and
+preview install.
 RTL here means forced document direction, not translated labels. Touch means
 Chromium emulation, not iOS hardware. Native wheel and simulated swipe exercise
 overflow, not edge navigation or background scroll containment.
 
 For private review, share only reviewed PNGs and JSON from evidence/ privately.
 For a later interactive preview, launch a fresh stack with the same runner
-and a browser inside its namespace, not a public tunnel. Extend observe()
-after the context assertion for new controls when approved. Check top-layer
-Escape, focus return at each level, keyboard traversal, portal stacking,
-backdrop scroll lock, drag dismissal, gesture conflicts and repeat latency
-samples on the actual implementation. No preview server is installed.
+and a browser inside its namespace, not a public tunnel. The preview checks focus, one-layer Escape, keyboard traversal,
+backdrop stacking, window scroll position during task scrolling and mobile
+handle dismissal. These are not repeat latency benchmarks. No preview server is installed.
 
 ## Baseline at c50428b
 

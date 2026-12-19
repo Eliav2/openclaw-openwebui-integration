@@ -1,0 +1,364 @@
+<script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
+  import { tick, onMount } from "svelte";
+  import Layer from "./Layer.svelte";
+  import type { Session, Task } from "./adapter.svelte";
+  let {
+    session: s,
+    closeDialog,
+  }: { session: Session; closeDialog: () => void } = $props();
+  const phone = new MediaQuery("(max-width: 639px)");
+  const groups = {
+    background: "Background",
+    scheduled: "Scheduled",
+    subagents: "Subagents",
+    agents: "In-process agents",
+  };
+  type Group = keyof typeof groups;
+  const keys = Object.keys(groups) as Group[];
+  const active = (row: Task) =>
+    ["running", "queued"].includes(row.status ?? row.state ?? "");
+  const warn = 60,
+    critical = 85,
+    full = 100,
+    second = 1000;
+  let expanded = $state<Partial<Record<Group, boolean>>>({});
+  let sections = $derived(
+    keys.map((key) => {
+      const source = s.sections[key];
+      const rows = source?.rows ?? source?.tasks ?? source?.agents ?? [];
+      return { key, source, rows, shown: expanded[key] ?? rows.some(active) };
+    }),
+  );
+  let trigger: HTMLElement | undefined;
+  let more = $state(false);
+  let now = $state(Date.now());
+  let saving = $state(false);
+  let saved = $state("");
+  let rowError = $state("");
+  async function loadRows() {
+    rowError = "";
+    try {
+      await s.ask("subagent-rows");
+    } catch {
+      rowError = "Could not load subagents.";
+    }
+  }
+  const minute = 60;
+  function duration(start: number, end: number) {
+    const seconds = Math.max(0, Math.floor((end - start) / second));
+    if (seconds < minute) return seconds + "s";
+    return Math.floor(seconds / minute) + "m " + (seconds % minute) + "s";
+  }
+
+  let context = $derived(s.sections.context);
+  let thinking = $derived(s.sections.thinking);
+  let limits = $derived(s.sections.limits);
+  let task = $derived(s.detail?.task ?? s.selected);
+  const ago = (date: number) =>
+    Math.max(0, Math.floor((now - date) / second)) + "s";
+  onMount(() => {
+    const clock = setInterval(() => (now = Date.now()), second);
+    return () => clearInterval(clock);
+  });
+  function request(mode: string, opts: Record<string, unknown> = {}) {
+    return s.ask(mode, opts).catch((e) => s.fail(e));
+  }
+  async function save(el: HTMLSelectElement) {
+    const level = el.value;
+    saving = true;
+    try {
+      const res = await s.ask("thinking-default", { level });
+      if (res.status !== "ok") throw Error(res.detail || "Not saved");
+      if (thinking) thinking.current = level;
+      saved = "Saved";
+    } catch (e) {
+      saved = String(e);
+      el.value = thinking?.current ?? "";
+    } finally {
+      saving = false;
+    }
+  }
+  function read(t: Task, earlier = false) {
+    if (t.childSessionKey)
+      void request("subagent-detail", {
+        opened: true,
+        first: !s.detail,
+        taskId: t.childSessionKey,
+        earlier,
+      });
+  }
+  function inspect(row: Task, el: HTMLElement) {
+    trigger = el;
+    s.detail = undefined;
+    s.selected = row.agent ?? row;
+    more = false;
+    read(s.selected);
+  }
+  async function back() {
+    s.selected = undefined;
+    s.detail = undefined;
+    await tick();
+    trigger?.focus({ preventScroll: true });
+  }
+  $effect(() => {
+    const child = s.selected;
+    if (!child?.childSessionKey || !active(s.detail?.task ?? child)) return;
+    const timer = setTimeout(() => read(child), s.identity.subagentPollMs);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    const bg = s.sections.background;
+    if (!bg?.rows?.some(active)) return;
+    const timer = setTimeout(
+      () => void request("background-rows"),
+      s.identity.backgroundPollMs,
+    );
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    const revision = s.sections.scheduled?.revision;
+    if (revision != null) void request("scheduled-rows", { revision });
+  });
+</script>
+
+{#snippet bar(value: number)}
+  <div class="claw-meter">
+    <i
+      style:width={Math.min(full, Math.max(0, value)) + "%"}
+      style:background={value >= critical
+        ? "#f43f5e"
+        : value >= warn
+          ? "#e69a17"
+          : "#10b981"}
+    ></i>
+  </div>
+{/snippet}
+<Layer mobile={phone.current} close={closeDialog} title="Claw">
+  <header>
+    <strong>Claw</strong><button
+      class="compact"
+      disabled={s.busy}
+      onclick={() => {
+        s.busy = true;
+        void request("compact");
+      }}
+    >
+      {s.busy ? "Compacting…" : "Compact"}
+    </button><button class="close" aria-label="Close" onclick={closeDialog}>
+      ×
+    </button>
+  </header>
+  <div class="claw-body">
+    {#if s.message}<p role="alert">{s.message}</p>{/if}
+    <section id="openclaw-status-section-context">
+      <div class="line">
+        <b>Context</b><small>
+          {context?.provider ?? ""}
+          {context?.model ?? ""}
+        </small>
+      </div>
+      {#if context?.context}
+        <div class="numbers">
+          <strong>{context.context.pct}%</strong>
+          <small>
+            {context.context.usedTokens} / {context.context.totalTokens} tokens
+          </small>
+        </div>
+        {@render bar(context.context.pct)}
+      {:else}<p>
+          {context?.error ?? (context ? "No context data" : "Loading…")}
+        </p>{/if}
+      {#if context?.goal}
+        <p>{context.goal.line}</p>
+        {#if context.goal.pct != null}{@render bar(context.goal.pct)}{/if}
+      {/if}
+      {#if context?.notice}<p role="alert">{context.notice}</p>{/if}
+    </section>
+    <section id="openclaw-status-section-limits">
+      <div class="line">
+        <b>Rate limits</b><small>
+          {limits?.entry?.plan ?? limits?.entry?.name ?? ""}
+        </small>
+      </div>
+      {#each limits?.windows ?? [] as win}
+        <div class="limit">
+          <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
+            {Math.round(win.usedPercent)}%
+          </b><small
+            title={win.resetAtMs
+              ? new Date(win.resetAtMs).toLocaleString()
+              : undefined}
+          >
+            {win.resetIn ? "Resets in " + win.resetIn : ""}
+          </small>
+        </div>
+      {:else}<small>
+          {limits?.error ??
+            limits?.entry?.summary ??
+            (limits?.sessionActive
+              ? "Response in progress"
+              : limits
+                ? "No rate-limit data"
+                : "Loading…")}
+        </small>{/each}
+      {#each limits?.entry?.billing ?? [] as item}<p>
+          {item.label} · {item.value}
+        </p>{/each}
+    </section>
+    {#each sections as { key, source, rows, shown } (key)}
+      <section id={"openclaw-status-section-" + key}>
+        <button
+          class="line fold"
+          aria-expanded={shown}
+          onclick={() => {
+            expanded[key] = !shown;
+            if (!shown && source?.pending) void loadRows();
+          }}
+        >
+          <b>{groups[key]}</b><small>
+            {source?.available === false
+              ? "Unavailable"
+              : source?.error
+                ? "Error"
+                : source
+                  ? source.total && source.total > rows.length
+                    ? rows.length + " of " + source.total
+                    : (source.total ?? rows.length)
+                  : "Loading…"}
+          </small><span>{shown ? "−" : "+"}</span>
+        </button>
+        {#if shown}
+          {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
+              <button onclick={loadRows}>Retry</button>{:else}<small>
+                Loading…
+              </small>{/if}{/if}
+          {#each source?.errors ?? [] as error}<p role="alert">
+              {error}
+            </p>{/each}
+          {#if source?.tasksAvailable === false}<small>
+              Background tasks unavailable
+            </small>{/if}
+          {#if source?.error}<p role="alert">{source.error}</p>{/if}
+          {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
+          {#each source?.pending ? [] : rows as row (row.id)}
+            {#snippet summary()}
+              <div class="line">
+                <b>{row.title}</b><small>
+                  {row.status ??
+                    row.state}{#if row.startedAt && (row.endedAt || active(row))}
+                    · {duration(row.startedAt, row.endedAt ?? now)}{/if}
+                </small>
+              </div>
+              <small>
+                {row.error ||
+                  row.progressSummary ||
+                  row.terminalSummary ||
+                  row.preview ||
+                  row.message ||
+                  ""}
+              </small>
+              {#if row.cadence}<small>{row.cadence}</small>{/if}
+              {#if row.failedInARow && row.failedInARow > 1}<small>
+                  Failed {row.failedInARow} times in a row
+                </small>{/if}
+              {#if row.nextRunAtMs}<small>
+                  {new Date(row.nextRunAtMs).toLocaleString()} · {duration(
+                    now,
+                    row.nextRunAtMs,
+                  )} · {row.createdBy ?? ""}
+                </small>{/if}
+            {/snippet}
+            {#if row.childSessionKey || row.agent || key === "agents"}<button
+                class="claw-row"
+                onclick={(e) => inspect(row, e.currentTarget)}
+              >
+                {@render summary()}
+              </button>
+            {:else if row.command}<details>
+                <summary>{@render summary()}</summary>
+                <pre dir="ltr">{row.command}</pre>
+              </details>
+            {:else}<div class="claw-row">{@render summary()}</div>{/if}
+          {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
+                {source ? "No items" : "Loading…"}
+              </small>{/if}{/each}
+        {/if}
+      </section>
+    {/each}
+    <section id="openclaw-status-section-thinking">
+      <label class="line">
+        Thinking level<select
+          id="openclaw-thinking-default"
+          disabled={saving || !thinking?.levels}
+          value={thinking?.current}
+          onchange={(e) => save(e.currentTarget)}
+        >
+          {#each thinking?.levels ?? [] as level}<option value={level}>
+              {level}
+            </option>{/each}
+        </select>
+      </label>
+      <small>{thinking?.error ?? saved}</small>
+    </section>
+  </div>
+  <footer>
+    <small>
+      {s.fetched ? "Updated " + ago(s.fetched) + " ago" : "Loading…"}
+      {s.source ? "via " + s.source : ""}
+    </small>
+    {#if s.identity.controlUiUrl}<a
+        href={s.identity.controlUiUrl}
+        target="_blank"
+        rel="noreferrer"
+      >
+        Open in OpenClaw ↗
+      </a>{/if}
+    <button aria-label="Refresh" onclick={() => void request("status")}>
+      ↻
+    </button>
+  </footer>
+  {#if task}
+    <Layer mobile={phone.current} nested close={back} title="Agent details">
+      <header>
+        <button onclick={back}>Back</button><strong>{task.title}</strong>
+      </header>
+      <div class="claw-body">
+        <small>{task.status ?? task.state} {task.model ?? ""}</small>
+        {#if s.detail?.parent}<p>From {s.detail.parent.title}</p>{/if}
+        {#if s.selected?.controlUiUrl}<a
+            href={s.selected.controlUiUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open in OpenClaw ↗
+          </a>{/if}
+        <section id="openclaw-drawer-task">
+          <b>Task</b>
+          <div data-openclaw-block-text class={{ more }}>
+            {task.task ?? "Loading…"}
+          </div>
+          <button data-openclaw-more="task" onclick={() => (more = !more)}>
+            {more ? "Show less" : "Show more"}
+          </button>
+        </section>
+        {#if task.error || s.detail?.error}<p role="alert">
+            {task.error || s.detail?.error}
+          </p>{/if}
+        {#if task.result}<p>{task.result}</p>{/if}
+        {#if s.detail?.earlier}<button onclick={() => read(task, true)}>
+            Show earlier steps
+          </button>{/if}
+        {#each s.detail?.items ?? [] as item}
+          {#if item.kind === "tool"}<details>
+              <summary>{item.name}</summary>
+              <pre>{item.args}</pre>
+              <pre>{item.result}</pre>
+            </details>
+          {:else}<p>{item.text}</p>{/if}
+        {/each}
+        {#if s.detail?.noteText}<small>{s.detail.noteText}</small>{/if}
+      </div>
+    </Layer>
+  {/if}
+</Layer>
