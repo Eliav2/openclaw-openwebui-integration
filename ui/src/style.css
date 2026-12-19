@@ -240,8 +240,7 @@
   background: #0004;
 }
 .claw-window .claw-body pre {
-  direction: ltr;
-  text-align: left;
+  text-align: start;
 }
 .claw-window .claw-body [data-openclaw-block-text] {
   unicode-bidi: plaintext;

@@ -277,7 +277,7 @@
               </button>
             {:else if row.command}<details>
                 <summary>{@render summary()}</summary>
-                <pre dir="ltr">{row.command}</pre>
+                <pre dir="auto">{row.command}</pre>
               </details>
             {:else}<div class="claw-row">{@render summary()}</div>{/if}
           {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
@@ -352,8 +352,8 @@
         {#each s.detail?.items ?? [] as item}
           {#if item.kind === "tool"}<details>
               <summary>{item.name}</summary>
-              <pre>{item.args}</pre>
-              <pre>{item.result}</pre>
+              <pre dir="auto">{item.args}</pre>
+              <pre dir="auto">{item.result}</pre>
             </details>
           {:else}<p>{item.text}</p>{/if}
         {/each}
