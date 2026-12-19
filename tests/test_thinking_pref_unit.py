@@ -211,6 +211,21 @@ class WriteTests(_Case):
 class DialogTests(_Case):
     """The Status dialog is where the user changes it: a Thinking section with the levels, and a mode that saves."""
 
+    def setUp(self):
+        super().setUp()
+        # ELI-652: a save is checked against the levels the Gateway advertises for the chat's model.
+        conn = mock.Mock()
+
+        async def send_request(method, params, timeout=10):
+            if method == "sessions.describe":
+                return {"session": {"modelProvider": "anthropic", "model": "claude-opus-5-5"}}
+            return {"models": [{"provider": "anthropic", "id": "claude-opus-5-5",
+                                "thinkingLevels": [{"id": lv} for lv in ("low", "medium", "high")]}]}
+        conn.send_request = send_request
+        patch = action_gateway(conn)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     async def test_the_dialog_fills_a_thinking_section_with_the_levels_and_the_current_one(self):
         o = self.owui(settings={KEY: {"thinking_default": "high"}})
         self.assertIn(("thinking", "Thinking level"), action._DIALOG_SECTIONS)

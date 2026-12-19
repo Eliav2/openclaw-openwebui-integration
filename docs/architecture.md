@@ -91,7 +91,7 @@ openclaw-openwebui-integration/
 │       ├── slash_prompts.py           # Pipe only: mirrors the Gateway's slash commands into Workspace Prompts (SYNC_SLASH_COMMANDS)
 │       ├── identity.py                 # Ed25519 device identity load/generate/persist
 │       ├── state.py                     # STATE_DIR read/write helpers
-│       ├── thinking.py                  # Thinking levels and clamping
+│       ├── thinking.py                  # Thinking levels: the fit to a model's ladder
 │       └── __init__.py
 ├── build.py                    # Concatenates src/ fragments into the artifacts above
 ├── install.py                  # Automated installer/updater/healthcheck script

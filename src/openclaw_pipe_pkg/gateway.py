@@ -327,20 +327,36 @@ def _session_thinking_ladder(desc: dict) -> list | None:
     """Thinking levels the session's CURRENT model supports, from a
     `sessions.describe` response.
 
-    `thinkingLevels` ids are authoritative. `thinkingOptions` holds display
-    labels, which break clamping (ELI-85); it is only a fallback. None means
-    "unknown, pass through", unlike [] ("supports nothing").
+    Only the `thinkingLevels` ids count (ELI-652): `thinkingOptions` holds
+    display labels, which are not ids. None means "unknown, pass through".
     """
-    row = (desc or {}).get("session") or {}
-    levels = row.get("thinkingLevels")
-    if isinstance(levels, list) and levels:
-        out = [str(lv.get("id")) for lv in levels
-               if isinstance(lv, dict) and lv.get("id")]
-        if out:
-            return out
-    opts = row.get("thinkingOptions")
-    if isinstance(opts, list) and opts:
-        return [str(x).strip().lower() for x in opts]
+    return _thinking_level_ids((desc or {}).get("session") or {}) or None
+
+
+def _thinking_level_ids(row) -> list | None:
+    """The `thinkingLevels` ids a Gateway row (models.list or sessions.describe) advertises, in its order;
+    None when the row has no such field. Each entry is `{id, label}` or a bare id."""
+    levels = (row or {}).get("thinkingLevels")
+    if not isinstance(levels, list):
+        return None
+    out = []
+    for lv in levels:
+        level_id = lv.get("id") if isinstance(lv, dict) else lv
+        if isinstance(level_id, str) and level_id and level_id not in out:
+            out.append(level_id)
+    return out
+
+
+def _catalog_row(models, model_key):
+    """The `models.list` row for `model_key` (`provider/model`, a legacy `claude-cli/` ref read as
+    `anthropic/`), or None."""
+    want = _standard_model_key(model_key)
+    for row in models or []:
+        if not isinstance(row, dict):
+            continue
+        provider, model_id = str(row.get("provider") or ""), str(row.get("id") or "")
+        if model_id and want in (f"{provider}/{model_id}", model_id):
+            return row
     return None
 
 
@@ -365,16 +381,6 @@ def _read_ladder_cache(state_dir: str = "") -> dict:
     return cache if isinstance(cache, dict) else {}
 
 
-def _thinking_default_levels(state_dir: str = "") -> list:
-    """The `thinking_default` dropdown: UNSET, then every level the Gateway's
-    models offer (the ladder cache's union, by rank), less those sent as
-    another. Each send still clamps to its own model's ladder."""
-    cached = _read_ladder_cache(state_dir).get("levels")
-    levels = [lv for lv in cached if lv in LEVEL_RANKS] if isinstance(cached, list) else []
-    levels = {lv for lv in levels or FALLBACK_LEVELS if lv not in LEVEL_SENT_AS}
-    return [UNSET] + sorted(levels, key=lambda lv: (LEVEL_RANKS[lv], lv))
-
-
 # Guards the ladder cache's read-merge-write: Pipe and Status Action threads
 # in one OWUI process would otherwise drop each other's updates.
 _LADDER_CACHE_LOCK = threading.Lock()
@@ -382,23 +388,18 @@ _LADDER_CACHE_LOCK = threading.Lock()
 
 def _record_thinking_ladder(levels, model_key=None, authoritative=False,
                              state_dir: str = "") -> bool:
-    """Fold a ladder into the cache, as a union and per model.
+    """Fold one model's ladder into the cache, as the Gateway listed it.
 
-    `levels` (union) feeds the `thinking_default` dropdown, which OWUI cannot
-    vary per model. `models[key]` is what sends clamp against. An
-    `authoritative` ladder (stated in a Gateway rejection) is never
-    overwritten by a describe-observed one, which can be the generic profile.
-    Best-effort; returns False only when the write failed.
+    `models[key]` is what sends fit against (ELI-652: per model only, no union
+    over models). An `authoritative` ladder (stated in a Gateway rejection) is
+    never overwritten by a describe-observed one, which can be the generic
+    profile. Best-effort; returns False only when the write failed.
     """
-    known = [lv for lv in (levels or []) if lv in LEVEL_RANKS]
+    known = [lv for lv in (levels or []) if isinstance(lv, str) and lv]
     path = _ladder_cache_path(state_dir)
 
     with _LADDER_CACHE_LOCK:
         current = _read_ladder_cache(state_dir)
-
-        have = current.get("levels")
-        have = [x for x in have if x in LEVEL_RANKS] if isinstance(have, list) else []
-        merged = sorted(set(have) | set(known), key=lambda lv: (LEVEL_RANKS[lv], lv))
 
         models = current.get("models")
         models = dict(models) if isinstance(models, dict) else {}
@@ -419,15 +420,10 @@ def _record_thinking_ladder(levels, model_key=None, authoritative=False,
                     models[model_key] = entry
                     model_changed = True
 
-        if merged == have and not model_changed:
+        if not model_changed:
             return True
-        payload = {"levels": merged, "updated": int(time.time())}
-        if models:
-            payload["models"] = models
-        if not _write_json_file(path, payload):
+        if not _write_json_file(path, {"models": models, "updated": int(time.time())}):
             return False
-    if merged != have:
-        pipe_log(f"thinking ladder cache updated: {merged}")
     if model_changed:
         pipe_log(
             f"thinking ladder for {model_key}: {known} "
@@ -449,7 +445,7 @@ def _read_model_thinking_ladder(model_key, state_dir: str = ""):
     levels = entry.get("levels")
     if not isinstance(levels, list):
         return None
-    known = [lv for lv in levels if lv in LEVEL_RANKS]
+    known = [lv for lv in levels if isinstance(lv, str) and lv]
     return known or None
 
 

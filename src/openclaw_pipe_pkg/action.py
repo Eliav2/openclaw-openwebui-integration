@@ -1541,18 +1541,35 @@ _THINKING_FILL_JS_TEMPLATE = r"""
   select.id = 'openclaw-thinking-default';
   select.className = 'w-full text-sm rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 '
     + 'dark:border-gray-700 px-2 py-1.5 mb-1';
-  (DATA.levels || []).forEach(function(level) {
+  // ELI-652: the levels are the ones the Gateway offers for this chat's model, as its ids; DATA.unset sends no
+  // level (the model's own). A saved level the model does not offer is kept and shown as such, never converted.
+  const modelName = DATA.model || 'this chat\'s model';
+  const addOption = function(level, text, disabled) {
     const option = document.createElement('option');
     option.value = level;
-    option.textContent = level;
+    option.textContent = text;
+    option.disabled = !!disabled;
     select.appendChild(option);
+  };
+  (DATA.levels || []).forEach(function(level) {
+    addOption(level, level === DATA.unset ? 'Model default (inherit)' : level, false);
   });
+  if (DATA.unsupported) addOption(DATA.current, DATA.current + ' (not offered by ' + modelName + ')', true);
   select.value = DATA.current;
   // What is stored: the level this dialog loaded, then the last one a save went through for. A failed save puts
   // the list back to it, not to the level the dialog opened with.
   let saved = DATA.current;
+  const source = {
+    advertised: 'The levels are the ones the Gateway offers for ' + modelName + '.',
+    empty: 'The Gateway offers no thinking levels for ' + modelName + '.',
+    unknown: 'The Gateway lists no thinking levels for ' + modelName + '.',
+    unavailable: 'Could not read the thinking levels from the Gateway; only Model default can be saved now.',
+  }[DATA.state] || '';
+  const kept = DATA.unsupported
+    ? ' Your saved level ' + DATA.current + ' is kept, but ' + modelName + ' does not offer it, so it uses its own level.'
+    : '';
   const note = S.noteEl('Your default for chats that set no level in Advanced Params (Reasoning Effort). '
-    + DATA.unset + ' keeps the model\'s own level; a level a model does not support is clamped down.');
+    + 'Model default sends no level, so the model uses its own. ' + source + kept);
   select.onchange = function() {
     const level = select.value;
     select.disabled = true;
@@ -1562,7 +1579,7 @@ _THINKING_FILL_JS_TEMPLATE = r"""
       .then(function(r) {
         if (!r || r.status !== 'ok') throw new Error((r && r.detail) || 'not saved');
         saved = level;
-        note.textContent = 'Saved: ' + level + '.';
+        note.textContent = 'Saved: ' + (level === DATA.unset ? 'Model default' : level) + '.';
       })
       .catch(function(err) {
         note.textContent = 'Could not save: ' + err.message;
@@ -2513,6 +2530,15 @@ async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
 _SCHEDULED_ROWS_MODE = "scheduled-rows"
 # The Thinking level section's save (`_save_thinking_default`).
 THINKING_DEFAULT_MODE = "thinking-default"
+# The Thinking section's Gateway reads (ELI-652): how long each may take, and the models.list view that keeps
+# the current model's row with its metadata.
+_THINKING_READ_TIMEOUT_S = 5
+_THINKING_CATALOG_VIEW = "configured"
+# Where the Thinking section's levels came from (`_gateway_thinking`).
+THINKING_ADVERTISED = "advertised"
+THINKING_EMPTY = "empty"
+THINKING_UNLISTED = "unknown"
+THINKING_UNAVAILABLE = "unavailable"
 # A page of `cron.list`: the Gateway's largest `limit`.
 _CRON_PAGE_LIMIT = 200
 # A job's message as its row shows it: the first line, at most this long.
@@ -3363,15 +3389,57 @@ class Action:
             return {"status": "error", "detail": "no such chat"}
         return _composer_chat_info(chat)
 
+    async def _gateway_thinking(self, body: dict, __user__) -> dict:
+        """The chat's effective model and the thinking levels the Gateway advertises for it (ELI-652):
+        `{"model", "levels", "state"}`. The model is the chat's own Pipe model, else the session's current one
+        (sessions.describe); its levels are that model's `models.list` `thinkingLevels` ids, in the Gateway's
+        order. `state`: THINKING_ADVERTISED, THINKING_EMPTY (the model offers none), THINKING_UNLISTED (the
+        row has no such field, or the model is not known) or THINKING_UNAVAILABLE (the Gateway did not answer).
+        Read only: nothing is written."""
+        user_id = (__user__ or {}).get("id")
+        chat_id = body.get("chat_id")
+        model_key = preset_model_key(await resolve_base_model(body.get("model")))
+        try:
+            conn, _source = await _get_action_connection(lambda: self.valves)
+            session_key = (_owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
+                           if user_id and isinstance(chat_id, str) and chat_id else None)
+            if model_key is None and session_key:
+                try:
+                    desc = await conn.send_request("sessions.describe", {"key": session_key},
+                                                   timeout=_THINKING_READ_TIMEOUT_S)
+                    model_key = _session_model_key((desc or {}).get("session"))
+                except Exception as ex:
+                    pipe_log(f"[status-action] thinking: no session model: {ex}")
+            params = {"view": _THINKING_CATALOG_VIEW}
+            if session_key:
+                params = {"sessionKey": session_key, **params}
+            catalog = await conn.send_request("models.list", params, timeout=_THINKING_READ_TIMEOUT_S)
+        except Exception as ex:
+            pipe_log(f"[status-action] thinking: could not read the Gateway's levels: {ex}")
+            return {"model": model_key, "levels": [], "state": THINKING_UNAVAILABLE}
+        row = _catalog_row((catalog or {}).get("models"), model_key) if model_key else None
+        levels = _thinking_level_ids(row)
+        if levels is None:
+            return {"model": model_key, "levels": [], "state": THINKING_UNLISTED}
+        return {"model": model_key, "levels": levels, "state": THINKING_ADVERTISED if levels else THINKING_EMPTY}
+
     async def _save_thinking_default(self, body: dict, __user__):
-        """The dialog's Thinking level: a known level, saved in the user's own settings (thinking.py)."""
+        """The dialog's Thinking level, saved in the user's own settings (thinking.py): UNSET (inherit), or a
+        level the Gateway advertises for the chat's model right now, read again for this save."""
         level = body.get("level")
-        levels = _thinking_default_levels(self.valves.STATE_DIR)
-        if not isinstance(level, str) or level not in levels:
+        if not isinstance(level, str) or not level:
             return {"status": "error", "detail": "not a thinking level"}
         user_id = (__user__ or {}).get("id")
         if not user_id:
             return {"status": "error", "detail": "no user"}
+        if level != UNSET:
+            offered = await self._gateway_thinking(body, __user__)
+            if offered["state"] == THINKING_UNAVAILABLE:
+                return {"status": "error",
+                        "detail": "could not read this model's thinking levels from the Gateway, try again"}
+            if level not in offered["levels"]:
+                return {"status": "error", "detail": f"{offered['model'] or 'this model'} does not offer "
+                                                     f"thinking level {level!r}"}
         try:
             await write_prefs(user_id, await resolve_function_id(body.get("model")), {THINKING_PREF: level})
         except Exception as ex:
@@ -3380,15 +3448,15 @@ class Action:
         return {"status": "ok", "level": level}
 
     async def _fill_thinking(self, body: dict, __user__, emit) -> None:
-        """The Thinking level section: the levels and the user's current one. Open WebUI only, so it
-        fills even with no Gateway."""
+        """The Thinking level section: inherit, then the levels the Gateway advertises for the chat's model,
+        and the user's saved one, marked when the model does not offer it (it is kept, never converted)."""
         try:
             fid = await resolve_function_id(body.get("model"))
             current = await thinking_default_of(__user__ or {}, fid)
-            levels = _thinking_default_levels(self.valves.STATE_DIR)
-            if current not in levels:
-                levels = levels + [current]
-            await emit(_render_thinking_fill_js({"levels": levels, "current": current}))
+            offered = await self._gateway_thinking(body, __user__)
+            levels = [UNSET] + offered["levels"]
+            await emit(_render_thinking_fill_js({
+                **offered, "levels": levels, "current": current, "unsupported": current not in levels}))
         except Exception as ex:
             pipe_log(f"[status-action] thinking level failed: {ex}")
             await emit(_render_section_error_js("thinking", f"Could not read your thinking level: {ex}"))

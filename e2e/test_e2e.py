@@ -3987,12 +3987,13 @@ def test_the_pipes_models_have_no_user_valves_so_no_valves_button(token):
         assert not (spec or {}).get("properties"), spec
 
 
-def test_the_thinking_level_reaches_the_model_and_a_clamp_says_so(token, think_model):
+def test_the_thinking_level_reaches_the_model_and_an_unoffered_one_says_so(token, think_model):
     """With no level in the chat, the user's `thinking_default` reaches the
     model (the Gateway sends e2e-think's level on as `reasoning_effort`). The
     chat's Advanced Params Reasoning Effort, free text as typed, beats it; a
-    level above the model's ladder (off to high) is sent as the nearest one
-    below, and the reply says so."""
+    level the model's ladder (off to high) does not offer is not sent and not
+    replaced by another (ELI-652): the model's own level applies, and the reply
+    says so."""
     model, set_default = think_model
 
     set_default("low")
@@ -4004,9 +4005,9 @@ def test_the_thinking_level_reaches_the_model_and_a_clamp_says_so(token, think_m
     second_marker = f"E2E_THINK_MAX_{uuid.uuid4().hex[:6]}"
     _, second = _chat_turn(token, f"Respond with exactly: {second_marker}", model,
                            chat_id=chat_id, extra={"params": {"reasoning_effort": " Max"}})
-    assert _model_request(second_marker).get("reasoning_effort") == "high"
+    assert _model_request(second_marker).get("reasoning_effort") != "max"
     content = second.get("content") or ""
-    assert "This model does not support thinking level 'max', using 'high' instead." in content, content
+    assert "This model does not offer thinking level 'max'" in content, content
     assert content.endswith(second_marker), content
 
 

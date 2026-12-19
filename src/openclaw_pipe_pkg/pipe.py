@@ -2455,7 +2455,8 @@ class _PipeTurn:
                                     else self.pending_sent_at) if reply_id
                         else f"msg-{self.chat_id}-{time.time()}")
             idempotency_key = new_run_key()
-            # Clamp the level down to what this model supports, with a note.
+            # Fit the level to this model's ladder (ELI-652): sent as it is when
+            # offered, else not sent, with a note; never replaced by a guess.
             # A ladder the Gateway stated by a rejection beats describe's, which
             # overreports for catalog-gated models. Look up by `model_override`
             # (the routing key) first: the rejection names that key, and the
@@ -2470,7 +2471,7 @@ class _PipeTurn:
                 # Only then: the catalog file, read off the loop.
                 runtime = await asyncio.to_thread(_model_runtime, model_key, _state_dir_valve)
             effective_ladder = _honoured_thinking_ladder(effective_ladder, model_key, runtime)
-            self.resolved_thinking, thinking_note = clamp_to_ladder(
+            self.resolved_thinking, thinking_note = fit_to_ladder(
                 self.requested_thinking, effective_ladder)
             # Held until `visible_message_text` exists, so the note persists on reload.
             self.pending_clamp_note = ""
