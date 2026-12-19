@@ -30,9 +30,27 @@ def assert_trapped(page, layer):
         assert layer.evaluate("el => el.contains(document.activeElement)"), key
 
 
-def drag_down(cdp, modal):
+def assert_snap(modal, fraction):
+    modal.evaluate("""async (el, target) => {
+        const end = performance.now() + 2000;
+        while (performance.now() < end &&
+               Math.abs(1 - el.getBoundingClientRect().top / innerHeight - target) > .01)
+            await new Promise(requestAnimationFrame);
+    }""", fraction)
+    settle(modal)
+    bounds = modal.evaluate("""el => ({
+        visible: 1 - el.getBoundingClientRect().top / innerHeight,
+        bottom: el.querySelector('footer').getBoundingClientRect().bottom / innerHeight
+    })""")
+    assert abs(bounds["visible"] - fraction) < 0.02, bounds
+    assert 0.96 < bounds["bottom"] <= 1.001, bounds
+
+
+def swipe_handle(cdp, modal, distance):
     handle = modal.locator("[data-vaul-handle]")
     settle(modal)
+    # Vaul shouldDrag rejects touches for 500 ms after opening or expanding.
+    modal.page.wait_for_timeout(500)
     rect = handle.bounding_box()
     assert rect
     x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
@@ -40,7 +58,7 @@ def drag_down(cdp, modal):
     for n in range(13):
         cdp.send("Input.dispatchTouchEvent", {
             "type": "touchStart" if n == 0 else "touchMove",
-            "touchPoints": [{"x": x, "y": y + n * 40}],
+            "touchPoints": [{"x": x, "y": y + n * distance / 12}],
         })
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
@@ -128,7 +146,10 @@ def observe(browser, output, width, theme, rtl):
         child = page.locator(
             "#openclaw-status-section-subagents button", has_text="E2E_CHILDTASK"
         ).first
-        child.click()
+        if phone:
+            child.tap()
+        else:
+            child.click()
         drawer = page.locator(DRAWER)
         drawer.wait_for()
         row["portal"] = drawer.evaluate("d=>d.parentElement===document.body")
@@ -141,7 +162,11 @@ def observe(browser, output, width, theme, rtl):
         }""")
         assert_trapped(page, drawer)
         before = page.evaluate("window.scrollY")
-        drawer.locator('[data-openclaw-more="task"]').click()
+        more = drawer.locator('[data-openclaw-more="task"]')
+        if phone:
+            more.tap()
+        else:
+            more.click()
         box = page.locator("#openclaw-drawer-task [data-openclaw-block-text]")
         page.wait_for_function("""() => {
           const b=document.querySelector('#openclaw-drawer-task [data-openclaw-block-text]');
@@ -194,7 +219,16 @@ def observe(browser, output, width, theme, rtl):
         if phone:
             button.tap()
             modal.locator("[data-vaul-handle]").wait_for()
-            drag_down(cdp, modal)
+            assert_snap(modal, 0.68)
+            # Exercise hybrid input: stationary cursor over the moving rows.
+            page.mouse.move(195, 460)
+            swipe_handle(cdp, modal, -192)
+            assert_snap(modal, 0.96)
+            assert_trapped(page, modal)
+            swipe_handle(cdp, modal, 192)
+            assert_snap(modal, 0.68)
+            row["snap_cycle"] = True
+            swipe_handle(cdp, modal, 264)
             modal.wait_for(state="hidden", timeout=4000)
             expect(button).to_be_focused()
             row["drag_closed"] = True
@@ -228,7 +262,7 @@ if __name__ == "__main__":
     output.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        for width in (1366, 390):
+        for width in (390, 1366):
             for theme in ("light", "dark"):
                 for rtl in (False, True):
                     observe(browser, output, width, theme, rtl)

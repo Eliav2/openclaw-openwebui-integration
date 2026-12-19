@@ -210,6 +210,18 @@
     padding-bottom: env(safe-area-inset-bottom);
     touch-action: auto;
   }
+  /* Vaul translates the entire viewport-sized surface. Reserve the part
+     below the fold so only the body scrolls, never the action footer. */
+  .claw-window:not(.claw-detail) {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+  .claw-sheet-region {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
   .claw-window .claw-grab {
     background: var(--muted);
     margin: 11px auto;

@@ -42,7 +42,13 @@ returning focus to the child row and then returning it to the composer in all
 eight combinations. The new probe checks 390x844 touch and 1366x900 desktop,
 light/dark, host LTR/RTL. It checks the socket origin, actual context data,
 task overflow and scrolling, focus containment, layer ordering, two Escapes,
-single-layer dismissal and phone handle drag. Only synthetic QA images belong
+single-layer dismissal and phone handle drag. On mobile, Vaul owns sequential
+snaps at 68% and 96% of the viewport. The probe drags up, down and then
+dismisses, checking footer visibility at both stops with a stationary mouse
+over the moving list. Vaul releases on bubbling pointerout, so the non-handle
+region keeps row exits local. The probe respects Vaul's 500 ms opening guard.
+See [Vaul Svelte](https://github.com/huntabyte/vaul-svelte) and the pinned
+package's use-drawer-root and use-snap-points modules. Only synthetic QA images belong
 on the review PR. CI checks compilation and renderer substitution, not this
 private stock matrix.
 
@@ -55,8 +61,8 @@ No cutover until the following have independent parity evidence:
   child refresh, pagination, failure and deleted child states. This probe
   deliberately does not mutate settings or compact a chat.
 - Physical-device scroll/drag conflicts, snap and dismissal behavior,
-  assistive technologies and reduced motion. Handle dismissal is tested;
-  a multi-height snap experience is not implemented here.
+  assistive technologies and reduced motion. The stock probe exercises Chromium touch
+  emulation, not physical devices.
 - Review runtime validation, the prerelease drawer dependency, bundle transfer
   per open, and the production packaging path. A later single cutover must
   remove the old templates, not leave two live paths. No production artifact,
