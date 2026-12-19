@@ -55,3 +55,4 @@ def test_wrong_missing_and_ambiguous_model_never_echo_expected_route():
     assert route("Missing: fake/e2e-default") == MISSING
     assert route(LINE, "Model: other/model") == MISSING
     assert route(LINE + "\nModel: other/model") == MISSING
+    assert route(LINE + " other/model") == MISSING

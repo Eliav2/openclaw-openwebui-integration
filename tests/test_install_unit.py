@@ -481,22 +481,48 @@ class RouteEvidenceTests(unittest.TestCase):
         from unittest.mock import Mock, patch
         nonce = "install-route-smoke-abc"
         client = Mock(user_id="u")
-        with tempfile.TemporaryDirectory() as root, patch.dict(inst.os.environ, {"OPENCLAW_STATE_DIR": root}), \
-                patch.object(inst.subprocess, "run") as call:
-            call.return_value.stdout = json.dumps(self.history)
-            path = Path(root) / "logs" / f"openclaw-{inst.datetime.now().date()}.log"
-            path.parent.mkdir()
-            self.assertFalse(inst.verify_route_fallback(client, nonce))
-            path.write_text("".join(json.dumps({"1": e}) + "\n" for e in self.events))
-            self.assertTrue(inst.verify_route_fallback(client, nonce))
-            self.assertFalse(inst.verify_route_fallback(client, nonce + "-different"))
-            call.return_value.stdout = b"not history"
-            self.assertFalse(inst.verify_route_fallback(client, nonce))
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root, patch.object(inst.subprocess, "run") as call:
+            self.history["sessionKey"] = self.key.replace("agent:main:", "agent:support:")
+            for filename in ("openclaw-2026-12-19.log", "custom.log"):
+                path = Path(root) / filename
+                def respond(cmd, **kwargs):
+                    if "logs.tail" in cmd:
+                        return SimpleNamespace(stdout=json.dumps({"file": str(path)}))
+                    return SimpleNamespace(stdout=json.dumps(self.history))
+                call.side_effect = respond
+                self.assertFalse(inst.verify_route_fallback(client, nonce, "support"))
+                path.write_text("".join(json.dumps({"1": e}) + "\n" for e in self.events))
+                self.assertTrue(inst.verify_route_fallback(client, nonce, "support"))
+                self.assertFalse(inst.verify_route_fallback(client, nonce, "main"))
+                self.assertFalse(inst.verify_route_fallback(client, nonce + "-different", "support"))
+
+    def test_plain_answer_requires_actual_run_metadata(self):
+        import json
+        from unittest.mock import Mock, patch
+        client = Mock(user_id="u")
+        answer = "Model: openai/gpt-6.3-astra"
+        for provider, passed in [("openai", True), ("wrong", False)]:
+            self.msgs[-1]["provider"] = provider
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.openai/gpt-6.3-astra"}]}),
+                (200, {"choices": [{"message": {"content": answer}}]}),
+            ]
+            with patch.object(inst.secrets, "token_hex", return_value="abc"), patch.object(
+                    inst.subprocess, "run", return_value=Mock(stdout=json.dumps(self.history))):
+                self.assertEqual(inst.route_smoke_test(client), passed)
+
+    def test_nested_commit_keys_and_conflicting_metadata(self):
+        for m in (self.msgs[0], self.msgs[-1]):
+            m["__openclaw"]["idempotencyKey"] = m.pop("idempotencyKey")
+        self.assertTrue(self.proof())
+        self.msgs[0]["idempotencyKey"] = "unrelated"
+        self.assertFalse(self.proof())
 
     def test_direct_model_line_not_a_mention(self):
         from unittest.mock import Mock
         client = Mock()
-        for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", True),
+        for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", False),
                                ("Switched from anthropic/claude-opus-5-5 to Astra", False)]:
             client.request.side_effect = [
                 (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
