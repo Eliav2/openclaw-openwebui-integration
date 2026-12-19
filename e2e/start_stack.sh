@@ -290,6 +290,7 @@ echo "image pulled after $(( SECONDS - PULL_START ))s, $(( SECONDS - WAIT_START 
 # defaults assume. From 0.13.1 a model gets a chat's file text only with the
 # File Context capability, and a Pipe model cannot declare it (docs/features/chat.md).
 docker run -d --name owui --network host \
+  -e WEBUI_URL="$OWUI_URL" \
   -e WEBUI_SECRET_KEY="e2e-$(openssl rand -hex 16)" \
   -e ENABLE_OLLAMA_API=false \
   -e ENABLE_OPENAI_API=false \

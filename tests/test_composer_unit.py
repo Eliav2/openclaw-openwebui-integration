@@ -419,6 +419,30 @@ class ComposerWatcherTests(unittest.IsolatedAsyncioTestCase):
             "bobs": _FakeChat("bob", "openclaw_gateway.default", self.history),
         }
 
+    async def test_chat_rooms_are_per_sid_and_leave_allows_rejoin(self):
+        pool = {sid: {"id": "alice", "rooms": ["chat:oc"]} for sid in ("a", "b")}
+        w = _TestWatcher(pool, self.chats)
+        await w.tick(now=100)
+        self.assertEqual(await w.tick(now=102), 2)
+        pool["a"]["rooms"] = []
+        await w.tick(now=104)
+        self.assertEqual(set(w._pairs), {("b", "oc")})
+        pool["a"]["rooms"] = ["chat:oc"]
+        await w.tick(now=106)
+        self.assertEqual(await w.tick(now=108), 1)
+        self.assertEqual([sid for sid, _ in w.sent].count("a"), 2)
+
+    async def test_mixed_rooms_exact_dedup_and_ownership(self):
+        pool = {"tab": {"id": "alice", "chat_ids": ["oc", "oc"],
+                        "rooms": ["chat:oc", "chat:bobs", "chat:bobs", "chat:llama",
+                                  "chat:", "chat:oc:extra", "chat: oc", "note:oc",
+                                  "user:oc", "xchat:oc", "chat:oc/path", None, 42]}}
+        w = _TestWatcher(pool, self.chats)
+        await w.tick(now=100)
+        self.assertEqual(set(w._pairs), {("tab", k) for k in ("oc", "bobs", "llama")})
+        self.assertEqual(await w.tick(now=102), 1)
+        self.assertEqual([p["chat_id"] for _, p in w.sent], ["oc"])
+
     async def test_pushes_once_after_settle_to_that_sid_targeting_user_message(self):
         pool = {"sidA": {"id": "alice", "chat_ids": ["oc"]}}
         w = _TestWatcher(pool, self.chats)

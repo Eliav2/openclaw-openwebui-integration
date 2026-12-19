@@ -580,11 +580,16 @@ def _session_chat_ids(session) -> list | None:
     track_room) in "rooms"."""
     if not isinstance(session, dict):
         return None
-    if _SESSION_CHAT_IDS in session:
-        return list(session.get(_SESSION_CHAT_IDS) or [])
-    if _SESSION_ROOMS in session:
-        return [r[len(_CHAT_ROOM_PREFIX):] for r in session.get(_SESSION_ROOMS) or [] if isinstance(r, str) and r.startswith(_CHAT_ROOM_PREFIX)]
-    return None
+    if _SESSION_CHAT_IDS not in session and _SESSION_ROOMS not in session:
+        return None
+    ids = dict.fromkeys(cid for cid in session.get(_SESSION_CHAT_IDS) or []
+                        if isinstance(cid, str) and cid)
+    for room in session.get(_SESSION_ROOMS) or []:
+        if isinstance(room, str) and room.startswith(_CHAT_ROOM_PREFIX):
+            cid = room[len(_CHAT_ROOM_PREFIX):]
+            if re.fullmatch(r"[a-zA-Z0-9_-]+", cid):
+                ids[cid] = None
+    return list(ids)
 
 
 # --- owui_runs -------------------------------------------------------------
