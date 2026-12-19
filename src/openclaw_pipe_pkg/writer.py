@@ -1155,6 +1155,8 @@ async def _sent_from_a_page(metadata: dict | None, user_id: str | None) -> bool:
 _STEER_HOOK_JS = r"""
 if (!window.__ocStockSteer) {
   const targets = new Map(), bindings = new WeakMap(), busy = new WeakSet();
+  const unsupported = new WeakSet(), readHistory = new WeakSet();
+  const historyBatch = 16;
   const arrow = 'path[d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"]';
   const rowSelector = 'div.flex.items-center.gap-2.px-2';
   const chatId = () => (location.pathname.match(/^\/c\/([^/?#]+)/) || [])[1];
@@ -1166,7 +1168,8 @@ if (!window.__ocStockSteer) {
     const root = pane || document.getElementById('messages-container') || document;
     const replies = root.querySelectorAll('.chat-assistant');
     const last = replies.length && replies[replies.length - 1].closest('[id^="message-"]');
-    if (last && last.id === 'message-' + target.id) return {target,root,last};
+    const current = last && last.id === 'message-' + target.id;
+    return {target,root,last,current,replies};
   }
   async function post(target, data) {
     const {actionId,...context} = target;
@@ -1177,7 +1180,10 @@ if (!window.__ocStockSteer) {
       method:'POST', headers, credentials:'same-origin',
       body:JSON.stringify({...context,...data})
     });
-    if (!response.ok) throw new Error('Check delivery before resending.');
+    if (!response.ok) {
+      if (data.mode === 'steer-state' && [400,403,404].includes(response.status)) unsupported.add(target);
+      throw new Error('Check delivery before resending.');
+    }
     const result = await response.json();
     if (result.status !== 'ok') throw new Error(result.detail || 'Check the queue.');
     return result;
@@ -1211,15 +1217,30 @@ if (!window.__ocStockSteer) {
   async function refresh() {
     const page = active();
     if (!page) return;
-    const {target,last} = page, ticket = ++serial;
+    const {target,last,current,replies} = page, ticket = ++serial;
+    const previous = [...replies].map(e => e.closest('[id^="message-"]'))
+      .filter(e => e && (!current || e !== last) && !readHistory.has(e));
+    const key = e => e.id.slice('message-'.length);
     // Bind the keyed Svelte row once. Never resolve an old click by text again.
     const rows = [...document.querySelectorAll(arrow)].map(path => path.closest(rowSelector))
       .filter(row => row && row.getClientRects().length && row.querySelector('p.truncate'));
-    const data = await post(target, {mode:'steer-state'});
-    if (ticket !== serial || active()?.target !== target || !last.isConnected) return;
+    let data;
+    for (let start = 0; start === 0 || start < previous.length; start += historyBatch) {
+      const batch = previous.slice(start,start + historyBatch);
+      const snapshot = await post(target, {mode:'steer-state',historyIds:batch.map(key)});
+      if (ticket !== serial || active()?.target !== target) return;
+      unsupported.delete(target);
+      for (const el of batch) {
+        if (!el.isConnected) continue;
+        render(el, snapshot.history?.[key(el)] || (key(el) === target.id ? snapshot.receipts : []));
+        readHistory.add(el);
+      }
+      if (!data) data = snapshot;
+    }
+    if (!current || !last.isConnected || !active()?.current) return;
     render(last, data.receipts);
     for (const row of rows) {
-      if (bindings.has(row) || !row.isConnected) continue;
+      if (bindings.has(row) || !row.isConnected || !eligible(row)) continue;
       const text = row.querySelector('p.truncate')?.textContent;
       const matches = data.pending.filter(m => m.text === text);
       if (matches.length !== 1 || rows.filter(r => r.querySelector('p.truncate')?.textContent === text).length !== 1) continue;
@@ -1228,13 +1249,21 @@ if (!window.__ocStockSteer) {
         requestId:crypto.randomUUID()});
     }
   }
+  function eligible(row) {
+    const text = row.querySelector('p.truncate')?.textContent?.trim();
+    // QueuedMessageItem puts thumbnails and document pills in the first
+    // child of the content column; a plain text row starts with the label.
+    return !!text && !text.startsWith('/') &&
+      !row.querySelector(':scope > .flex-1 > div.flex.items-center.gap-1.shrink-0');
+  }
   async function click(e) {
     const b = e.target?.closest?.('button');
     if (!b || !b.querySelector(arrow)) return;
     const row = b.closest(rowSelector), page = active();
     const bound = row && bindings.get(row);
     if (!row || (!page && !bound)) return;
-    if (bound && (!page || bound.reply !== page.target.id || bound.chat !== page.target.chat_id)) {
+    if (!bound && (!page.current || unsupported.has(page.target) || !eligible(row))) return;
+    if (bound && (!page?.current || !eligible(row) || bound.reply !== page.target.id || bound.chat !== page.target.chat_id)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       note(row,'Reply changed. Check the queue.');
@@ -1252,8 +1281,7 @@ if (!window.__ocStockSteer) {
       if (!binding || binding.reply !== target.id || binding.chat !== target.chat_id ||
           binding.queuedText !== row.querySelector('p.truncate')?.textContent) {
         note(row,'Not sent. Wait for confirmation or edit duplicate text.');
-        await refresh();
-        busy.delete(row);
+        try { await refresh(); } finally { busy.delete(row); }
         return;
       }
       note(row,'Waiting for the running reply…');
@@ -1273,7 +1301,7 @@ if (!window.__ocStockSteer) {
   }
   new MutationObserver(records => {
     if (records.some(record => [...record.addedNodes,...record.removedNodes].some(n =>
-      n.nodeType === 1 && (n.matches(arrow) || n.querySelector(arrow) || n.matches('.chat-assistant'))))) schedule();
+      n.nodeType === 1 && (n.matches(arrow) || n.querySelector(arrow) || n.matches('.chat-assistant') || n.querySelector('.chat-assistant'))))) schedule();
   }).observe(document.body,{childList:true,subtree:true});
   document.addEventListener('click',click,true);
   window.__ocStockSteer = target => {targets.set(target.chat_id,target);schedule();};
@@ -1281,8 +1309,25 @@ if (!window.__ocStockSteer) {
 """
 
 
+_STEER_ACTION_MARKER = "steer-state"
+
+
+async def _paired_steer_hook(chat_id, reply_id, model, session_id):
+    """Do not take over a Pipe-only installation's native queue arrow."""
+    if not reply_id or not _owui_sends_mid_run(chat_id):
+        return ""
+    try:
+        from open_webui.models.functions import Functions
+        action = await Functions.get_function_by_id(_COMPOSER_ACTION_ID)
+        if not action or not action.is_active or _STEER_ACTION_MARKER not in action.content:
+            return ""
+    except Exception:
+        return ""
+    return _steer_hook(chat_id, reply_id, model, session_id)
+
+
 def _steer_hook(chat_id, reply_id, model, session_id):
-    if not (chat_id and reply_id and model and session_id):
+    if not (chat_id and reply_id and model and session_id and _owui_sends_mid_run(chat_id)):
         return ""
     target = dict(actionId=_COMPOSER_ACTION_ID, chat_id=chat_id, id=reply_id,
                   model=model, session_id=session_id)

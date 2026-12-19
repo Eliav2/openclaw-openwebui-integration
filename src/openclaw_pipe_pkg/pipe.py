@@ -78,6 +78,7 @@ _SEND_NOW_HOLD_S = 120.0
 CANCEL_SEND_NOW = "send_now"
 _STEER_ASSISTANT, _STEER_TOOL = "assistant", "tool"
 _STEER_KEY_MAX = 128
+_STEER_PROBE_SECONDS = 8
 
 # The agent stream a Codex-runtime run reports its items on, images included.
 CODEX_ITEM_STREAM = "codex_app_server.item"
@@ -1225,6 +1226,26 @@ class _PipeTurn:
         return _owui_chat_send_params(session_key=self.session_key, owui_chat_id=self.owui_origin_chat_id,
                                       owui_user_id=self.owui_origin_user_id, internal=self.internal_type, **kw)
 
+    async def _steer_probe(self):
+        """A Stop wakes admission even when the Gateway has stopped answering."""
+        probe = asyncio.create_task(self._session_run_active(steer_only=True))
+        stop = asyncio.create_task(self.steer_closed.wait())
+        try:
+            done, _ = await asyncio.wait((probe, stop), timeout=_STEER_PROBE_SECONDS,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            return probe in done and not self.steer_closed.is_set() and probe.result()
+        finally:
+            for task in (probe, stop):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(probe, stop, return_exceptions=True)
+
+    def _close_steering(self):
+        # Python 3.10 has no Task.cancelling(). Mark Stop before parking can yield.
+        if hasattr(self, "steer_closed"):
+            self.steer_closed.set()
+            self.steer_changed.set()
+
     async def steer_text(self, user, text, mid, request_id):
         """Only the saved owner-authored pending leaf supplies the input. Never cancel."""
         refused = {"status": "error", "detail": "No matching queued text or reply. Check the queue."}
@@ -1243,7 +1264,8 @@ class _PipeTurn:
         def running():
             return (run and self.our_run_id == run and not self.ended and not self.aborted
                     and _live_replies().get((chat, reply)) is renderer
-                    and not self.steer_task.done() and not self.steer_task.cancelling()
+                    and not self.steer_closed.is_set() and not self.steer_task.done()
+                    and not getattr(self.steer_task, "cancelling", lambda: False)()
                     and conn.live_runs(sk) == {run})
 
         def busy():
@@ -1292,8 +1314,16 @@ class _PipeTurn:
         outcome = "not_sent"
 
         async def admit_once():
-            nonlocal outcome
-            if not running() or busy() or not await self._session_run_active():
+            nonlocal outcome, defer
+            if not running():
+                return False
+            if busy():
+                defer = True
+                return False
+            if not await self._steer_probe() or not running():
+                return False
+            if busy():
+                defer = True
                 return False
             # A local consumer may outlive its Gateway run. When describe
             # names targets, only the single captured run is safe to steer.
@@ -1310,26 +1340,35 @@ class _PipeTurn:
                             or current.get("role") != _STEER_ASSISTANT or current.get("model") != msg.get("model")
                             or has_pending_tool_approval(current.get("output"))):
                         return False
-            if not running() or busy():
+            if not running():
+                return False
+            if busy():
+                defer = True
                 return False
             outcome = "unconfirmed"
             return True
 
         try:
-            while running() and busy():
-                await self.steer_changed.wait()
-                self.steer_changed.clear()
-            if not running():
-                return result
-            async with conn.send_section(sk):
-                params = self._chat_send_params(message=msg["content"], thinking=self.resolved_thinking,
-                                                idempotency_key=f"owui-steer:{chat}:{mid}")
-                params.update(queueMode="steer", suppressCommandInterpretation=True)
-                accepted = await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
+            params = self._chat_send_params(message=msg["content"], thinking=self.resolved_thinking,
+                                            idempotency_key=f"owui-steer:{chat}:{mid}")
+            params.update(queueMode="steer", suppressCommandInterpretation=True)
+            while running():
+                if busy():
+                    await self.steer_changed.wait()
+                    self.steer_changed.clear()
+                    continue
+                # Only a pre-send tool race can repeat admission. Drop the send
+                # lock while waiting and revalidate everything after the tool.
+                defer = False
+                async with conn.send_section(sk):
+                    accepted = await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
+                if defer:
+                    continue
                 if accepted is None:
                     return result
                 outcome = "steered"
                 return {"status": "ok"}
+            return result
         except GatewayError as ex:
             if ex.error.get("retryable") is True:
                 outcome = "not_sent"
@@ -1591,7 +1630,7 @@ class _PipeTurn:
                 await self.__event_emitter__(
                     {"type": "execute", "data": {"code": _page_hooks_js(
                         self.owui_origin_chat_id, _auto_send_on(self.pipe.valves))
-                        + _steer_hook(self.owui_origin_chat_id, meta.get("message_id"),
+                        + await _paired_steer_hook(self.owui_origin_chat_id, meta.get("message_id"),
                                       self.body.get("model"), meta.get("session_id"))}})
             except Exception as ex:
                 pipe_log(f"  intent hook install failed: {ex!r}")
@@ -2144,6 +2183,7 @@ class _PipeTurn:
         if all(live_key):
             self.steer_task = asyncio.current_task()
             self.steer_changed = asyncio.Event()
+            self.steer_closed = asyncio.Event()
             self.renderer.steer_text = lambda *args: self.steer_text(*args)
             _live_replies()[live_key] = self.renderer
         # Raw shown text, the state the text hooks read. Carried over when
@@ -2336,6 +2376,7 @@ class _PipeTurn:
                                      f"title={str(data.get('title',''))[:50]}")
 
                 except (asyncio.CancelledError, GeneratorExit) as stop:
+                    self._close_steering()
                     await self.park(stop)
                     raise
 
@@ -2355,9 +2396,9 @@ class _PipeTurn:
                     await self.show_maps(final=True)
 
         finally:
+            self._close_steering()
             if all(live_key) and _live_replies().get(live_key) is self.renderer:
                 _live_replies().pop(live_key, None)
-                self.steer_changed.set()
                 self.renderer.steer_text = None
             if self.awaiting_owner:
                 self.conn.stop_awaiting_owner(self.session_key, self.owner_run)
@@ -3132,7 +3173,7 @@ class _PipeTurn:
                 yield no_response_text
                 await self.save_end_snapshot()
 
-    async def _session_run_active(self) -> bool:
+    async def _session_run_active(self, *, steer_only=False) -> bool:
         self.gateway_active_run_ids = []   # set again by the describe below, when the row names them
         # describe.status flips to 'done' during a subagent-yield gap (ELI-56),
         # so a non-active status is confirmed with sessions.list's hasActiveRun.
@@ -3165,6 +3206,9 @@ class _PipeTurn:
             # Fall back to the list probe, then to the per-worker registry.
             pipe_log(f"  active-check describe failed: {ex}")
             status = None
+        if steer_only:
+            # Never reconnect or trust a local consumer to authorize a steer.
+            return False
         list_active = await _session_list_active(self.conn, self.session_key, missing=None)
         if list_active is not None:
             active = _session_active_from_signals(status, list_active)

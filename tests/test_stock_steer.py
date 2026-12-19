@@ -46,6 +46,7 @@ class StockSteer(unittest.IsolatedAsyncioTestCase):
         t.ended = t.aborted = False
         t.renderer = NS(_active_tool_names={})
         t.steer_task, t.steer_changed = NS(done=lambda: False, cancelling=lambda: False), asyncio.Event()
+        t.steer_closed = asyncio.Event()
         t.gateway_active_run_ids = []
         t._session_run_active = AsyncMock(return_value=True)
         stack.enter_context(patch.object(pipe, "_live_replies", return_value={("chat", "r"): t.renderer}))
@@ -147,7 +148,7 @@ class StockSteer(unittest.IsolatedAsyncioTestCase):
             self.send.assert_awaited_once()
 
     async def test_disappeared_during_describe(self):
-        async def describe():
+        async def describe(**kwargs):
             self.t.ended = True
             return True
         self.t._session_run_active = describe
@@ -229,3 +230,120 @@ class StockSteer(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(job, 1)
         state = await action._steer_state("chat", "r", "u")
         self.assertEqual(state["receipts"][0]["status"], "not_sent")
+
+    async def test_real_reply_task_on_supported_python(self):
+        self.t.steer_task = asyncio.current_task()
+        result = await self.t.steer_text("u", "a", "a", "click")
+        self.assertEqual(result["status"], "ok")
+        self.send.assert_awaited_once()
+
+    async def test_stop_before_task_done(self):
+        held = asyncio.Event()
+        async def reply():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.t._close_steering()
+                await held.wait()
+        task = self.t.steer_task = asyncio.create_task(reply())
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        try:
+            self.assertFalse(task.done())
+            await self.t.steer_text("u", "a", "a", "click")
+            self.send.assert_not_awaited()
+        finally:
+            held.set()
+            await task
+
+    async def test_stop_during_blocked_probe_settles_receipt(self):
+        started = asyncio.Event()
+        async def probe(**kwargs):
+            started.set()
+            await asyncio.Event().wait()
+        self.t._session_run_active = probe
+        job = asyncio.create_task(self.t.steer_text("u", "a", "a", "click"))
+        await asyncio.wait_for(started.wait(), 1)
+        self.t._close_steering()
+        await asyncio.wait_for(job, 1)
+        self.send.assert_not_awaited()
+        self.assertEqual(self.messages["r"]["meta"]["openclaw_steers"]["a"]["status"], "not_sent")
+
+    async def test_no_reconnect_on_steer(self):
+        del self.t._session_run_active
+        self.t.session_runtime = None
+        self.t.conn.reconnecting = True
+        self.t.conn.ensure_connected = AsyncMock(side_effect=RuntimeError("must not reconnect"))
+        self.send.side_effect = pipe.GatewayError("offline")
+        with patch.object(pipe, "_session_list_active", AsyncMock(return_value=None)):
+            await self.t.steer_text("u", "a", "a", "click")
+        self.t.conn.ensure_connected.assert_not_awaited()
+        self.assertEqual(self.messages["r"]["meta"]["openclaw_steers"]["a"]["status"], "not_sent")
+
+    async def test_tool_start_during_probe_waits_and_revalidates(self):
+        started = asyncio.Event()
+        async def probe(**kwargs):
+            if not started.is_set():
+                self.t.renderer._active_tool_names["new"] = "exec"
+                started.set()
+            return True
+        waiting = asyncio.Event()
+        event = self.t.steer_changed
+        async def tool_wait():
+            waiting.set()
+            await event.wait()
+        self.t.steer_changed = NS(wait=tool_wait, set=event.set, clear=event.clear)
+        self.t._session_run_active = AsyncMock(side_effect=probe)
+        job = asyncio.create_task(self.t.steer_text("u", "a", "a", "click"))
+        await asyncio.wait_for(waiting.wait(), 1)
+        self.send.assert_not_awaited()
+        self.t.renderer._active_tool_names.clear()
+        self.t.steer_changed.set()
+        await asyncio.wait_for(job, 1)
+        self.assertEqual(self.t._session_run_active.await_count, 2)
+        self.send.assert_awaited_once()
+
+    async def test_history_receipts_not_admission(self):
+        import openclaw_status_action as action
+        await self.t.steer_text("u", "a", "a", "click")
+        self.row.current_message_id = "new"
+        self.messages["new"] = dict(role="assistant", done=False, childrenIds=[])
+        state = await action._steer_state("chat", "new", "u", ["r"])
+        self.assertEqual(state["history"]["r"], [{"text":"a", "status":"steered"}])
+        self.assertEqual(state["pending"], [])
+
+    def test_browser_only_queues_never_install_steer(self):
+        with patch.object(pipe, "_owui_sends_mid_run", return_value=False):
+            self.assertEqual(pipe._steer_hook("chat", "r", "model", "sid"), "")
+
+    async def test_missing_or_inactive_action_leaves_native_queue(self):
+        get = AsyncMock(side_effect=[None, NS(is_active=False), NS(is_active=True, content="old")])
+        with patch.dict(sys.modules, {"open_webui.models.functions": NS(Functions=NS(get_function_by_id=get))}), \
+                patch.object(pipe, "_owui_sends_mid_run", return_value=True):
+            for _ in range(3):
+                self.assertEqual(await pipe._paired_steer_hook("chat", "r", "model", "sid"), "")
+
+    async def test_tool_starts_while_resolving_permission(self):
+        waiting = asyncio.Event()
+        event = self.t.steer_changed
+
+        async def tool_wait():
+            waiting.set()
+            await event.wait()
+
+        async def resolve(*args):
+            if not waiting.is_set():
+                self.t.renderer._active_tool_names["during-route"] = "exec"
+            return True
+
+        self.t.steer_changed = NS(wait=tool_wait, set=event.set, clear=event.clear)
+        with patch.object(pipe, "_sender_is_owner", side_effect=resolve) as owner:
+            job = asyncio.create_task(self.t.steer_text("u", "a", "a", "click"))
+            await asyncio.wait_for(waiting.wait(), 1)
+            self.send.assert_not_awaited()
+            self.t.renderer._active_tool_names.clear()
+            event.set()
+            await asyncio.wait_for(job, 1)
+            self.assertEqual(owner.await_count, 2)
+        self.send.assert_awaited_once()

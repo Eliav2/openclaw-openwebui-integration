@@ -3180,7 +3180,16 @@ _STEER_MODE = "steer-text"
 _STEER_STATE = "steer-state"
 
 
-async def _steer_state(chat, reply, user):
+_STEER_HISTORY_BATCH = 16
+
+
+def _steer_receipts(message, user):
+    return [{"text": value.get("text"), "status": value.get("status")}
+            for value in ((message.get("meta") or {}).get("openclaw_steers") or {}).values()
+            if isinstance(value, dict) and value.get("owner") == user]
+
+
+async def _steer_state(chat, reply, user, history=None):
     """Return only this owner's saved queue IDs and delivery records, never an entire transcript."""
     from open_webui.models.chat_messages import ChatMessages
     from open_webui.models.chats import Chats
@@ -3188,8 +3197,10 @@ async def _steer_state(chat, reply, user):
     async with Chats._chat_transaction(chat) as (db, row):
         if not row or row.user_id != user:
             return {"status": "error"}
-        saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply], db=db)
-        parent = (saved or {}).get(reply) or {}
+        prior = [key for key in history[:_STEER_HISTORY_BATCH]
+                 if isinstance(key, str) and key and key != reply] if isinstance(history, list) else []
+        saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, *prior], db=db) or {}
+        parent = saved.get(reply) or {}
         children = parent.get("childrenIds") or []
         pending = []
         if row.current_message_id == reply and parent.get("done") is False and children:
@@ -3200,10 +3211,9 @@ async def _steer_state(chat, reply, user):
                        and item.get("parentId") == reply and item.get("meta") == {"status": "pending"}
                        and not item.get("files") and not item.get("childrenIds")
                        and isinstance(item.get("content"), str)]
-        receipts = [{"text": value.get("text"), "status": value.get("status")}
-                    for value in ((parent.get("meta") or {}).get("openclaw_steers") or {}).values()
-                    if isinstance(value, dict) and value.get("owner") == user]
-        return {"status": "ok", "pending": pending, "receipts": receipts}
+        return {"status": "ok", "pending": pending, "receipts": _steer_receipts(parent, user),
+                "history": {key: _steer_receipts(saved.get(key) or {}, user) for key in prior}}
+
 
 _OWUI_SESSION_KEY_RE = re.compile(
     r"^agent:[^:]+:openwebui-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-"
@@ -3339,7 +3349,7 @@ class Action:
             user = (__user__ or {}).get("id")
             if all(isinstance(k, str) and k for k in (chat, reply, user)):
                 if mode == _STEER_STATE:
-                    return await _steer_state(chat, reply, user)
+                    return await _steer_state(chat, reply, user, body.get("historyIds"))
                 renderer = _live_replies().get((chat, reply))
                 handler = getattr(renderer, "steer_text", None)
                 if handler:
