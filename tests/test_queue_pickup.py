@@ -385,3 +385,35 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         finally:
             handler.cancel()
             await asyncio.gather(handler, return_exceptions=True)
+
+    async def test_idle_event_alone_recovers_confirmed_tail_without_a_closing_copy(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        t = self.t
+        await t._pickup_queue()
+        idem = t.queue_claim[0]
+        appended, settled = asyncio.Event(), asyncio.Event()
+        t.conn.session_message_event = lambda _: appended
+        t.conn.session_change_event = lambda _: settled
+        t.conn.session_history = AsyncMock(return_value={"messages": []})
+        t.conn.reconnecting = False
+        t.queue_proof.set_result("run")
+        t._queue_boundary = AsyncMock()
+        async def idle(*args):
+            return not settled.is_set()
+        from unittest.mock import patch
+        with patch.object(oc, "_session_list_active", idle):
+            handler = asyncio.create_task(t._settle_saved_input())
+            try:
+                await asyncio.sleep(0)
+                t._queue_boundary.assert_not_awaited()
+                t.conn.session_history.return_value = {"messages": [
+                    {"role": "user", "__openclaw": {"idempotencyKey": idem + ":user",
+                                                     "steerTargetRunId": "run"}},
+                    {"role": "assistant", "content": "answer after reconnect"}]}
+                settled.set()
+                await asyncio.wait_for(handler, 1)
+                self.assertEqual(t._queue_boundary.await_args.kwargs["span"][0]["content"], "answer after reconnect")
+            finally:
+                handler.cancel()
+                await asyncio.gather(handler, return_exceptions=True)

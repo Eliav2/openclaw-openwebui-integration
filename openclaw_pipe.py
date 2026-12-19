@@ -20849,6 +20849,8 @@ class _PipeTurn:
         while True:
             subscribe = getattr(self.conn, "session_message_event", None)
             changed = subscribe(self.session_key) if subscribe else None
+            session_signal = getattr(self.conn, "session_change_event", None)
+            settled = session_signal(self.session_key) if session_signal else None
             history = {}
             if hasattr(self.conn, "session_history"):
                 history = await _history_once_connected(
@@ -20858,6 +20860,14 @@ class _PipeTurn:
                 return
             if self.queue_proof.done() or target == run:
                 span = _history_span_messages(history, idem)
+                if not span and settled is not None and await _session_list_active(
+                        self.conn, self.session_key) is False:
+                    # The host can settle without its own final transcript copy.
+                    # Use only this confirmed input's bounded tail, never the
+                    # latest assistant text of the session.
+                    history = await _history_once_connected(
+                        self.conn, self.session_key, "settled saved input", limit=RUN_HISTORY_LIMIT)
+                    span = _history_span_messages(history, idem) or _history_steered_tail(history, idem)
                 if span or changed is None:
                     await self._queue_boundary({"idem": idem, "into": run}, late=True, span=span)
                     return
@@ -20869,13 +20879,14 @@ class _PipeTurn:
             if changed is None:
                 await asyncio.shield(self.queue_proof)
                 continue
-            event = asyncio.create_task(changed.wait())
+            events = {asyncio.create_task(signal.wait()) for signal in (changed, settled) if signal is not None}
             try:
-                waits = {event} if self.queue_proof.done() else {event, self.queue_proof}
+                waits = events if self.queue_proof.done() else events | {self.queue_proof}
                 await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
             finally:
-                event.cancel()
-                await asyncio.gather(event, return_exceptions=True)
+                for event in events:
+                    event.cancel()
+                await asyncio.gather(*events, return_exceptions=True)
 
     async def _queue_boundary(self, msg, *, late=False, span=None, standalone=False):
         """Only a committed user event naming the exact host run proves a steer.
