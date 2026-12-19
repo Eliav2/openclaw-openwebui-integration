@@ -503,3 +503,43 @@ class RouteEvidenceTests(unittest.TestCase):
                 (200, {"choices": [{"message": {"content": answer}}]}),
             ]
             self.assertEqual(inst.route_smoke_test(client), passed)
+
+
+class RouteEnvelopeTests(unittest.TestCase):
+    """OWUI 0.14.0 functions.get_message_content joins str(chunk) without separators."""
+
+    def check_response(self, text):
+        from unittest.mock import Mock
+        client = Mock()
+        client.request.side_effect = [
+            (200, {"data": [{"id": "openclaw_gateway.fake/e2e-default"}]}),
+            (200, {"choices": [{"message": {"role": "assistant", "content": text}}]}),
+        ]
+        return inst.route_smoke_test(client, basic_ok=True)
+
+    @staticmethod
+    def envelope(answer, *, tool="session_status", result_id="call_1", result="Model: fake/e2e-default"):
+        def event(item):
+            return {"type": "response.output_item.added", "output_index": 1073741824, "item": item}
+
+        call = event({"type": "function_call", "id": "call_1", "name": tool,
+                      "arguments": "{}", "status": "in_progress"})
+        output = event({"type": "function_call_output", "id": "fco_" + result_id, "call_id": result_id,
+                        "output": [{"type": "output_text", "text": result}], "status": "completed"})
+        return "".join(map(str, [call, output, answer]))
+
+    def test_nonstreaming_status_events_precede_exact_final(self):
+        for result in ["Model: fake/e2e-default", "Status's output\n```json\n{\"x\": \"}]\"}\n```"]:
+            self.assertTrue(self.check_response(self.envelope("Model: fake/e2e-default", result=result)))
+
+    def test_never_match_tool_text_progress_or_unpaired_events(self):
+        answer = "Model: fake/e2e-default"
+        for content in [
+            self.envelope(""), self.envelope("Model: other/model"), self.envelope(answer + " · Model: other/model"),
+            self.envelope(answer, tool="read"), self.envelope(answer, result_id="call_2"),
+            self.envelope("Checking the current session.\n" + answer),
+            self.envelope("") + self.envelope(answer),
+            self.envelope("", result="}}Model: fake/e2e-default"),
+            self.envelope(answer).replace("completed", "failed"),
+        ]:
+            self.assertFalse(self.check_response(content))
