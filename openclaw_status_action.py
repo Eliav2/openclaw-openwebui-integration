@@ -205,6 +205,8 @@ UI_TEXT = {
                     "he": "בתור: מחכה שהמשימה הנוכחית תסתיים…"},
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
+    "queue_unconfirmed": {"en": "Delivery of queued text is unconfirmed. Check the conversation before resending.",
+                          "he": "לא התקבל אישור מסירה להודעה שבתור. כדאי לבדוק את השיחה לפני שליחה חוזרת."},
     "steer_pending": {"en": "Sent while the agent works: it reads it at its next step…",
                       "he": "נשלח תוך כדי עבודה, ייקרא בצעד הבא…"},
     "sending_message": {"en": "Sending your message…", "he": "שולח את ההודעה שלך…"},
@@ -966,55 +968,69 @@ async def _owui_upsert_message(chat_id: str, message_id: str, fields: dict):
 
 
 _HOLD_ORIG_ATTR = "_openclaw_queue_user_message"
-# On Open WebUI's subagents module: {Function id: its AUTO_SEND_WHILE_RUNNING getter}.
-_HOLD_SETTINGS_ATTR = "_openclaw_auto_send_by_function"
 # The run settings of each reply's own request (`_remember_reply_run`), newest last.
 _REPLY_RUNS: "collections.OrderedDict[tuple, dict]" = collections.OrderedDict()
 _REPLY_RUNS_MAX = 256
 
 
-def _ensure_no_owui_hold(auto_send=lambda: True) -> None:
-    """Keep Open WebUI from holding a message sent while an OpenClaw reply
-    runs (ELI-509). From 0.13.4 main.py holds it under the running reply
-    (subagents.queue_user_message) until that reply's request ends with it
-    done; the Pipe steers it into the run itself, in order, as before 0.13.4.
-    With `auto_send()` false (AUTO_SEND_WHILE_RUNNING off) it is held, as
-    Open WebUI's queue held it up to 0.13.3: sent when the reply ends or on
-    Send now (`_answer_held_on_send_now`).
+_QUEUE_CONTRACT = {
+    "queue_user_message": ("request", "chat_id", "user", "user_message", "parent_id"),
+    "get_queued_messages": ("chat_id", "user_id", "reply_id"),
+    "insert_queued_turn": ("chat_id", "user", "reply_id", "queued", "assistant_meta"),
+}
 
-    One wrapper serves every OpenClaw Function: each load registers its own
-    Function id's setting, and a reply is decided by the Function its model
-    id names (`<function>.<model>`), so two installs never use each other's
-    valve. Other models' replies are held as Open WebUI holds them. No-op
-    before 0.13.4."""
+
+def _queue_compatible(mod):
+    import inspect
+    for name, expected in _QUEUE_CONTRACT.items():
+        func = getattr(mod, name, None)
+        if not inspect.iscoroutinefunction(func):
+            return False
+        params = inspect.signature(func).parameters
+        if tuple(params) != expected or any(
+                p.kind != inspect.Parameter.POSITIONAL_OR_KEYWORD or p.default is not inspect.Parameter.empty
+                for p in params.values()):
+            return False
+    return True
+
+
+def _install_queue_listener():
+    """One post-commit notification per saved queue item. No network or DB work in the hook."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
             import open_webui.utils.subagents as mod
-        except Exception:
-            return
-    if getattr(mod, "queue_user_message", None) is None:
-        return  # Open WebUI before 0.13.4
-    settings = getattr(mod, _HOLD_SETTINGS_ATTR, None)
-    if settings is None:
-        settings = {}
-        setattr(mod, _HOLD_SETTINGS_ATTR, settings)
-    settings[_composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")] = auto_send
-    if getattr(mod.queue_user_message, "_openclaw_module", None) == __name__:
-        return
-    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or mod.queue_user_message
+        except ImportError:
+            return None
+    if getattr(getattr(mod, "queue_user_message", None), "_oc_queue_listeners", None) is not None:
+        return mod.queue_user_message._oc_queue_listeners
+    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or getattr(mod, "queue_user_message", None)
+    if not _queue_compatible_orig(mod, orig):
+        pipe_log("OWUI queue contract changed; automatic steering disabled")
+        return None
+    listeners = {}
 
-    async def queue_user_message(request, chat_id, user, user_message, parent_id, *args, **kwargs):
-        from open_webui.models.chats import Chats
-        reply = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
-        owner = getattr(mod, _HOLD_SETTINGS_ATTR, {}).get(str(reply.get("model") or "").split(".", 1)[0])
-        if owner is not None and owner():
-            return False
-        return await orig(request, chat_id, user, user_message, parent_id, *args, **kwargs)
+    @functools.wraps(orig)
+    async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        saved = await orig(request, chat_id, user, user_message, parent_id)
+        if saved:
+            notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
+            if notify:
+                notify()
+        return saved
 
-    queue_user_message._openclaw_module = __name__
+    queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
+    return listeners
+
+
+def _queue_compatible_orig(mod, orig):
+    # An in-place reload can still see the previous Function's wrapper.
+    from types import SimpleNamespace
+    return _queue_compatible(SimpleNamespace(queue_user_message=orig,
+        get_queued_messages=getattr(mod, "get_queued_messages", None),
+        insert_queued_turn=getattr(mod, "insert_queued_turn", None)))
 
 
 def _answer_held_messages(chat_id: str, reply_id: str) -> None:
@@ -1023,7 +1039,7 @@ def _answer_held_messages(chat_id: str, reply_id: str) -> None:
     (meta.status "pending", main.py queue_user_message) and is answered when
     the request writing the reply ends with it done. A reply the Pipe saves
     after its request ended (handed over, steered) is done later, so one held
-    before `_ensure_no_owui_hold` ran would wait for good. Before 0.13.4
+    before `_install_queue_listener` ran would wait for good. Before 0.13.4
     nothing is held."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id))
 
@@ -1047,8 +1063,7 @@ def _remember_reply_run(chat_id: str | None, reply_id: str | None, metadata: dic
 
 
 def _answer_held_on_send_now(chat_id: str, reply_id: str) -> None:
-    """Send now on a reply Open WebUI holds messages under (AUTO_SEND_WHILE_RUNNING
-    off, 0.13.4+): its cancel parked the run for the follow-up, and the held
+    """An internal handover parked the run for the follow-up, and the held
     messages are that follow-up. Open WebUI's own Send now only stops the
     reply and answers them once it is done, which a parked run is not."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id, idle=True))
@@ -1841,6 +1856,7 @@ def _is_owner_user(owners: frozenset, user_id, email) -> bool:
 RUN_SEND, RUN_ABORT, RUN_PATCH = "chat.send", "chat.abort", "sessions.patch"
 # chat.send fields the Gateway accepts only from an operator.admin connection.
 # See `_non_owner_send_params`.
+_QUEUE_NOTICE = "owui.queue.saved"
 ADMIN_ONLY_SEND_FIELDS = (
     "systemInputProvenance",
     "systemProvenanceReceipt",
@@ -5066,6 +5082,10 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
+        if pickup is not None:
+            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
@@ -11266,45 +11286,6 @@ def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     return kept, dropped
 
 
-_STEER_MODE = "steer-text"
-_STEER_STATE = "steer-state"
-
-
-_STEER_HISTORY_BATCH = 16
-
-
-def _steer_receipts(message, user):
-    return [{"text": value.get("text"), "status": value.get("status")}
-            for value in ((message.get("meta") or {}).get("openclaw_steers") or {}).values()
-            if isinstance(value, dict) and value.get("owner") == user]
-
-
-async def _steer_state(chat, reply, user, history=None):
-    """Return only this owner's saved queue IDs and delivery records, never an entire transcript."""
-    from open_webui.models.chat_messages import ChatMessages
-    from open_webui.models.chats import Chats
-
-    async with Chats._chat_transaction(chat) as (db, row):
-        if not row or row.user_id != user:
-            return {"status": "error"}
-        prior = [key for key in history[:_STEER_HISTORY_BATCH]
-                 if isinstance(key, str) and key and key != reply] if isinstance(history, list) else []
-        saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, *prior], db=db) or {}
-        parent = saved.get(reply) or {}
-        children = parent.get("childrenIds") or []
-        pending = []
-        if row.current_message_id == reply and parent.get("done") is False and children:
-            rows = await ChatMessages.get_messages_map_by_message_ids(chat, children, db=db)
-            pending = [{"id": key, "text": item["content"]} for key in children
-                       for item in [(rows or {}).get(key) or {}]
-                       if item.get("user_id") == user and item.get("role") == _USER_ROLE
-                       and item.get("parentId") == reply and item.get("meta") == {"status": "pending"}
-                       and not item.get("files") and not item.get("childrenIds")
-                       and isinstance(item.get("content"), str)]
-        return {"status": "ok", "pending": pending, "receipts": _steer_receipts(parent, user),
-                "history": {key: _steer_receipts(saved.get(key) or {}, user) for key in prior}}
-
-
 _OWUI_SESSION_KEY_RE = re.compile(
     r"^agent:[^:]+:openwebui-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.IGNORECASE)
@@ -11434,17 +11415,6 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
-        if mode in (_STEER_MODE, _STEER_STATE):
-            chat, reply = body.get("chat_id"), body.get("id")
-            user = (__user__ or {}).get("id")
-            if all(isinstance(k, str) and k for k in (chat, reply, user)):
-                if mode == _STEER_STATE:
-                    return await _steer_state(chat, reply, user, body.get("historyIds"))
-                renderer = _live_replies().get((chat, reply))
-                handler = getattr(renderer, "steer_text", None)
-                if handler:
-                    return await handler(user, body.get("queuedText"), body.get("pendingId"), body.get("requestId"))
-            return {"status": "error", "detail": "No active reply. Check the queue."}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))

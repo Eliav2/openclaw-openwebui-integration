@@ -31,6 +31,8 @@ UI_TEXT = {
                     "he": "בתור: מחכה שהמשימה הנוכחית תסתיים…"},
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
+    "queue_unconfirmed": {"en": "Delivery of queued text is unconfirmed. Check the conversation before resending.",
+                          "he": "לא התקבל אישור מסירה להודעה שבתור. כדאי לבדוק את השיחה לפני שליחה חוזרת."},
     "steer_pending": {"en": "Sent while the agent works: it reads it at its next step…",
                       "he": "נשלח תוך כדי עבודה, ייקרא בצעד הבא…"},
     "sending_message": {"en": "Sending your message…", "he": "שולח את ההודעה שלך…"},

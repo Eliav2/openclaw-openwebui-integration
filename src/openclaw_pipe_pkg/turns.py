@@ -286,55 +286,69 @@ async def _owui_upsert_message(chat_id: str, message_id: str, fields: dict):
 
 
 _HOLD_ORIG_ATTR = "_openclaw_queue_user_message"
-# On Open WebUI's subagents module: {Function id: its AUTO_SEND_WHILE_RUNNING getter}.
-_HOLD_SETTINGS_ATTR = "_openclaw_auto_send_by_function"
 # The run settings of each reply's own request (`_remember_reply_run`), newest last.
 _REPLY_RUNS: "collections.OrderedDict[tuple, dict]" = collections.OrderedDict()
 _REPLY_RUNS_MAX = 256
 
 
-def _ensure_no_owui_hold(auto_send=lambda: True) -> None:
-    """Keep Open WebUI from holding a message sent while an OpenClaw reply
-    runs (ELI-509). From 0.13.4 main.py holds it under the running reply
-    (subagents.queue_user_message) until that reply's request ends with it
-    done; the Pipe steers it into the run itself, in order, as before 0.13.4.
-    With `auto_send()` false (AUTO_SEND_WHILE_RUNNING off) it is held, as
-    Open WebUI's queue held it up to 0.13.3: sent when the reply ends or on
-    Send now (`_answer_held_on_send_now`).
+_QUEUE_CONTRACT = {
+    "queue_user_message": ("request", "chat_id", "user", "user_message", "parent_id"),
+    "get_queued_messages": ("chat_id", "user_id", "reply_id"),
+    "insert_queued_turn": ("chat_id", "user", "reply_id", "queued", "assistant_meta"),
+}
 
-    One wrapper serves every OpenClaw Function: each load registers its own
-    Function id's setting, and a reply is decided by the Function its model
-    id names (`<function>.<model>`), so two installs never use each other's
-    valve. Other models' replies are held as Open WebUI holds them. No-op
-    before 0.13.4."""
+
+def _queue_compatible(mod):
+    import inspect
+    for name, expected in _QUEUE_CONTRACT.items():
+        func = getattr(mod, name, None)
+        if not inspect.iscoroutinefunction(func):
+            return False
+        params = inspect.signature(func).parameters
+        if tuple(params) != expected or any(
+                p.kind != inspect.Parameter.POSITIONAL_OR_KEYWORD or p.default is not inspect.Parameter.empty
+                for p in params.values()):
+            return False
+    return True
+
+
+def _install_queue_listener():
+    """One post-commit notification per saved queue item. No network or DB work in the hook."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
             import open_webui.utils.subagents as mod
-        except Exception:
-            return
-    if getattr(mod, "queue_user_message", None) is None:
-        return  # Open WebUI before 0.13.4
-    settings = getattr(mod, _HOLD_SETTINGS_ATTR, None)
-    if settings is None:
-        settings = {}
-        setattr(mod, _HOLD_SETTINGS_ATTR, settings)
-    settings[_composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")] = auto_send
-    if getattr(mod.queue_user_message, "_openclaw_module", None) == __name__:
-        return
-    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or mod.queue_user_message
+        except ImportError:
+            return None
+    if getattr(getattr(mod, "queue_user_message", None), "_oc_queue_listeners", None) is not None:
+        return mod.queue_user_message._oc_queue_listeners
+    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or getattr(mod, "queue_user_message", None)
+    if not _queue_compatible_orig(mod, orig):
+        pipe_log("OWUI queue contract changed; automatic steering disabled")
+        return None
+    listeners = {}
 
-    async def queue_user_message(request, chat_id, user, user_message, parent_id, *args, **kwargs):
-        from open_webui.models.chats import Chats
-        reply = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
-        owner = getattr(mod, _HOLD_SETTINGS_ATTR, {}).get(str(reply.get("model") or "").split(".", 1)[0])
-        if owner is not None and owner():
-            return False
-        return await orig(request, chat_id, user, user_message, parent_id, *args, **kwargs)
+    @functools.wraps(orig)
+    async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        saved = await orig(request, chat_id, user, user_message, parent_id)
+        if saved:
+            notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
+            if notify:
+                notify()
+        return saved
 
-    queue_user_message._openclaw_module = __name__
+    queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
+    return listeners
+
+
+def _queue_compatible_orig(mod, orig):
+    # An in-place reload can still see the previous Function's wrapper.
+    from types import SimpleNamespace
+    return _queue_compatible(SimpleNamespace(queue_user_message=orig,
+        get_queued_messages=getattr(mod, "get_queued_messages", None),
+        insert_queued_turn=getattr(mod, "insert_queued_turn", None)))
 
 
 def _answer_held_messages(chat_id: str, reply_id: str) -> None:
@@ -343,7 +357,7 @@ def _answer_held_messages(chat_id: str, reply_id: str) -> None:
     (meta.status "pending", main.py queue_user_message) and is answered when
     the request writing the reply ends with it done. A reply the Pipe saves
     after its request ended (handed over, steered) is done later, so one held
-    before `_ensure_no_owui_hold` ran would wait for good. Before 0.13.4
+    before `_install_queue_listener` ran would wait for good. Before 0.13.4
     nothing is held."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id))
 
@@ -367,8 +381,7 @@ def _remember_reply_run(chat_id: str | None, reply_id: str | None, metadata: dic
 
 
 def _answer_held_on_send_now(chat_id: str, reply_id: str) -> None:
-    """Send now on a reply Open WebUI holds messages under (AUTO_SEND_WHILE_RUNNING
-    off, 0.13.4+): its cancel parked the run for the follow-up, and the held
+    """An internal handover parked the run for the follow-up, and the held
     messages are that follow-up. Open WebUI's own Send now only stops the
     reply and answers them once it is done, which a parked run is not."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id, idle=True))

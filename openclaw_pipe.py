@@ -211,6 +211,8 @@ UI_TEXT = {
                     "he": "בתור: מחכה שהמשימה הנוכחית תסתיים…"},
     "continuing": {"en": "Continuing the current task; your message is next…",
                    "he": "מסיים משימה קודמת, ההודעה שלך הבאה…"},
+    "queue_unconfirmed": {"en": "Delivery of queued text is unconfirmed. Check the conversation before resending.",
+                          "he": "לא התקבל אישור מסירה להודעה שבתור. כדאי לבדוק את השיחה לפני שליחה חוזרת."},
     "steer_pending": {"en": "Sent while the agent works: it reads it at its next step…",
                       "he": "נשלח תוך כדי עבודה, ייקרא בצעד הבא…"},
     "sending_message": {"en": "Sending your message…", "he": "שולח את ההודעה שלך…"},
@@ -972,55 +974,69 @@ async def _owui_upsert_message(chat_id: str, message_id: str, fields: dict):
 
 
 _HOLD_ORIG_ATTR = "_openclaw_queue_user_message"
-# On Open WebUI's subagents module: {Function id: its AUTO_SEND_WHILE_RUNNING getter}.
-_HOLD_SETTINGS_ATTR = "_openclaw_auto_send_by_function"
 # The run settings of each reply's own request (`_remember_reply_run`), newest last.
 _REPLY_RUNS: "collections.OrderedDict[tuple, dict]" = collections.OrderedDict()
 _REPLY_RUNS_MAX = 256
 
 
-def _ensure_no_owui_hold(auto_send=lambda: True) -> None:
-    """Keep Open WebUI from holding a message sent while an OpenClaw reply
-    runs (ELI-509). From 0.13.4 main.py holds it under the running reply
-    (subagents.queue_user_message) until that reply's request ends with it
-    done; the Pipe steers it into the run itself, in order, as before 0.13.4.
-    With `auto_send()` false (AUTO_SEND_WHILE_RUNNING off) it is held, as
-    Open WebUI's queue held it up to 0.13.3: sent when the reply ends or on
-    Send now (`_answer_held_on_send_now`).
+_QUEUE_CONTRACT = {
+    "queue_user_message": ("request", "chat_id", "user", "user_message", "parent_id"),
+    "get_queued_messages": ("chat_id", "user_id", "reply_id"),
+    "insert_queued_turn": ("chat_id", "user", "reply_id", "queued", "assistant_meta"),
+}
 
-    One wrapper serves every OpenClaw Function: each load registers its own
-    Function id's setting, and a reply is decided by the Function its model
-    id names (`<function>.<model>`), so two installs never use each other's
-    valve. Other models' replies are held as Open WebUI holds them. No-op
-    before 0.13.4."""
+
+def _queue_compatible(mod):
+    import inspect
+    for name, expected in _QUEUE_CONTRACT.items():
+        func = getattr(mod, name, None)
+        if not inspect.iscoroutinefunction(func):
+            return False
+        params = inspect.signature(func).parameters
+        if tuple(params) != expected or any(
+                p.kind != inspect.Parameter.POSITIONAL_OR_KEYWORD or p.default is not inspect.Parameter.empty
+                for p in params.values()):
+            return False
+    return True
+
+
+def _install_queue_listener():
+    """One post-commit notification per saved queue item. No network or DB work in the hook."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
             import open_webui.utils.subagents as mod
-        except Exception:
-            return
-    if getattr(mod, "queue_user_message", None) is None:
-        return  # Open WebUI before 0.13.4
-    settings = getattr(mod, _HOLD_SETTINGS_ATTR, None)
-    if settings is None:
-        settings = {}
-        setattr(mod, _HOLD_SETTINGS_ATTR, settings)
-    settings[_composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")] = auto_send
-    if getattr(mod.queue_user_message, "_openclaw_module", None) == __name__:
-        return
-    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or mod.queue_user_message
+        except ImportError:
+            return None
+    if getattr(getattr(mod, "queue_user_message", None), "_oc_queue_listeners", None) is not None:
+        return mod.queue_user_message._oc_queue_listeners
+    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or getattr(mod, "queue_user_message", None)
+    if not _queue_compatible_orig(mod, orig):
+        pipe_log("OWUI queue contract changed; automatic steering disabled")
+        return None
+    listeners = {}
 
-    async def queue_user_message(request, chat_id, user, user_message, parent_id, *args, **kwargs):
-        from open_webui.models.chats import Chats
-        reply = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
-        owner = getattr(mod, _HOLD_SETTINGS_ATTR, {}).get(str(reply.get("model") or "").split(".", 1)[0])
-        if owner is not None and owner():
-            return False
-        return await orig(request, chat_id, user, user_message, parent_id, *args, **kwargs)
+    @functools.wraps(orig)
+    async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        saved = await orig(request, chat_id, user, user_message, parent_id)
+        if saved:
+            notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
+            if notify:
+                notify()
+        return saved
 
-    queue_user_message._openclaw_module = __name__
+    queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
+    return listeners
+
+
+def _queue_compatible_orig(mod, orig):
+    # An in-place reload can still see the previous Function's wrapper.
+    from types import SimpleNamespace
+    return _queue_compatible(SimpleNamespace(queue_user_message=orig,
+        get_queued_messages=getattr(mod, "get_queued_messages", None),
+        insert_queued_turn=getattr(mod, "insert_queued_turn", None)))
 
 
 def _answer_held_messages(chat_id: str, reply_id: str) -> None:
@@ -1029,7 +1045,7 @@ def _answer_held_messages(chat_id: str, reply_id: str) -> None:
     (meta.status "pending", main.py queue_user_message) and is answered when
     the request writing the reply ends with it done. A reply the Pipe saves
     after its request ended (handed over, steered) is done later, so one held
-    before `_ensure_no_owui_hold` ran would wait for good. Before 0.13.4
+    before `_install_queue_listener` ran would wait for good. Before 0.13.4
     nothing is held."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id))
 
@@ -1053,8 +1069,7 @@ def _remember_reply_run(chat_id: str | None, reply_id: str | None, metadata: dic
 
 
 def _answer_held_on_send_now(chat_id: str, reply_id: str) -> None:
-    """Send now on a reply Open WebUI holds messages under (AUTO_SEND_WHILE_RUNNING
-    off, 0.13.4+): its cancel parked the run for the follow-up, and the held
+    """An internal handover parked the run for the follow-up, and the held
     messages are that follow-up. Open WebUI's own Send now only stops the
     reply and answers them once it is done, which a parked run is not."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id, idle=True))
@@ -3861,9 +3876,7 @@ class _ComposerWatcher:
                 return (await db.execute(
                     select(ChatMessage.role, ChatMessage.parent_id, ChatMessage.model_id)
                     .where(ChatMessage.id == f"{chat_id}-{message_id}"))).first()
-            head = await _composer_chat_head(row[0], row[1], message)
-            head["reply_id"] = row[1]
-            return head
+            return await _composer_chat_head(row[0], row[1], message)
 
     @staticmethod
     async def _call_sid(sid, payload) -> bool:
@@ -3958,12 +3971,8 @@ class _ComposerWatcher:
         message_id = head["message_id"]
         if not message_id:
             return "skip"
-        # The intent and auto-send hooks ride along: a tab opened after a turn
-        # writer started must still answer its cancel query (ELI-100 case 8).
-        code = (_page_hooks_js(chat_id, _auto_send_on(self.valves_getter()))
-                + await _paired_steer_hook(chat_id, head.get("reply_id"), model, sid)
-                + _render_composer_button_js(session_id=sid, model_prefixes=prefixes, chat_id=chat_id,
-                                             chat_model=model))
+        code = _render_composer_button_js(session_id=sid, model_prefixes=prefixes, chat_id=chat_id,
+                                          chat_model=model)
         acked = await self._call_sid(sid, {
             "chat_id": chat_id,
             "message_id": message_id,
@@ -5522,6 +5531,7 @@ def _is_owner_user(owners: frozenset, user_id, email) -> bool:
 RUN_SEND, RUN_ABORT, RUN_PATCH = "chat.send", "chat.abort", "sessions.patch"
 # chat.send fields the Gateway accepts only from an operator.admin connection.
 # See `_non_owner_send_params`.
+_QUEUE_NOTICE = "owui.queue.saved"
 ADMIN_ONLY_SEND_FIELDS = (
     "systemInputProvenance",
     "systemProvenanceReceipt",
@@ -8747,6 +8757,10 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
+        if pickup is not None:
+            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
@@ -12334,92 +12348,9 @@ def _end_unsent_replies(conn: "_GatewayConnection", refs: list, *, sent: bool,
         spawn_background(_close_unsent_reply(conn, ref, note))
 
 
-# Open WebUI cancels identically for Stop and Send now (both call
-# stopTasksByChatId), so only the page can tell them apart. This hook records
-# per chat which one the user pressed. Labels are localized, so a non-English
-# UI falls back to the timer.
-_INTENT_HOOK_JS = r"""
-if (!window.__ocIntentHook) {
-  window.__ocIntentHook = true;
-  window.__ocIntents = {};
-  const chat = () => (location.pathname.match(/\/c\/([^/?#]+)/) || [])[1] || null;
-  const mark = (kind) => { const c = chat(); if (c) window.__ocIntents[c] = { kind, t: Date.now() }; };
-  // The Stop button's aria-label is translated; its icon is not (R15).
-  const STOP_ICON = 'M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75';
-  const isStop = (b) => b.getAttribute('aria-label') === 'Stop' || b.id === 'stop-response-button'
-    || [...b.querySelectorAll('svg path')].some((p) => (p.getAttribute('d') || '').startsWith(STOP_ICON));
-  const running = () => [...document.querySelectorAll('button')].some(isStop);
-  document.addEventListener('click', (e) => {
-    const b = e.target && e.target.closest ? e.target.closest('button') : null;
-    if (!b) return;
-    // Send now needs no mark: an unknown intent already keeps writing.
-    if (b.getAttribute('aria-label') === 'Send now') mark('send_now');
-    else if (isStop(b)) mark('stop');
-  }, true);
-  document.addEventListener('keydown', (e) => {
-    if (!running()) return;
-    if (e.key === 'Escape') { mark('stop'); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target && e.target.closest
-        && e.target.closest('#chat-input')) mark('send_now');
-  }, true);
-  // One click answers every task it cancelled (ELI-198), so a query does not
-  // clear it: a new message, sent with nothing running, does.
-  document.addEventListener('submit', (e) => {
-    const f = e.target;
-    const input = document.querySelector('#chat-input');
-    if (running() || !f || !input || !f.contains(input)) return;
-    const c = chat();
-    if (c) delete window.__ocIntents[c];
-  }, true);
-}
-return true;
-"""
-
-
-# Up to 0.13.3 Open WebUI queues a message sent mid-reply in the browser only
-# (from 0.13.4 only where `_owui_sends_mid_run` is false). With
-# AUTO_SEND_WHILE_RUNNING on, this hook clicks Send now as soon as one
-# appears, marked as Send now so the run is kept. The button is found by its
-# untranslated icon. One click at a time: Open WebUI ignores a Send now while
-# it is still submitting the previous one.
-_AUTO_SEND_HOOK_JS = r"""
-if (!window.__ocAutoSendHook) {
-  window.__ocAutoSendHook = true;
-  window.__ocAutoSend = window.__ocAutoSend || {};
-  const SEND_NOW_ICON = 'M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18';
-  const chat = () => (location.pathname.match(/\/c\/([^/?#]+)/) || [])[1] || null;
-  const lastUser = () => {
-    const all = document.querySelectorAll('.user-message[id^="message-"]');
-    return all.length ? all[all.length - 1].id : null;
-  };
-  let inFlight = null;
-  const sendQueued = () => {
-    const c = chat();
-    if (!c || !window.__ocAutoSend[c]) return;
-    if (inFlight && inFlight.chat === c && inFlight.lastUser === lastUser()) return;
-    inFlight = null;
-    const path = document.querySelector(`button:not([disabled]) path[d="${SEND_NOW_ICON}"]`);
-    const b = path && path.closest('button');
-    if (!b) return;
-    inFlight = { chat: c, lastUser: lastUser() };
-    window.__ocIntents = window.__ocIntents || {};
-    window.__ocIntents[c] = { kind: 'send_now', t: Date.now() };
-    b.click();
-  };
-  new MutationObserver(sendQueued).observe(document.body, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
-  window.__ocAutoSendScan = sendQueued;
-}
-"""
-
-
 def _owui_sends_mid_run(chat_id: str | None) -> bool:
     """Whether Open WebUI sends a message typed while `chat_id`'s reply runs
-    straight away (ELI-509): from 0.13.4 a saved chat's goes to the backend
-    (Chat.svelte usesBackendQueue), which would hold it for the running reply
-    (`_ensure_no_owui_hold`). Its item in the queue above the composer is the
-    browser's guess until the send answers, and its Send now is a Stop
-    (sendQueuedMessageNow), so the auto-send hook must leave it alone."""
+    straight away to its backend queue (saved chats from 0.13.4)."""
     if not chat_id:
         return False
     try:
@@ -12447,265 +12378,6 @@ async def _sent_from_a_page(metadata: dict | None, user_id: str | None) -> bool:
         return owner == user_id
     except Exception:
         return False
-
-
-_STEER_HOOK_JS = r"""
-if (!window.__ocStockSteer) {
-  const targets = new Map(), bindings = new WeakMap(), busy = new WeakSet();
-  const unsupported = new WeakSet(), readHistory = new WeakSet();
-  const historyBatch = 16;
-  const arrow = 'path[d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"]';
-  const rowSelector = 'div.flex.items-center.gap-2.px-2';
-  const chatId = () => (location.pathname.match(/^\/c\/([^/?#]+)/) || [])[1];
-  function active() {
-    const target = targets.get(chatId());
-    if (!target) return;
-    const pane = [...document.querySelectorAll('[data-chat-id]')].find(e =>
-      e.getAttribute('data-chat-id') === target.chat_id && e.getClientRects().length);
-    const root = pane || document.getElementById('messages-container') || document;
-    const replies = root.querySelectorAll('.chat-assistant');
-    const last = replies.length && replies[replies.length - 1].closest('[id^="message-"]');
-    const current = last && last.id === 'message-' + target.id;
-    return {target,root,last,current,replies};
-  }
-  async function post(target, data, detectSupport = false) {
-    const {actionId,...context} = target;
-    const headers = {'Content-Type':'application/json'};
-    const token = localStorage.getItem('token');
-    if (token) headers.Authorization = 'Bearer ' + token;
-    const response = await fetch('/api/chat/actions/' + actionId, {
-      method:'POST', headers, credentials:'same-origin',
-      body:JSON.stringify({...context,...data})
-    });
-    if (!response.ok) {
-      if (detectSupport && [400,403,404].includes(response.status)) unsupported.add(target);
-      throw new Error('Check delivery before resending.');
-    }
-    const result = await response.json();
-    if (result.status !== 'ok') throw new Error(result.detail || 'Check the queue.');
-    return result;
-  }
-  function note(row, text) {
-    let el = row.querySelector('[data-oc-steer-note]');
-    if (!el) {
-      el = document.createElement('span');
-      el.dataset.ocSteerNote = '1';
-      el.setAttribute('role','status');
-      row.appendChild(el);
-    }
-    el.textContent = text;
-  }
-  function render(last, receipts) {
-    if (!receipts.length) return;
-    let el = last.querySelector('[data-oc-steer-receipts]');
-    if (!el) {
-      el = document.createElement('div');
-      el.dataset.ocSteerReceipts = '1';
-      el.className = 'text-xs whitespace-pre-wrap break-words';
-      last.appendChild(el);
-    }
-    const lines = receipts.map(r => (r.status === 'steered' ? 'Steer sent' :
-      r.status === 'not_sent' ? 'Steer not sent' : 'Steer unconfirmed — check before resending') +
-      ': ' + r.text);
-    const text = lines.join('\n');
-    if (el.textContent !== text) el.textContent = text;
-  }
-  let serial = 0;
-  async function refresh(confirmOnly = false) {
-    const page = active();
-    if (!page) return;
-    const {target,last,current,replies} = page, ticket = ++serial;
-    const previous = confirmOnly ? [] : [...replies].map(e => e.closest('[id^="message-"]'))
-      .filter(e => e && (!current || e !== last) && !readHistory.has(e));
-    const key = e => e.id.slice('message-'.length);
-    // Bind the keyed Svelte row once. Never resolve an old click by text again.
-    const rows = [...document.querySelectorAll(arrow)].map(path => path.closest(rowSelector))
-      .filter(row => row && row.getClientRects().length && row.querySelector('p.truncate'));
-    let data;
-    for (let start = 0; start === 0 || start < previous.length; start += historyBatch) {
-      const batch = previous.slice(start,start + historyBatch);
-      const snapshot = await post(target, {mode:'steer-state',historyIds:batch.map(key)}, !confirmOnly);
-      if (ticket !== serial || active()?.target !== target) return;
-      unsupported.delete(target);
-      for (const el of batch) {
-        if (!el.isConnected) continue;
-        render(el, snapshot.history?.[key(el)] || (key(el) === target.id ? snapshot.receipts : []));
-        readHistory.add(el);
-      }
-      if (!data) data = snapshot;
-    }
-    if (!current || !last.isConnected || !active()?.current) return;
-    render(last, data.receipts);
-    for (const row of rows) {
-      if (bindings.has(row) || !row.isConnected || !eligible(row)) continue;
-      const text = row.querySelector('p.truncate')?.textContent;
-      const matches = data.pending.filter(m => m.text === text);
-      if (matches.length !== 1 || rows.filter(r => r.querySelector('p.truncate')?.textContent === text).length !== 1) continue;
-      row.dataset.ocSteerReady = matches[0].id;
-      bindings.set(row, {pendingId:matches[0].id, queuedText:text, reply:target.id, chat:target.chat_id,
-        requestId:crypto.randomUUID()});
-    }
-  }
-  function eligible(row) {
-    const text = row.querySelector('p.truncate')?.textContent?.trim();
-    // QueuedMessageItem puts thumbnails and document pills in the first
-    // child of the content column; a plain text row starts with the label.
-    return !!text && !text.startsWith('/') &&
-      !row.querySelector(':scope > .flex-1 > div.flex.items-center.gap-1.shrink-0');
-  }
-  async function click(e) {
-    const b = e.target?.closest?.('button');
-    if (!b || !b.querySelector(arrow)) return;
-    const row = b.closest(rowSelector), page = active();
-    const bound = row && bindings.get(row);
-    if (!row || (!page && !bound)) return;
-    if (!bound && (!page.current || unsupported.has(page.target) || !eligible(row))) return;
-    if (bound && (!page?.current || !eligible(row) || bound.reply !== page.target.id || bound.chat !== page.target.chat_id)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      note(row,'Reply changed. Check the queue.');
-      return;
-    }
-    const {target} = page;
-    const pane = b.closest('[data-chat-id]');
-    if (pane && pane.getAttribute('data-chat-id') !== target.chat_id) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (b.disabled || busy.has(row)) return;
-    busy.add(row);
-    const binding = bindings.get(row);
-    if (!binding || binding.reply !== target.id || binding.chat !== target.chat_id ||
-        binding.queuedText !== row.querySelector('p.truncate')?.textContent) {
-      // Confirmation is one read, not a delivery. A failed lookup must
-      // neither retry nor turn the next click into a native chat cancel.
-      try {
-        note(row,'Not sent. Wait for confirmation or edit duplicate text.');
-        await refresh(true);
-      } catch (err) {
-        note(row, String(err.message || err));
-      } finally {
-        busy.delete(row);
-      }
-      return;
-    }
-    try {
-      note(row,'Waiting for the running reply…');
-      const {pendingId,queuedText,requestId} = binding;
-      await post(target, {mode:'steer-text',pendingId,queuedText,requestId});
-      note(row,'Sent');
-    } catch (err) {
-      note(row, String(err.message || err));
-    } finally {
-      refresh().catch(() => {});
-    }
-  }
-  let timer;
-  function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(() => refresh().catch(() => {}), 80);
-  }
-  new MutationObserver(records => {
-    if (records.some(record => [...record.addedNodes,...record.removedNodes].some(n =>
-      n.nodeType === 1 && (n.matches(arrow) || n.querySelector(arrow) || n.matches('.chat-assistant') || n.querySelector('.chat-assistant'))))) schedule();
-  }).observe(document.body,{childList:true,subtree:true});
-  document.addEventListener('click',click,true);
-  window.__ocStockSteer = target => {targets.set(target.chat_id,target);schedule();};
-}
-"""
-
-
-_STEER_ACTION_MARKER = "steer-state"
-
-
-async def _paired_steer_hook(chat_id, reply_id, model, session_id):
-    """Do not take over a Pipe-only installation's native queue arrow."""
-    if not reply_id or not _owui_sends_mid_run(chat_id):
-        return ""
-    try:
-        from open_webui.models.functions import Functions
-        action = await Functions.get_function_by_id(_COMPOSER_ACTION_ID)
-        if not action or not action.is_active or _STEER_ACTION_MARKER not in action.content:
-            return ""
-    except Exception:
-        return ""
-    return _steer_hook(chat_id, reply_id, model, session_id)
-
-
-def _steer_hook(chat_id, reply_id, model, session_id):
-    if not (chat_id and reply_id and model and session_id and _owui_sends_mid_run(chat_id)):
-        return ""
-    target = dict(actionId=_COMPOSER_ACTION_ID, chat_id=chat_id, id=reply_id,
-                  model=model, session_id=session_id)
-    return _STEER_HOOK_JS + "\nwindow.__ocStockSteer(" + json.dumps(target) + ");"
-
-
-def _page_hooks_js(chat_id: str | None, auto_send: bool) -> str:
-    """The intent and auto-send page hooks, with this chat's setting."""
-    code = "(function () {" + _INTENT_HOOK_JS + "})();\n(function () {" + _AUTO_SEND_HOOK_JS + "})();\n"
-    auto_send = auto_send and not _owui_sends_mid_run(chat_id)
-    if chat_id:
-        code += ("window.__ocAutoSend[" + json.dumps(chat_id) + "] = " + ("true" if auto_send else "false")
-                 + ";\nwindow.__ocAutoSendScan();\n")
-    return code
-
-
-def _auto_send_on(valves) -> bool:
-    return bool(getattr(valves, "AUTO_SEND_WHILE_RUNNING", False))
-
-
-def _intent_query_js(chat_id: str) -> str:
-    """Read the page's recorded intent. The record is not cleared: one Stop
-    cancels every task of the chat and each asks (ELI-198). "none": hook but
-    no click; null: no hook."""
-    return (
-        "const c = " + json.dumps(chat_id) + ";"
-        "const all = window.__ocIntents;"
-        "if (!all) return null;"
-        "const i = all[c];"
-        "return (i && Date.now() - i.t < 60000) ? i.kind : 'none';"
-    )
-
-
-# RPC bound for a tab that never answers (ELI-95).
-_INTENT_QUERY_TIMEOUT_S = 3.0
-
-
-def _intent_answer(resp) -> str | None:
-    if isinstance(resp, str):
-        return resp.strip() or None
-    if isinstance(resp, dict) and "error" not in resp:
-        for key in ("value", "result", "text"):
-            if isinstance(resp.get(key), str):
-                return resp[key].strip() or None
-    return None
-
-
-async def _page_cancel_intent(user_id: str, chat_id: str, message_id: str) -> str | None:
-    """Which button cancelled the writer's task: "stop", "send_now" or None.
-    Asks every tab showing the chat; a Stop anywhere wins."""
-    try:
-        from open_webui.socket import main as socket_main
-    except Exception:
-        return None
-    pool = getattr(socket_main, "SESSION_POOL", None) or {}
-    sids = [sid for sid, sess in list(pool.items())
-            if isinstance(sess, dict) and sess.get("id") == user_id
-            and chat_id in (_session_chat_ids(sess) or [])]
-    answers = set()
-    for sid in sids:
-        try:
-            resp = await socket_main.sio.call("events", {
-                "chat_id": chat_id, "message_id": message_id,
-                "data": {"type": "execute", "data": {"code": _intent_query_js(chat_id)}},
-            }, to=sid, timeout=_INTENT_QUERY_TIMEOUT_S)
-        except Exception as ex:
-            pipe_log(f"  turn writer: intent query to {sid[:8]}... failed: {ex!r}")
-            continue
-        answers.add(_intent_answer(resp))
-    for kind in ("stop", "send_now"):
-        if kind in answers:
-            return kind
-    return None
 
 
 class _TurnWriter:
@@ -12848,12 +12520,6 @@ class _TurnWriter:
             meta[OPENCLAW_CRON_META] = cron_execution_id(self.cron_run["job"], self.cron_run["start"])
         await _set_turn_meta(self.chat_id, self.message_id, meta)
         self.opened = True
-        try:
-            # Case 8: lets a cancel ask the page Stop or Send now. Idempotent.
-            await (await self._emitter())({"type": "execute", "data": {
-                "code": _page_hooks_js(self.chat_id, _auto_send_on(self.conn._valves()))}})
-        except Exception as ex:
-            pipe_log(f"  turn writer: intent hook install failed: {ex!r}")
         pipe_log(f"  turn writer: opened {self.message_id[:8]}... ({claim['how']}) for run "
                  f"{self.run_id[:24]}... in chat {self.chat_id[:8]}...")
         return True
@@ -13948,12 +13614,8 @@ class _TurnWriter:
         return not missing
 
     async def _stopped(self) -> None:
-        """The task was cancelled; ask the page which button (case 8). Only a
-        Stop aborts and finalizes; otherwise keep writing (case 7)."""
-        intent = await _page_cancel_intent(self.user_id, self.chat_id, self.message_id)
-        pipe_log(f"  turn writer: task of {self.message_id[:8]}... cancelled, page intent "
-                 f"{intent or 'unknown'}")
-        if intent != "stop" or self.closed:
+        """OWUI Stop and Send now are both native task cancellations."""
+        if self.closed:
             return
         # An agent-started run first, by its id: on 2026.10.5 chat.abort says
         # `aborted` but stops only the running command.
@@ -19815,10 +19477,9 @@ def _thinking_rejection_retry_body(body, recovered, resolved_thinking):
 # Nothing signals that: a socket drop reconnects with a new sid while the
 # page and its queued message survive (ELI-95).
 _SEND_NOW_HOLD_S = 120.0
-# The page's answer for a Send now (`_intent_query_js`); a handover's cancel counts as one.
+# Internal handover only, never inferred from browser input.
 CANCEL_SEND_NOW = "send_now"
-_STEER_ASSISTANT, _STEER_TOOL = "assistant", "tool"
-_STEER_KEY_MAX = 128
+_STEER_ASSISTANT = "assistant"
 _STEER_PROBE_SECONDS = 8
 
 # The agent stream a Codex-runtime run reports its items on, images included.
@@ -19847,30 +19508,13 @@ async def _current_load(pipe, request):
     return current
 
 
-def _pipe_auto_send() -> bool:
-    """AUTO_SEND_WHILE_RUNNING of the live Pipe."""
-    return _auto_send_on(getattr(Pipe._instance, "valves", None))
-
-
 async def _settle_cancel_intent(conn, session_key, run_id, chat_id, event_call,
                                 message_id=None, task_id=None):
-    """Ask the page whether the cancel was Stop or Send now and settle the
-    parked turn. A Stop also marks the reply stopped."""
-    intent = None
+    """Only an explicit internal handover is not a native cancel."""
+    # A non-OWUI stream with no request id and no page keeps the API disconnect policy.
+    intent = "stop" if task_id or event_call else None
     if conn.take_handover_cancel(session_key, task_id):
-        # Stopped by a message sent while it ran (`_hand_over_running_reply`).
         intent = CANCEL_SEND_NOW
-    elif event_call and chat_id:
-        try:
-            resp = await asyncio.wait_for(
-                event_call({"type": "execute",
-                            "data": {"code": _intent_query_js(chat_id)}}),
-                timeout=_INTENT_QUERY_TIMEOUT_S,
-            )
-            intent = _normalize_event_call_response(resp) or None
-        except (Exception, asyncio.CancelledError) as ex:
-            pipe_log(f"  cancel intent query failed: {ex!r}")
-    pipe_log(f"  cancel intent from the page: {intent or 'unknown'}")
     if intent == "stop" and chat_id and message_id:
         # Before the request's own `done: true` save, which follows.
         await _mark_stopped(chat_id, message_id, _owui_request_task(task_id))
@@ -20330,12 +19974,6 @@ class Pipe:
                 "plain Stop with no new message still stops the run after this "
                 "many seconds. 0 stops immediately, as before."
         )
-        AUTO_SEND_WHILE_RUNNING: bool = Field(
-            default=False,
-            description="By default Open WebUI's Enable Message Queue setting decides "
-                "whether a message waits. Turn this on to send queued messages "
-                "immediately to OpenClaw instead of waiting for the current reply."
-        )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",
             description="Open WebUI's own base URL, resolved by the Open WebUI "
@@ -20529,7 +20167,7 @@ class Pipe:
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)
-        _ensure_no_owui_hold(_pipe_auto_send)
+        _install_queue_listener()
         _note_handover_reach()
         models, source = await _discover_models_with_source(self.valves)
 
@@ -20764,7 +20402,7 @@ class Pipe:
         """
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
-            _ensure_no_owui_hold(_pipe_auto_send)
+            _install_queue_listener()
             current = await _current_load(self, __request__)
             if current is not None:
                 pipe_log("Turn admitted by a superseded load of this Function: the current "
@@ -20898,6 +20536,7 @@ class _PipeTurn:
 
     # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
     internal_type: str | None = None
+    queue_output = None
 
     def __init__(self, pipe, body, __event_emitter__, __event_call__, __user__,
                  __metadata__, __request__, __task__, __task_body__,
@@ -20922,6 +20561,8 @@ class _PipeTurn:
         self._send_internal = _send_internal
         self.turn = turn
         self.ended = False
+        self.queue_listener = self.queue_claim = self.queue_output = self.queued_boundary = None
+        self.queue_deferred = False
         self._our_run_id = None
         self.system_note = ""
         self.pending_sent_at = None
@@ -20950,10 +20591,18 @@ class _PipeTurn:
                 for phase in (self.prepare, self.admit, self.consume, self.finish):
                     async with contextlib.aclosing(phase()) as items:
                         async for item in items:
-                            yield item
+                            if self.queue_output is None:
+                                yield item
+                            else:
+                                await self._relay_queue_output(item)
                     if self.ended:
                         return
             finally:
+                if self.queue_output is not None:
+                    try:
+                        await self._save_queue_output()
+                    except Exception as ex:
+                        pipe_log(f"OWUI queue final save failed: {type(ex).__name__}")
                 if getattr(self, "reply_call_registered", False):
                     self.conn.unregister_reply_call(self.session_key, id(self))
                 try:
@@ -20981,159 +20630,244 @@ class _PipeTurn:
                     task.cancel()
             await asyncio.gather(probe, stop, return_exceptions=True)
 
+    def _listen_queue(self):
+        """The reply's event queue serializes catch-up, commits and Stop with all model events."""
+        if (self.channel_id or self.internal_type is not None or not self.owui_origin_user_id
+                or not self.owui_message_id or not self.owui_origin_chat_id
+                or not hasattr(self.queue, "put_control") or not self.__event_emitter__
+                or not self.__user__ or self.__user__.get("id") != self.owui_origin_user_id):
+            return
+        listeners = _install_queue_listener()
+        if listeners is None:
+            return
+        key = (self.owui_origin_chat_id, self.owui_origin_user_id, self.owui_message_id)
+        if key in listeners:
+            return
+        self.queue_listener = listeners, key
+        self.queue_dirty = False
+
+        def notify():
+            if not self.queue_dirty and not self.steer_closed.is_set():
+                self.queue_dirty = True
+                self.queue.put_control({"type": _QUEUE_NOTICE, "reply": key[-1]})
+
+        listeners[key] = notify
+        notify()  # one read after registration closes the save-before-subscribe gap
+
+    def _unlisten_queue(self):
+        if getattr(self, "queue_listener", None):
+            listeners, key = self.queue_listener
+            listeners.pop(key, None)
+            self.queue_listener = None
+
+    def _clear_claim(self):
+        if getattr(self, "queue_claim", None):
+            idem, _, _ = self.queue_claim
+            self.conn._queue_commits.pop((self.session_key, idem), None)
+            self.queue_claim = None
+
     def _close_steering(self):
-        # Python 3.10 has no Task.cancelling(). Mark Stop before parking can yield.
+        self._unlisten_queue()
+        self._clear_claim()
         if hasattr(self, "steer_closed"):
             self.steer_closed.set()
-            self.steer_changed.set()
 
-    async def steer_text(self, user, text, mid, request_id):
-        """Only the saved owner-authored pending leaf supplies the input. Never cancel."""
-        refused = {"status": "error", "detail": "No matching queued text or reply. Check the queue."}
-        if (not user or self.owui_origin_user_id != user or self.channel_id or self.internal_type is not None
-                or not all(isinstance(k, str) and k and len(k) <= _STEER_KEY_MAX for k in (mid, request_id))
-                or not isinstance(text, str) or not text.strip() or text.lstrip().startswith("/")):
-            return refused
+    def _queue_active(self, run):
+        return (self.queue_listener and not self.steer_closed.is_set() and not self.ended
+                and not self.aborted and not self.done and self.our_run_id == run
+                and not getattr(self.steer_task, "cancelling", lambda: False)()
+                and self.conn.live_runs(self.session_key) == {run})
+
+    async def _claim_queue(self, queued, idem, *, restore=False):
+        """Compare and claim the exact persisted leaves under OWUI's own locks. A lost
+        RPC response must not cause OWUI's idle drain to send an input twice."""
         from open_webui.models.chat_messages import ChatMessages
         from open_webui.models.chats import Chats
         from open_webui.utils.subagents import _parent_locks, has_pending_tool_approval
-
-        chat, reply = self.owui_origin_chat_id, self.owui_message_id
-        conn, sk, run = self.conn, self.session_key, self.our_run_id
-        renderer = self.renderer
-
-        def running():
-            return (run and self.our_run_id == run and not self.ended and not self.aborted
-                    and _live_replies().get((chat, reply)) is renderer
-                    and not self.steer_closed.is_set() and not self.steer_task.done()
-                    and not getattr(self.steer_task, "cancelling", lambda: False)()
-                    and conn.live_runs(sk) == {run})
-
-        def busy():
-            shadow = conn._run_renderers.get(f"{sk}:{run}")
-            return renderer._active_tool_names or (shadow and shadow._active_tool_names)
-
-        if not running():
-            return refused
-        lock = _parent_locks.setdefault(chat, asyncio.Lock())
-        async with lock:
+        chat, user, reply = self.queue_listener[1]
+        pending = {"status": "pending"}
+        claimed = {"status": "openclaw_unconfirmed", "request": idem}
+        async with _parent_locks.setdefault(chat, asyncio.Lock()):
             async with Chats._chat_transaction(chat) as (db, row):
                 if not row or row.user_id != user or row.current_message_id != reply:
-                    return refused
-                messages = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, mid], db=db) or {}
-                parent = messages.get(reply) or {}
+                    return False
+                ids = [m["id"] for m in queued]
+                by_id = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, *ids], db=db) or {}
+                parent = by_id.get(reply) or {}
                 if (parent.get("role") != _STEER_ASSISTANT or parent.get("done") is not False
-                        or has_pending_tool_approval(parent.get("output"))):
-                    return refused
-                msg = messages.get(mid) or {}
-                if (msg.get("parentId") != reply or msg.get("id") != mid
-                        or msg.get("role") != _USER_ROLE or msg.get("content") != text):
-                    return refused
-                if (msg.get("user_id") != user or msg.get("files") or msg.get("childrenIds")
-                        or msg.get("model") != parent.get("model") or msg.get("meta") != {"status": "pending"}
-                        or msg.get("id") not in (parent.get("childrenIds") or [])):
-                    return refused
-                if not running():
-                    return refused
-                # Take it out of automatic drain before waiting. Preserve its text
-                # and never retry an uncertain send, including after reload.
-                meta = dict(parent.get("meta") or {})
-                receipts = dict(meta.get("openclaw_steers") or {})
-                if mid in receipts or any(r.get("request") == request_id for r in receipts.values()):
-                    return refused
-                # A crash at any point leaves an honest uncertainty, never an
-                # indefinitely spinning indicator or a queued resend.
-                claim = {"text": text, "status": "unconfirmed", "request": request_id,
-                         "run": run, "owner": user}
-                receipts[mid] = claim.copy()
-                parent["meta"] = {**meta, "openclaw_steers": receipts}
-                parent["childrenIds"] = [k for k in parent["childrenIds"] if k != mid]
-                await ChatMessages.upsert_message(reply, chat, user, parent, db=db)
-                await ChatMessages.delete_message_ids_by_chat_id(chat, {mid}, db=db)
+                        or has_pending_tool_approval(parent.get("output")) or len(set(ids)) != len(ids)):
+                    return False
+                for item in queued:
+                    msg = by_id.get(item["id"]) or {}
+                    if (msg.get("role") != _USER_ROLE or msg.get("id") != item["id"]
+                            or msg.get("parentId") != reply or msg.get("user_id") != user
+                            or msg.get("content") != item["content"] or msg.get("files") or msg.get("childrenIds")
+                            or msg.get("model") != parent.get("model") or item["id"] not in parent.get("childrenIds", [])
+                            or msg.get("meta") != (claimed if restore else pending)):
+                        return False
+                for mid in ids:
+                    await ChatMessages.upsert_message(mid, chat, user, {
+                        **by_id[mid], "meta": pending if restore else claimed}, db=db)
+        return True
 
-        result = {"status": "error", "detail": "Reply changed or stopped. Steer not sent."}
-        outcome = "not_sent"
+    async def _pickup_queue(self):
+        from open_webui.utils.subagents import get_queued_messages
+        if self.queue_claim or not self.queue_listener:
+            return
+        chat, user, reply = self.queue_listener[1]
+        run, conn, sk = self.our_run_id, self.conn, self.session_key
+        queued = await get_queued_messages(chat, user, reply)
+        if not queued or any(
+                not m.get("id") or m.get("user_id") != user or m.get("files")
+                or m.get("meta") != {"status": "pending"} or not isinstance(m.get("content"), str)
+                or not m["content"].strip() or m["content"].lstrip().startswith("/") for m in queued):
+            return
+        if not self._queue_active(run):
+            self.queue_deferred = True
+            return
+        idem = f"owui-steer:{chat}:{queued[0]['id']}"
+        params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),
+                                        thinking=self.resolved_thinking, idempotency_key=idem)
+        params.update(queueMode="steer", suppressCommandInterpretation=True)
 
         async def admit_once():
-            nonlocal outcome, defer
-            if not running():
+            if not self._queue_active(run) or not await self._steer_probe():
                 return False
-            if busy():
-                defer = True
-                return False
-            if not await self._steer_probe() or not running():
-                return False
-            if busy():
-                defer = True
-                return False
-            # A local consumer may outlive its Gateway run. When describe
-            # names targets, only the single captured run is safe to steer.
             if self.gateway_active_run_ids and self.gateway_active_run_ids != [run]:
                 return False
-            async with lock:
-                async with Chats._chat_transaction(chat) as (db, row):
-                    if not row or row.user_id != user or row.current_message_id != reply:
-                        return False
-                    saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, mid], db=db)
-                    current = (saved or {}).get(reply) or {}
-                    receipt = ((current.get("meta") or {}).get("openclaw_steers") or {}).get(mid)
-                    if (receipt != claim or mid in saved or current.get("done") is not False
-                            or current.get("role") != _STEER_ASSISTANT or current.get("model") != msg.get("model")
-                            or has_pending_tool_approval(current.get("output"))):
-                        return False
-            if not running():
+            if not self._queue_active(run) or not await self._claim_queue(queued, idem):
                 return False
-            if busy():
-                defer = True
+            if not self._queue_active(run):
+                await self._claim_queue(queued, idem, restore=True)
                 return False
-            outcome = "unconfirmed"
+            self.queue_claim = idem, run, queued
+            if not hasattr(conn, "_queue_commits"):
+                conn._queue_commits = {}
+            conn._queue_commits[sk, idem] = self.queue
             return True
 
         try:
-            params = self._chat_send_params(message=msg["content"], thinking=self.resolved_thinking,
-                                            idempotency_key=f"owui-steer:{chat}:{mid}")
-            params.update(queueMode="steer", suppressCommandInterpretation=True)
-            while running():
-                if busy():
-                    await self.steer_changed.wait()
-                    self.steer_changed.clear()
-                    continue
-                # Only a pre-send tool race can repeat admission. Drop the send
-                # lock while waiting and revalidate everything after the tool.
-                defer = False
-                async with conn.send_section(sk):
-                    accepted = await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
-                if defer:
-                    continue
-                if accepted is None:
-                    return result
-                outcome = "steered"
-                return {"status": "ok"}
-            return result
+            async with conn.send_section(sk):
+                await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
         except GatewayError as ex:
-            if ex.error.get("retryable") is True:
-                outcome = "not_sent"
-                return {"status": "error", "detail": "Gateway refused Steer. Not sent."}
-            return {"status": "error", "detail": "Check delivery before resending."}
+            if self.queue_claim and ex.error.get("retryable") is True:
+                await self._claim_queue(queued, idem, restore=True)
+                self._clear_claim()
+            pipe_log("OWUI queue: Gateway refused pickup; no automatic steer retry")
         except Exception as ex:
-            pipe_log(f"steer not confirmed: {type(ex).__name__}")
-            return {"status": "error", "detail": "Delivery unconfirmed. Check before resending."}
-        finally:
-            try:
-                async with lock:
-                    async with Chats._chat_transaction(chat) as (db, row):
-                        if row and row.user_id == user:
-                            saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply], db=db)
-                            current = (saved or {}).get(reply) or {}
-                            receipt = ((current.get("meta") or {}).get("openclaw_steers") or {}).get(mid)
-                            if receipt == claim:
-                                receipt["status"] = outcome
-                                await ChatMessages.upsert_message(reply, chat, user, current, db=db)
-                from open_webui.socket.main import sio
-                await sio.emit("events", {"chat_id": chat, "message_id": reply,
-                                          "data": {"type": "chat:reload"}}, room=f"user:{user}")
-            except Exception as ex:
-                pipe_log(f"steer receipt update failed: {type(ex).__name__}")
+            pipe_log(f"OWUI queue: awaiting delivery proof after {type(ex).__name__}")
+
+    async def _queue_boundary(self, msg):
+        """Only a committed user event naming the exact host run proves a steer.
+        Keep the original HTTP task (including native cancellation); the new
+        assistant gets the rest via OWUI's emitter, like a kept-message replay."""
+        if not self.queue_claim:
+            return
+        idem, run, queued = self.queue_claim
+        if msg.get("idem") != idem or msg.get("into") != run or self.our_run_id != run:
+            return
+        from open_webui.models.users import Users
+        from open_webui.utils.subagents import insert_queued_turn
+        chat, uid, reply = self.queue_listener[1]
+        user = await Users.get_user_by_id(uid)
+        if not user or user.id != uid or not await self._claimed_here(chat, uid, reply, queued, idem):
+            return
+        meta = {"run_id": _owui_request_run_id(self.__metadata__), "response_started_at": time.time()}
+        turn = await insert_queued_turn(chat, user, reply, queued, meta)
+        if not turn:
+            return
+        self._clear_claim()
+        self._unlisten_queue()
+        new = turn["assistant_message"]["id"]
+        await self._move_pending(chat, uid, reply, new)
+        previous = self.renderer
+        previous_key = (chat, reply)
+        if _live_replies().get(previous_key) is previous:
+            _live_replies().pop(previous_key, None)
+        await self._save_queue_output()
+        if self.queue_output is None:
+            # The first reply's SSE middleware still owns its final save.
+            await _owui_upsert_message(chat, reply, {"done": True})
+        self.owui_message_id = new
+        self.__metadata__ = {**self.__metadata__, "message_id": new, "user_message_id": turn["user_message"]["id"]}
+        if self.turn.reply:
+            self.turn.reply["message_id"] = new
+        self.__event_emitter__ = await _pending_emitter(chat, new, uid)
+        self.queue_output = []
+        self.queue_text = ""
+        self.renderer = _TurnRenderer(self.lang)
+        self.renderer.show_thinking = self.show_thinking
+        self.renderer.seed(previous.steer_baseline())
+        _live_replies()[chat, new] = self.renderer
+        self.visible_message_text = self.last_snapshot_text = ""
+        self.text_yielded = False
+        self.fence_item_start = len(self.assistant_stream_text)
+        self.steered_span_run = idem
+        self.text = "\n\n".join(m["content"] for m in queued)
+        self.conn.register_run_target(self.session_key, run, chat, new, thinking=self.resolved_thinking,
+            request_task_id=_owui_request_run_id(self.__metadata__), span_run=idem, show_thinking=self.show_thinking)
+        _remember_reply_run(chat, new, self.__metadata__)
+        self._listen_queue()
+        await self.__event_emitter__({"type": "chat:reload"})
+
+    async def _move_pending(self, chat, uid, reply, new):
+        """An input can land during admission. Move only still-pending typed
+        siblings, before completing the previous reply can drain them."""
+        from open_webui.models.chat_messages import ChatMessages
+        from open_webui.models.chats import Chats
+        from open_webui.utils.subagents import _parent_locks
+        async with _parent_locks.setdefault(chat, asyncio.Lock()):
+            async with Chats._chat_transaction(chat) as (db, row):
+                if not row or row.user_id != uid or row.current_message_id != new:
+                    return
+                rows = await ChatMessages.get_messages_map_by_chat_id(chat, db=db) or {}
+                parent, child = rows.get(reply), rows.get(new)
+                if not parent or not child or child.get("done") is not False:
+                    return
+                pending = [mid for mid in parent.get("childrenIds") or [] if mid in rows
+                           and rows[mid].get("parentId") == reply and rows[mid].get("user_id") == uid
+                           and rows[mid].get("role") == _USER_ROLE and not rows[mid].get("childrenIds")
+                           and rows[mid].get("meta") == {"status": "pending"}]
+                if not pending:
+                    return
+                parent["childrenIds"] = [mid for mid in parent["childrenIds"] if mid not in pending]
+                child["childrenIds"] = pending + (child.get("childrenIds") or [])
+                for mid in pending:
+                    rows[mid]["parentId"] = new
+                for mid in (reply, new, *pending):
+                    await ChatMessages.upsert_message(mid, chat, uid, rows[mid], db=db)
+
+    async def _claimed_here(self, chat, uid, reply, queued, idem):
+        from open_webui.models.chats import Chats
+        row = await Chats.get_chat_by_id(chat)
+        if not row or row.user_id != uid or row.current_message_id != reply:
+            return False
+        messages = row.chat["history"]["messages"]
+        return all((messages.get(m["id"]) or {}).get("meta") == {
+            "status": "openclaw_unconfirmed", "request": idem} for m in queued)
+
+    async def _warn_unconfirmed(self):
+        try:
+            await _emit_status(self.__event_emitter__,
+                               ui_text("queue_unconfirmed", self.lang),
+                               done=True)
+        except Exception as ex:
+            pipe_log(f"Queue status unavailable: {type(ex).__name__}")
+
+    async def _relay_queue_output(self, item):
+        before = copy.deepcopy(self.queue_output)
+        if isinstance(item, str):
+            self.queue_text += item
+        if _pending_fold(self.queue_output, item):
+            for event in _relay_output_events(before, self.queue_output):
+                await self.__event_emitter__({"type": "response:completion", "data": event})
+
+    async def _save_queue_output(self):
+        if self.queue_output is None or self.turn.handed_over:
+            return
+        fields = {"content": self.queue_text, "output": self.queue_output, "done": True}
+        await _owui_upsert_message(self.owui_origin_chat_id, self.owui_message_id, fields)
+        await _emit_completion(self.__event_emitter__, fields)
 
     async def prepare(self):
         """The message, connection, session key, a cancelled run to take over,
@@ -21364,17 +21098,6 @@ class _PipeTurn:
             self.turn.reply = {"chat_id": self.owui_origin_chat_id, "user_id": user_id,
                                "message_id": meta["message_id"],
                                "request_task_id": _owui_request_run_id(meta)}
-        if self.owui_origin_chat_id and self.__event_emitter__ and not self.channel_id:
-            # Page hooks: a later cancel can ask whether it was Stop or Send now,
-            # and AUTO_SEND_WHILE_RUNNING sends a queued message at once.
-            try:
-                await self.__event_emitter__(
-                    {"type": "execute", "data": {"code": _page_hooks_js(
-                        self.owui_origin_chat_id, _auto_send_on(self.pipe.valves))
-                        + await _paired_steer_hook(self.owui_origin_chat_id, meta.get("message_id"),
-                                      self.body.get("model"), meta.get("session_id"))}})
-            except Exception as ex:
-                pipe_log(f"  intent hook install failed: {ex!r}")
         # What went out, for the thinking-rejection retry to send again.
         self.sent_texts = list(self.turn.unsent)
         self.sent_attachments = list(self.turn.attachments)
@@ -21923,9 +21646,8 @@ class _PipeTurn:
         live_key = (self.owui_origin_chat_id, getattr(self, "owui_message_id", None))
         if all(live_key):
             self.steer_task = asyncio.current_task()
-            self.steer_changed = asyncio.Event()
             self.steer_closed = asyncio.Event()
-            self.renderer.steer_text = lambda *args: self.steer_text(*args)
+            self._listen_queue()
             _live_replies()[live_key] = self.renderer
         # Raw shown text, the state the text hooks read. Carried over when
         # continuing another reply's run; `visible_message_text` starts empty.
@@ -21978,6 +21700,24 @@ class _PipeTurn:
                         # No silence timer: a quiet queue is often a long tool
                         # call. The run's own signals end the reply.
                         msg = await self.queue.get()
+                        if msg.get("type") == _QUEUE_NOTICE:
+                            try:
+                                if msg.get("idem"):
+                                    # Keep a running card and its result on the same side
+                                    # of the boundary. No timer or second steer.
+                                    if self.renderer._active_tool_names:
+                                        self.queued_boundary = msg
+                                    else:
+                                        await _uncancellable(self._queue_boundary(msg))
+                                elif msg.get("reply") == self.owui_message_id and self.queue_listener:
+                                    self.queue_dirty = False
+                                    await self._pickup_queue()
+                            except Exception as ex:
+                                pipe_log(f"OWUI queue pickup failed: {type(ex).__name__}")
+                            continue
+                        if self.queue_deferred and self.queue_listener and self._queue_active(self.our_run_id):
+                            self.queue_deferred = False
+                            await self._pickup_queue()
 
                         if msg.get("type") == _ROW_MARKER_TYPE and self.awaiting_owner:
                             async for chunk in self.on_owner_row(msg):
@@ -22052,8 +21792,6 @@ class _PipeTurn:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
                         if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self.renderer.feed(payload)
-                            if all(live_key) and stream == _STEER_TOOL:
-                                self.steer_changed.set()
                             # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
                             for event in (a for a in added if _is_reasoning_event(a)):
                                 yield event
@@ -22099,6 +21837,9 @@ class _PipeTurn:
                                 for event in events:
                                     yield event
                                 await self.show_maps()
+                                if self.queued_boundary and not self.renderer._active_tool_names:
+                                    boundary, self.queued_boundary = self.queued_boundary, None
+                                    await _uncancellable(self._queue_boundary(boundary))
                                 if _is_background_agent_launch(name, _tool_result_text(data.get("result", {})),
                                                                data.get("isError") is True):
                                     self.background_agents += 1
@@ -22117,6 +21858,8 @@ class _PipeTurn:
                                      f"title={str(data.get('title',''))[:50]}")
 
                 except (asyncio.CancelledError, GeneratorExit) as stop:
+                    if self.queue_claim:
+                        spawn_background(self._warn_unconfirmed())
                     self._close_steering()
                     await self.park(stop)
                     raise
@@ -22137,10 +21880,13 @@ class _PipeTurn:
                     await self.show_maps(final=True)
 
         finally:
+            if self.queue_claim:
+                pipe_log("OWUI queue: no matching steer confirmation; never replay an uncertain input")
+                await self._warn_unconfirmed()
             self._close_steering()
+            live_key = (self.owui_origin_chat_id, self.owui_message_id)
             if all(live_key) and _live_replies().get(live_key) is self.renderer:
                 _live_replies().pop(live_key, None)
-                self.renderer.steer_text = None
             if self.awaiting_owner:
                 self.conn.stop_awaiting_owner(self.session_key, self.owner_run)
             # Read the usage line while still holding the consumer: dropping it

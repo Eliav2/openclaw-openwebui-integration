@@ -182,7 +182,8 @@ class FollowUpIsNoStopTests(_TurnCase):
 
     async def test_a_message_sent_while_the_run_works_does_not_stop_reply_one(self):
         armed = self._hold_parked_timers()
-        r1 = self._reply("count to 3", "m1", intent="send_now")
+        self.conn.take_handover_cancel = lambda *_: True  # internal handoff, not a page cancel
+        r1 = self._reply("count to 3", "m1")
         first = asyncio.ensure_future(r1.__anext__())
         await self._until_registered("run-1")
         self.active = True

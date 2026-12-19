@@ -106,40 +106,6 @@ class _Owui:
         test.addCleanup(p.stop)
 
 
-class NoHoldTests(unittest.IsolatedAsyncioTestCase):
-    """0.13.4 holds no message for an OpenClaw reply: the Pipe steers it."""
-
-    async def test_a_message_sent_while_an_openclaw_reply_runs_is_not_held(self):
-        owui = _Owui(self)
-        ocp._ensure_no_owui_hold()
-        self.assertIs(await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY), False)
-        self.assertEqual(owui.calls, [])
-
-    async def test_another_models_reply_still_holds_it(self):
-        owui = _Owui(self, reply_model="other.model")
-        ocp._ensure_no_owui_hold()
-        self.assertIs(await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY), True)
-        self.assertEqual(owui.calls, [("hold", CHAT, REPLY)])
-
-    async def test_it_wraps_open_webuis_function_once_and_a_redeploy_rewraps_the_original(self):
-        owui = _Owui(self, reply_model="other.model")
-        ocp._ensure_no_owui_hold()
-        first = owui.subagents.queue_user_message
-        ocp._ensure_no_owui_hold()
-        self.assertIs(owui.subagents.queue_user_message, first)
-        # A new deploy is a new module: its wrapper replaces the old one, over Open WebUI's own.
-        first._openclaw_module = "function_openclaw_gateway_old"
-        ocp._ensure_no_owui_hold()
-        self.assertIsNot(owui.subagents.queue_user_message, first)
-        await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY)
-        self.assertEqual(owui.calls, [("hold", CHAT, REPLY)])
-
-    def test_before_0_13_4_nothing_is_wrapped(self):
-        owui = _Owui(self, version="0.13.3")
-        ocp._ensure_no_owui_hold()
-        self.assertFalse(hasattr(owui.subagents, "queue_user_message"))
-
-
 class AnswerHeldTests(unittest.IsolatedAsyncioTestCase):
     """A message held before the wrap is answered once its reply is done."""
 
@@ -178,30 +144,6 @@ class AnswerHeldTests(unittest.IsolatedAsyncioTestCase):
         await ocp._owui_upsert_message(CHAT, REPLY, {"done": True})
         await _drain()
         self.assertEqual(owui.calls, [])
-
-
-class AutoSendTests(unittest.TestCase):
-    """The auto-send hook clicks Send now only where the queue is the browser's."""
-
-    @staticmethod
-    def _flag(code: str, chat: str) -> str:
-        return code.split(f'window.__ocAutoSend["{chat}"] = ', 1)[1].split(";", 1)[0]
-
-    def test_on_0_13_4_a_saved_chat_sends_mid_run_itself(self):
-        _Owui(self)
-        self.assertIs(ocp._owui_sends_mid_run(CHAT), True)
-        self.assertEqual(self._flag(ocp._page_hooks_js(CHAT, True), CHAT), "false")
-
-    def test_on_0_13_4_a_temporary_chat_still_queues_in_the_browser(self):
-        _Owui(self)
-        self.assertIs(ocp._owui_sends_mid_run("local:abc"), False)
-        self.assertEqual(self._flag(ocp._page_hooks_js("local:abc", True), "local:abc"), "true")
-
-    def test_before_0_13_4_the_hook_clicks_send_now(self):
-        _Owui(self, version="0.13.3")
-        self.assertIs(ocp._owui_sends_mid_run(CHAT), False)
-        self.assertEqual(self._flag(ocp._page_hooks_js(CHAT, True), CHAT), "true")
-
 
 
 SK = "agent:main:openwebui-00000000-0000-4000-8000-0000000000e1-" + CHAT
@@ -303,7 +245,7 @@ class HandoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.stops, [], "the running reply was stopped")
         self.assertEqual(self.conn._reply_calls, {}, "an ended request left its entry")
 
-    async def test_a_send_now_that_parked_it_first_is_left_as_it_is(self):
+    async def test_native_send_now_cannot_be_reclaimed_by_later_input(self):
         """0.13.3: Send now cancelled the reply before the message came."""
         task, _ = self._request("t-run")
         await asyncio.sleep(0)
@@ -311,9 +253,9 @@ class HandoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await ocp._hand_over_running_reply(self.conn, SK, "t-new"), False)
         self.assertEqual(self.stopped, ["t-run"], "stopped twice")
         claimed = await self._claim()
-        self.assertEqual(claimed["run_id"], "run-1")
-        self.assertEqual(self.page_asked, ["t-run"], "a Send now's cancel is still the page's to name")
-        self.assertEqual(self.stops, [])
+        self.assertIsNone(claimed)
+        self.assertEqual(self.page_asked, [])
+        self.assertTrue(self.stops)
 
     async def test_a_send_now_cancel_after_the_handover_changes_nothing(self):
         """0.13.3 with the message first: Open WebUI's own cancel lands on an ended request."""
@@ -511,30 +453,7 @@ class QuestionLeftTests(unittest.IsolatedAsyncioTestCase):
             await asking
 
 
-class AutoSendOffTests(unittest.IsolatedAsyncioTestCase):
-    """AUTO_SEND_WHILE_RUNNING off on 0.13.4: the message waits in Open WebUI's queue, as up to
-    0.13.3, until the reply ends or the user's Send now, which sends it at once."""
-
-    async def test_with_auto_send_off_the_message_is_held(self):
-        owui = _Owui(self)
-        ocp._ensure_no_owui_hold(lambda: False)
-        self.assertIs(await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY), True)
-        self.assertEqual(owui.calls, [("hold", CHAT, REPLY)])
-
-    async def test_send_now_sends_the_held_messages_at_once(self):
-        owui = _Owui(self)
-        conn = types.SimpleNamespace(take_handover_cancel=lambda sk, t: False,
-                                     settle_parked_turn=mock.Mock())
-
-        async def page(_event):
-            return "send_now"
-        with mock.patch.object(ocp, "pipe_log"):
-            await ocp._settle_cancel_intent(conn, "sk", "run-1", CHAT, page, message_id=REPLY)
-            await _drain()
-        # reply_id None: answered once the chat is idle, though the parked reply is not done.
-        self.assertEqual(owui.calls, [("answer", CHAT, "user-1", "openclaw_gateway.default", None, True)])
-        conn.settle_parked_turn.assert_called_once()
-
+class NativeCancelTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_stop_sends_nothing(self):
         owui = _Owui(self)
         conn = types.SimpleNamespace(take_handover_cancel=lambda sk, t: False,
@@ -678,31 +597,3 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
                 await save
             await _drain()
         self.assertEqual([c[0] for c in owui.calls], ["answer"])
-
-
-class PerFunctionHoldTests(unittest.IsolatedAsyncioTestCase):
-    """Review body: two OpenClaw Functions each decide for their own replies' models."""
-
-    async def test_each_function_uses_its_own_auto_send(self):
-        owui = _Owui(self, reply_model="claw_two.default")
-        with mock.patch.object(ocp, "_composer_own_function_id", lambda: "claw_one"):
-            ocp._ensure_no_owui_hold(lambda: True)
-        with mock.patch.object(ocp, "_composer_own_function_id", lambda: "claw_two"):
-            ocp._ensure_no_owui_hold(lambda: False)
-        with mock.patch.object(ocp, "_composer_own_function_id", lambda: "claw_one"):
-            ocp._ensure_no_owui_hold(lambda: True)   # claw_one loaded last: claw_two's reply still holds
-        self.assertIs(await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY), True)
-
-
-    async def test_the_default_prefix_is_decided_by_its_own_function(self):
-        """`openclaw_gateway.` is in every load's prefixes: another install loaded first must not
-        decide for the default Function's replies."""
-        owui = _Owui(self, reply_model="openclaw_gateway.default")
-        with mock.patch.object(ocp, "_composer_own_function_id", lambda: "claw_one"):
-            ocp._ensure_no_owui_hold(lambda: True)
-        with mock.patch.object(ocp, "_composer_own_function_id", lambda: None):
-            ocp._ensure_no_owui_hold(lambda: False)   # the default Function, auto-send off
-        self.assertIs(await owui.subagents.queue_user_message(None, CHAT, None, {"id": "u"}, REPLY), True)
-
-if __name__ == "__main__":
-    unittest.main()

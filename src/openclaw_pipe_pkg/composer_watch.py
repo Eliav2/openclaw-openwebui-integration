@@ -107,9 +107,7 @@ class _ComposerWatcher:
                 return (await db.execute(
                     select(ChatMessage.role, ChatMessage.parent_id, ChatMessage.model_id)
                     .where(ChatMessage.id == f"{chat_id}-{message_id}"))).first()
-            head = await _composer_chat_head(row[0], row[1], message)
-            head["reply_id"] = row[1]
-            return head
+            return await _composer_chat_head(row[0], row[1], message)
 
     @staticmethod
     async def _call_sid(sid, payload) -> bool:
@@ -204,12 +202,8 @@ class _ComposerWatcher:
         message_id = head["message_id"]
         if not message_id:
             return "skip"
-        # The intent and auto-send hooks ride along: a tab opened after a turn
-        # writer started must still answer its cancel query (ELI-100 case 8).
-        code = (_page_hooks_js(chat_id, _auto_send_on(self.valves_getter()))
-                + await _paired_steer_hook(chat_id, head.get("reply_id"), model, sid)
-                + _render_composer_button_js(session_id=sid, model_prefixes=prefixes, chat_id=chat_id,
-                                             chat_model=model))
+        code = _render_composer_button_js(session_id=sid, model_prefixes=prefixes, chat_id=chat_id,
+                                          chat_model=model)
         acked = await self._call_sid(sid, {
             "chat_id": chat_id,
             "message_id": message_id,

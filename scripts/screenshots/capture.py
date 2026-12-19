@@ -1732,11 +1732,7 @@ class Scenes:
 
     def sent_mid_run(self, page: Page) -> None:
         """Show immediate steering, independent of the installed queue setting."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
-        try:
-            self._capture_sent_mid_run(page)
-        finally:
-            pipe_valves(self.token, **old)
+        self._capture_sent_mid_run(page)
 
     def _capture_sent_mid_run(self, page: Page) -> None:
         self._send_while_busy(page, "Cache rebuild")
@@ -1777,11 +1773,7 @@ class Scenes:
         wait behind it and go to the agent as one turn. The first two
         replies say their message went with the next; the last answers all
         three."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=True)
-        try:
-            self._capture_queued_together(page, name)
-        finally:
-            pipe_valves(self.token, **old)
+        self._capture_queued_together(page, name)
 
     def _capture_queued_together(self, page: Page, name: str) -> None:
         new_chat(page)
@@ -1842,17 +1834,9 @@ class Scenes:
         self._queued_together(page, "queued-together-desktop")
 
     def send_now(self, page: Page) -> None:
-        """AUTO_SEND_WHILE_RUNNING off: Open WebUI queues the message; Send
-        now on it lets the running reply finish, then the new message gets
-        its own answer."""
-        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=False)
-        try:
-            self._send_while_busy(page, "Cache rebuild, send now")
-            page.locator('button[aria-label="Send now"]').first.wait_for(timeout=30_000)
-            page.locator('button[aria-label="Send now"]').first.click()
-            self._both_answered(page)
-        finally:
-            pipe_valves(self.token, **old)
+        """Record the native arrow for an item waiting in WebUI's queue."""
+        self._send_while_busy(page, "Cache rebuild, send now")
+        page.locator('button[aria-label="Send now"]').first.click(timeout=30_000)
         self.s.shot(page, "send-now")
         self._both_persisted(page)
 

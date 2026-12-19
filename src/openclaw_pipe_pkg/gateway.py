@@ -46,6 +46,7 @@ def _is_owner_user(owners: frozenset, user_id, email) -> bool:
 RUN_SEND, RUN_ABORT, RUN_PATCH = "chat.send", "chat.abort", "sessions.patch"
 # chat.send fields the Gateway accepts only from an operator.admin connection.
 # See `_non_owner_send_params`.
+_QUEUE_NOTICE = "owui.queue.saved"
 ADMIN_ONLY_SEND_FIELDS = (
     "systemInputProvenance",
     "systemProvenanceReceipt",
@@ -3271,6 +3272,10 @@ class _GatewayConnection:
         if not into:
             return
         run_id = idem[:-len(":user")]
+        pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
+        if pickup is not None:
+            pickup.put_control({"type": _QUEUE_NOTICE, "idem": run_id, "into": into})
+            return
         if f"{session_key}:{run_id}" in self._steered_messages:
             return
         consumer = self._consumers.get(f"{session_key}:{run_id}")
