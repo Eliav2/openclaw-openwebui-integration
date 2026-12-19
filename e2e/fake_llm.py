@@ -279,6 +279,46 @@ def _text_of(content) -> str:
     return ""
 
 
+STATUS_TOOL = "session_status"
+NO_MODEL_LINE = "E2E_NO_MODEL_LINE"
+
+
+def _route_model_line(turn: list) -> str:
+    """The smoke asks for one status call. Do not use unbound tool text."""
+    try:
+        # One function call followed by its one result in this user turn.
+        assistant, result = turn[-2:]
+        if (assistant.get("role") != "assistant" or result.get("role") != "tool"
+                or any(m.get("role") in ("assistant", "tool") for m in turn[:-2])):
+            return NO_MODEL_LINE
+        call, = assistant["tool_calls"]
+        if not call.get("id") or call["id"] != result.get("tool_call_id"):
+            return NO_MODEL_LINE
+        fn = call["function"]
+        name = fn["name"]
+        if result.get("name", name) != name:
+            return NO_MODEL_LINE
+        text = _text_of(result["content"])
+        if name in DEFERRED_CALL_TOOLS:
+            args = json.loads(fn["arguments"])
+            wrapper = json.loads(text)
+            tool = wrapper["tool"]
+            if (args.get("id") != STATUS_TOOL or tool.get("name") != STATUS_TOOL
+                    or tool.get("id") != "openclaw:core:session_status"
+                    or tool.get("source") != "openclaw" or wrapper["result"].get("isError")):
+                return NO_MODEL_LINE
+            text = _text_of(wrapper["result"]["content"])
+        elif name != STATUS_TOOL:
+            return NO_MODEL_LINE
+        # Count fields anywhere, including a second one after a middle dot.
+        if len(re.findall(r"\bModel\s*:", text, re.I)) != 1:
+            return NO_MODEL_LINE
+        field = re.search(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)[ \t]*(?:·[^\n]+)?$", text)
+        return f"Model: {field[1]}" if field else NO_MODEL_LINE
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return NO_MODEL_LINE
+
+
 def _call(name: str, offered: list) -> dict | None:
     """Plan a call to `name`, directly or through the deferred `tool_call`."""
     if name in offered:
@@ -505,9 +545,7 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
 
     if "session_status" in user_text and "model line" in user_text:
         if tool_results:
-            line = next((ln.strip() for ln in "\n".join(tool_results).splitlines()
-                         if "Model:" in ln), "E2E_NO_MODEL_LINE")
-            return {"text": line}
+            return {"text": _route_model_line(turn)}
         call = _call("session_status", offered)
         if call:
             return call

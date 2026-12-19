@@ -19542,6 +19542,108 @@ async def _current_load(pipe, request):
     return current
 
 
+_QUEUE_SOCKET_EVENT = "events:chat"
+_QUEUE_READ_EVENT = "last_read_at"
+_QUEUE_SOCKET_NAMESPACE = "/"
+
+
+class _QueueVisibility:
+    """One catch-up per committed pair. No prompt, output or session tokens stored."""
+
+    def __init__(self, room, read):
+        self.room, self.read = room, read
+        self.entries = collections.OrderedDict()
+
+    @staticmethod
+    def viewing(session, uid, chat):
+        return (session and session.get("id") == uid
+                and chat in (_session_chat_ids(session) or ()))
+
+    async def viewers(self, uid, chat):
+        # OWUI scopes Redis to the room and batches the session reads.
+        viewers = set()
+        async for batch in self.room.get_session_pool_batches(room=f"chat:{chat}"):
+            viewers.update(sid for sid, session in batch if self.viewing(session, uid, chat))
+        return viewers
+
+    def begin(self, uid, chat, claim, viewers):
+        # Publish synchronously in claim order, never from a late Redis read.
+        key = uid, chat
+        self.entries[key] = (claim, viewers, None)
+        self.entries.move_to_end(key)
+        while len(self.entries) > _REPLY_RUNS_MAX:
+            self.entries.popitem(last=False)
+
+    def committed(self, uid, chat, claim, answer):
+        key = uid, chat
+        entry = self.entries.get(key)
+        if entry and entry[0] == claim:
+            self.entries[key] = (claim, entry[1], answer)
+
+    async def loaded(self, sid, chat):
+        candidates = {uid: entry for (uid, cid), entry in self.entries.items()
+                      if cid == chat and entry[2] and sid not in entry[1]}
+        if not candidates:
+            return
+        session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid) or {}
+        uid = session.get("id")
+        key = uid, chat
+        entry = candidates.get(uid)
+        if not entry or self.entries.get(key) is not entry or not self.viewing(session, uid, chat):
+            return
+        row = await self.read(chat)
+        session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid)
+        if self.entries.get(key) is not entry or not self.viewing(session, uid, chat):
+            return
+        # Consume once, including a branch change. Never revive an old
+        # notification when the reader eventually switches back.
+        self.entries.pop(key)
+        if not row or row.user_id != uid or row.current_message_id != entry[2]:
+            return
+        await self.room.sio.emit("events", {"chat_id": chat, "message_id": entry[2],
+                                 "data": {"type": CHAT_RELOAD_EVENT}}, to=sid)
+
+
+def _queue_visibility(room, read):
+    handlers = room.sio.handlers.get(_QUEUE_SOCKET_NAMESPACE, {})
+    original = handlers.get(_QUEUE_SOCKET_EVENT)
+    if not original:
+        return None
+    existing = getattr(original, "__dict__", {}).get("_oc_queue_visibility")
+    if existing is not None:
+        return existing
+    watch = _QueueVisibility(room, read)
+
+    # Chat.svelte 0.14.0:3858 / 0.14.3:4017: after installing the
+    # initial history and tick(), the visible page reports last_read_at.
+    # A room join alone is too early: the pending GET can still win.
+    @functools.wraps(original)
+    async def chat_events(sid, data):
+        result = await original(sid, data)
+        try:
+            if watch.entries and (data.get("data") or {}).get("type") == _QUEUE_READ_EVENT:
+                await watch.loaded(sid, data.get("chat_id"))
+        except Exception as ex:
+            pipe_log(f"Queue visibility: {type(ex).__name__}")
+        return result
+
+    chat_events._oc_queue_visibility = watch
+    handlers[_QUEUE_SOCKET_EVENT] = chat_events
+    return watch
+
+
+async def _watch_queue_load(uid, chat):
+    try:
+        import open_webui.socket.main as room
+        from open_webui.models.chats import Chats
+        watch = _queue_visibility(room, Chats.get_chat_metadata_by_id)
+        if watch:
+            return watch, await watch.viewers(uid, chat)
+    except Exception as ex:
+        pipe_log(f"Queue visibility unavailable: {type(ex).__name__}")
+    return None, None
+
+
 async def _settle_cancel_intent(conn, session_key, run_id, chat_id, event_call,
                                 message_id=None, task_id=None):
     """Only an explicit internal handover is not a native cancel."""
@@ -20815,6 +20917,9 @@ class _PipeTurn:
                 return False
             if not self._queue_active(run):
                 return False
+            watch, viewers = await _watch_queue_load(user, chat)
+            if not self._queue_active(run):
+                return False
             try:
                 if not await _uncancellable(self._claim_queue(queued, idem, key=key)):
                     return False
@@ -20827,6 +20932,9 @@ class _PipeTurn:
                 return False
             self.queue_claim = idem, run, queued
             self.queue_claim_key = key
+            self.queue_watch = watch
+            if watch:
+                watch.begin(user, chat, idem, viewers)
             proof = self.queue_proof = asyncio.get_running_loop().create_future()
 
             def confirmed(into):
@@ -21034,6 +21142,8 @@ class _PipeTurn:
         if not pair:
             return
         prompt, new = pair
+        if getattr(self, "queue_watch", None):
+            self.queue_watch.committed(uid, chat, idem, new)
         self._clear_claim()
         self._unlisten_queue()
         self.steered_earlier = {

@@ -1030,6 +1030,68 @@ def _message_text_js(index: int) -> str:
             f"const m = a && a.closest('[id^=\"message-\"]'); return m ? m.innerText : ''; }})()")
 
 
+def test_reload_across_queue_commit(page, token):
+    """Replay a GET captured before commit into a page that missed the settlement event."""
+    capture.new_chat(page)
+    hold = f"reload{os.getpid()}_{len(_fake_llm_requests())}"
+    gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold}")
+    try:
+        capture.send(page, f"E2E_HOLD_WRITE {hold}")
+        _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
+        path = "/api/v1/chats/" + _chat_id(page)
+        _queue_text(page, "E2E_ECHO: RELOAD_FIRST")
+        # POST success only means pending. Until the first claim commits,
+        # a second submission could legitimately be batched with the first.
+        page.wait_for_function("""async path => {
+            const headers = localStorage.token ? {Authorization: 'Bearer ' + localStorage.token} : {};
+            const response = await fetch(path, {headers, cache: 'no-store'});
+            if (!response.ok) throw Error('chat GET ' + response.status);
+            const {messages} = (await response.json()).chat.history;
+            return Object.values(messages).some(m => m.role === 'user' &&
+                m.content === 'E2E_ECHO: RELOAD_FIRST' && m.meta?.status === 'openclaw_unconfirmed' &&
+                m.meta.request === 'owui-steer:' + path.split('/').pop() + ':' + m.id);
+        }""", arg=path, timeout=TURN_MS)
+        _queue_text(page, "E2E_ECHO: RELOAD_SECOND")
+        saved = capture.api("GET", path, token=token)["chat"]["history"]["messages"]
+        pending, = [m for m in saved.values() if m["role"] == "user" and "RELOAD_SECOND" in m["content"]]
+    finally:
+        open(gate, "w").close()
+    _wait(page, _reply_js(-1, "all.length === 3 && r.done && r.text.includes('RELOAD_SECOND')"),
+          "both queued replies committed")
+    final = capture.api("GET", path, token=token)["chat"]["history"]
+    branch = []
+    mid = final["currentId"]
+    for role in ("assistant", "user", "assistant", "user"):
+        row = final["messages"][mid]
+        assert row["role"] == role
+        branch.append(mid)
+        mid = row["parentId"]
+    # Reconstruct the intervening GET from real ids, as on pinned OWUI:
+    # pair A complete, input B claimed but not yet replaced by pair B.
+    stale = capture.api("GET", path, token=token)
+    history = stale["chat"]["history"]
+    rows = history["messages"]
+    for old in branch[:2]:
+        del rows[old]
+    rows[branch[2]]["childrenIds"] = [pending["id"]]
+    pending["parentId"] = branch[2]
+    pending["meta"] = {"status": "openclaw_unconfirmed", "request": f"owui-steer:{_chat_id(page)}:{pending['id']}"}
+    rows[pending["id"]] = pending
+    stale["current_message_id"] = history["currentId"] = pending["id"]
+    capture.type_in_composer(page, "UNSENT_VISIBILITY_DRAFT")
+    _wait(page, "() => sessionStorage.getItem('chat-input-' + location.pathname.split('/').pop())"
+          "?.includes('UNSENT_VISIBILITY_DRAFT')", "draft saved")
+    before = len(_fake_llm_requests())
+    print("settled queue IDs", branch)
+    page.route("**" + path, lambda route: route.fulfill(json=stale), times=1)
+    _reload(page)
+    _wait(page, "() => " + json.dumps(branch) + ".every(id => document.querySelectorAll('#message-' + id).length === 1)",
+          "both queued pairs on the new page", timeout_ms=15000)
+    _wait(page, "() => document.querySelector('#chat-input')?.innerText.includes('UNSENT_VISIBILITY_DRAFT')",
+          "the draft survived the queue catch-up", timeout_ms=15000)
+    assert len(_fake_llm_requests()) == before
+
+
 def test_identical_queued_messages_are_not_deduplicated_by_text(page):
     capture.new_chat(page)
     capture.send(page, "E2E_SLOW:15 BROWSER_TWICE")

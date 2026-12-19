@@ -299,12 +299,12 @@ class _OwuiChatCompletions:
         if body.get("chat_id"):
             return 404, {"detail": "not found"}
         self.sessions.append(body.get("session_id") or f"owui-random-{len(self.sessions)}")
-        return 200, {"choices": [{"message": {"content": "OK_CONFIG_TEST other"}}]}
+        return 200, {"choices": [{"message": {"content": RouteEnvelopeTests.envelope("other", result="Model: other") if body["session_id"].startswith("install-route-") else "OK_CONFIG_TEST"}}]}
 
 
 class SmokeSessionTests(unittest.TestCase):
     """The smokes name their Gateway session in the field Open WebUI passes on, so a deploy
-    reuses one session per smoke instead of starting a new Opus session each time."""
+    reuses the basic session but cannot inherit a prior route fallback."""
 
     def run_smokes(self, runs=2):
         from datetime import datetime, timezone
@@ -317,11 +317,11 @@ class SmokeSessionTests(unittest.TestCase):
                 self.assertTrue(inst.route_smoke_test(owui))
         return owui
 
-    def test_repeated_deploys_reuse_one_session_per_smoke(self):
+    def test_basic_reuses_daily_session_but_route_is_fresh(self):
         owui = self.run_smokes()
         smoke, route = owui.sessions[0::2], owui.sessions[1::2]
         self.assertEqual(len(set(smoke)), 1, smoke)
-        self.assertEqual(len(set(route)), 1, route)
+        self.assertEqual(len(set(route)), 2, route)
 
     def test_a_new_utc_day_starts_a_new_session(self):
         from datetime import datetime, timezone
@@ -412,3 +412,198 @@ class HandoverStatusTests(unittest.TestCase):
         self.assertTrue(inst.handover_status("0.13.4").startswith("ok"))
         self.assertTrue(inst.handover_status("0.14.0").startswith("unverified"))
         self.assertTrue(inst.handover_status(None).startswith("unknown"))
+
+
+class RouteEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.key = "agent:main:openwebui-u-install-route-smoke-abc"
+        rid = "msg-install-route-smoke-abc-123.45"
+        common = dict(event="model_fallback_decision", runId=rid, sessionId="fresh",
+                      requestedProvider="anthropic", requestedModel="claude-opus-5-5",
+                      fallbackConfigured=True, fallbackStepFromModel="anthropic/claude-opus-5-5",
+                      fallbackStepToModel="openai/gpt-6.3-astra", fallbackStepFromFailureReason="rate_limit")
+        self.events = [
+            dict(common, decision="candidate_failed", attempt=1, candidateProvider="anthropic",
+                 candidateModel="claude-opus-5-5", candidateRouteOrigin="requested",
+                 reason="rate_limit", status=429, requestedModelMatched=True, isPrimary=True),
+            dict(common, decision="candidate_succeeded", attempt=2, candidateProvider="openai",
+                 candidateModel="gpt-6.3-astra", candidateRouteOrigin="configured-fallback",
+                 fallbackStepFinalOutcome="succeeded", requestedModelMatched=False, isPrimary=False),
+        ]
+        self.msgs = [
+            dict(role="user", idempotencyKey=rid + ":user"),
+            dict(role="toolResult", toolName="session_status", isError=False),
+            dict(role="assistant", provider="openai", model="gpt-6.3-astra", stopReason="stop",
+                 content=[dict(type="text", text="🧠 Model: openai/gpt-6.3-astra")],
+                 idempotencyKey="codex:turn:assistant"),
+        ]
+        for m in self.msgs:
+            m["__openclaw"] = {"runId": rid}
+        self.history = dict(sessionId="fresh", sessionKey=self.key, hasMore=False, messages=self.msgs)
+
+    def proof(self):
+        return inst.route_proof(self.key, "install-route-smoke-abc", self.history, self.events)
+
+    def test_configured_rate_limit_only(self):
+        self.assertTrue(self.proof())
+        for obj, field, bad in [
+            (self.events[0], "reason", "timeout"), (self.events[0], "status", 503),
+            (self.events[1], "fallbackConfigured", False), (self.events[1], "candidateRouteOrigin", "requested"),
+            (self.events[0], "requestedModel", "other"), (self.events[1], "candidateModel", "other"),
+            (self.events[1], "runId", "foreign"), (self.events[1], "attempt", 1),
+            (self.history, "sessionId", "other"), (self.history, "hasMore", True),
+            (self.msgs[-1], "provider", "other"), (self.msgs[-1], "model", "other"),
+            (self.msgs[-1], "stopReason", "error"), (self.msgs[-1], "content", []),
+            (self.msgs[1], "isError", True), (self.msgs[1], "__openclaw", {"runId": "old"}),
+        ]:
+            with self.subTest(field=field):
+                previous, obj[field] = obj[field], bad
+                self.assertFalse(self.proof())
+                obj[field] = previous
+        for events in [[], self.events[1:], self.events[::-1], self.events * 2]:
+            self.assertFalse(inst.route_proof(self.key, "install-route-smoke-abc", self.history, events))
+        self.msgs.append(self.msgs[-1])
+        self.assertFalse(self.proof())
+
+    def test_no_text_only_fallback_or_failed_basic(self):
+        from unittest.mock import Mock, patch
+        client = Mock(user_id="u")
+        for basic, evidence, expected in [(False, True, False), (True, False, False), (True, True, True)]:
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
+                (200, {"choices": [{"message": {"content": "Checking the current session.\nModel: openai/gpt-6.3-astra"}}]}),
+            ]
+            with patch.object(inst, "verify_route_fallback", return_value=evidence):
+                self.assertEqual(inst.route_smoke_test(client, basic_ok=basic), expected)
+
+    def test_local_history_and_log_must_agree(self):
+        import json
+        from unittest.mock import Mock, patch
+        nonce = "install-route-smoke-abc"
+        client = Mock(user_id="u")
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root, patch.object(inst.subprocess, "run") as call:
+            self.history["sessionKey"] = self.key.replace("agent:main:", "agent:support:")
+            for filename in ("openclaw-2026-12-19.log", "custom.log"):
+                path = Path(root) / filename
+                def respond(cmd, **kwargs):
+                    if "logs.tail" in cmd:
+                        return SimpleNamespace(stdout=json.dumps({"file": str(path)}))
+                    return SimpleNamespace(stdout=json.dumps(self.history))
+                call.side_effect = respond
+                self.assertFalse(inst.verify_route_fallback(client, nonce, "support"))
+                path.write_text("".join(json.dumps({"1": e}) + "\n" for e in self.events))
+                self.assertTrue(inst.verify_route_fallback(client, nonce, "support"))
+                self.assertFalse(inst.verify_route_fallback(client, nonce, "main"))
+                self.assertFalse(inst.verify_route_fallback(client, nonce + "-different", "support"))
+
+    def test_plain_answer_requires_actual_run_metadata(self):
+        import json
+        from unittest.mock import Mock, patch
+        client = Mock(user_id="u")
+        answer = "Model: openai/gpt-6.3-astra"
+        for provider, error, passed in [("openai", False, True), ("wrong", False, False), ("openai", True, False)]:
+            self.msgs[1]["isError"] = error
+            self.msgs[-1]["provider"] = provider
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.openai/gpt-6.3-astra"}]}),
+                (200, {"choices": [{"message": {"content": answer}}]}),
+            ]
+            with patch.object(inst.secrets, "token_hex", return_value="abc"), patch.object(
+                    inst.subprocess, "run", return_value=Mock(stdout=json.dumps(self.history))):
+                self.assertEqual(inst.route_smoke_test(client), passed)
+
+    def test_commands_use_active_agent_valve(self):
+        from unittest.mock import Mock, patch
+        for command in ("install", "repair", "healthcheck"):
+            valves = {"AGENT_ID": "support"}
+            with patch.multiple(inst, require_config=Mock(), OwuiClient=Mock(), print_status=Mock(return_value=True),
+                                install_or_repair=Mock(return_value=valves), get_valves=Mock(return_value=valves),
+                                smoke_test=Mock(return_value=True), route_smoke_test=Mock(return_value=True)), \
+                    self.assertRaises(SystemExit) as exc:
+                route = inst.route_smoke_test
+                inst.execute(command, Mock(agent_id="main"))
+            self.assertEqual(exc.exception.code, 0)
+            self.assertEqual(route.call_args.kwargs["agent_id"], "support")
+
+    def test_nested_commit_keys_and_conflicting_metadata(self):
+        for m in (self.msgs[0], self.msgs[-1]):
+            m["__openclaw"]["idempotencyKey"] = m.pop("idempotencyKey")
+        self.assertTrue(self.proof())
+        self.msgs[0]["idempotencyKey"] = "unrelated"
+        self.assertFalse(self.proof())
+
+    def test_direct_model_line_not_a_mention(self):
+        from unittest.mock import Mock
+        client = Mock()
+        for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", False),
+                               ("Switched from anthropic/claude-opus-5-5 to Astra", False)]:
+            client.request.side_effect = [
+                (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
+                (200, {"choices": [{"message": {"content": answer}}]}),
+            ]
+            self.assertEqual(inst.route_smoke_test(client), passed)
+
+
+class RouteEnvelopeTests(unittest.TestCase):
+    """OWUI 0.14.0 functions.get_message_content joins str(chunk) without separators."""
+
+    def check_response(self, text):
+        from unittest.mock import Mock
+        client = Mock()
+        client.request.side_effect = [
+            (200, {"data": [{"id": "openclaw_gateway.fake/e2e-default"}]}),
+            (200, {"choices": [{"message": {"role": "assistant", "content": text}}]}),
+        ]
+        return inst.route_smoke_test(client, basic_ok=True)
+
+    @staticmethod
+    def envelope(answer, *, tool="session_status", result_id="call_1", result="Model: fake/e2e-default"):
+        def event(item):
+            return {"type": "response.output_item.added", "output_index": 1073741824, "item": item}
+
+        call = event({"type": "function_call", "id": "call_1", "name": tool,
+                      "arguments": "{}", "status": "in_progress"})
+        output = event({"type": "function_call_output", "id": "fco_" + result_id, "call_id": result_id,
+                        "output": [{"type": "output_text", "text": result}], "status": "completed"})
+        return "".join(map(str, [call, output, answer]))
+
+    def test_nonstreaming_status_events_precede_exact_final(self):
+        for result in ["Model: fake/e2e-default", "Status's output\n🧠 Model: fake/e2e-default · Auth: synthetic\n```json\n{\"x\": \"}]\"}\n```"]:
+            self.assertTrue(self.check_response(self.envelope("Model: fake/e2e-default", result=result)))
+
+    def test_never_match_tool_text_progress_or_unpaired_events(self):
+        answer = "Model: fake/e2e-default"
+        for content in [
+            self.envelope(""), self.envelope("Model: other/model"), self.envelope(answer + " · Model: other/model"),
+            self.envelope(answer, tool="read"), self.envelope(answer, result_id="call_2"),
+            self.envelope("Checking the current session.\n" + answer),
+            self.envelope("") + self.envelope(answer),
+            self.envelope("", result="}}Model: fake/e2e-default"),
+            self.envelope(answer).replace("completed", "failed"),
+        ]:
+            self.assertFalse(self.check_response(content))
+
+    def test_status_result_must_independently_agree_with_the_exact_answer(self):
+        expected = "Model: fake/e2e-default"
+        other = "Model: other/model"
+        for result, answer in [
+            ("🧠 " + other + " · Auth: synthetic", expected),
+            ("🧠 " + expected + " · " + other, expected),
+            (expected, other), (other, other), (expected + "\n" + expected, expected),
+            ("", expected), ("No model reported", expected), ("Model: ", expected),
+            ("Model:\n" + expected, expected), ("Model: fake/e2e-default-other", expected),
+            (expected + " other/model", expected), ("Not a Model: fake/e2e-default", expected),
+            (expected + "\nMODEL : other/model", expected),
+            ("Model: fake/e2e-default · model: other/model", expected),
+        ]:
+            with self.subTest(result=result, answer=answer):
+                self.assertFalse(self.check_response(self.envelope(answer, result=result)))
+
+    def test_malformed_status_literal_never_becomes_a_plain_answer(self):
+        line = "Model: fake/e2e-default"
+        envelope = self.envelope(line)
+        for broken in [envelope.replace("'text': 'Model:", "'text': 'あ\\xModel:"),
+                       envelope.replace("'text': 'Model:", "'text': Model:"),
+                       envelope.replace("'output_text'", "'other'")]:
+            self.assertFalse(self.check_response(broken))
