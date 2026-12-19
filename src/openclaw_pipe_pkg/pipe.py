@@ -1425,20 +1425,27 @@ class _PipeTurn:
     async def _late_queue_commit(self):
         """A terminal frame can precede proof. Keep the exact waiter through the
         transcript-settle window, with no retry or delay of Stop."""
+        confirmed = False
         try:
             delivery = await asyncio.wait_for(self._read_saved_proof(), timeout=_QUEUE_PROOF_WINDOW_S)
+            confirmed = bool(delivery)
             if delivery:
-                await self._queue_boundary(delivery[0], **delivery[1])
-            if self.queue_claim:
+                await _uncancellable(self._queue_boundary(delivery[0], **delivery[1]))
+                if self.queue_claim:
+                    await self._warn_queue_save()
+            else:
                 await self._warn_unconfirmed()
-        except asyncio.TimeoutError:
-            pipe_log("OWUI queue: no matching proof in settlement window")
-            await self._warn_unconfirmed()
         except Exception as ex:
             pipe_log(f"OWUI queue late settlement failed: {type(ex).__name__}")
-            await self._warn_unconfirmed()
+            if confirmed:
+                await self._warn_queue_save()
+            else:
+                await self._warn_unconfirmed()
         finally:
             self._clear_claim()
+
+    async def _warn_queue_save(self):
+        await _emit_status(self.__event_emitter__, ui_text("queue_save_failed", self.lang), done=True)
 
     async def _read_saved_proof(self):
         """Subscribe before reading. A closing frame bearing the input's own ID
@@ -1484,6 +1491,75 @@ class _PipeTurn:
                     event.cancel()
                 await asyncio.gather(*events, return_exceptions=True)
 
+    async def _commit_queue_pair(self, user, queued, idem, meta, fields):
+        """Stock insert_queued_turn semantics with compare-and-set of the head.
+        Render first. No RPC or second transaction inside OWUI's parent lock."""
+        from open_webui.models.chat_messages import ChatMessages
+        from open_webui.models.chats import Chats
+        from open_webui.utils.subagents import _parent_locks
+
+        chat, uid, reply = self.queue_claim_key
+        mids = {m["id"] for m in queued}
+        if not mids or len(mids) != len(queued) or user.id != uid:
+            return None
+        prompt, answer = str(uuid.uuid4()), str(uuid.uuid4())
+        now = int(time.time())
+
+        async def commit():
+            async with _parent_locks.setdefault(chat, asyncio.Lock()):
+                async with Chats._chat_transaction(chat) as (db, row):
+                    if not row or row.user_id != uid:
+                        return None
+                    rows = await ChatMessages.get_messages_map_by_message_ids(
+                        chat, [reply, *mids, prompt, answer], db=db) or {}
+                    parent = rows.get(reply) or {}
+                    if parent.get("role") != _STEER_ASSISTANT:
+                        return None
+                    # A commit may succeed before its caller sees an error.
+                    # Only accept our exact, already linked pair on re-read.
+                    if prompt in rows or answer in rows:
+                        if (prompt in (parent.get("childrenIds") or []) and not mids.intersection(rows)
+                                and (rows.get(prompt) or {}).get("parentId") == reply
+                                and (rows.get(answer) or {}).get("parentId") == prompt):
+                            return prompt, answer
+                        return None
+                    children = parent.get("childrenIds") or []
+                    if not mids.issubset(children):
+                        return None
+                    for item in queued:
+                        leaf = rows.get(item["id"]) or {}
+                        if (leaf.get("role") != _USER_ROLE or leaf.get("parentId") != reply
+                                or leaf.get("user_id") != uid or leaf.get("id") != item["id"]
+                                or leaf.get("model") != parent.get("model") or leaf.get("childrenIds")
+                                or leaf.get("content") != item["content"] or leaf.get("files")
+                                or leaf.get("meta") != {"status": "openclaw_unconfirmed", "request": idem}):
+                            return None
+                    message = {
+                        "id": prompt, "role": _USER_ROLE, "parentId": reply, "childrenIds": [answer],
+                        "model": parent.get("model"), "user_id": uid, "user": {"id": uid, "name": user.name},
+                        "timestamp": now, "meta": {}, "content": "\n\n".join(m["content"] for m in queued),
+                    }
+                    response = {
+                        **{k: parent[k] for k in ("model", "modelName", "modelIdx", "user_id") if k in parent},
+                        "id": answer, "role": _STEER_ASSISTANT, "parentId": prompt, "childrenIds": [],
+                        "timestamp": now, "meta": meta, "content": "", "done": False, **fields,
+                    }
+                    parent = {**parent, "childrenIds": [k for k in children if k not in mids] + [prompt]}
+                    if not await ChatMessages.delete_message_ids_by_chat_id(chat, mids, db=db):
+                        raise RuntimeError("Queue claim removal failed")
+                    for mid, data in ((reply, parent), (prompt, message), (answer, response)):
+                        await ChatMessages.upsert_message(mid, chat, uid, data, db=db)
+                    if row.current_message_id == reply:
+                        row.current_message_id = answer
+                    row.updated_at = now
+            return prompt, answer
+
+        try:
+            return await commit()
+        except Exception as ex:
+            pipe_log(f"Queue close: retrying local transaction only ({type(ex).__name__})")
+            return await commit()
+
     async def _queue_boundary(self, msg, *, late=False, span=None, standalone=False):
         """Only a committed user event naming the exact host run proves a steer.
         Keep the original HTTP task (including native cancellation); the new
@@ -1496,30 +1572,30 @@ class _PipeTurn:
         if (standalone and (not late or span is None)) or (not standalone and msg.get("into") != run):
             return
         from open_webui.models.users import Users
-        from open_webui.utils.subagents import insert_queued_turn
         chat, uid, reply = self.queue_claim_key
         user = await Users.get_user_by_id(uid)
-        if not user or user.id != uid or not await self._claimed_here(chat, uid, reply, queued, idem):
+        if not user or user.id != uid:
             return
         meta = {"run_id": _owui_request_run_id(self.__metadata__), "response_started_at": time.time()}
-        turn = await insert_queued_turn(chat, user, reply, queued, meta)
-        if not turn:
-            return
-        self._clear_claim()
-        self._unlisten_queue()
-        new = turn["assistant_message"]["id"]
-        self.steered_earlier = {
-            "chat_id": chat, "message_id": reply, "request_task_id": meta["run_id"],
-            "span_run": getattr(self, "steered_span_run", None) or run, "before": self.steered_replies_before(),
-        }
+        fields = {}
         if late:
-            fields = {"done": True}
+            fields["done"] = True
             if span == []:
                 fields["content"] = ui_text("sent_with_next", self.lang)
             if span:
                 part = _history_renderer(span, self.lang)
                 fields.update(content=part.text.strip(), output=part.finished_output())
-            await self._persist_queue_reply(chat, new, fields)
+        pair = await self._commit_queue_pair(user, queued, idem, meta, fields)
+        if not pair:
+            return
+        prompt, new = pair
+        self._clear_claim()
+        self._unlisten_queue()
+        self.steered_earlier = {
+            "chat_id": chat, "message_id": reply, "request_task_id": meta["run_id"],
+            "span_run": getattr(self, "steered_span_run", None) or run, "before": self.steered_replies_before(),
+        }
+        if late:
             if not standalone:
                 await _settle_steered_replies(self.conn, self.session_key, [
                     *self.steered_replies_before(), {"chat_id": chat, "message_id": new, "span_run": idem}
@@ -1535,7 +1611,7 @@ class _PipeTurn:
         # Commit the output destination synchronously. Subsequent storage or
         # socket failures cannot route tokens back to the original middleware.
         self.owui_message_id = new
-        self.__metadata__ = {**self.__metadata__, "message_id": new, "user_message_id": turn["user_message"]["id"]}
+        self.__metadata__ = {**self.__metadata__, "message_id": new, "user_message_id": prompt}
         if self.turn.reply:
             self.turn.reply["message_id"] = new
         async def emit(event):
@@ -1595,15 +1671,6 @@ class _PipeTurn:
                     rows[mid]["parentId"] = new
                 for mid in (reply, new, *pending):
                     await ChatMessages.upsert_message(mid, chat, uid, rows[mid], db=db)
-
-    async def _claimed_here(self, chat, uid, reply, queued, idem):
-        from open_webui.models.chats import Chats
-        row = await Chats.get_chat_by_id(chat)
-        if not row or row.user_id != uid or row.current_message_id != reply:
-            return False
-        messages = row.chat["history"]["messages"]
-        return all((messages.get(m["id"]) or {}).get("meta") == {
-            "status": "openclaw_unconfirmed", "request": idem} for m in queued)
 
     async def _warn_unconfirmed(self):
         try:
