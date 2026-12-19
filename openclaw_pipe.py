@@ -20591,6 +20591,7 @@ class _PipeTurn:
         self.turn = turn
         self.ended = False
         self.queue_listener = self.queue_claim = self.queue_output = self.queued_boundary = None
+        self.queue_ready_run = None
         self.queue_deferred = False
         self._our_run_id = None
         self.system_note = ""
@@ -20721,6 +20722,23 @@ class _PipeTurn:
         else:
             self._clear_claim()
 
+    def _queue_starting(self, run):
+        # A live run id can precede Claude's guarded input backend. An early
+        # chat.send can be accepted as a follow-up, so it cannot be retried.
+        model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
+        claude = (getattr(self, "session_runtime", None) == "claude-cli"
+                  or model.startswith(("anthropic/claude-", "claude-cli/")))
+        return claude and self.queue_ready_run != run
+
+    def _observe_queue_progress(self, run, stream):
+        if not run or run != self.our_run_id or not self.queue_listener:
+            return
+        if stream in ("tool", "assistant", THINKING_STREAM):
+            self.queue_ready_run = run
+        if self.queue_deferred and not self._queue_starting(run) and self._queue_active(run):
+            self.queue_deferred = False
+            self._schedule_pickup()
+
     def _queue_active(self, run):
         return (self.queue_listener and not self.steer_closed.is_set() and not self.ended
                 and not self.aborted and not self.done and self.our_run_id == run
@@ -20790,7 +20808,7 @@ class _PipeTurn:
                 or m.get("meta") != {"status": "pending"} or not isinstance(m.get("content"), str)
                 or not m["content"].strip() or m["content"].lstrip().startswith("/") for m in queued):
             return
-        if not self._queue_active(run):
+        if not self._queue_active(run) or self._queue_starting(run):
             self.queue_deferred = True
             return
         idem = f"owui-steer:{chat}:{queued[0]['id']}"
@@ -20810,6 +20828,10 @@ class _PipeTurn:
 
         async def admit_once():
             if not self._queue_active(run) or not await self._steer_probe():
+                return False
+            # The describe probe may be the first source of the default model.
+            if self._queue_starting(run):
+                self.queue_deferred = True
                 return False
             if self.gateway_active_run_ids and self.gateway_active_run_ids != [run]:
                 return False
@@ -22013,10 +22035,6 @@ class _PipeTurn:
                             except Exception as ex:
                                 pipe_log(f"OWUI queue pickup failed: {type(ex).__name__}")
                             continue
-                        if self.queue_deferred and self.queue_listener and self._queue_active(self.our_run_id):
-                            self.queue_deferred = False
-                            self._schedule_pickup()
-
                         if msg.get("type") == _ROW_MARKER_TYPE and self.awaiting_owner:
                             async for chunk in self.on_owner_row(msg):
                                 yield chunk
@@ -22079,6 +22097,8 @@ class _PipeTurn:
                             self.abort_stop_reason = payload.get("stopReason") or data.get("stopReason")
                         if self.hand_over_after_kill(err, aborted_run):
                             continue
+                        if not aborted_run and not err and state not in ("final", "error"):
+                            self._observe_queue_progress(evt_run_id, stream)
                         async for chunk in self.on_completion(payload, stream, phase, state, err, aborted_run):
                             yield chunk
 
