@@ -313,7 +313,7 @@ def _route_model_line(turn: list) -> str:
         # Count fields anywhere, including a second one after a middle dot.
         if len(re.findall(r"\bModel\s*:", text, re.I)) != 1:
             return NO_MODEL_LINE
-        field = re.search(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)", text)
+        field = re.search(r"(?m)^[ \t]*(?:🧠[ \t]*)?Model:[ \t]*([^\s·]+)[ \t]*(?:·[^\n]+)?$", text)
         return f"Model: {field[1]}" if field else NO_MODEL_LINE
     except (ValueError, KeyError, TypeError, AttributeError):
         return NO_MODEL_LINE

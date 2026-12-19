@@ -11,7 +11,7 @@ Valves: [`GATEWAY_URL`](../configuration.md#gateway_url), [`GATEWAY_TOKEN`](../c
 - A running OpenClaw Gateway, reachable from the machine Open WebUI runs on.
 - Admin credentials for your Open WebUI instance.
 - Your OpenClaw Gateway API token. This is the value of `gateway.auth.token` in your OpenClaw config; ask whoever runs your Gateway if you don't have it.
-- [`uv`](https://docs.astral.sh/uv/) on the **machine running the installer** (not inside Open WebUI). The installer needs Python 3.10 or newer, and only talks to Open WebUI: it never connects to the Gateway itself.
+- [`uv`](https://docs.astral.sh/uv/) on the **machine running the installer** (not inside Open WebUI). The installer needs Python 3.10 or newer, and uses Open WebUI’s API. For a bare route answer or a fallback, it also needs the local OpenClaw CLI with Gateway history access. Fallback verification additionally requires logs.tail permission and local read access to the active Gateway log.
 
 If you don't have `uv`, on the machine that will run the installer:
 
@@ -140,7 +140,7 @@ Supported Open WebUI and OpenClaw versions: [Versions](../versions.md).
 
 The command exits 0 only when both smoke tests pass. The smoke tests are two real messages to your agent. They create no chat in Open WebUI: the basic check reuses `install-smoke-<UTC date>`; each route check uses a fresh `install-route-smoke-<random id>` so it cannot inherit a prior fallback.
 
-The route check accepts the requested model line. One exception requires a passing basic check and local Gateway evidence: Anthropic Opus 5.5 returned HTTP 429 (rate limit), then the configured OpenAI GPT-6.3 Astra fallback succeeded and produced the final answer. The installer matches the two Gateway log decisions to the same run and session in `chat.history`. A fallback mentioned in a reply is not proof. Missing or ambiguous records, a remote Gateway without local logs, or an already active fallback cannot pass this exception.
+The route check requires the exact requested model line and a matching completed session_status tool result. If the response omits the tool events, the installer verifies the status call and final provider/model in the fresh Gateway session instead. One exception requires a passing basic check and local Gateway evidence: Anthropic Opus 5.5 returned HTTP 429 (rate limit), then the configured OpenAI GPT-6.3 Astra fallback succeeded and produced the final answer. The installer matches the two decisions in the active log identified by `logs.tail` to the same run and session in `chat.history`. A fallback mentioned in a reply is not proof. Missing or ambiguous records, a remote Gateway without local logs, or an already active fallback cannot pass this exception.
 
 Step 4 is why re-running this is safe: the function is never deleted and recreated, so `DEVICE_IDENTITY` survives and you never re-approve the device.
 

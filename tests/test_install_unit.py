@@ -299,7 +299,7 @@ class _OwuiChatCompletions:
         if body.get("chat_id"):
             return 404, {"detail": "not found"}
         self.sessions.append(body.get("session_id") or f"owui-random-{len(self.sessions)}")
-        return 200, {"choices": [{"message": {"content": "other" if body["session_id"].startswith("install-route-") else "OK_CONFIG_TEST"}}]}
+        return 200, {"choices": [{"message": {"content": RouteEnvelopeTests.envelope("other", result="Model: other") if body["session_id"].startswith("install-route-") else "OK_CONFIG_TEST"}}]}
 
 
 class SmokeSessionTests(unittest.TestCase):
@@ -502,7 +502,8 @@ class RouteEvidenceTests(unittest.TestCase):
         from unittest.mock import Mock, patch
         client = Mock(user_id="u")
         answer = "Model: openai/gpt-6.3-astra"
-        for provider, passed in [("openai", True), ("wrong", False)]:
+        for provider, error, passed in [("openai", False, True), ("wrong", False, False), ("openai", True, False)]:
+            self.msgs[1]["isError"] = error
             self.msgs[-1]["provider"] = provider
             client.request.side_effect = [
                 (200, {"data": [{"id": "openclaw_gateway.openai/gpt-6.3-astra"}]}),
@@ -511,6 +512,19 @@ class RouteEvidenceTests(unittest.TestCase):
             with patch.object(inst.secrets, "token_hex", return_value="abc"), patch.object(
                     inst.subprocess, "run", return_value=Mock(stdout=json.dumps(self.history))):
                 self.assertEqual(inst.route_smoke_test(client), passed)
+
+    def test_commands_use_active_agent_valve(self):
+        from unittest.mock import Mock, patch
+        for command in ("install", "repair", "healthcheck"):
+            valves = {"AGENT_ID": "support"}
+            with patch.multiple(inst, require_config=Mock(), OwuiClient=Mock(), print_status=Mock(return_value=True),
+                                install_or_repair=Mock(return_value=valves), get_valves=Mock(return_value=valves),
+                                smoke_test=Mock(return_value=True), route_smoke_test=Mock(return_value=True)), \
+                    self.assertRaises(SystemExit) as exc:
+                route = inst.route_smoke_test
+                inst.execute(command, Mock(agent_id="main"))
+            self.assertEqual(exc.exception.code, 0)
+            self.assertEqual(route.call_args.kwargs["agent_id"], "support")
 
     def test_nested_commit_keys_and_conflicting_metadata(self):
         for m in (self.msgs[0], self.msgs[-1]):
