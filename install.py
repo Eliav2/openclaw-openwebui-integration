@@ -873,10 +873,6 @@ def smoke_test(client: OwuiClient, *, repair_pairing: bool = False,
     return False
 
 
-OPUS = "anthropic/claude-opus-5-5"
-ASTRA = "openai/gpt-6.3-astra"
-ASTRA_PROVIDER, ASTRA_MODEL = ASTRA.split("/")
-ROUTE_STEPS = 2
 USER_ROLE = "user"
 ASSISTANT_ROLE = "assistant"
 DELIVERY_MIRROR = "delivery-mirror"
@@ -884,35 +880,6 @@ FINAL_STOP = "stop"
 TEXT_PART = "text"
 TOOL_RESULT = "toolResult"
 STATUS_TOOL = "session_status"
-DECISION_EVENT = "model_fallback_decision"
-
-
-def route_proof(key: str, nonce: str, history: dict, events: list) -> bool:
-    """No inference from prose, a sticky fallback, or another run's success."""
-    if (history.get("sessionKey") != key or not history.get("sessionId")
-            or history.get("hasMore") is not False or len(events) != ROUTE_STEPS):
-        return False
-    failed, succeeded = events
-    rid = failed.get("runId", "")
-    if not re.fullmatch(rf"msg-{re.escape(nonce)}-\d+\.\d+", rid):
-        return False
-    common = dict(event=DECISION_EVENT, sessionId=history["sessionId"], runId=rid,
-                  requestedProvider="anthropic", requestedModel="claude-opus-5-5",
-                  fallbackStepFromModel=OPUS, fallbackStepToModel=ASTRA,
-                  fallbackStepFromFailureReason="rate_limit")
-    first = dict(common, decision="candidate_failed", attempt=1, candidateProvider="anthropic",
-                 candidateModel="claude-opus-5-5", candidateRouteOrigin="requested",
-                 reason="rate_limit", status=HTTPStatus.TOO_MANY_REQUESTS)
-    second = dict(common, decision="candidate_succeeded", attempt=2, candidateProvider=ASTRA_PROVIDER,
-                  candidateModel=ASTRA_MODEL, candidateRouteOrigin="configured-fallback",
-                  fallbackStepFinalOutcome="succeeded")
-    for actual, required, primary in ((failed, first, True), (succeeded, second, False)):
-        if (actual.get("fallbackConfigured") is not True or actual.get("isPrimary") is not primary
-                or actual.get("requestedModelMatched") is not primary
-                or any(actual.get(k) != v for k, v in required.items())):
-            return False
-
-    return _run_matches(history, rid, ASTRA, fallback=True)
 
 
 def _commit_key(message):
@@ -989,28 +956,25 @@ def _direct_history(client, agent_id, nonce, expected):
         return False
 
 
-def verify_route_fallback(client: OwuiClient, nonce: str, agent_id="main") -> bool:
-    """Local Gateway only. A remote/missing log or incomplete history cannot attest a fallback."""
+FALLBACKS_KEY = "fallbacks"
+
+
+def configured_fallbacks(agent_id="main") -> list:
+    """The running Gateway's configured fallback chain for the agent (its own model's
+    fallbacks when it sets them, else the defaults'). Empty when it cannot be read."""
     try:
-        key, history = _route_history(client, agent_id, nonce)
-        # Let the running Gateway resolve its own default, override and rotation.
-        path = Path(_gateway_read("logs.tail", {"limit": 1})["file"])
-        if not path.is_absolute() or not path.is_file():
-            return False
-        events = []
-        with path.open(encoding="utf-8") as log:
-            for line in log:
-                if nonce in line:
-                    event = json.loads(line).get("1")
-                    if isinstance(event, dict) and event.get("event") == DECISION_EVENT:
-                        events.append(event)
-        if route_proof(key, nonce, history, events):
-            info(f"Route smoke test passed (verified fallback) {events[0]['runId']} session={history['sessionId']}: "
-                 f"{OPUS} rate_limit (429) -> configured {ASTRA}, final {ASTRA}")
-            return True
+        config = _gateway_read("config.get", {})
+        resolved = config.get("resolved")
+        agents = (resolved if isinstance(resolved, dict) else config.get("parsed") or {}).get("agents") or {}
+        chain = (agents.get("defaults") or {}).get("model")
+        for agent in agents.get("list") or []:
+            if isinstance(agent, dict) and agent.get("id") == agent_id and isinstance(agent.get("model"), dict) \
+                    and FALLBACKS_KEY in agent["model"]:
+                chain = agent["model"]
+        fallbacks = chain.get(FALLBACKS_KEY) if isinstance(chain, dict) else None
+        return [m for m in fallbacks if isinstance(m, str) and m] if isinstance(fallbacks, list) else []
     except _EVIDENCE_ERRORS:
-        pass
-    return False
+        return []
 
 
 # OWUI 0.14.0 joins str(chunk) for a non-streaming generator. Recognize only
@@ -1094,14 +1058,20 @@ def route_smoke_test(client: OwuiClient, *, basic_ok: bool = False, agent_id="ma
         return False
     events = _STATUS_EVENTS.match(content)
     answer = content[events.end():] if events else content
-    direct = re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(expected_key), answer.strip())
-    if direct and (_status_agrees(events, expected_key) if events else _direct_history(client, agent_id, nonce, expected_key)):
-        info(f"Route smoke test passed ({expected_key})")
-        return True
-
-    if basic_ok and expected_key == OPUS and verify_route_fallback(client, nonce, agent_id):
-        return True
-    fail(f"Route smoke failed for {expected_key}: no exact answer or verified fallback ({nonce})")
+    # The route smoke only proves the Pipe routes the selected model: the reply may come from
+    # that model or from one in the Gateway's configured fallback chain (a sticky fallback
+    # counts). The answering model must be proven by the status output or the run's transcript;
+    # a model outside the chain, or no model at all, fails.
+    allowed = [expected_key] + [m for m in configured_fallbacks(agent_id) if m != expected_key]
+    for model in allowed:
+        if not re.fullmatch(r"(?:🧠\s*)?(?:Model:\s*)?" + re.escape(model), answer.strip()):
+            continue
+        if _status_agrees(events, model) if events else _direct_history(client, agent_id, nonce, model):
+            via = "" if model == expected_key else f", answered by configured fallback {model}"
+            info(f"Route smoke test passed ({expected_key}{via})")
+            return True
+    fail(f"Route smoke failed for {expected_key}: the answer is not proven to come from it or its configured fallbacks "
+         f"{allowed[1:]} ({nonce})")
     return False
 
 

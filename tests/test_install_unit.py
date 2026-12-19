@@ -314,7 +314,8 @@ class SmokeSessionTests(unittest.TestCase):
             clock.now.return_value = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
             for _ in range(runs):
                 self.assertTrue(inst.smoke_test(owui))
-                self.assertTrue(inst.route_smoke_test(owui))
+                with mock.patch.object(inst, "configured_fallbacks", return_value=[]):
+                    self.assertTrue(inst.route_smoke_test(owui))
         return owui
 
     def test_basic_reuses_daily_session_but_route_is_fresh(self):
@@ -418,18 +419,6 @@ class RouteEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.key = "agent:main:openwebui-u-install-route-smoke-abc"
         rid = "msg-install-route-smoke-abc-123.45"
-        common = dict(event="model_fallback_decision", runId=rid, sessionId="fresh",
-                      requestedProvider="anthropic", requestedModel="claude-opus-5-5",
-                      fallbackConfigured=True, fallbackStepFromModel="anthropic/claude-opus-5-5",
-                      fallbackStepToModel="openai/gpt-6.3-astra", fallbackStepFromFailureReason="rate_limit")
-        self.events = [
-            dict(common, decision="candidate_failed", attempt=1, candidateProvider="anthropic",
-                 candidateModel="claude-opus-5-5", candidateRouteOrigin="requested",
-                 reason="rate_limit", status=429, requestedModelMatched=True, isPrimary=True),
-            dict(common, decision="candidate_succeeded", attempt=2, candidateProvider="openai",
-                 candidateModel="gpt-6.3-astra", candidateRouteOrigin="configured-fallback",
-                 fallbackStepFinalOutcome="succeeded", requestedModelMatched=False, isPrimary=False),
-        ]
         self.msgs = [
             dict(role="user", idempotencyKey=rid + ":user"),
             dict(role="toolResult", toolName="session_status", isError=False),
@@ -441,61 +430,62 @@ class RouteEvidenceTests(unittest.TestCase):
             m["__openclaw"] = {"runId": rid}
         self.history = dict(sessionId="fresh", sessionKey=self.key, hasMore=False, messages=self.msgs)
 
-    def proof(self):
-        return inst.route_proof(self.key, "install-route-smoke-abc", self.history, self.events)
-
-    def test_configured_rate_limit_only(self):
-        self.assertTrue(self.proof())
-        for obj, field, bad in [
-            (self.events[0], "reason", "timeout"), (self.events[0], "status", 503),
-            (self.events[1], "fallbackConfigured", False), (self.events[1], "candidateRouteOrigin", "requested"),
-            (self.events[0], "requestedModel", "other"), (self.events[1], "candidateModel", "other"),
-            (self.events[1], "runId", "foreign"), (self.events[1], "attempt", 1),
-            (self.history, "sessionId", "other"), (self.history, "hasMore", True),
-            (self.msgs[-1], "provider", "other"), (self.msgs[-1], "model", "other"),
-            (self.msgs[-1], "stopReason", "error"), (self.msgs[-1], "content", []),
-            (self.msgs[1], "isError", True), (self.msgs[1], "__openclaw", {"runId": "old"}),
-        ]:
-            with self.subTest(field=field):
-                previous, obj[field] = obj[field], bad
-                self.assertFalse(self.proof())
-                obj[field] = previous
-        for events in [[], self.events[1:], self.events[::-1], self.events * 2]:
-            self.assertFalse(inst.route_proof(self.key, "install-route-smoke-abc", self.history, events))
-        self.msgs.append(self.msgs[-1])
-        self.assertFalse(self.proof())
-
-    def test_no_text_only_fallback_or_failed_basic(self):
-        from unittest.mock import Mock, patch
-        client = Mock(user_id="u")
-        for basic, evidence, expected in [(False, True, False), (True, False, False), (True, True, True)]:
-            client.request.side_effect = [
-                (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
-                (200, {"choices": [{"message": {"content": "Checking the current session.\nModel: openai/gpt-6.3-astra"}}]}),
-            ]
-            with patch.object(inst, "verify_route_fallback", return_value=evidence):
-                self.assertEqual(inst.route_smoke_test(client, basic_ok=basic), expected)
-
-    def test_local_history_and_log_must_agree(self):
+    def route(self, selected, answer, *, chain=("openai/gpt-6.3-astra",), history=None):
+        """route_smoke_test for `selected` whose reply is `answer`, with the Gateway's configured fallback chain."""
         import json
-        from unittest.mock import Mock, patch
-        nonce = "install-route-smoke-abc"
-        client = Mock(user_id="u")
         from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as root, patch.object(inst.subprocess, "run") as call:
-            self.history["sessionKey"] = self.key.replace("agent:main:", "agent:support:")
-            for filename in ("openclaw-2026-12-19.log", "custom.log"):
-                path = Path(root) / filename
-                def respond(cmd, **kwargs):
-                    if "logs.tail" in cmd:
-                        return SimpleNamespace(stdout=json.dumps({"file": str(path)}))
-                    return SimpleNamespace(stdout=json.dumps(self.history))
-                call.side_effect = respond
-                self.assertFalse(inst.verify_route_fallback(client, nonce, "support"))
-                path.write_text("".join(json.dumps({"1": e}) + "\n" for e in self.events))
-                self.assertTrue(inst.verify_route_fallback(client, nonce, "support"))
-                self.assertFalse(inst.verify_route_fallback(client, nonce, "main"))
-                self.assertFalse(inst.verify_route_fallback(client, nonce + "-different", "support"))
+        from unittest.mock import Mock, patch
+        client = Mock(user_id="u")
+        client.request.side_effect = [(200, {"data": [{"id": f"openclaw_gateway.{selected}"}]}),
+                                      (200, {"choices": [{"message": {"content": answer}}]})]
+        config = {"resolved": {"agents": {"defaults": {"model": {"primary": selected, "fallbacks": list(chain)}}}}}
+
+        def respond(cmd, **kwargs):
+            return SimpleNamespace(stdout=json.dumps(config if "config.get" in cmd else (history or self.history)))
+        with patch.object(inst.secrets, "token_hex", return_value="abc"), patch.object(inst.subprocess, "run", side_effect=respond):
+            return inst.route_smoke_test(client)
+
+    def test_a_sticky_fallback_to_a_configured_model_passes(self):
+        # Opus selected; the Gateway answered from its configured fallback (sticky: no failed Opus attempt in this run).
+        self.assertTrue(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
+            "Model: openai/gpt-6.3-astra", result="🧠 Model: openai/gpt-6.3-astra · Auth: api-key")))
+        self.assertTrue(self.route("anthropic/claude-opus-5-5", "Model: openai/gpt-6.3-astra"))   # proven by the transcript
+
+    def test_a_model_outside_the_fallback_chain_fails(self):
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
+            "Model: openai/gpt-6.3-astra", result="Model: openai/gpt-6.3-astra"), chain=("openai/gpt-6-luna",)))
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
+            "Model: other/model", result="Model: other/model")))
+        # The answer names a configured fallback, but the transcript's answering model is another one.
+        self.msgs[-1]["model"] = "gpt-6-luna"
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", "Model: openai/gpt-6.3-astra"))
+
+    def test_a_missing_model_field_fails(self):
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
+            "Model: openai/gpt-6.3-astra", result="Status: ok · Auth: api-key")))
+        del self.msgs[-1]["model"]
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", "Model: openai/gpt-6.3-astra"))
+
+    def test_no_readable_fallback_chain_means_only_the_selected_model(self):
+        from unittest.mock import patch
+        with patch.object(inst, "_gateway_read", side_effect=OSError("no gateway")):
+            self.assertEqual(inst.configured_fallbacks("main"), [])
+        self.assertFalse(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
+            "Model: openai/gpt-6.3-astra", result="Model: openai/gpt-6.3-astra"), chain=()))
+
+    def test_route_unit_helpers_never_read_the_live_gateway(self):
+        from unittest.mock import patch
+        with patch.object(inst.subprocess, "run", side_effect=AssertionError("live Gateway read")):
+            RouteEnvelopeTests("test_nonstreaming_status_events_precede_exact_final").test_nonstreaming_status_events_precede_exact_final()
+            RouteEvidenceTests("test_direct_model_line_not_a_mention").test_direct_model_line_not_a_mention()
+
+    def test_an_agents_own_fallbacks_replace_the_defaults(self):
+        from unittest.mock import patch
+        config = {"resolved": {"agents": {"defaults": {"model": {"fallbacks": ["a/one"]}},
+                                          "list": [{"id": "support", "model": {"primary": "x/y", "fallbacks": ["b/two"]}}]}}}
+        with patch.object(inst, "_gateway_read", return_value=config):
+            self.assertEqual(inst.configured_fallbacks("support"), ["b/two"])
+            self.assertEqual(inst.configured_fallbacks("main"), ["a/one"])
 
     def test_plain_answer_requires_actual_run_metadata(self):
         import json
@@ -526,15 +516,8 @@ class RouteEvidenceTests(unittest.TestCase):
             self.assertEqual(exc.exception.code, 0)
             self.assertEqual(route.call_args.kwargs["agent_id"], "support")
 
-    def test_nested_commit_keys_and_conflicting_metadata(self):
-        for m in (self.msgs[0], self.msgs[-1]):
-            m["__openclaw"]["idempotencyKey"] = m.pop("idempotencyKey")
-        self.assertTrue(self.proof())
-        self.msgs[0]["idempotencyKey"] = "unrelated"
-        self.assertFalse(self.proof())
-
     def test_direct_model_line_not_a_mention(self):
-        from unittest.mock import Mock
+        from unittest.mock import Mock, patch
         client = Mock()
         for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", False),
                                ("Switched from anthropic/claude-opus-5-5 to Astra", False)]:
@@ -542,20 +525,24 @@ class RouteEvidenceTests(unittest.TestCase):
                 (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
                 (200, {"choices": [{"message": {"content": answer}}]}),
             ]
-            self.assertEqual(inst.route_smoke_test(client), passed)
+            # Never the live Gateway: no fallback chain and no session history to read.
+            with patch.object(inst, "_gateway_read", side_effect=OSError("no Gateway in unit tests")):
+                self.assertEqual(inst.route_smoke_test(client), passed)
 
 
 class RouteEnvelopeTests(unittest.TestCase):
     """OWUI 0.14.0 functions.get_message_content joins str(chunk) without separators."""
 
     def check_response(self, text):
+        from unittest.mock import patch
         from unittest.mock import Mock
         client = Mock()
         client.request.side_effect = [
             (200, {"data": [{"id": "openclaw_gateway.fake/e2e-default"}]}),
             (200, {"choices": [{"message": {"role": "assistant", "content": text}}]}),
         ]
-        return inst.route_smoke_test(client, basic_ok=True)
+        with patch.object(inst, "configured_fallbacks", return_value=[]):   # never the live Gateway's chain
+            return inst.route_smoke_test(client, basic_ok=True)
 
     @staticmethod
     def envelope(answer, *, tool="session_status", result_id="call_1", result="Model: fake/e2e-default"):

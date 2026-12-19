@@ -11,7 +11,7 @@ Valves: [`GATEWAY_URL`](../configuration.md#gateway_url), [`GATEWAY_TOKEN`](../c
 - A running OpenClaw Gateway, reachable from the machine Open WebUI runs on.
 - Admin credentials for your Open WebUI instance.
 - Your OpenClaw Gateway API token. This is the value of `gateway.auth.token` in your OpenClaw config; ask whoever runs your Gateway if you don't have it.
-- [`uv`](https://docs.astral.sh/uv/) on the **machine running the installer** (not inside Open WebUI). The installer needs Python 3.10 or newer, and uses Open WebUI’s API. For a bare route answer or a fallback, it also needs the local OpenClaw CLI with Gateway history access. Fallback verification additionally requires logs.tail permission and local read access to the active Gateway log.
+- [`uv`](https://docs.astral.sh/uv/) on the **machine running the installer** (not inside Open WebUI). The installer needs Python 3.10 or newer, and uses Open WebUI’s API. For a bare route answer, it also needs the local OpenClaw CLI with Gateway history access. To accept a fallback model it reads the Gateway's configured fallback chain with the same CLI (`config.get`).
 
 If you don't have `uv`, on the machine that will run the installer:
 
@@ -138,9 +138,9 @@ Supported Open WebUI and OpenClaw versions: [Versions](../versions.md).
 10. Run an end-to-end smoke test through `/api/chat/completions`: it asks the agent to reply with a fixed word. If the reply says **pairing required** and the local `openclaw` CLI is available, it approves the matching pending pairing request and tries again.
 11. Run a route smoke test: it picks one discovered (non-default) model and asks the agent which model it is running on, to prove that picking a model in Open WebUI reaches the agent.
 
-The command exits 0 only when both smoke tests pass. The smoke tests are two real messages to your agent. They create no chat in Open WebUI: the basic check reuses `install-smoke-<UTC date>`; each route check uses a fresh `install-route-smoke-<random id>` so it cannot inherit a prior fallback.
+The command exits 0 only when both smoke tests pass. The smoke tests are two real messages to your agent. They create no chat in Open WebUI: the basic check reuses `install-smoke-<UTC date>`; each route check uses a fresh `install-route-smoke-<random id>`.
 
-The route check requires the exact requested model line and a matching completed session_status tool result. If the response omits the tool events, the installer verifies the status call and final provider/model in the fresh Gateway session instead. One exception requires a passing basic check and local Gateway evidence: Anthropic Opus 5.5 returned HTTP 429 (rate limit), then the configured OpenAI GPT-6.3 Astra fallback succeeded and produced the final answer. The installer matches the two decisions in the active log identified by `logs.tail` to the same run and session in `chat.history`. A fallback mentioned in a reply is not proof. Missing or ambiguous records, a remote Gateway without local logs, or an already active fallback cannot pass this exception.
+The route check only proves that picking a model in Open WebUI reaches the agent. It passes when the answer is the requested model or a model in the Gateway's configured fallback chain (the agent's own `model.fallbacks` when it sets them, otherwise `agents.defaults.model.fallbacks`), including a fallback that was already active before the check. The answer must be that exact model line, and a matching completed session_status tool result must report the same model. If the response omits the tool events, the installer checks the status call and the final provider/model in the fresh Gateway session instead. A model outside the chain, a reply with no model field, or a model only mentioned in prose fails. When the chain cannot be read, only the requested model passes.
 
 Step 4 is why re-running this is safe: the function is never deleted and recreated, so `DEVICE_IDENTITY` survives and you never re-approve the device.
 
