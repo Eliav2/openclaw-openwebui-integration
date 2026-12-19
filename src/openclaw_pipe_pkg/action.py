@@ -3176,6 +3176,35 @@ def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     return kept, dropped
 
 
+_STEER_MODE = "steer-text"
+_STEER_STATE = "steer-state"
+
+
+async def _steer_state(chat, reply, user):
+    """Return only this owner's saved queue IDs and delivery records, never an entire transcript."""
+    from open_webui.models.chat_messages import ChatMessages
+    from open_webui.models.chats import Chats
+
+    async with Chats._chat_transaction(chat) as (db, row):
+        if not row or row.user_id != user:
+            return {"status": "error"}
+        saved = await ChatMessages.get_messages_map_by_message_ids(chat, [reply], db=db)
+        parent = (saved or {}).get(reply) or {}
+        children = parent.get("childrenIds") or []
+        pending = []
+        if row.current_message_id == reply and parent.get("done") is False and children:
+            rows = await ChatMessages.get_messages_map_by_message_ids(chat, children, db=db)
+            pending = [{"id": key, "text": item["content"]} for key in children
+                       for item in [(rows or {}).get(key) or {}]
+                       if item.get("user_id") == user and item.get("role") == _USER_ROLE
+                       and item.get("parentId") == reply and item.get("meta") == {"status": "pending"}
+                       and not item.get("files") and not item.get("childrenIds")
+                       and isinstance(item.get("content"), str)]
+        receipts = [{"text": value.get("text"), "status": value.get("status")}
+                    for value in ((parent.get("meta") or {}).get("openclaw_steers") or {}).values()
+                    if isinstance(value, dict) and value.get("owner") == user]
+        return {"status": "ok", "pending": pending, "receipts": receipts}
+
 _OWUI_SESSION_KEY_RE = re.compile(
     r"^agent:[^:]+:openwebui-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-"
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.IGNORECASE)
@@ -3305,6 +3334,17 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
+        if mode in (_STEER_MODE, _STEER_STATE):
+            chat, reply = body.get("chat_id"), body.get("id")
+            user = (__user__ or {}).get("id")
+            if all(isinstance(k, str) and k for k in (chat, reply, user)):
+                if mode == _STEER_STATE:
+                    return await _steer_state(chat, reply, user)
+                renderer = _live_replies().get((chat, reply))
+                handler = getattr(renderer, "steer_text", None)
+                if handler:
+                    return await handler(user, body.get("queuedText"), body.get("pendingId"), body.get("requestId"))
+            return {"status": "error", "detail": "No active reply. Check the queue."}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))

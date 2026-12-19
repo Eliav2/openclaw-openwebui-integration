@@ -4927,7 +4927,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None):
+                       started: "float | None" = None, admit_once=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -4936,6 +4936,12 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
     target = conn if owner else await _get_restricted_connection(conn._valves)
     if not owner and method == RUN_SEND:
         params = _non_owner_send_params(params)
+    if admit_once is not None:
+        # Explicit Steer must not survive a Stop during a preparation retry.
+        # Check after resolving permissions, immediately before the one RPC.
+        if not await admit_once():
+            return None
+        return await target.send_request(method, params, timeout=timeout)
     if not wait:
         await target._ws.send(json.dumps(dict(type="req", id="abort" if method == RUN_ABORT
                                               else f"run-{uuid.uuid4().hex[:8]}",

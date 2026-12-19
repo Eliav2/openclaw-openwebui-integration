@@ -925,25 +925,40 @@ def test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_ans
 
 
 def test_send_now_on_a_queued_message_keeps_the_running_reply(page, token):
-    """Send now (AUTO_SEND_WHILE_RUNNING off): Open WebUI holds the message
-    in its queue above the composer; Send now puts it in the chat without
-    stopping the running reply, which finishes, then the message is answered."""
+    """A stock queue arrow sends the selected ID once; no chat cancel or new reply."""
     run = _slow("BROWSER_SENDNOW", 20)
     old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=False)
+    cancels, sends = [], []
+
+    def observe(request):
+        if request.url.endswith("/runs/cancel"):
+            cancels.append(request.url)
+        if "/api/chat/actions/" in request.url and request.method == "POST":
+            body = request.post_data_json or {}
+            if body.get("mode") == "steer-text":
+                sends.append(body["pendingId"])
+
+    page.on("request", observe)
     try:
         capture.new_chat(page)
         capture.send(page, "E2E_SLOW:20 BROWSER_SENDNOW")
         _wait(page, _reply_js(0, "r.text.includes('BROWSER_SENDNOW slow-1 slow-2')"), "the reply part way through")
         _type_and_send(page, "E2E_ECHO: BROWSER_SENDNOW_ANSWER")
-        send_now = page.locator('button[aria-label="Send now"]').first
-        send_now.wait_for(timeout=30_000)
-        assert not page.evaluate(f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}"), \
-            "the message went into the chat with auto-send off"
-        send_now.click()
-        _wait(page, f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}", "the message in the chat after Send now")
-        _both_answered(page, token, run, "BROWSER_SENDNOW_ANSWER")
-        _ends_like_the_answer(page, token, run)
+        row = page.locator("[data-oc-steer-ready]").first
+        row.wait_for(timeout=30_000)
+        mid = row.get_attribute("data-oc-steer-ready")
+        assert mid and not page.evaluate(f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}")
+        row.locator('button[aria-label="Send now"]').click()
+        _saved_whole(page, token, run)
+        assert not cancels and sends == [mid]
+        _reload(page)
+        originals = [m for m in _saved_replies(page, token) if run in (m.get("content") or "")]
+        assert len(originals) == 1
+        receipts = originals[0]["meta"]["openclaw_steers"]
+        assert list(receipts) == [mid] and receipts[mid]["status"] == "steered"
+        assert receipts[mid]["text"] == "E2E_ECHO: BROWSER_SENDNOW_ANSWER"
     finally:
+        page.remove_listener("request", observe)
         capture.pipe_valves(token, **old)
 
 
