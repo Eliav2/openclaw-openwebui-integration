@@ -114,6 +114,81 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(t._close_steering)
         self.addCleanup(t._clear_claim)
 
+    async def test_explicit_pi_overrides_claude_model_prefix(self):
+        t = self.t
+        t.session_runtime = "pi"
+        t.model_override = "anthropic/claude-opus-5-5"
+        await t._pickup_queue()
+        self.send.assert_awaited_once()
+        self.assertFalse(t.queue_deferred)
+
+    async def test_session_only_event_resumes_deferred_codex_pickup(self):
+        t = self.t
+        t.session_runtime = "codex"
+        gateway = oc._GatewayConnection(lambda: None)
+        events = gateway.register_consumer("sk", "run")
+        t.conn.live_runs = gateway.live_runs
+        await t._pickup_queue()
+        self.assertTrue(t.queue_deferred)
+        self.send.assert_not_awaited()
+        await gateway._dispatch_run_event({"event": "agent", "payload": {
+            "sessionKey": "sk", "stream": "assistant", "data": {"delta": "hello"}}})
+        payload = events.get_nowait()["payload"]
+        self.assertEqual(gateway.live_runs("sk"), {"run"})
+        t._observe_queue_progress(payload.get("runId", ""), payload["stream"])
+        self.assertIsNotNone(t.pickup_job)
+        await t.pickup_job
+        self.send.assert_awaited_once()
+        self.assertIsNone(t.queue_ready_run)
+        self.assertFalse(t.queue_deferred)
+
+    async def test_claude_startup_waits_for_own_output_without_claim(self):
+        t = self.t
+        t.session_runtime = "claude-cli"
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        for rid, stream in [("run", "lifecycle"), ("other", "tool"), ("", "assistant")]:
+            t._observe_queue_progress(rid, stream)
+        self.assertIsNone(t.pickup_job)
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        t._observe_queue_progress("run", "assistant")
+        self.send.assert_awaited_once()
+        self.assertEqual(self.send.await_args.args[1]["message"], "same\n\nsame")
+
+    async def test_default_claude_discovered_by_probe_waits_before_claim(self):
+        t = self.t
+
+        async def describe(**kwargs):
+            t.session_model_key = "anthropic/claude-opus-5-5"
+            return True
+
+        t._session_run_active.side_effect = describe
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertIsNone(t.queue_claim)
+        t._observe_queue_progress("run", "thinking")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def test_codex_still_admits_before_output(self):
+        self.t.session_runtime = "codex"
+        self.t.model_override = "openai/gpt-6.3-astra"
+        await self.t._pickup_queue()
+        self.send.assert_awaited_once()
+
+    async def test_stop_before_first_claude_output_leaves_native_queue(self):
+        t = self.t
+        t.model_override = "anthropic/claude-sonnet-5-5"
+        await t._pickup_queue()
+        t.steer_closed.set()
+        t._observe_queue_progress("run", "tool")
+        self.assertIsNone(t.pickup_job)
+        self.send.assert_not_awaited()
+        self.assertEqual(self.rows["b"]["meta"], {"status": "pending"})
+
     async def test_saved_signal_is_scoped_and_coalesced(self):
         from types import SimpleNamespace as NS
         t = self.t
