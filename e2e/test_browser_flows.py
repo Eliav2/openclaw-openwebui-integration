@@ -1732,8 +1732,13 @@ def _chat_session_key(page) -> str:
     """This page's chat's session key: its user (OWUI's /auths with the page's
     own token) and the chat id in the address."""
     chat_id = re.search(r"/c/([0-9a-f-]{36})", page.url).group(1)
-    me = page.evaluate("""() => fetch('/api/v1/auths/', {headers: {Authorization: 'Bearer '
-                          + localStorage.getItem('token')}}).then(r => r.json())""")
+    me = page.evaluate("""async () => {
+        const token = localStorage.getItem('token');
+        const headers = token ? {Authorization: 'Bearer ' + token} : {};
+        const response = await fetch('/api/v1/auths/', {headers});
+        if (!response.ok) throw new Error('Session lookup: HTTP ' + response.status);
+        return response.json();
+    }""")
     return f"agent:main:openwebui-{me['id']}-{chat_id}"
 
 
