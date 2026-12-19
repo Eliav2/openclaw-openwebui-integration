@@ -153,6 +153,7 @@ SHARDS = {
     # The rest of the browser flows.
     "4": [
         f"{BROWSER}::test_phone_queue_steers_without_an_action_or_cancel",
+        f"{BROWSER}::test_reload_across_queue_commit",
         f"{BROWSER}::test_identical_queued_messages_are_not_deduplicated_by_text",
         f"{BROWSER}::test_messages_sent_from_other_tabs_while_a_reply_runs_are_answered_together",
         f"{BROWSER}::test_stop_after_send_now_stops_the_run",

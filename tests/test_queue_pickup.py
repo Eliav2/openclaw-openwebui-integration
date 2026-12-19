@@ -688,3 +688,63 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertIn(t.owui_message_id, self.rows)
         self.assertEqual(self.rows[t.owui_message_id]["done"], False)
         self.send.assert_awaited_once()
+
+
+class QueueVisibility(unittest.IsolatedAsyncioTestCase):
+    async def test_rejoin_after_missed_commit_is_private_and_one_shot(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        pool = {"old": {"id": "owner", "chat_ids": ["c"]}}
+        native = AsyncMock(return_value=True)
+        sio = NS(handlers={"/": {"events:chat": native}}, emit=AsyncMock())
+        room = NS(sio=sio, SESSION_POOL=pool)
+        read = AsyncMock(return_value=NS(user_id="owner", current_message_id="answer"))
+        watch = oc._queue_visibility(room, read)
+        watch.begin("owner", "c", "claim")
+        hook = sio.handlers["/"]["events:chat"]
+        event = {"chat_id": "c", "data": {"type": "last_read_at"}}
+        pool.update(new={"id": "owner", "rooms": ["chat:c"]},
+                    guest={"id": "guest", "chat_ids": ["c"]},
+                    away={"id": "owner", "chat_ids": ["other"]})
+        watch.committed("owner", "c", "claim", "answer")
+        for sid in ("old", "guest", "away"):
+            self.assertTrue(await hook(sid, event))
+        sio.emit.assert_not_awaited()
+        await hook("new", event)
+        await hook("new", event)
+        sio.emit.assert_awaited_once_with("events", {"chat_id": "c", "message_id": "answer",
+                                             "data": {"type": "chat:reload"}}, to="new")
+        watch.begin("owner", "c", "another")
+        pool["next"] = {"id": "owner", "rooms": ["chat:c"]}
+        watch.committed("owner", "c", "another", "new-answer")
+        await hook("next", event)
+        self.assertEqual(sio.emit.await_count, 1)
+
+    async def test_recheck_viewer_and_latest_commit_across_await(self):
+        import asyncio
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        pool = {}
+        sio = NS(handlers={"/": {"events:chat": AsyncMock(return_value=True)}}, emit=AsyncMock())
+        room = NS(sio=sio, SESSION_POOL=pool)
+        row = NS(user_id="u", current_message_id="answer")
+        read = AsyncMock(return_value=row)
+        watch = oc._queue_visibility(room, read)
+        self.assertIs(oc._queue_visibility(room, read), watch)
+        watch.begin("u", "c", "q")
+        watch.committed("u", "c", "q", "answer")
+        hook = sio.handlers["/"]["events:chat"]
+        event = {"chat_id": "c", "data": {"type": "last_read_at"}}
+        pool["sid"] = {"id": "u", "chat_ids": ["c"]}
+
+        async def leave(chat):
+            pool["sid"]["chat_ids"] = []
+            return row
+
+        read.side_effect = leave
+        await hook("sid", event)
+        sio.emit.assert_not_awaited()
+        pool["sid"]["chat_ids"] = ["c"]
+        read.side_effect = None
+        await asyncio.gather(hook("sid", event), hook("sid", event))
+        sio.emit.assert_awaited_once()
