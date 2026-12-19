@@ -1203,7 +1203,7 @@ async def _page_cancel_intent(user_id: str, chat_id: str, message_id: str) -> st
     pool = getattr(socket_main, "SESSION_POOL", None) or {}
     sids = [sid for sid, sess in list(pool.items())
             if isinstance(sess, dict) and sess.get("id") == user_id
-            and chat_id in (sess.get("chat_ids") or [])]
+            and chat_id in (_session_chat_ids(sess) or [])]
     answers = set()
     for sid in sids:
         try:

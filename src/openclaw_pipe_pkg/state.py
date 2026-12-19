@@ -174,3 +174,25 @@ def _subagent_index_mark_seeded(rows=()) -> None:
                 row["key"], {k: row[k] for k in _SUBAGENT_SNAPSHOT_KEYS if row.get(k) is not None})
         index["seeded"] = True
     _subagent_index_update(change)
+
+
+_CHAT_ROOM_PREFIX = "chat:"
+_SESSION_CHAT_IDS, _SESSION_ROOMS = "chat_ids", "rooms"   # SESSION_POOL entry keys: up to 0.14.1, from 0.14.2
+
+
+def _session_chat_ids(session) -> list | None:
+    """The chats an Open WebUI socket shows, from its SESSION_POOL entry; None when this Open WebUI records none.
+    Up to 0.14.1 the entry has "chat_ids"; 0.14.2 dropped it and keeps the socket's rooms ("chat:<id>" per chat, socket/main.py
+    track_room) in "rooms"."""
+    if not isinstance(session, dict):
+        return None
+    if _SESSION_CHAT_IDS not in session and _SESSION_ROOMS not in session:
+        return None
+    ids = dict.fromkeys(cid for cid in session.get(_SESSION_CHAT_IDS) or []
+                        if isinstance(cid, str) and cid)
+    for room in session.get(_SESSION_ROOMS) or []:
+        if isinstance(room, str) and room.startswith(_CHAT_ROOM_PREFIX):
+            cid = room[len(_CHAT_ROOM_PREFIX):]
+            if re.fullmatch(r"[a-zA-Z0-9_-]+", cid):
+                ids[cid] = None
+    return list(ids)

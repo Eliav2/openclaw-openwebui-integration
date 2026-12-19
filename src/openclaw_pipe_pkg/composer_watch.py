@@ -10,7 +10,7 @@
 # (c) Composer watcher: push the snippet when a tab opens an OpenClaw chat.
 #
 # Open WebUI 0.12 has no hook on a tab's `events:chat` join, so this polls
-# SESSION_POOL[sid]["chat_ids"] (socket/main.py). It sends with `sio.call` to
+# the chats each SESSION_POOL entry shows (`_session_chat_ids`: "chat_ids" up to 0.14.1, "rooms" from 0.14.2). It sends with `sio.call` to
 # that one socket: Chat.svelte acks `execute` only after running it and drops
 # it (no ack) until the chat's history is loaded, so no ack means retry.
 # ---------------------------------------------------------------------------
@@ -148,7 +148,7 @@ class _ComposerWatcher:
                 if not isinstance(session, dict):
                     continue
                 user_id = session.get("id")
-                for chat_id in session.get("chat_ids") or []:
+                for chat_id in _session_chat_ids(session) or []:
                     key = (sid, chat_id)
                     live.add(key)
                     st = self._pairs.get(key)

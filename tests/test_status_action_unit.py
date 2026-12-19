@@ -40,7 +40,7 @@ def _emitted_codes(emitted, event_type="execute"):
     """The dialog's own execute codes, without the composer snippet."""
     return [
         e["data"]["code"] for e in emitted
-        if e["type"] == event_type and "__openclawComposerBtn" not in e["data"]["code"]
+        if e["type"] == event_type and "const KEY = '__openclawComposerBtn'" not in e["data"]["code"]
     ]
 
 
@@ -176,6 +176,7 @@ const text = (id) => (el(id) ? el(id).textContent : null);
 const ctx = el('openclaw-status-section-context');
 const compact = ctx ? ctx.walk().find((e) => e.tagName === 'BUTTON' && e.textContent === 'Compact') : null;
 if (input.click && compact) compact.onclick();
+if (input.poll) window.__openclawStatus.askAction({mode:'scheduled-rows'});
 console.log(JSON.stringify({
   sections: ['context', 'limits', 'background', 'subagents', 'agents'].map((n) => !!el('openclaw-status-section-' + n)),
   titles: ['context', 'limits', 'background', 'subagents', 'agents'].map((n) => el('openclaw-status-section-' + n))
@@ -290,6 +291,14 @@ class DialogSectionTests(unittest.TestCase):
         for missing in ("chatId", "messageId", "sessionId"):
             with self.subTest(missing=missing):
                 self.assertFalse(self._page([self._context(10)], {**FULL_IDENTITY, missing: None})["compact"])
+
+    def test_cookie_status_followups_omit_authorization(self):
+        script = _SECTIONS_PAGE_JS.replace("'tok-1'", "null")
+        seen = run_page(script, {"now": 1, "open": _render_modal_open_js(FULL_IDENTITY),
+                                 "fills": [self._context(10)], "click": True, "poll": True})
+        self.assertEqual([r["body"]["mode"] for r in seen["fetches"]], ["compact", "scheduled-rows"])
+        for request in seen["fetches"]:
+            self.assertNotIn("auth", request)
 
     def test_compact_posts_back_to_this_action(self):
         seen = self._page([self._context(10)], click=True)
