@@ -20726,8 +20726,8 @@ class _PipeTurn:
         # A live run id can precede Claude's guarded input backend. An early
         # chat.send can be accepted as a follow-up, so it cannot be retried.
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
-        claude = (getattr(self, "session_runtime", None) == "claude-cli"
-                  or model.startswith(("anthropic/claude-", "claude-cli/")))
+        claude = (getattr(self, "session_runtime", None) == CLAUDE_CLI_RUNTIME
+                  or model.startswith((ANTHROPIC_PREFIX + "claude-", LEGACY_CLAUDE_CLI_PREFIX)))
         return claude and self.queue_ready_run != run
 
     def _observe_queue_progress(self, run, stream):
