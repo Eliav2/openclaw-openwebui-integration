@@ -1152,6 +1152,196 @@ async def _sent_from_a_page(metadata: dict | None, user_id: str | None) -> bool:
         return False
 
 
+_STEER_HOOK_JS = r"""
+if (!window.__ocStockSteer) {
+  const targets = new Map(), bindings = new WeakMap(), busy = new WeakSet();
+  const unsupported = new WeakSet(), readHistory = new WeakSet();
+  const historyBatch = 16;
+  const arrow = 'path[d="M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"]';
+  const rowSelector = 'div.flex.items-center.gap-2.px-2';
+  const chatId = () => (location.pathname.match(/^\/c\/([^/?#]+)/) || [])[1];
+  function active() {
+    const target = targets.get(chatId());
+    if (!target) return;
+    const pane = [...document.querySelectorAll('[data-chat-id]')].find(e =>
+      e.getAttribute('data-chat-id') === target.chat_id && e.getClientRects().length);
+    const root = pane || document.getElementById('messages-container') || document;
+    const replies = root.querySelectorAll('.chat-assistant');
+    const last = replies.length && replies[replies.length - 1].closest('[id^="message-"]');
+    const current = last && last.id === 'message-' + target.id;
+    return {target,root,last,current,replies};
+  }
+  async function post(target, data, detectSupport = false) {
+    const {actionId,...context} = target;
+    const headers = {'Content-Type':'application/json'};
+    const token = localStorage.getItem('token');
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const response = await fetch('/api/chat/actions/' + actionId, {
+      method:'POST', headers, credentials:'same-origin',
+      body:JSON.stringify({...context,...data})
+    });
+    if (!response.ok) {
+      if (detectSupport && [400,403,404].includes(response.status)) unsupported.add(target);
+      throw new Error('Check delivery before resending.');
+    }
+    const result = await response.json();
+    if (result.status !== 'ok') throw new Error(result.detail || 'Check the queue.');
+    return result;
+  }
+  function note(row, text) {
+    let el = row.querySelector('[data-oc-steer-note]');
+    if (!el) {
+      el = document.createElement('span');
+      el.dataset.ocSteerNote = '1';
+      el.setAttribute('role','status');
+      row.appendChild(el);
+    }
+    el.textContent = text;
+  }
+  function render(last, receipts) {
+    if (!receipts.length) return;
+    let el = last.querySelector('[data-oc-steer-receipts]');
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.ocSteerReceipts = '1';
+      el.className = 'text-xs whitespace-pre-wrap break-words';
+      last.appendChild(el);
+    }
+    const lines = receipts.map(r => (r.status === 'steered' ? 'Steer sent' :
+      r.status === 'not_sent' ? 'Steer not sent' : 'Steer unconfirmed — check before resending') +
+      ': ' + r.text);
+    const text = lines.join('\n');
+    if (el.textContent !== text) el.textContent = text;
+  }
+  let serial = 0;
+  async function refresh(confirmOnly = false) {
+    const page = active();
+    if (!page) return;
+    const {target,last,current,replies} = page, ticket = ++serial;
+    const previous = confirmOnly ? [] : [...replies].map(e => e.closest('[id^="message-"]'))
+      .filter(e => e && (!current || e !== last) && !readHistory.has(e));
+    const key = e => e.id.slice('message-'.length);
+    // Bind the keyed Svelte row once. Never resolve an old click by text again.
+    const rows = [...document.querySelectorAll(arrow)].map(path => path.closest(rowSelector))
+      .filter(row => row && row.getClientRects().length && row.querySelector('p.truncate'));
+    let data;
+    for (let start = 0; start === 0 || start < previous.length; start += historyBatch) {
+      const batch = previous.slice(start,start + historyBatch);
+      const snapshot = await post(target, {mode:'steer-state',historyIds:batch.map(key)}, !confirmOnly);
+      if (ticket !== serial || active()?.target !== target) return;
+      unsupported.delete(target);
+      for (const el of batch) {
+        if (!el.isConnected) continue;
+        render(el, snapshot.history?.[key(el)] || (key(el) === target.id ? snapshot.receipts : []));
+        readHistory.add(el);
+      }
+      if (!data) data = snapshot;
+    }
+    if (!current || !last.isConnected || !active()?.current) return;
+    render(last, data.receipts);
+    for (const row of rows) {
+      if (bindings.has(row) || !row.isConnected || !eligible(row)) continue;
+      const text = row.querySelector('p.truncate')?.textContent;
+      const matches = data.pending.filter(m => m.text === text);
+      if (matches.length !== 1 || rows.filter(r => r.querySelector('p.truncate')?.textContent === text).length !== 1) continue;
+      row.dataset.ocSteerReady = matches[0].id;
+      bindings.set(row, {pendingId:matches[0].id, queuedText:text, reply:target.id, chat:target.chat_id,
+        requestId:crypto.randomUUID()});
+    }
+  }
+  function eligible(row) {
+    const text = row.querySelector('p.truncate')?.textContent?.trim();
+    // QueuedMessageItem puts thumbnails and document pills in the first
+    // child of the content column; a plain text row starts with the label.
+    return !!text && !text.startsWith('/') &&
+      !row.querySelector(':scope > .flex-1 > div.flex.items-center.gap-1.shrink-0');
+  }
+  async function click(e) {
+    const b = e.target?.closest?.('button');
+    if (!b || !b.querySelector(arrow)) return;
+    const row = b.closest(rowSelector), page = active();
+    const bound = row && bindings.get(row);
+    if (!row || (!page && !bound)) return;
+    if (!bound && (!page.current || unsupported.has(page.target) || !eligible(row))) return;
+    if (bound && (!page?.current || !eligible(row) || bound.reply !== page.target.id || bound.chat !== page.target.chat_id)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      note(row,'Reply changed. Check the queue.');
+      return;
+    }
+    const {target} = page;
+    const pane = b.closest('[data-chat-id]');
+    if (pane && pane.getAttribute('data-chat-id') !== target.chat_id) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (b.disabled || busy.has(row)) return;
+    busy.add(row);
+    const binding = bindings.get(row);
+    if (!binding || binding.reply !== target.id || binding.chat !== target.chat_id ||
+        binding.queuedText !== row.querySelector('p.truncate')?.textContent) {
+      // Confirmation is one read, not a delivery. A failed lookup must
+      // neither retry nor turn the next click into a native chat cancel.
+      try {
+        note(row,'Not sent. Wait for confirmation or edit duplicate text.');
+        await refresh(true);
+      } catch (err) {
+        note(row, String(err.message || err));
+      } finally {
+        busy.delete(row);
+      }
+      return;
+    }
+    try {
+      note(row,'Waiting for the running reply…');
+      const {pendingId,queuedText,requestId} = binding;
+      await post(target, {mode:'steer-text',pendingId,queuedText,requestId});
+      note(row,'Sent');
+    } catch (err) {
+      note(row, String(err.message || err));
+    } finally {
+      refresh().catch(() => {});
+    }
+  }
+  let timer;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => refresh().catch(() => {}), 80);
+  }
+  new MutationObserver(records => {
+    if (records.some(record => [...record.addedNodes,...record.removedNodes].some(n =>
+      n.nodeType === 1 && (n.matches(arrow) || n.querySelector(arrow) || n.matches('.chat-assistant') || n.querySelector('.chat-assistant'))))) schedule();
+  }).observe(document.body,{childList:true,subtree:true});
+  document.addEventListener('click',click,true);
+  window.__ocStockSteer = target => {targets.set(target.chat_id,target);schedule();};
+}
+"""
+
+
+_STEER_ACTION_MARKER = "steer-state"
+
+
+async def _paired_steer_hook(chat_id, reply_id, model, session_id):
+    """Do not take over a Pipe-only installation's native queue arrow."""
+    if not reply_id or not _owui_sends_mid_run(chat_id):
+        return ""
+    try:
+        from open_webui.models.functions import Functions
+        action = await Functions.get_function_by_id(_COMPOSER_ACTION_ID)
+        if not action or not action.is_active or _STEER_ACTION_MARKER not in action.content:
+            return ""
+    except Exception:
+        return ""
+    return _steer_hook(chat_id, reply_id, model, session_id)
+
+
+def _steer_hook(chat_id, reply_id, model, session_id):
+    if not (chat_id and reply_id and model and session_id and _owui_sends_mid_run(chat_id)):
+        return ""
+    target = dict(actionId=_COMPOSER_ACTION_ID, chat_id=chat_id, id=reply_id,
+                  model=model, session_id=session_id)
+    return _STEER_HOOK_JS + "\nwindow.__ocStockSteer(" + json.dumps(target) + ");"
+
+
 def _page_hooks_js(chat_id: str | None, auto_send: bool) -> str:
     """The intent and auto-send page hooks, with this chat's setting."""
     code = "(function () {" + _INTENT_HOOK_JS + "})();\n(function () {" + _AUTO_SEND_HOOK_JS + "})();\n"

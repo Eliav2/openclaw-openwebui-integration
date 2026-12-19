@@ -925,25 +925,40 @@ def test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_ans
 
 
 def test_send_now_on_a_queued_message_keeps_the_running_reply(page, token):
-    """Send now (AUTO_SEND_WHILE_RUNNING off): Open WebUI holds the message
-    in its queue above the composer; Send now puts it in the chat without
-    stopping the running reply, which finishes, then the message is answered."""
+    """A stock queue arrow sends the selected ID once; no chat cancel or new reply."""
     run = _slow("BROWSER_SENDNOW", 20)
     old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=False)
+    cancels, sends = [], []
+
+    def observe(request):
+        if request.url.endswith("/runs/cancel"):
+            cancels.append(request.url)
+        if "/api/chat/actions/" in request.url and request.method == "POST":
+            body = request.post_data_json or {}
+            if body.get("mode") == "steer-text":
+                sends.append(body["pendingId"])
+
+    page.on("request", observe)
     try:
         capture.new_chat(page)
         capture.send(page, "E2E_SLOW:20 BROWSER_SENDNOW")
         _wait(page, _reply_js(0, "r.text.includes('BROWSER_SENDNOW slow-1 slow-2')"), "the reply part way through")
         _type_and_send(page, "E2E_ECHO: BROWSER_SENDNOW_ANSWER")
-        send_now = page.locator('button[aria-label="Send now"]').first
-        send_now.wait_for(timeout=30_000)
-        assert not page.evaluate(f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}"), \
-            "the message went into the chat with auto-send off"
-        send_now.click()
-        _wait(page, f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}", "the message in the chat after Send now")
-        _both_answered(page, token, run, "BROWSER_SENDNOW_ANSWER")
-        _ends_like_the_answer(page, token, run)
+        row = page.locator("[data-oc-steer-ready]").first
+        row.wait_for(timeout=30_000)
+        mid = row.get_attribute("data-oc-steer-ready")
+        assert mid and not page.evaluate(f"() => {_user_message_js('BROWSER_SENDNOW_ANSWER')}")
+        row.locator('button[aria-label="Send now"]').click()
+        _saved_whole(page, token, run)
+        assert not cancels and sends == [mid]
+        _reload(page)
+        originals = [m for m in _saved_replies(page, token) if run in (m.get("content") or "")]
+        assert len(originals) == 1
+        receipts = originals[0]["meta"]["openclaw_steers"]
+        assert list(receipts) == [mid] and receipts[mid]["status"] == "steered"
+        assert receipts[mid]["text"] == "E2E_ECHO: BROWSER_SENDNOW_ANSWER"
     finally:
+        page.remove_listener("request", observe)
         capture.pipe_valves(token, **old)
 
 
@@ -1239,46 +1254,69 @@ def _wait_saved_status(page, token: str, message_id: str, ok, what: str) -> list
 
 
 def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page, token):
-    """ELI-512 P1-6 (W5, live 2/2): a correction sent with Send now while the agent runs a tool.
-    Open WebUI cancels the first reply's request for it, as for Stop (the page says "send_now"),
-    and the message is steered into the run (2026.10.10+), which goes on under it. The first
-    reply must not say "Stopped", saved or shown. The scripted run's tool waits for a file."""
+    """Release the tool on a pending Steer, not on a user bubble that never appears."""
     hold_token = f"p16{os.getpid()}_{len(_fake_llm_requests())}"
     hold = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
     old = capture.pipe_valves(token, AUTO_SEND_WHILE_RUNNING=False)
+    cancels = []
+
+    def observe(request):
+        if request.url.endswith("/runs/cancel"):
+            cancels.append(request.url)
+
+    page.on("request", observe)
     try:
-        capture.new_chat(page)
-        capture.send(page, f"E2E_HOLD {hold_token}")
-        _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
-        _type_and_send(page, "E2E_ECHO: BROWSER_CORRECTION")
-        send_now = page.locator('button[aria-label="Send now"]').first
-        send_now.wait_for(timeout=30_000)
-        send_now.click()
-        _wait(page, f"() => {_user_message_js('BROWSER_CORRECTION')}", "the correction in the chat")
-        # From OpenClaw 2026.12.7 the correction cuts the command short and is answered
-        # at once, so its waiting line can come and go between two looks.
-        _wait(page, f"() => ({_steer_pending_js(1)})() || {_message_text_js(1)}.includes('BROWSER_CORRECTION')",
-              "the correction waiting for the run to take it in, or answered")
+        try:
+            capture.new_chat(page)
+            capture.send(page, f"E2E_HOLD {hold_token}")
+            _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
+            original = _replies(page)[0]["id"]
+            _type_and_send(page, "E2E_ECHO: BROWSER_CORRECTION")
+            row = page.locator("[data-oc-steer-ready]").first
+            row.wait_for(timeout=30_000)
+            mid = row.get_attribute("data-oc-steer-ready")
+            assert mid
+            row.locator('button[aria-label="Send now"]').click()
+            row.locator("[data-oc-steer-note]").filter(has_text="Waiting for the running reply").wait_for(
+                timeout=10_000)
+            # The local note precedes the HTTP request. Release only once the
+            # server has actually claimed this ID on the still-running reply.
+            deadline = time.monotonic() + 10
+            while True:
+                saved = _saved_replies(page, token)
+                claim = next((m for m in saved if m.get("id") == original.removeprefix("message-")), {})
+                if mid in ((claim.get("meta") or {}).get("openclaw_steers") or {}):
+                    assert not claim.get("done")
+                    break
+                assert time.monotonic() < deadline, "Steer never claimed the queued ID"
+                page.wait_for_timeout(200)
+            assert not cancels and not _replies(page)[0]["done"]
+        finally:
+            open(hold, "w").close()
+
+        def complete(message):
+            receipt = ((message.get("meta") or {}).get("openclaw_steers") or {}).get(mid) or {}
+            return (message.get("id") == original.removeprefix("message-")
+                    and receipt.get("text") == "E2E_ECHO: BROWSER_CORRECTION"
+                    and receipt.get("status") == "steered"
+                    and any(item.get("type") == "function_call_output" and "e2e-hold-released" in str(item)
+                            for item in message.get("output") or []))
+
+        _saved_whole(page, token, "original reply with completed tool and Steer receipt", whole=complete)
+        assert not cancels
+        assert "Stopped" not in _saved_status_lines(page, token, original)
+        assert "Stopped" not in page.evaluate(f"() => {_message_text_js(0)}")
+        _reload(page)
+        _wait(page, _reply_js(0, "r.done"), "the original reply after reload", 60_000)
+        assert _replies(page)[0]["id"] == original
+        assert "Stopped" not in page.evaluate(f"() => {_message_text_js(0)}")
+        page.locator("[data-oc-steer-receipts]").filter(has_text="BROWSER_CORRECTION").first.wait_for(
+            timeout=30_000)
     finally:
-        open(hold, "w").close()
+        page.remove_listener("request", observe)
         capture.pipe_valves(token, **old)
-    # By the correction's text, not done alone: 0.13.5 draws its placeholder done (see _both_answered).
-    _wait(page, _reply_js(-1, "all.length === 2 && all[0].done && r.done && r.text.includes('BROWSER_CORRECTION')"),
-          "both replies done")
-    first, second = _replies(page)
-    # The correction's own answer, on any Gateway: it went to the agent, not just under the run.
-    assert "BROWSER_CORRECTION" in second["text"], second["text"]
-    _wait_saved_status(page, token, second["id"], lambda ls: bool(ls), "the second reply's status")
-    # In the open tab, where W5 saw it: the cancel's status event, never saved (live and here).
-    shown = page.evaluate(f"() => {_message_text_js(0)}")
-    assert "Stopped" not in shown, f"the first reply shows Stopped: {shown[-200:]!r}"
-    lines = _saved_status_lines(page, token, first["id"])
-    assert "Stopped" not in lines, f"the first reply says Stopped: {lines}"
-    _reload(page)
-    _wait(page, _reply_js(-1, "all.length === 2 && all[0].done && r.done"), "both replies after a reload", 60_000)
-    shown = page.evaluate(f"() => {_message_text_js(0)}")
-    assert "Stopped" not in shown, shown[-200:]
-    os.remove(hold)
+        if os.path.exists(hold):
+            os.remove(hold)
 
 
 def _from(texts: list, word: str) -> list:

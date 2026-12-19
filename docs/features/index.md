@@ -75,6 +75,7 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 - [**No split replies**](./reliability.md#a-reply-that-ends-before-its-run): a reply whose stream ends early is finished in place, rebuilt from the run's transcript, instead of leaving its tail in a second message
 - [**Recovery from lost events**](./reliability.md#lost-events): lost events are filled in from the Gateway's transcript, and silence is never mistaken for the end
 - [**Stop that actually stops**](./reliability.md#stop): aborts the run and kills the tool that is still running
+- [**Steer queued text**](./reliability.md#send-now): send a queued text through the paired Status Action without a chat-wide Stop.
 - [**Send now keeps the run**](./reliability.md#send-now): Send now continues the running reply and then answers your message, instead of killing it
 - [**Clean redeploys**](./reliability.md#redeploys): a redeploy never leaves a duplicate connection writing every message twice
 - [**Background tasks skipped**](./reliability.md#open-webui-background-tasks): Open WebUI's own title, tag, follow-up, emoji and autocomplete calls never reach your agent
