@@ -353,7 +353,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.t.ended)
         self.send.assert_not_awaited()
 
-    async def _cancel_after_dispatch(self, exc):
+    async def _cancel_after_dispatch(self, exc, *, acknowledged=False):
         import asyncio
         from types import SimpleNamespace as NS
         from unittest.mock import AsyncMock, Mock
@@ -376,8 +376,14 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         t._schedule_pickup()
         await asyncio.wait_for(sent.wait(), 1)
         idem = t.queue_claim[0]
+        if acknowledged:
+            release.set()
+            await asyncio.wait_for(t.pickup_job, 1)
+            self.assertFalse(t.queue_proof.done())
+            self.assertEqual(self.rows["a"]["meta"]["status"], "openclaw_unconfirmed")
+
         async def history(*args, **kwargs):
-            if t.conn.send_stop.await_count or t.pickup_job.cancelled():
+            if not t.conn.abort.await_count or t.conn.send_stop.await_count or t.pickup_job.cancelled():
                 return {"messages": []}
             return {"messages": [
                 {"role": "user", "idempotencyKey": idem + ":user", "content": "same"},
@@ -401,6 +407,12 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
 
     async def test_send_now_after_dispatch_preserves_pickup(self):
         await self._cancel_after_dispatch(GeneratorExit())
+
+    async def test_native_cancel_after_gateway_ack_before_steer_commit(self):
+        # Same event order as both the 21 ms and 542 ms incidents. No sleep:
+        # the RPC has returned but there is still no transcript receipt.
+        import asyncio
+        await self._cancel_after_dispatch(asyncio.CancelledError(), acknowledged=True)
 
     async def test_stop_after_dispatch_preserves_pickup(self):
         import asyncio
