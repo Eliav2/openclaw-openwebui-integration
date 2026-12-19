@@ -114,6 +114,34 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(t._close_steering)
         self.addCleanup(t._clear_claim)
 
+    async def test_explicit_pi_overrides_claude_model_prefix(self):
+        t = self.t
+        t.session_runtime = "pi"
+        t.model_override = "anthropic/claude-opus-5-5"
+        await t._pickup_queue()
+        self.send.assert_awaited_once()
+        self.assertFalse(t.queue_deferred)
+
+    async def test_session_only_event_resumes_deferred_codex_pickup(self):
+        t = self.t
+        t.session_runtime = "codex"
+        gateway = oc._GatewayConnection(lambda: None)
+        events = gateway.register_consumer("sk", "run")
+        t.conn.live_runs = gateway.live_runs
+        await t._pickup_queue()
+        self.assertTrue(t.queue_deferred)
+        self.send.assert_not_awaited()
+        await gateway._dispatch_run_event({"event": "agent", "payload": {
+            "sessionKey": "sk", "stream": "assistant", "data": {"delta": "hello"}}})
+        payload = events.get_nowait()["payload"]
+        self.assertEqual(gateway.live_runs("sk"), {"run"})
+        t._observe_queue_progress(payload.get("runId", ""), payload["stream"])
+        self.assertIsNotNone(t.pickup_job)
+        await t.pickup_job
+        self.send.assert_awaited_once()
+        self.assertIsNone(t.queue_ready_run)
+        self.assertFalse(t.queue_deferred)
+
     async def test_claude_startup_waits_for_own_output_without_claim(self):
         t = self.t
         t.session_runtime = "claude-cli"

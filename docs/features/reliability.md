@@ -49,7 +49,7 @@ On Open WebUI releases with the saved queue API (tested on 0.14.0 and 0.14.3), w
 
 Attachments, commands and pending approvals stay with Open WebUI. A chat without a matching local running reply also keeps its native queue. On servers with several server processes, a save in a different process may not notify the active reply; Open WebUI answers pending messages after the run. Temporary chats, releases without the saved queue API and chats with the queue disabled keep their native controls. [Send now](#send-now) is not a shortcut for steering.
 
-When Claude starts, the Pipe leaves your message in the queue until it sees a tool, thinking or answer event from that run. If the run ends first, Open WebUI handles the pending message.
+When Claude CLI starts, the Pipe leaves your message in the queue until it sees a tool, thinking or answer event from that run. If the run ends first, Open WebUI handles the pending message.
 
 The Pipe listens to the saved-message hook and checks the queue once at reply start. There is no browser script for steering. If the Gateway cannot confirm an input after dispatch, the Pipe does not submit it again automatically. Check the transcript before resending.
 

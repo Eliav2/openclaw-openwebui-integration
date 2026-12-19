@@ -1289,17 +1289,22 @@ class _PipeTurn:
     def _queue_starting(self, run):
         # A live run id can precede Claude's guarded input backend. An early
         # chat.send can be accepted as a follow-up, so it cannot be retried.
+        runtime = getattr(self, "session_runtime", None)
+        if runtime:
+            return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
-        claude = (getattr(self, "session_runtime", None) == CLAUDE_CLI_RUNTIME
-                  or model.startswith((ANTHROPIC_PREFIX + "claude-", LEGACY_CLAUDE_CLI_PREFIX)))
-        return claude and self.queue_ready_run != run
+        return self.queue_ready_run != run and model.startswith(
+            (ANTHROPIC_PREFIX + "claude-", LEGACY_CLAUDE_CLI_PREFIX))
 
     def _observe_queue_progress(self, run, stream):
-        if not run or run != self.our_run_id or not self.queue_listener:
+        host = self.our_run_id
+        if not host or not self.queue_listener or (run and run != host):
             return
-        if stream in ("tool", "assistant", THINKING_STREAM):
-            self.queue_ready_run = run
-        if self.queue_deferred and not self._queue_starting(run) and self._queue_active(run):
+        # Session-only events may wake a sole active consumer, but cannot
+        # prove that Claude attached its input backend to this exact run.
+        if run == host and stream in ("tool", "assistant", THINKING_STREAM):
+            self.queue_ready_run = host
+        if self.queue_deferred and not self._queue_starting(host) and self._queue_active(host):
             self.queue_deferred = False
             self._schedule_pickup()
 
