@@ -570,6 +570,23 @@ def _subagent_index_mark_seeded(rows=()) -> None:
     _subagent_index_update(change)
 
 
+_CHAT_ROOM_PREFIX = "chat:"
+_SESSION_CHAT_IDS, _SESSION_ROOMS = "chat_ids", "rooms"   # SESSION_POOL entry keys: up to 0.14.1, from 0.14.2
+
+
+def _session_chat_ids(session) -> list | None:
+    """The chats an Open WebUI socket shows, from its SESSION_POOL entry; None when this Open WebUI records none.
+    Up to 0.14.1 the entry has "chat_ids"; 0.14.2 dropped it and keeps the socket's rooms ("chat:<id>" per chat, socket/main.py
+    track_room) in "rooms"."""
+    if not isinstance(session, dict):
+        return None
+    if _SESSION_CHAT_IDS in session:
+        return list(session.get(_SESSION_CHAT_IDS) or [])
+    if _SESSION_ROOMS in session:
+        return [r[len(_CHAT_ROOM_PREFIX):] for r in session.get(_SESSION_ROOMS) or [] if isinstance(r, str) and r.startswith(_CHAT_ROOM_PREFIX)]
+    return None
+
+
 # --- owui_runs -------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
@@ -3688,7 +3705,7 @@ async def _emit_composer_button(__event_emitter__, *, session_id=None, model_id=
 # (c) Composer watcher: push the snippet when a tab opens an OpenClaw chat.
 #
 # Open WebUI 0.12 has no hook on a tab's `events:chat` join, so this polls
-# SESSION_POOL[sid]["chat_ids"] (socket/main.py). It sends with `sio.call` to
+# the chats each SESSION_POOL entry shows (`_session_chat_ids`: "chat_ids" up to 0.14.1, "rooms" from 0.14.2). It sends with `sio.call` to
 # that one socket: Chat.svelte acks `execute` only after running it and drops
 # it (no ack) until the chat's history is loaded, so no ack means retry.
 # ---------------------------------------------------------------------------
@@ -3826,7 +3843,7 @@ class _ComposerWatcher:
                 if not isinstance(session, dict):
                     continue
                 user_id = session.get("id")
-                for chat_id in session.get("chat_ids") or []:
+                for chat_id in _session_chat_ids(session) or []:
                     key = (sid, chat_id)
                     live.add(key)
                     st = self._pairs.get(key)
@@ -4670,11 +4687,11 @@ def _live_session_id_for_user(user_id: str, session_pool, chat_id: str | None = 
     """A connected OWUI session_id of `user_id` (newest first), or None.
     With `chat_id`, only a socket viewing that chat: the user's first socket may
     be another tab where the card never shows (ELI-58). An OWUI without
-    `chat_ids` gets any socket.
+    a record of its sockets' chats gets any socket.
     """
     mine = [(sid, s) for sid, s in list(session_pool.items()) if s and s.get("id") == user_id]
-    if chat_id and any("chat_ids" in s for _sid, s in mine):
-        viewing = [sid for sid, s in mine if chat_id in (s.get("chat_ids") or [])]
+    if chat_id and any(_session_chat_ids(s) is not None for _sid, s in mine):
+        viewing = [sid for sid, s in mine if chat_id in (_session_chat_ids(s) or [])]
         return viewing[-1] if viewing else None
     return mine[0][0] if mine else None
 
@@ -5022,8 +5039,8 @@ def _chat_tab_left(sid, chat_id) -> None:
 
 def _views_chat(session_pool, sid, user_id, chat_id) -> bool:
     session = session_pool.get(sid) if sid else None
-    return bool(session) and session.get("id") == user_id and (
-        "chat_ids" not in session or chat_id in (session.get("chat_ids") or []))
+    shown = _session_chat_ids(session)
+    return bool(session) and session.get("id") == user_id and (shown is None or chat_id in shown)
 
 
 def _temporary_chat_socket(session_pool, chat_id: str) -> tuple[str, str] | None:
@@ -5052,7 +5069,7 @@ def _shows_chat(session_pool, sid, user_id, chat_id, parent_id=None) -> bool:
     if not session or session.get("id") != user_id:
         return False
     return _is_temporary_chat(chat_id) or (
-        parent_id is not None and parent_id in (session.get("chat_ids") or []))
+        parent_id is not None and parent_id in (_session_chat_ids(session) or []))
 
 
 async def _side_chat_parent(chat_id: str) -> str | None:
@@ -12415,7 +12432,7 @@ async def _page_cancel_intent(user_id: str, chat_id: str, message_id: str) -> st
     pool = getattr(socket_main, "SESSION_POOL", None) or {}
     sids = [sid for sid, sess in list(pool.items())
             if isinstance(sess, dict) and sess.get("id") == user_id
-            and chat_id in (sess.get("chat_ids") or [])]
+            and chat_id in (_session_chat_ids(sess) or [])]
     answers = set()
     for sid in sids:
         try:

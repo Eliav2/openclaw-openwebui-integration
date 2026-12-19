@@ -709,11 +709,11 @@ def _live_session_id_for_user(user_id: str, session_pool, chat_id: str | None = 
     """A connected OWUI session_id of `user_id` (newest first), or None.
     With `chat_id`, only a socket viewing that chat: the user's first socket may
     be another tab where the card never shows (ELI-58). An OWUI without
-    `chat_ids` gets any socket.
+    a record of its sockets' chats gets any socket.
     """
     mine = [(sid, s) for sid, s in list(session_pool.items()) if s and s.get("id") == user_id]
-    if chat_id and any("chat_ids" in s for _sid, s in mine):
-        viewing = [sid for sid, s in mine if chat_id in (s.get("chat_ids") or [])]
+    if chat_id and any(_session_chat_ids(s) is not None for _sid, s in mine):
+        viewing = [sid for sid, s in mine if chat_id in (_session_chat_ids(s) or [])]
         return viewing[-1] if viewing else None
     return mine[0][0] if mine else None
 
@@ -1061,8 +1061,8 @@ def _chat_tab_left(sid, chat_id) -> None:
 
 def _views_chat(session_pool, sid, user_id, chat_id) -> bool:
     session = session_pool.get(sid) if sid else None
-    return bool(session) and session.get("id") == user_id and (
-        "chat_ids" not in session or chat_id in (session.get("chat_ids") or []))
+    shown = _session_chat_ids(session)
+    return bool(session) and session.get("id") == user_id and (shown is None or chat_id in shown)
 
 
 def _temporary_chat_socket(session_pool, chat_id: str) -> tuple[str, str] | None:
@@ -1091,7 +1091,7 @@ def _shows_chat(session_pool, sid, user_id, chat_id, parent_id=None) -> bool:
     if not session or session.get("id") != user_id:
         return False
     return _is_temporary_chat(chat_id) or (
-        parent_id is not None and parent_id in (session.get("chat_ids") or []))
+        parent_id is not None and parent_id in (_session_chat_ids(session) or []))
 
 
 async def _side_chat_parent(chat_id: str) -> str | None:

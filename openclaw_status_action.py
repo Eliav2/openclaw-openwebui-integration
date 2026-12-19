@@ -564,6 +564,23 @@ def _subagent_index_mark_seeded(rows=()) -> None:
     _subagent_index_update(change)
 
 
+_CHAT_ROOM_PREFIX = "chat:"
+_SESSION_CHAT_IDS, _SESSION_ROOMS = "chat_ids", "rooms"   # SESSION_POOL entry keys: up to 0.14.1, from 0.14.2
+
+
+def _session_chat_ids(session) -> list | None:
+    """The chats an Open WebUI socket shows, from its SESSION_POOL entry; None when this Open WebUI records none.
+    Up to 0.14.1 the entry has "chat_ids"; 0.14.2 dropped it and keeps the socket's rooms ("chat:<id>" per chat, socket/main.py
+    track_room) in "rooms"."""
+    if not isinstance(session, dict):
+        return None
+    if _SESSION_CHAT_IDS in session:
+        return list(session.get(_SESSION_CHAT_IDS) or [])
+    if _SESSION_ROOMS in session:
+        return [r[len(_CHAT_ROOM_PREFIX):] for r in session.get(_SESSION_ROOMS) or [] if isinstance(r, str) and r.startswith(_CHAT_ROOM_PREFIX)]
+    return None
+
+
 # --- owui_runs -------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
