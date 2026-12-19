@@ -90,13 +90,21 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
   const opening = IDENTITY.openId && window.__openclawComposerBtn?.opening?.();
   const pending = opening && opening.accept(IDENTITY);
-  if (IDENTITY.openId && !pending) return;
+  if (IDENTITY.openId && !pending) {
+    // This page dismissed or replaced the shell. Close only the rejected
+    // server dialog, never a duplicate delivery of the current dialog.
+    if (IDENTITY.dialogId && IDENTITY.dialogId !== window.__openclawStatus?.identity?.dialogId) {
+      askAction({ mode: 'status-closed' }).catch(function() {});
+    }
+    return;
+  }
   const existing = !pending && document.getElementById('openclaw-status-modal-root');
   if (existing) {
     // A dialog replaced by this one is dismissed too: tell the Action, so its
     // follow stops reading for a dialog nobody sees (like closeDialog does).
     const old = window.__openclawStatus;
-    if (old && old.identity && old.identity.dialogId && old.askAction) {
+    if (old?.closeDialog) old.closeDialog();
+    else if (old && old.identity && old.identity.dialogId && old.askAction) {
       old.askAction({ mode: 'status-closed' }).catch(function() {});
     }
     existing.remove();
@@ -785,6 +793,7 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
       document.removeEventListener('keydown', onKey);
     }
     root.__close = close;
+    root.__statusOwner = IDENTITY;
 
     const backdrop = document.createElement('div');
     backdrop.className = 'absolute inset-0';
@@ -1099,6 +1108,8 @@ _MODAL_OPEN_JS_TEMPLATE = r"""
   function closeDialog() {
     if (!root.isConnected) return;
     root.remove();
+    const drawer = document.getElementById('openclaw-drawer-root');
+    if (drawer?.__statusOwner === IDENTITY) drawer.__close();
     if (window.__openclawStatus?.identity === IDENTITY) window.__openclawStatus = null;
     document.removeEventListener('keydown', onKey);
     if (IDENTITY.dialogId) askAction({ mode: 'status-closed' }).catch(function() {});

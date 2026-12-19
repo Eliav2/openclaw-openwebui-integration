@@ -165,6 +165,47 @@ class StatusStormTests(unittest.TestCase):
         self.assertIn("(+12 more in the last minute)", polls[1])
         self.assertEqual(sum("mode=status dialog=-" in line for line in lines), 2)
 
+    def test_rejected_open_closes_only_its_own_server_dialog(self):
+        page = r"""
+        const sent = [];
+        global.fetch = (_, opts) => {
+          const b = JSON.parse(opts.body);
+          sent.push([b.mode, b.dialogId]);
+          return Promise.resolve({});
+        };
+        window.__openclawPageId = 'here';
+        run(input.dismissed);
+        run(input.current);
+        run(input.replaced);
+        run(input.duplicate);
+        run(input.other);
+        console.log(JSON.stringify([sent, window.__openclawStatus.identity.dialogId]));
+        """
+        def modal(dialog, opening=None, owner="here"):
+            return _render_modal_open_js({**IDENTITY, "dialogId": dialog, "openId": opening, "pageId": owner})
+
+        seen = run_page(_FAKE_DOM_JS + page, {
+            "now": NOW, "dismissed": modal("first", "one"), "current": modal("latest"),
+            "replaced": modal("second", "two"), "duplicate": modal("latest", "three"),
+            "other": modal("foreign", "four", "elsewhere")})
+        self.assertEqual(seen, [[["status-closed", "first"], ["status-closed", "second"]], "latest"])
+
+    def test_closing_status_tears_down_its_running_drawer_first(self):
+        page = r"""
+        global.fetch = () => Promise.resolve({});
+        run(input.open);
+        const s = window.__openclawStatus;
+        s.openDrawer({kind:'child', childSessionKey:'child', status:'running', title:'Work', server:true});
+        const drawer = document.getElementById('openclaw-drawer-root');
+        const close = drawer.__close;
+        let before = false;
+        drawer.__close = () => { before = window.__openclawStatus === s; close(); };
+        s.closeDialog();
+        console.log(JSON.stringify([before, drawer.isConnected, drawer.__poll, !!window.__openclawStatus]));
+        """
+        seen = run_page(_FAKE_DOM_JS + page, {"now": NOW, "open": _render_modal_open_js(IDENTITY)})
+        self.assertEqual(seen, [True, False, None, False])
+
     def test_a_dialog_that_replaces_another_tells_the_action_the_old_one_closed(self):
         page = r"""
         global.localStorage = { getItem: () => 'tok' };
