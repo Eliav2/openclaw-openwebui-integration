@@ -314,7 +314,8 @@ class SmokeSessionTests(unittest.TestCase):
             clock.now.return_value = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
             for _ in range(runs):
                 self.assertTrue(inst.smoke_test(owui))
-                self.assertTrue(inst.route_smoke_test(owui))
+                with mock.patch.object(inst, "configured_fallbacks", return_value=[]):
+                    self.assertTrue(inst.route_smoke_test(owui))
         return owui
 
     def test_basic_reuses_daily_session_but_route_is_fresh(self):
@@ -472,6 +473,12 @@ class RouteEvidenceTests(unittest.TestCase):
         self.assertFalse(self.route("anthropic/claude-opus-5-5", RouteEnvelopeTests.envelope(
             "Model: openai/gpt-6.3-astra", result="Model: openai/gpt-6.3-astra"), chain=()))
 
+    def test_route_unit_helpers_never_read_the_live_gateway(self):
+        from unittest.mock import patch
+        with patch.object(inst.subprocess, "run", side_effect=AssertionError("live Gateway read")):
+            RouteEnvelopeTests("test_nonstreaming_status_events_precede_exact_final").test_nonstreaming_status_events_precede_exact_final()
+            RouteEvidenceTests("test_direct_model_line_not_a_mention").test_direct_model_line_not_a_mention()
+
     def test_an_agents_own_fallbacks_replace_the_defaults(self):
         from unittest.mock import patch
         config = {"resolved": {"agents": {"defaults": {"model": {"fallbacks": ["a/one"]}},
@@ -510,7 +517,7 @@ class RouteEvidenceTests(unittest.TestCase):
             self.assertEqual(route.call_args.kwargs["agent_id"], "support")
 
     def test_direct_model_line_not_a_mention(self):
-        from unittest.mock import Mock
+        from unittest.mock import Mock, patch
         client = Mock()
         for answer, passed in [("🧠 Model: anthropic/claude-opus-5-5", False),
                                ("Switched from anthropic/claude-opus-5-5 to Astra", False)]:
@@ -518,20 +525,24 @@ class RouteEvidenceTests(unittest.TestCase):
                 (200, {"data": [{"id": "openclaw_gateway.anthropic/claude-opus-5-5"}]}),
                 (200, {"choices": [{"message": {"content": answer}}]}),
             ]
-            self.assertEqual(inst.route_smoke_test(client), passed)
+            # Never the live Gateway: no fallback chain and no session history to read.
+            with patch.object(inst, "_gateway_read", side_effect=OSError("no Gateway in unit tests")):
+                self.assertEqual(inst.route_smoke_test(client), passed)
 
 
 class RouteEnvelopeTests(unittest.TestCase):
     """OWUI 0.14.0 functions.get_message_content joins str(chunk) without separators."""
 
     def check_response(self, text):
+        from unittest.mock import patch
         from unittest.mock import Mock
         client = Mock()
         client.request.side_effect = [
             (200, {"data": [{"id": "openclaw_gateway.fake/e2e-default"}]}),
             (200, {"choices": [{"message": {"role": "assistant", "content": text}}]}),
         ]
-        return inst.route_smoke_test(client, basic_ok=True)
+        with patch.object(inst, "configured_fallbacks", return_value=[]):   # never the live Gateway's chain
+            return inst.route_smoke_test(client, basic_ok=True)
 
     @staticmethod
     def envelope(answer, *, tool="session_status", result_id="call_1", result="Model: fake/e2e-default"):
