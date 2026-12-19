@@ -106,6 +106,7 @@ async def _current_load(pipe, request):
     return current
 
 
+_QUEUE_ACK_STATES = ("started", "accepted")
 _QUEUE_SOCKET_EVENT = "events:chat"
 _QUEUE_READ_EVENT = "last_read_at"
 _QUEUE_SOCKET_NAMESPACE = "/"
@@ -1546,7 +1547,7 @@ class _PipeTurn:
 
         try:
             async with conn.send_section(sk):
-                await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
+                ack = await _run_request(conn, RUN_SEND, params, timeout=30, admit_once=admit_once)
         except GatewayError as ex:
             if (self.queue_claim and self.queue_claim[0] == idem and not self.queue_proof.done()
                     and (ex.error.get("retryable") is True or ex.error.get("code") == GATEWAY_NOT_READY_CODE)):
@@ -1554,6 +1555,34 @@ class _PipeTurn:
             pipe_log("OWUI queue: Gateway refused pickup; no automatic steer retry")
         except Exception as ex:
             pipe_log(f"OWUI queue: awaiting delivery proof after {type(ex).__name__}")
+
+        else:
+            if (isinstance(ack, dict) and ack.get("runId") == idem
+                    and ack.get("status") in _QUEUE_ACK_STATES and self.queue_claim
+                    and self.queue_claim[0] == idem and not self.queue_proof.done()
+                    and self._queue_active(run)):
+                await self._show_queue_ack(chat, user, reply, queued, idem)
+
+    async def _show_queue_ack(self, chat, user, reply, queued, idem):
+        """Reflect the existing claim in the sender's tabs, not a transcript commit."""
+        emit = self.__event_emitter__
+        try:
+            from open_webui.socket.main import sio
+            messages = {m["id"]: {"id": m["id"], "meta": {
+                "status": "openclaw_unconfirmed", "request": idem}} for m in queued}
+            await sio.emit("events", {
+                "chat_id": chat, "message_id": reply, "user_id": user, "shared": True,
+                "data": {"type": "chat:messages", "data": {"messages": messages, "currentId": None}},
+            }, room=f"user:{user}")
+        except Exception as ex:
+            pipe_log(f"Queue display update failed: {type(ex).__name__}")
+        if self.steer_closed.is_set() or self.owui_message_id != reply or not self.queue_claim:
+            return
+        try:
+            await emit({"type": "notification", "data": {
+                "type": "info", "content": ui_text("queue_accepted", self.lang)}})
+        except Exception as ex:
+            pipe_log(f"Queue notification failed: {type(ex).__name__}")
 
     async def _settle_and_refresh(self, refs):
         await _settle_steered_replies(self.conn, self.session_key, refs, lang=self.lang)

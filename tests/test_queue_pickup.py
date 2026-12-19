@@ -114,6 +114,39 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(t._close_steering)
         self.addCleanup(t._clear_claim)
 
+    async def test_gateway_ack_updates_only_claimed_ids_before_model_proof(self):
+        from unittest.mock import AsyncMock, patch
+        from types import SimpleNamespace
+        import sys
+        t = self.t
+        t.lang = "en"
+        idem = "owui-steer:chat:a"
+        self.send.return_value = {"runId": idem, "status": "started"}
+        sio = SimpleNamespace(emit=AsyncMock())
+        with patch.dict(sys.modules, {"open_webui.socket.main": SimpleNamespace(sio=sio)}):
+            await t._pickup_queue()
+        sio.emit.assert_awaited_once()
+        event = sio.emit.await_args.args[1]
+        self.assertEqual(sio.emit.await_args.kwargs["room"], "user:u")
+        self.assertEqual(event["chat_id"], "chat")
+        self.assertIsNone(event["data"]["data"]["currentId"])
+        self.assertEqual(set(event["data"]["data"]["messages"]), {"a", "b"})
+        self.assertEqual(event["data"]["data"]["messages"]["a"]["meta"]["status"], "openclaw_unconfirmed")
+        t.__event_emitter__.assert_awaited_once()
+        self.assertIn("Gateway", t.__event_emitter__.await_args.args[0]["data"]["content"])
+        self.assertFalse(t.queue_proof.done())
+        self.consume.assert_not_awaited()
+
+    async def test_no_acceptance_for_wrong_id(self):
+        self.send.return_value = {"runId": "other", "status": "started"}
+        await self.t._pickup_queue()
+        self.t.__event_emitter__.assert_not_awaited()
+
+    async def test_no_acceptance_for_negative_status(self):
+        self.send.return_value = {"runId": "owui-steer:chat:a", "status": "rejected"}
+        await self.t._pickup_queue()
+        self.t.__event_emitter__.assert_not_awaited()
+
     async def test_explicit_pi_overrides_claude_model_prefix(self):
         t = self.t
         t.session_runtime = "pi"
@@ -263,6 +296,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
     async def test_ambiguous_no_retry(self):
         self.send.side_effect = TimeoutError()
         await self.t._pickup_queue()
+        self.t.__event_emitter__.assert_not_awaited()
         await self.t._pickup_queue()
         self.send.assert_awaited_once()
         self.consume.assert_not_awaited()

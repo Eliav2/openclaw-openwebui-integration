@@ -1040,6 +1040,10 @@ def test_reload_across_queue_commit(page, token):
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
         path = "/api/v1/chats/" + _chat_id(page)
         _queue_text(page, "E2E_ECHO: RELOAD_FIRST")
+        page.get_by_text("Sent to the Gateway. Waiting for the agent.", exact=True).first.wait_for(timeout=15000)
+        _wait(page, "() => !document.body.innerText.includes('E2E_ECHO: RELOAD_FIRST')",
+              "accepted input left the composer queue")
+        assert not _replies(page)[0]["done"]
         # POST success only means pending. Until the first claim commits,
         # a second submission could legitimately be batched with the first.
         page.wait_for_function("""async path => {

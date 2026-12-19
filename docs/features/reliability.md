@@ -45,7 +45,7 @@ A waiting reply is not an orphan: the [orphaned reply sweep](#open-webui-restart
 
 After upgrading, reload existing tabs once to discard the previous click listener.
 
-On Open WebUI releases with the saved queue API (tested on 0.14.0 and 0.14.3), with **Settings > Interface > Enable Message Queue** on in a saved chat, send text normally. No second click is needed. Open WebUI saves it in the queue. The Pipe reads pending text in order, sends it to the active run, and waits for confirmation naming that run. The first reply stays above your message. The agent continues under your message, without a second request to the model. Several messages read together appear as one message separated by blank lines.
+On Open WebUI releases with the saved queue API (tested on 0.14.0 and 0.14.3), with **Settings > Interface > Enable Message Queue** on in a saved chat, send text normally. No second click is needed. Open WebUI saves it in the queue. When the Gateway accepts the request, the message leaves the composer queue and a notice says **Sent to the Gateway. Waiting for the agent.** This confirms submission, not that the model has read it. A running tool may finish first. The Pipe waits for confirmation naming the active run before splitting its reply. The first reply stays above your message. The agent continues under your message, without a second request to the model. Several messages read together appear as one message separated by blank lines.
 
 Attachments, commands and pending approvals stay with Open WebUI. A chat without a matching local running reply also keeps its native queue. On servers with several server processes, a save in a different process may not notify the active reply; Open WebUI answers pending messages after the run. Temporary chats, releases without the saved queue API and chats with the queue disabled keep their native controls. [Send now](#send-now) is not a shortcut for steering.
 
@@ -53,7 +53,7 @@ When Claude CLI starts, the Pipe leaves your message in the queue until it sees 
 
 The Pipe listens to the saved-message hook and checks the queue once at reply start. There is no browser script for steering. If the Gateway cannot confirm an input after dispatch, the Pipe does not submit it again automatically. Check the transcript before resending.
 
-<img src="../img/message-sent-mid-run-light.png" alt="The queued follow-up above the composer while a command runs" width="320">
+<img src="../img/message-sent-mid-run-light.png" alt="The Gateway acceptance notice while a command runs" width="320">
 
 If you switch branches while the agent is reading your message, its answer stays on the original branch. A late answer is saved together with the message it answers. If saving fails, the Pipe retries the local write once, without sending your message again. **Delivered. Reply save failed.** means the agent received the message but the reply could not be saved.
 
