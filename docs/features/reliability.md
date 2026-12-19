@@ -133,6 +133,8 @@ The run's remaining output is never added to the stopped message later, and neve
 
 Valve: [`SEND_STOP_ON_CANCEL`](../configuration.md#send_stop_on_cancel) (on).
 
+For API clients that provide neither a request ID nor an event callback, [`INTERRUPT_GRACE_SECONDS`](../configuration.md#interrupt_grace_seconds) sets how long a follow-up can take over after a disconnect. It does not delay Open WebUI's Stop or Send now.
+
 ## Send now
 
 The arrow is Open WebUI's own **Send now**: it cancels the running reply and answers messages still pending. **Stop** also cancels the active reply. Neither action is intercepted. To add an instruction without stopping, send it with the message queue enabled and leave the arrow alone.

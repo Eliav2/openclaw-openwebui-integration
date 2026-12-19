@@ -994,6 +994,23 @@ def _queue_compatible(mod):
     return True
 
 
+def _owns_queue_wrapper(current, original):
+    """Recognize the direct listener and the previous auto-send wrapper.
+    A third-party decorator using functools.wraps also copies our markers,
+    but not the closure that calls the saved original."""
+    import inspect
+    if not inspect.isfunction(current) or not callable(original):
+        return False
+    captured = inspect.getclosurevars(current).nonlocals
+    if captured.get("orig") is not original:
+        return False
+    listeners = getattr(current, "_oc_queue_listeners", None)
+    if listeners is not None:
+        return captured.get("listeners") is listeners
+    owner = getattr(current, "_openclaw_module", None)
+    return bool(owner and owner == current.__globals__.get("__name__"))
+
+
 def _install_queue_listener():
     """One post-commit notification per saved queue item. No network or DB work in the hook."""
     mod = sys.modules.get("open_webui.utils.subagents")
@@ -1002,12 +1019,21 @@ def _install_queue_listener():
             import open_webui.utils.subagents as mod
         except ImportError:
             return None
-    if getattr(getattr(mod, "queue_user_message", None), "_oc_queue_listeners", None) is not None:
-        return mod.queue_user_message._oc_queue_listeners
-    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or getattr(mod, "queue_user_message", None)
+    current = getattr(mod, "queue_user_message", None)
+    saved = getattr(mod, _HOLD_ORIG_ATTR, None)
+    owned = _owns_queue_wrapper(current, saved)
+    if saved is not None and current is not saved and not owned:
+        # Someone else replaced or removed the entry point after installation.
+        return None
+    orig = saved if owned else current
     if not _queue_compatible_orig(mod, orig):
+        if owned:
+            mod.queue_user_message = orig
+            delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
+    if owned and hasattr(current, "_oc_queue_listeners"):
+        return current._oc_queue_listeners
     listeners = {}
 
     @functools.wraps(orig)
@@ -5266,8 +5292,8 @@ class _GatewayConnection:
         `carried`/`attachments` are accepted but unsent messages; `run_text`
         holds dedup baselines, since closing events repeat the whole text;
         `waiting` replies are ended by the claimer or a release (ELI-188).
-        `settle` asks the browser which button it was, in a background task
-        (ELI-95); without it `grace_s` decides. Unclaimed, the run is aborted
+        `settle` distinguishes native cancellation from internal handover.
+        Unidentified disconnects use `grace_s`. Unclaimed, the run is aborted
         and `on_stop` called: a claimed run was no Stop (ELI-512 P1-6).
 
         Synchronous on purpose: it runs on the cancel path, where an await can

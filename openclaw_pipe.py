@@ -1000,6 +1000,23 @@ def _queue_compatible(mod):
     return True
 
 
+def _owns_queue_wrapper(current, original):
+    """Recognize the direct listener and the previous auto-send wrapper.
+    A third-party decorator using functools.wraps also copies our markers,
+    but not the closure that calls the saved original."""
+    import inspect
+    if not inspect.isfunction(current) or not callable(original):
+        return False
+    captured = inspect.getclosurevars(current).nonlocals
+    if captured.get("orig") is not original:
+        return False
+    listeners = getattr(current, "_oc_queue_listeners", None)
+    if listeners is not None:
+        return captured.get("listeners") is listeners
+    owner = getattr(current, "_openclaw_module", None)
+    return bool(owner and owner == current.__globals__.get("__name__"))
+
+
 def _install_queue_listener():
     """One post-commit notification per saved queue item. No network or DB work in the hook."""
     mod = sys.modules.get("open_webui.utils.subagents")
@@ -1008,12 +1025,21 @@ def _install_queue_listener():
             import open_webui.utils.subagents as mod
         except ImportError:
             return None
-    if getattr(getattr(mod, "queue_user_message", None), "_oc_queue_listeners", None) is not None:
-        return mod.queue_user_message._oc_queue_listeners
-    orig = getattr(mod, _HOLD_ORIG_ATTR, None) or getattr(mod, "queue_user_message", None)
+    current = getattr(mod, "queue_user_message", None)
+    saved = getattr(mod, _HOLD_ORIG_ATTR, None)
+    owned = _owns_queue_wrapper(current, saved)
+    if saved is not None and current is not saved and not owned:
+        # Someone else replaced or removed the entry point after installation.
+        return None
+    orig = saved if owned else current
     if not _queue_compatible_orig(mod, orig):
+        if owned:
+            mod.queue_user_message = orig
+            delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
+    if owned and hasattr(current, "_oc_queue_listeners"):
+        return current._oc_queue_listeners
     listeners = {}
 
     @functools.wraps(orig)
@@ -8941,8 +8967,8 @@ class _GatewayConnection:
         `carried`/`attachments` are accepted but unsent messages; `run_text`
         holds dedup baselines, since closing events repeat the whole text;
         `waiting` replies are ended by the claimer or a release (ELI-188).
-        `settle` asks the browser which button it was, in a background task
-        (ELI-95); without it `grace_s` decides. Unclaimed, the run is aborted
+        `settle` distinguishes native cancellation from internal handover.
+        Unidentified disconnects use `grace_s`. Unclaimed, the run is aborted
         and `on_stop` called: a claimed run was no Stop (ELI-512 P1-6).
 
         Synchronous on purpose: it runs on the cancel path, where an await can
@@ -19966,19 +19992,12 @@ class Pipe:
                 "a /stop, so a tool it is running is actually killed -- aborting "
                 "the stream alone can leave the tool running."
         )
-        # A bound, not a wait: a client with no page hook sends no signal (ELI-95).
         INTERRUPT_GRACE_SECONDS: float = Field(
             default=10.0,
-            description="Recommended: 10. Fallback only: the Pipe asks the "
-                "page whether a cancel was Stop or Send now and acts on that "
-                "at once; this window applies when the page cannot say (a "
-                "non-English UI, API clients). Sending a message while the agent is "
-                "working (Open WebUI's Send now, or sending with the message "
-                "queue off) stops the current response. With this set, the "
-                "agent's run is kept alive instead: the new reply first shows "
-                "the rest of the running turn, then answers your message. A "
-                "plain Stop with no new message still stops the run after this "
-                "many seconds. 0 stops immediately, as before."
+            description="Fallback for clients that provide neither a request ID nor an event callback. "
+                "After a disconnect, a follow-up can take over the run within this many seconds. "
+                "Without a follow-up the run stops. Set to 0 to stop immediately. "
+                "Open WebUI's Stop and Send now cancel the running reply without waiting for this window."
         )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",
@@ -21029,12 +21048,31 @@ class _PipeTurn:
             pipe_log(f"Queue status unavailable: {type(ex).__name__}")
 
     async def _relay_queue_output(self, item):
-        before = copy.deepcopy(self.queue_output)
+        output = self.queue_output
         if isinstance(item, str):
+            if not item:
+                return
+            # The input is already a delta. Only a new text block needs an
+            # empty item before its first delta; never diff the previous text.
+            size = len(output)
             self.queue_text += item
-        if _pending_fold(self.queue_output, item):
-            for event in _relay_output_events(before, self.queue_output):
-                await self.__event_emitter__({"type": "response:completion", "data": event})
+            _pending_fold(output, item)
+            index = len(output) - 1
+            last = output[index]
+            events = []
+            if index == size:
+                events.append({"type": PENDING_ITEM_ADDED, "output_index": index,
+                               "item": {**last, "content": [{"type": "output_text", "text": ""}]}})
+            events.append({"type": "response.output_text.delta", "output_index": index,
+                           "item_id": last["id"], "content_index": 0, "delta": item})
+        else:
+            # Card updates replace a slot rather than mutating its old value.
+            before = output.copy()
+            if not _pending_fold(output, item):
+                return
+            events = _relay_output_events(before, output)
+        for event in events:
+            await self.__event_emitter__({"type": "response:completion", "data": event})
 
     @staticmethod
     async def _persist_queue_reply(chat, reply, fields):

@@ -76,7 +76,7 @@ Recommended. When you press Stop, also send the agent a /stop, so a tool it is r
 
 Type: `float`. Default: `10.0`.
 
-Recommended: 10. Fallback only: the Pipe asks the page whether a cancel was Stop or Send now and acts on that at once; this window applies when the page cannot say (a non-English UI, API clients). Sending a message while the agent is working (Open WebUI's Send now, or sending with the message queue off) stops the current response. With this set, the agent's run is kept alive instead: the new reply first shows the rest of the running turn, then answers your message. A plain Stop with no new message still stops the run after this many seconds. 0 stops immediately, as before.
+Fallback for clients that provide neither a request ID nor an event callback. After a disconnect, a follow-up can take over the run within this many seconds. Without a follow-up the run stops. Set to 0 to stop immediately. Open WebUI's Stop and Send now cancel the running reply without waiting for this window.
 
 ### OWUI_BASE_URL
 

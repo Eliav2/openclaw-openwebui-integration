@@ -3451,8 +3451,8 @@ class _GatewayConnection:
         `carried`/`attachments` are accepted but unsent messages; `run_text`
         holds dedup baselines, since closing events repeat the whole text;
         `waiting` replies are ended by the claimer or a release (ELI-188).
-        `settle` asks the browser which button it was, in a background task
-        (ELI-95); without it `grace_s` decides. Unclaimed, the run is aborted
+        `settle` distinguishes native cancellation from internal handover.
+        Unidentified disconnects use `grace_s`. Unclaimed, the run is aborted
         and `on_stop` called: a claimed run was no Stop (ELI-512 P1-6).
 
         Synchronous on purpose: it runs on the cancel path, where an await can
