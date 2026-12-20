@@ -232,6 +232,11 @@
     cursor: grab;
     flex: none;
   }
+  /* Stock Sonner notifications occupy the top of the expanded sheet.
+     Keep the notification interactive and the drag target below it. */
+  body:has([data-sonner-toast][data-visible="true"]) .claw-window .claw-high {
+    margin-top: 64px;
+  }
   .claw-window .claw-body {
     flex: 1;
   }

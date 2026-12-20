@@ -36,7 +36,7 @@
       />
       <Drawer.Content {id} class={cls} aria-describedby={undefined}>
         <Drawer.Title class="claw-sr">{title}</Drawer.Title>
-        <Drawer.Handle class="claw-grab" />
+        <Drawer.Handle class={snap === EXPANDED ? "claw-grab claw-high" : "claw-grab"} />
         <div
           class="claw-sheet-region"
           role="presentation"

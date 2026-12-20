@@ -104,14 +104,16 @@
       saving = false;
     }
   }
+  let expandedChild: Task | undefined;
   async function read(earlier = false) {
     const t = s.selected;
+    if (earlier) expandedChild = t;
     if (t?.childSessionKey)
       await request("subagent-detail", {
         opened: true,
         first: !s.detail,
         taskId: t.childSessionKey,
-        earlier,
+        earlier: expandedChild === t,
       });
   }
   function inspect(row: Task, el: HTMLElement) {
@@ -122,6 +124,7 @@
     void read();
   }
   async function back() {
+    expandedChild = undefined;
     s.selected = undefined;
     s.detail = undefined;
     await tick();

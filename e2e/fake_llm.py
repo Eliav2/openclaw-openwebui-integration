@@ -90,6 +90,7 @@ and only a core set is sent as real schemas.
 * `E2E_HOLD_SPAWN TOKEN`                -> `E2E_HOLD TOKEN`, then, once the file
   exists, spawns the sub-agent `E2E_SPAWN` does and replies `E2E_SPAWNED`: a
   child that starts when the test says, while the chat's run goes on (ELI-260).
+* `E2E_SPAWN_PAGED`                    -> child with text before and after a tool call.
 * `E2E_SPAWN_LONG`                     -> `E2E_SPAWN` with a task 121 lines long.
 * `E2E_SPAWN_TWINS`                    -> spawns two sub-agents, `E2E_TWIN_A` and
   `E2E_TWIN_B`, then replies `E2E_TWINS_SPAWNED`. A answers at once
@@ -814,6 +815,8 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
         if tool_results:
             return {"text": "E2E_SPAWNED"}
         args = {"task": LONG_SPAWN_TASK if "E2E_SPAWN_LONG" in user_text else SPAWN_TASK}
+        if "E2E_SPAWN_PAGED" in user_text:
+            args = {"task": "E2E_TOOL_SAID", "label": "paged child"}
         if "sessions_spawn" in offered:
             return {"tool": "sessions_spawn", "args": args}
         for wrapper in DEFERRED_CALL_TOOLS:

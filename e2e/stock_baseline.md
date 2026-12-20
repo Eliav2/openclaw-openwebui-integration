@@ -37,7 +37,10 @@ Status reads their real sandbox session data. After the visual cases the guest s
 and sends a real Compact to the disposable session, after removing the
 browser-injected refusal and timeout routes. It also checks refusal during
 a slow turn and timeout with the disposable Action deadline set to zero
-(restored in finally). No cancellation is performed.
+(restored in finally). The owner creates and removes
+two non-delivering sandbox jobs, pages a real child with a temporary
+one-message Action page limit, and inspects cleanup-deleted children.
+No cancellation is performed.
 
 The JSON records activation to visible dialog and to context text, in ms
 (one local sample per case, not a performance threshold). The checks require

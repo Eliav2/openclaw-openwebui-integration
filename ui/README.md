@@ -67,8 +67,11 @@ an actual hit and never bypasses the overlay.
 
 The desktop light LTR case also opens from the message toolbar during a
 stock Copy toast, verifies focus while the toast is visible, then navigates
-home and back and checks the reopened chat identity. This does not establish
-mobile behavior under a persistent overlay or SPA navigation mid-open.
+home and back and checks the reopened chat identity. The light LTR phone test keeps a stock Copy toast visible by stretching
+2–5 second timers during Copy only. It checks the expanded handle below the
+toast and real touch hits through expansion, collapse and dismissal. This
+covers a single-line notification, not stacked or multiline overlays or
+SPA navigation mid-open.
 
 The guest also presses Compact during a scripted slow turn (real server busy
 refusal). After that turn, the test sets only the disposable Action deadline
@@ -78,7 +81,13 @@ the deadline branch, not a 180-second outage. Synthetic mounted-session fills
 check scheduled stale text and replacement, command expansion across updates,
 parent retention, earlier-step request identity and failed-refill rows.
 Browser 503s exercise retries without fills and Compact busy isolation.
-Live schedule pushes, real child paging and deleted children remain unproven.
+The owner case adds and removes an actual chat-scoped sandbox cron job
+while the dialog stays open, excluding an unrelated job. A tool-using
+child exercises real Gateway history offsets with the disposable Action
+page size reduced from 1000 to one and then restored. The cleanup fixture
+checks both child runs reached the model and disappeared from sessions.list
+before opening the retained success and failure drawers. No synthetic
+fills are used for these checks.
 
 No cutover until the following have independent parity evidence:
 

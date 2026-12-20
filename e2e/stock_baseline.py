@@ -130,7 +130,7 @@ def mutation_checks(page, modal):
         print("PASS sandbox Compact success", flush=True)
 
 
-def server_checks(page, owner):
+def server_checks(page, owner, key):
     """Real Action requests. Only the disposable server's deadline changes."""
     modal = page.locator(ROOT)
     page.keyboard.press("Escape")
@@ -145,14 +145,20 @@ def server_checks(page, owner):
                                   and r.request.post_data_json.get("mode") == "compact") as response:
             compact.tap()
         result = response.value.json()
-        assert result == {"status": "error", "detail": detail}, result.get("status")
+        assert result == {"status": "error", "detail": detail}, (result.get("status"), result.get("detail") == "session busy")
         expect(modal.get_by_role("alert").filter(has_text=pattern)).to_be_visible()
         expect(compact).to_be_enabled()
 
     check("session busy", re.compile("in progress|session busy"))
     print("PASS server busy refusal", flush=True)
     page.locator(".chat-assistant").filter(has_text="slow-12").first.wait_for(timeout=30000)
-    page.locator("#stop-button").wait_for(state="hidden")
+    # The final streamed word precedes the terminal run event.
+    page.locator('[id^="message-"]').filter(has=page.locator(".chat-assistant", has_text="slow-12")).last.locator(
+        'button[aria-label="Copy"]').wait_for(state="attached", timeout=30000)
+    deadline_at = monotonic() + 30
+    while capture.gateway_call("sessions.describe", {"key": key})["session"].get("hasActiveRun"):
+        assert monotonic() < deadline_at, "slow run still active"
+        page.wait_for_timeout(500)
     path = "/api/v1/functions/id/openclaw_status_action"
     action = capture.api("GET", path, token=owner)
     original = {k: action[k] for k in ("id", "name", "content", "meta")}
@@ -224,7 +230,8 @@ def refill_checks(page):
         expect(drawer).to_contain_text("From Parent")
         drawer.get_by_text("Show earlier steps").tap()
         for _ in range(30):
-            if all(sum(c["mode"] == mode and not c.get("earlier") for c in calls) >= 2
+            if all(sum(c["mode"] == mode and (mode == "background-rows" or c.get("earlier") is True)
+                       for c in calls) >= 2
                    for mode in ("background-rows", "subagent-detail")):
                 break
             page.wait_for_timeout(100)
@@ -278,6 +285,99 @@ def recovery_checks(page, modal):
         print("PASS refresh recovery and same-account tab isolation", flush=True)
     finally:
         other.close()
+
+
+def schedule_checks(page, key):
+    section = page.locator("#openclaw-status-section-scheduled")
+    section.locator("button.fold").tap()
+    expect(section).to_contain_text("No items")
+    identity = "window.__openclawStatus.identity.dialogId"
+    dialog = page.evaluate(identity)
+    spec = {"schedule": {"kind": "every", "everyMs": 7200000}, "agentId": "main",
+            "payload": {"kind": "agentTurn", "message": "QA scheduled task\nprivate second line"},
+            "delivery": {"mode": "none"}}
+    jobs = []
+    try:
+        for name, target in (("Unrelated job", "isolated"), ("QA live job", "session:" + key)):
+            jobs.append(capture.gateway_call("cron.add", {**spec, "name": name, "sessionTarget": target})["id"])
+        expect(section).to_contain_text("QA live job", timeout=30000)
+        expect(section).to_contain_text("Every 2 h")
+        expect(section).to_contain_text("QA scheduled task")
+        expect(section).not_to_contain_text("private second line")
+        expect(section).not_to_contain_text("Unrelated job")
+        capture.gateway_call("cron.remove", {"id": jobs[-1]})
+        jobs.pop()
+        expect(section).to_contain_text("No items", timeout=30000)
+        assert page.evaluate(identity) == dialog
+        print("PASS live chat-scoped schedule add/remove", flush=True)
+    finally:
+        for job in jobs:
+            capture.gateway_call("cron.remove", {"id": job})
+
+
+def child_checks(page, user, owner):
+    path = "/api/v1/functions/id/openclaw_status_action"
+    action = capture.api("GET", path, token=owner)
+    original = {k: action[k] for k in ("id", "name", "content", "meta")}
+    limit = "_DRAWER_HISTORY_PAGE = 1000"
+    assert original["content"].count(limit) == 1
+    section = page.locator("#openclaw-status-section-subagents")
+    drawer = page.locator(DRAWER)
+
+    def open_children():
+        page.locator(BUTTON).tap()
+        page.wait_for_function("() => !!window.__openclawStatus?.session.sections.subagents")
+        fold = section.locator("button.fold")
+        if fold.get_attribute("aria-expanded") == "false":
+            fold.tap()
+
+    capture.new_chat(page)
+    capture.send(page, "E2E_SPAWN_PAGED")
+    page.locator(".chat-assistant").filter(has_text="E2E_SPAWNED").first.wait_for()
+    try:
+        capture.api("POST", path + "/update", {
+            **original, "content": original["content"].replace(limit, "_DRAWER_HISTORY_PAGE = 1")
+        }, owner)
+        open_children()
+        section.locator("button", has_text="paged child").first.tap()
+        expect(drawer).to_contain_text("E2E_TOOL_SAID_END", timeout=30000)
+        expect(drawer).not_to_contain_text("E2E_TOOL_SAID_START")
+        earlier = drawer.get_by_text("Show earlier steps")
+        earlier.tap()
+        expect(drawer).to_contain_text("E2E_TOOL_SAID_START")
+        expect(drawer).to_contain_text("E2E_TOOL_SAID_END")
+        expect(earlier).to_have_count(0)
+        print("PASS child history offset paging", flush=True)
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="hidden")
+        page.keyboard.press("Escape")
+        page.locator(ROOT).wait_for(state="hidden")
+    finally:
+        capture.api("POST", path + "/update", original, owner)
+
+    capture.new_chat(page)
+    chat = capture.send(page, "E2E_SPAWN_CLEANUP")
+    page.locator(".chat-assistant").filter(has_text="E2E_CLEANUP_SPAWNED").first.wait_for()
+    key = f"agent:main:openwebui-{user}-{chat}"
+    deadline = monotonic() + 90
+    while monotonic() < deadline:
+        log = Path(os.environ["E2E_FAKE_LLM_LOG"]).read_text().splitlines()
+        if all(any("[Subagent Task]" in line and tag in line for line in log)
+               for tag in ("E2E_CLEAN_OK", "E2E_CLEAN_FAIL")) and not capture.gateway_call(
+                   "sessions.list", {"spawnedBy": key, "limit": 10}).get("sessions"):
+            break
+        page.wait_for_timeout(1000)
+    else:
+        raise AssertionError("cleanup children did not run and disappear")
+    open_children()
+    for label in ("clean ok", "clean fail"):
+        section.locator("button", has_text=label).first.tap()
+        expect(drawer).to_contain_text("session was removed", timeout=20000)
+        if label == "clean fail":
+            expect(drawer).to_contain_text("returned a billing error")
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="hidden")
+    print("PASS deleted success and failed child drawers", flush=True)
 
 
 def identity_checks(browser):
@@ -338,10 +438,15 @@ def identity_checks(browser):
                         JSON.stringify(window.__openclawStatus.session.sections.subagents)
                           .includes('E2E_CHILDTASK')""")
                 print("PASS identity", kind, flush=True)
+                if kind == "owner":
+                    schedule_checks(page, f"agent:main:openwebui-{user}-{chat}")
+                    page.keyboard.press("Escape")
+                    modal.wait_for(state="hidden")
+                    child_checks(page, user, owner)
                 if kind == "guest":
                     mutation_checks(page, modal)
                     recovery_checks(page, modal)
-                    server_checks(page, owner)
+                    server_checks(page, owner, f"agent:main:openwebui-{user}-{chat}")
                     group_checks(page)
                     refill_checks(page)
             finally:
@@ -508,13 +613,34 @@ def observe(browser, output, width, theme, rtl):
         modal.wait_for(state="hidden")
         row["single_focus_restored"] = button.evaluate("e=>e===document.activeElement")
         if phone:
+            hold_toast = label == "390-light-ltr"
+            if hold_toast:
+                ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+                # Keep the actual Sonner notification through all three swipes.
+                # Only stretch expiry timers scheduled during the Copy action.
+                page.evaluate("""() => {
+                  const timer = window.setTimeout;
+                  window.setTimeout = (fn, delay, ...args) =>
+                    timer(fn, delay >= 2000 && delay <= 5000 ? 30000 : delay, ...args);
+                  window.restoreExpiry = () => { window.setTimeout = timer; };
+                }""")
+                page.locator('button[aria-label="Copy"]').last.tap()
+                toast = page.locator("[data-sonner-toast]").last
+                expect(toast).to_be_visible()
+                page.wait_for_timeout(500)
+                page.evaluate("window.restoreExpiry()")
             button.tap()
             modal.locator("[data-vaul-handle]").wait_for()
             assert_snap(modal, 0.68)
             # Exercise hybrid input: stationary cursor over the moving rows.
-            page.mouse.move(195, 460)
+            if not hold_toast:
+                page.mouse.move(195, 460)
             swipe_handle(cdp, modal, -192)
             assert_snap(modal, 0.96)
+            if hold_toast:
+                bounds = toast.bounding_box()
+                assert modal.locator("[data-vaul-handle]").bounding_box()["y"] > bounds["y"] + bounds["height"]
+                expect(toast).to_be_visible()
             assert_trapped(page, modal)
             swipe_handle(cdp, modal, 192)
             assert_snap(modal, 0.68)
@@ -523,6 +649,9 @@ def observe(browser, output, width, theme, rtl):
             modal.wait_for(state="hidden", timeout=4000)
             expect(button).to_be_focused()
             row["drag_closed"] = True
+            if hold_toast:
+                expect(toast).to_be_visible()
+                print("PASS mobile toast through snap cycle and dismissal", flush=True)
         if label == "1366-light-ltr":
             toolbar = page.locator('button[aria-label="OpenClaw Status"]').last
             page.locator(".chat-assistant").last.hover()
