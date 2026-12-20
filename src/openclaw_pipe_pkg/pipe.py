@@ -1224,6 +1224,10 @@ class Pipe:
                 yield item
 
 
+_EXEC_TOOL = "exec"
+_EMBEDDED_RUNTIME = "openclaw"
+
+
 class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
@@ -1392,6 +1396,12 @@ class _PipeTurn:
         # A live run id can precede Claude's guarded input backend. An early
         # chat.send can be accepted as a follow-up, so it cannot be retried.
         runtime = getattr(self, "session_runtime", None)
+        # Embedded steering interrupts an outstanding exec wait. Keep its
+        # result on the original card; CLI backends own their input boundary.
+        renderer = getattr(self, "renderer", None)
+        if runtime == _EMBEDDED_RUNTIME and renderer and any(
+                name.lower() == _EXEC_TOOL for name in renderer._active_tool_names.values()):
+            return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -2834,6 +2844,8 @@ class _PipeTurn:
                                 for event in events:
                                     yield event
                                 await self.show_maps()
+                                if self.queue_deferred:
+                                    self._observe_queue_progress(evt_run_id, stream)
                                 if self.queued_boundary and not self.renderer._active_tool_names:
                                     boundary, self.queued_boundary = self.queued_boundary, None
                                     try:

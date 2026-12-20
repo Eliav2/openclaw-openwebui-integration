@@ -173,6 +173,28 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await t.pickup_job
         self.send.assert_awaited_once()
 
+    async def test_embedded_exec_keeps_result_before_pickup(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def test_cli_exec_still_steers_in_run(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "claude-cli"
+        t.queue_ready_run = "run"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
+        self.send.assert_awaited_once()
+
     async def test_codex_still_admits_before_output(self):
         self.t.session_runtime = "codex"
         self.t.model_override = "openai/gpt-6.3-astra"
