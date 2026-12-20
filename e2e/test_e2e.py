@@ -4005,10 +4005,19 @@ def test_the_thinking_level_reaches_the_model_and_an_unoffered_one_says_so(token
     second_marker = f"E2E_THINK_MAX_{uuid.uuid4().hex[:6]}"
     _, second = _chat_turn(token, f"Respond with exactly: {second_marker}", model,
                            chat_id=chat_id, extra={"params": {"reasoning_effort": " Max"}})
-    assert _model_request(second_marker).get("reasoning_effort") != "max"
     content = second.get("content") or ""
     assert "This model does not offer thinking level 'max'" in content, content
     assert content.endswith(second_marker), content
+
+    # Nothing in its place: the request matches a turn that sends no level at all (Model default), so a
+    # clamp to `high` (or any other substitute) fails here, whatever the Gateway does with no level.
+    set_default("default")
+    third_marker = f"E2E_THINK_NONE_{uuid.uuid4().hex[:6]}"
+    _chat_turn(token, f"Respond with exactly: {third_marker}", model, chat_id=chat_id)
+    unset = _model_request(third_marker)
+    sent = _model_request(second_marker)
+    assert sent.get("reasoning_effort") == unset.get("reasoning_effort"), (sent, unset)
+    assert ("reasoning_effort" in sent) == ("reasoning_effort" in unset), (sent, unset)
 
 
 ELI205_UPSTREAM = "https://github.com/open-webui/open-webui/issues/32741"
