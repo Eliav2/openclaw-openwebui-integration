@@ -106,6 +106,63 @@ def copy_checks(page):
     print("PASS empty groups, missing provider and drawer placeholders", flush=True)
 
 
+def thinking_checks(context, output, token, user):
+    """Compare real model offers and a retained preference; inject only catalog edge states."""
+    path = "/api/v1/users/user/settings/update"
+    key = "openclaw_gateway:prefs"
+    for width in (390, 1366):
+        page = context.new_page()
+        page.set_viewport_size({"width": width, "height": 844 if width == 390 else 900})
+        try:
+            capture.new_chat(page)
+            chat = capture.send(page, "E2E_ECHO: QA_READY")
+            page.locator(".chat-assistant", has_text="QA_READY").first.wait_for()
+            catalog = capture.gateway_call("models.list", {
+                "view": "configured", "sessionKey": f"agent:main:openwebui-{user}-{chat}"})
+            model = next(m for m in catalog["models"] if m["provider"] == "fake" and m["id"] == "e2e-default")
+            offers = [v["id"] if isinstance(v, dict) else v for v in model["thinkingLevels"]]
+            assert offers and "high" not in offers
+            capture.api("POST", path, {key: {"thinking_default": "high"}}, token)
+            page.locator(BUTTON).click()
+            section = page.locator("#openclaw-status-section-thinking")
+            select = section.locator("select")
+            expect(select).to_have_value("high")
+            expect(select.locator("option:checked")).to_have_js_property("disabled", True)
+            expect(select.locator("option:checked")).to_have_text("high (not offered by fake/e2e-default)")
+            expect(section).to_contain_text("Your saved level high is kept")
+            expect(section).to_contain_text("The levels are the ones the Gateway offers for fake/e2e-default.")
+            expect(section).not_to_contain_text("clamped")
+            assert select.locator("option:enabled").evaluate_all("opts => opts.map(o => o.value)") == ["default", *offers]
+            expect(select.locator("option").first).to_have_text("Model default (inherit)")
+            settle(page.locator(ROOT))
+            section.screenshot(path=output / f"{width}-unsupported.png")
+            select.select_option(value="default")
+            expect(section.locator("small")).to_have_text("Saved: Model default.")
+            page.keyboard.press("Escape")
+            page.locator(ROOT).wait_for(state="hidden")
+            page.locator(BUTTON).click()
+            expect(select).to_have_value("default")
+            expect(select.locator("option:disabled")).to_have_count(0)
+            expect(section).to_contain_text("Model default sends no level")
+            settle(page.locator(ROOT))
+            section.screenshot(path=output / f"{width}-inherit.png")
+            print("PASS Thinking catalog, retained unsupported, inherit save/reopen", width, offers, flush=True)
+            for state, source in (("empty", "offers no thinking levels"),
+                                  ("unknown", "lists no thinking levels"),
+                                  ("unavailable", "Could not read the thinking levels")):
+                page.evaluate("""state => window.__openclawStatus.session.fill('thinking', {
+                  state, levels:['default'], current:'high', unsupported:true, unset:'default', model:'fake/test'
+                })""", state)
+                expect(section).to_contain_text(source)
+                expect(select.locator("option:checked")).to_have_js_property("disabled", True)
+                suffix = "not offered by fake/test" if state == "empty" else "saved, not checked"
+                expect(select.locator("option:checked")).to_have_text(f"high ({suffix})")
+            print("PASS controlled empty/unknown/unavailable Thinking notes", width, flush=True)
+        finally:
+            page.close()
+            capture.api("POST", path, {key: {"thinking_default": "default"}}, token)
+
+
 def mutation_checks(page, modal):
     """Save via the real Action; inject failures only in this disposable page."""
     select = modal.locator("#openclaw-thinking-default")
@@ -113,8 +170,8 @@ def mutation_checks(page, modal):
     expect(note).to_contain_text("Advanced Params (Reasoning Effort)")
     expect(select).to_have_accessible_name("Thinking level")
     original = select.input_value()
-    alternative = next(v for v in select.locator("option").all_text_contents()
-                       if v.strip() != original).strip()
+    values = select.locator("option:enabled").evaluate_all("opts => opts.map(o => o.value)")
+    alternative = next(value for value in values if value != original)
     select.select_option(value=alternative)
     expect(note).to_have_text(f"Saved: {alternative}.")
     page.keyboard.press("Escape")
@@ -428,7 +485,7 @@ def child_checks(page, user, owner):
     print("PASS deleted success and failed child drawers", flush=True)
 
 
-def identity_checks(browser):
+def identity_checks(browser, output):
     """Only called inside the disposable stock stack, after the visual matrix."""
     from uuid import uuid4
 
@@ -491,6 +548,7 @@ def identity_checks(browser):
                     page.keyboard.press("Escape")
                     modal.wait_for(state="hidden")
                     child_checks(page, user, owner)
+                    thinking_checks(page.context, output, owner, user)
                 if kind == "guest":
                     mutation_checks(page, modal)
                     recovery_checks(page, modal)
@@ -795,7 +853,7 @@ if __name__ == "__main__":
             for theme in ("light", "dark"):
                 for rtl in (False, True):
                     observe(browser, output, width, theme, rtl)
-        identity_checks(browser)
+        identity_checks(browser, output)
         browser.close()
 
     required = ("initial_focus", "direction", "no_demo", "drawer_closed", "status_preserved",

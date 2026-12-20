@@ -33,7 +33,8 @@
   // Completing a child must not remove the row under a pending tap.
   $effect(() => {
     for (const { key, source, rows } of sections) {
-      if (source && expanded[key] === undefined) expanded[key] = rows.some(active);
+      if (source && expanded[key] === undefined)
+        expanded[key] = rows.some(active);
     }
   });
   let sections = $derived(
@@ -48,6 +49,7 @@
   let now = $state(Date.now());
   let saving = $state(false);
   let saved = $state("");
+  let savedFor: typeof thinking = $state();
   let rowError = $state("");
   async function loadRows() {
     rowError = "";
@@ -66,6 +68,21 @@
 
   let context = $derived(s.sections.context);
   let thinking = $derived(s.sections.thinking);
+  const modelName = $derived(thinking?.model || "this chat's model");
+  const known = $derived(
+    thinking?.state === "advertised" || thinking?.state === "empty",
+  );
+  const sourceNote = $derived(
+    thinking?.state
+      ? {
+          advertised: `The levels are the ones the Gateway offers for ${modelName}.`,
+          empty: `The Gateway offers no thinking levels for ${modelName}.`,
+          unknown: `The Gateway lists no thinking levels for ${modelName}.`,
+          unavailable:
+            "Could not read the thinking levels from the Gateway; only Model default can be saved now.",
+        }[thinking.state]
+      : "",
+  );
   let limits = $derived(s.sections.limits);
   let task = $derived(s.detail?.task ?? s.selected);
   const ago = (date: number) =>
@@ -104,12 +121,19 @@
   }
   async function save(el: HTMLSelectElement) {
     const level = el.value;
+    savedFor = thinking;
     saving = true;
     try {
       const res = await s.ask("thinking-default", { level });
       if (res.status !== "ok") throw Error(res.detail || "Not saved");
-      if (thinking) thinking.current = level;
-      saved = "Saved: " + level + ".";
+      if (thinking && thinking === savedFor) {
+        thinking.current = level;
+        thinking.unsupported = false;
+        saved =
+          "Saved: " +
+          (level === thinking.unset ? "Model default" : level) +
+          ".";
+      }
     } catch (e) {
       saved = "Could not save: " + (e instanceof Error ? e.message : String(e));
       el.value = thinking?.current ?? "";
@@ -354,19 +378,34 @@
           value={thinking?.current}
           onchange={(e) => save(e.currentTarget)}
         >
-          {#each thinking?.levels ?? [] as level}<option value={level}>
-              {level}
-            </option>{/each}
+          {#each thinking?.levels ?? [] as level}
+            <option value={level}>
+              {level === thinking?.unset ? "Model default (inherit)" : level}
+            </option>
+          {/each}
+          {#if thinking?.unsupported}
+            <option value={thinking.current} disabled>
+              {thinking.current}{known
+                ? " (not offered by " + modelName + ")"
+                : " (saved, not checked)"}
+            </option>
+          {/if}
         </select>
       </label>
       <small id="claw-thinking-note" role="status">
         {#if thinking?.error}{thinking.error}
         {:else if saving}Saving...
-        {:else if saved}{saved}
+        {:else if saved && savedFor === thinking}{saved}
         {:else if thinking}Your default for chats that set no level in Advanced
-          Params (Reasoning Effort).
-          {thinking.unset} keeps the model's own level; a level a model does not support
-          is clamped down.
+          Params (Reasoning Effort). Model default sends no level, so the model
+          uses its own. {sourceNote}
+          {#if thinking.unsupported}
+            Your saved level {thinking.current} is kept{known
+              ? ", but " +
+                modelName +
+                " does not offer it, so it uses its own level."
+              : "; the Gateway decides at send time."}
+          {/if}
         {/if}
       </small>
     </section>

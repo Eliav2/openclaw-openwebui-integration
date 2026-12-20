@@ -73,7 +73,14 @@ export type Sections = {
       billing?: { label: string; value: string }[];
     };
   };
-  thinking: Source & { levels?: string[]; current?: string; unset?: string };
+  thinking: Source & {
+    levels?: string[];
+    current?: string;
+    unset?: string;
+    model?: string | null;
+    state?: "advertised" | "empty" | "unknown" | "unavailable";
+    unsupported?: boolean;
+  };
   background: Group;
   scheduled: Group;
   subagents: Group;

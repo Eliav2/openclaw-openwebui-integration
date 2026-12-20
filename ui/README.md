@@ -59,6 +59,14 @@ package's use-drawer-root and use-snap-points modules. Only synthetic QA images 
 on the review PR. CI checks compilation and renderer substitution, not this
 private stock matrix.
 
+Thinking uses the Action's ordered model-specific levels, not a local ladder.
+The phone and desktop checks compare enabled options with the configured
+Gateway catalog for the same session. They seed a retained high preference
+outside the disposable model's offers, verify the disabled selected option,
+then save Model default and reopen. Empty, unknown and unavailable source
+notes use controlled fills. A missing catalog does not prove a level is
+unsupported. No installer substitution is needed on the rebased branch.
+
 After the visual matrix, the isolated probe sets OWNER_USERS on the disposable
 Pipe, creates two ordinary accounts with read grants on the test model and
 restores the valve in finally. It checks the owner history marker against

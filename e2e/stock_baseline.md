@@ -8,16 +8,6 @@ and anonymous OWUI container. No host ports are published. The gateway and
 scripted model use namespace-local 18789 and 18999. The browser and stock
 OWUI use http://localhost:8080 (also WEBUI_URL and socket Origin).
 
-Use main's standard installer (PR #513, 179ff90) for the 12.16 run.
-This preview branch predates that change: its #510 installer rejects the
-12.16 unwrapped dispatch_action result at route smoke. In a clean disposable
-worktree, use the #513 installer for stack setup only; leave the Pipe, Action,
-test assertions and release pins unchanged. For example, before the recipe
-on this branch, write `git show 179ff90:install.py > w6_standard_install.py`
-and `sed 's/^uv run install.py install/uv run w6_standard_install.py install/' e2e/start_stack.sh > e2e/w6_start_stack.sh`
-to unused paths. Invoke `e2e/w6_start_stack.sh` instead of `e2e/start_stack.sh`
-for startup only, not teardown. These local files are not release artifacts.
-
 Run the following in one bash script. Keep stack.out and stack.env private:
 they contain only disposable credentials but are **not** evidence files.
 
