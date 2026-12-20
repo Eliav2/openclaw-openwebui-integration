@@ -20965,6 +20965,8 @@ class _PipeTurn:
             return
         if not self._queue_active(run) or self._queue_starting(run):
             self.queue_deferred = True
+            if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME and self._queue_active(run):
+                pipe_log("OWUI queue: pending until exec result")
             return
         idem = f"owui-steer:{chat}:{queued[0]['id']}"
         params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),

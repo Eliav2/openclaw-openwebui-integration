@@ -13765,7 +13765,16 @@ class GatewayTenRecoveryRoutingTests(_RoutingCase):
         self.conn.gateway_version = version
         self.conn._note_gateway_boot("boot-b")
         self.conn._on_sessions_changed({"sessionKey": self.key, "hasActiveRun": False, **row})
-        await self.spin()
+        pump = self.conn._turn_pumps.get((self.key, self.RUN))
+        if pump and version == "2026.11.5":
+            # Observe the pump's actual decision, not 300 debug-loop ticks
+            # that can outlast the entire grace under 3.11 coverage.
+            async def armed():
+                while not pump.grace_armed:
+                    await asyncio.sleep(0)
+            await asyncio.wait_for(armed(), timeout=5)
+        else:
+            await self.spin()
         return self.owui.msgs().get(turn_message_id(self.key, self.RUN, self.CHAT), {})
 
     async def test_on_11_5_a_crash_nothing_continues_ends_the_message_after_the_grace(self):
