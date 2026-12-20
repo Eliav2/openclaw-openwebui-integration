@@ -54,6 +54,11 @@ def swipe_handle(cdp, modal, distance):
     rect = handle.bounding_box()
     assert rect
     x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+    # Stock overlays can cover the expanded grab handle.
+    # Wait for an actual hit, never click through or hide the notification.
+    modal.page.wait_for_function("""([x,y]) =>
+        !!document.elementFromPoint(x,y)?.closest('[data-vaul-handle]')
+    """, arg=[x, y], timeout=12000)
     assert handle.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", [x, y])
     for n in range(13):
         cdp.send("Input.dispatchTouchEvent", {
@@ -61,6 +66,171 @@ def swipe_handle(cdp, modal, distance):
             "touchPoints": [{"x": x, "y": y + n * distance / 12}],
         })
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def mutation_checks(page, modal):
+    """Save via the real Action; inject failures only in this disposable page."""
+    select = modal.locator("#openclaw-thinking-default")
+    original = select.input_value()
+    alternative = next(v for v in select.locator("option").all_text_contents()
+                       if v.strip() != original).strip()
+    select.select_option(value=alternative)
+    expect(modal.locator("#openclaw-status-section-thinking small")).to_have_text("Saved")
+    page.keyboard.press("Escape")
+    modal.wait_for(state="hidden")
+    page.locator(BUTTON).tap()
+    expect(select).to_have_value(alternative)
+    print("PASS Thinking persisted", flush=True)
+
+    endpoint = "**/api/chat/actions/openclaw_status_action"
+
+    refusals = iter(("Compact refused", "timeout"))
+
+    def inject(route):
+        mode = route.request.post_data_json.get("mode")
+        if mode in ("thinking-default", "compact"):
+            detail = next(refusals) if mode == "compact" else "Preference refused"
+            route.fulfill(json={"status": "error", "detail": detail})
+        else:
+            route.continue_()
+
+    page.route(endpoint, inject)
+    try:
+        select.select_option(value=original)
+        expect(modal.locator("#openclaw-status-section-thinking small")).to_contain_text("Preference refused")
+        expect(select).to_have_value(alternative)
+        print("PASS Thinking rollback", flush=True)
+        compact = modal.get_by_role("button", name="Compact", exact=True)
+        compact.tap()
+        expect(modal.get_by_role("alert").filter(has_text="Compact refused")).to_be_visible()
+        expect(compact).to_be_enabled()
+        compact.tap()
+        expect(modal.get_by_role("alert").filter(has_text="timed out")).to_be_visible()
+        expect(compact).to_be_enabled()
+    finally:
+        page.unroute(endpoint, inject)
+    modal.get_by_role("button", name="Refresh").tap()
+    expect(select).to_have_value(alternative)
+    expect(modal.get_by_role("alert").filter(has_text="timed out")).to_have_count(0)
+    print("PASS Compact timeout and refresh", flush=True)
+    with page.expect_response(lambda r: r.url.endswith("/openclaw_status_action")
+                              and r.request.post_data_json.get("mode") == "compact",
+                              timeout=45000) as response:
+        compact.tap()
+    result = response.value.json()
+    assert result["status"] in ("ok", "error")
+    expect(compact).to_be_enabled()
+    expect(modal.locator("#openclaw-status-section-context")).to_contain_text("200k tokens")
+    if result["status"] == "error":
+        expect(modal.get_by_role("alert").filter(has_text=result["detail"])).to_be_visible()
+    print("PASS sandbox Compact", result["status"], flush=True)
+
+
+def recovery_checks(page, modal):
+    other = page.context.new_page()
+    try:
+        other.goto(page.url)
+        other.locator(BUTTON).tap()
+        other_modal = other.locator(ROOT)
+        expect(other_modal).to_contain_text("200k tokens")
+        identity = "window.__openclawStatus.identity.dialogId"
+        other_id = other.evaluate(identity)
+        original = page.evaluate(identity)
+        assert original != other_id
+        endpoint = "**/api/chat/actions/openclaw_status_action"
+
+        def offline(route):
+            if route.request.post_data_json.get("mode") == "status":
+                route.fulfill(status=503, json={})
+            else:
+                route.continue_()
+
+        page.route(endpoint, offline)
+        try:
+            refresh = modal.get_by_role("button", name="Refresh")
+            refresh.tap()
+            expect(modal.get_by_role("alert").filter(has_text="503")).to_be_visible()
+        finally:
+            page.unroute(endpoint, offline)
+        refresh.tap()
+        page.wait_for_function("(prior) => window.__openclawStatus?.identity.dialogId && "
+                               "window.__openclawStatus.identity.dialogId !== prior", arg=original)
+        expect(modal).to_contain_text("200k tokens")
+        expect(modal.get_by_role("alert").filter(has_text="503")).to_have_count(0)
+        assert other.evaluate(identity) == other_id
+        other.keyboard.press("Escape")
+        other_modal.wait_for(state="hidden")
+        expect(modal).to_be_visible()
+        print("PASS refresh recovery and same-account tab isolation", flush=True)
+    finally:
+        other.close()
+
+
+def identity_checks(browser):
+    """Only called inside the disposable stock stack, before the visual matrix."""
+    from uuid import uuid4
+
+    owner = capture.sign_in(os.environ["OWUI_EMAIL"], os.environ["OWUI_PASSWORD"])
+    path = "/api/v1/functions/id/" + capture.MODEL.split(".", 1)[0] + "/valves"
+    before = capture.api("GET", path, token=owner) or {}
+    update = path + "/update"
+    capture.api("POST", update, {**before, "OWNER_USERS": os.environ["OWUI_EMAIL"]}, owner)
+    try:
+        accounts = {"owner": owner}
+        for kind in ("household", "guest"):
+            email, password = uuid4().hex + "@e2e.invalid", uuid4().hex
+            capture.api("POST", "/api/v1/auths/add", {
+                "name": "QA", "email": email, "password": password, "role": "user",
+            }, owner)
+            accounts[kind] = capture.sign_in(email, password)
+        users = {k: capture.api("GET", "/api/v1/auths/", token=t)["id"]
+                 for k, t in accounts.items()}
+        model = capture.MODEL
+        capture.api("POST", "/api/v1/models/create", {
+            "id": model, "base_model_id": None, "name": model,
+            "params": {}, "meta": {}, "access_grants": [
+                {"principal_type": "user", "principal_id": users[k], "permission": "read"}
+                for k in ("household", "guest")
+            ],
+        }, owner)
+        for kind, token in accounts.items():
+            user = users[kind]
+            page = capture.signed_in_page(browser, token, capture.PHONE)
+            try:
+                capture.new_chat(page, model)
+                prompt = "E2E_SPAWN_LONG one helper" if kind == "owner" else "E2E_ECHO: QA_READY"
+                capture.send(page, prompt)
+                reply = "E2E_SPAWNED" if kind == "owner" else "QA_READY"
+                page.locator(".chat-assistant").filter(has_text=reply).first.wait_for(timeout=20000)
+                chat = page.url.split("/c/")[1].split("?")[0]
+                history = capture.gateway_call("chat.history", {
+                    "sessionKey": f"agent:main:openwebui-{user}-{chat}", "limit": 10,
+                })
+                turns = [m.get("__openclaw") or {} for m in history["messages"]
+                         if m.get("role") == "user"]
+                assert turns and all((t.get("senderIsOwner") is True) == (kind == "owner")
+                                     for t in turns), kind
+                page.locator(BUTTON).tap()
+                modal = page.locator(ROOT)
+                expect(modal.locator("#openclaw-status-section-context")).to_contain_text("200k tokens")
+                expect(modal.locator("select")).to_be_enabled()
+                assert page.evaluate("window.__openclawStatus.identity.chatId") == chat
+                page.wait_for_function("() => !!window.__openclawStatus.session.sections.subagents")
+                if kind == "owner":
+                    expect(modal).to_contain_text("E2E_CHILDTASK")
+                else:
+                    expect(modal).not_to_contain_text("E2E_CHILDTASK")
+                    assert not page.evaluate("""() =>
+                        JSON.stringify(window.__openclawStatus.session.sections.subagents)
+                          .includes('E2E_CHILDTASK')""")
+                print("PASS identity", kind, flush=True)
+                if kind == "guest":
+                    mutation_checks(page, modal)
+                    recovery_checks(page, modal)
+            finally:
+                page.context.close()
+    finally:
+        capture.api("POST", update, before, owner)
 
 
 def observe(browser, output, width, theme, rtl):
@@ -143,6 +313,10 @@ def observe(browser, output, width, theme, rtl):
         assert modal.evaluate("el => el.scrollWidth <= el.clientWidth")
         assert_trapped(page, modal)
         page.screenshot(path=output / f"{label}-status.png")
+        bounds = modal.bounding_box()
+        bounds["height"] = min(bounds["height"], page.viewport_size["height"] - bounds["y"])
+        page.screenshot(path=output / f"{label}-panel.png", clip=bounds,
+                        mask=[modal.locator("a")])
         child = page.locator(
             "#openclaw-status-section-subagents button", has_text="E2E_CHILDTASK"
         ).first
@@ -266,6 +440,7 @@ if __name__ == "__main__":
             for theme in ("light", "dark"):
                 for rtl in (False, True):
                     observe(browser, output, width, theme, rtl)
+        identity_checks(browser)
         browser.close()
 
     required = ("initial_focus", "direction", "no_demo", "drawer_closed", "status_preserved",

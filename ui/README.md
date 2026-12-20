@@ -52,14 +52,27 @@ package's use-drawer-root and use-snap-points modules. Only synthetic QA images 
 on the review PR. CI checks compilation and renderer substitution, not this
 private stock matrix.
 
+After the visual matrix, the isolated probe sets OWNER_USERS on the disposable
+Pipe, creates two ordinary accounts with read grants on the test model and
+restores the valve in finally. It checks the owner history marker against
+both restricted turns, the current chat and absence of the owner's child in
+their subagent section. This is not a cross-user authorization audit.
+
+The guest saves Thinking and reopens, performs a real Compact, and checks
+refresh isolation with another tab. Rejected saves, Compact refusal and
+timeout without socket notices, and a 503 refresh are browser-injected faults,
+not real Gateway outages. Run the visual matrix first: stock overlays have
+covered the expanded handle in runs after account setup. The test requires
+an actual hit and never bypasses the overlay.
+
 No cutover until the following have independent parity evidence:
 
 - Owner and restricted users, cross-tab and stale events, old task markers,
   navigation and toolbar opens, session recovery and slow or failed sources.
 - Compact refusal, timeout, refresh, Thinking preference save and rollback,
   provider-specific billing, scheduled invalidation, command expansion,
-  child refresh, pagination, failure and deleted child states. This probe
-  deliberately does not mutate settings or compact a chat.
+  child refresh, pagination, failure and deleted child states. Exercise actual server refusals and timeouts
+  separately from browser-injected failures.
 - Physical-device scroll/drag conflicts, snap and dismissal behavior,
   assistive technologies and reduced motion. The stock probe exercises Chromium touch
   emulation, not physical devices.

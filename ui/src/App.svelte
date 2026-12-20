@@ -64,6 +64,29 @@
   function request(mode: string, opts: Record<string, unknown> = {}) {
     return s.ask(mode, opts).catch((e) => s.fail(e));
   }
+  async function compact() {
+    const dialog = s.identity.dialogId;
+    s.message = "";
+    s.busy = true;
+    try {
+      const result = await s.ask("compact");
+      // A socket refresh replaces the dialog ID. Do not overwrite its
+      // authoritative refusal notice with a late HTTP response.
+      if (dialog !== s.identity.dialogId || !s.busy) return;
+      if (result.status === "error") {
+        s.fail(
+          result.detail === "timeout"
+            ? "Compact timed out. It may still finish in the background."
+            : result.detail || "Compact failed.",
+        );
+      } else {
+        s.busy = false;
+        await request("status");
+      }
+    } catch (error) {
+      if (dialog === s.identity.dialogId && s.busy) s.fail(error);
+    }
+  }
   async function save(el: HTMLSelectElement) {
     const level = el.value;
     saving = true;
@@ -139,10 +162,7 @@
     <strong>Claw</strong><button
       class="compact"
       disabled={s.busy}
-      onclick={() => {
-        s.busy = true;
-        void request("compact");
-      }}
+      onclick={compact}
     >
       {s.busy ? "Compacting…" : "Compact"}
     </button><button class="close" aria-label="Close" onclick={closeDialog}>
