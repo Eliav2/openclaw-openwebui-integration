@@ -15,6 +15,12 @@
     agents: "In-process agents",
   };
   type Group = keyof typeof groups;
+  const empty = {
+    background: "Nothing in the background for this chat.",
+    scheduled: "Nothing scheduled for this chat.",
+    subagents: "No sub-agents in this chat.",
+    agents: "No Claude Code Agent calls in this chat.",
+  };
   const keys = Object.keys(groups) as Group[];
   const active = (row: Task) =>
     ["running", "queued"].includes(row.status ?? row.state ?? "");
@@ -23,6 +29,13 @@
     full = 100,
     second = 1000;
   let expanded = $state<Partial<Record<Group, boolean>>>({});
+  // Match stock collapsible(): choose a default on first fill only.
+  // Completing a child must not remove the row under a pending tap.
+  $effect(() => {
+    for (const { key, source, rows } of sections) {
+      if (source && expanded[key] === undefined) expanded[key] = rows.some(active);
+    }
+  });
   let sections = $derived(
     keys.map((key) => {
       const source = s.sections[key];
@@ -96,9 +109,9 @@
       const res = await s.ask("thinking-default", { level });
       if (res.status !== "ok") throw Error(res.detail || "Not saved");
       if (thinking) thinking.current = level;
-      saved = "Saved";
+      saved = "Saved: " + level + ".";
     } catch (e) {
-      saved = String(e);
+      saved = "Could not save: " + (e instanceof Error ? e.message : String(e));
       el.value = thinking?.current ?? "";
     } finally {
       saving = false;
@@ -151,7 +164,9 @@
   $effect(() => {
     const bg = s.sections.background;
     if (!bg?.errors?.length && !bg?.rows?.some(active)) return;
-    return follow(s.identity.backgroundPollMs, () => request("background-rows"));
+    return follow(s.identity.backgroundPollMs, () =>
+      request("background-rows"),
+    );
   });
   $effect(() => {
     const revision = s.sections.scheduled?.revision;
@@ -215,30 +230,34 @@
           {limits?.entry?.plan ?? limits?.entry?.name ?? ""}
         </small>
       </div>
-      {#each limits?.windows ?? [] as win}
-        <div class="limit">
-          <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
-            {Math.round(win.usedPercent)}%
-          </b><small
-            title={win.resetAtMs
-              ? new Date(win.resetAtMs).toLocaleString()
-              : undefined}
-          >
-            {win.resetIn ? "Resets in " + win.resetIn : ""}
-          </small>
-        </div>
-      {:else}<small>
-          {limits?.error ??
-            limits?.entry?.summary ??
-            (limits?.sessionActive
-              ? "Response in progress"
-              : limits
-                ? "No rate-limit data"
-                : "Loading…")}
-        </small>{/each}
-      {#each limits?.entry?.billing ?? [] as item}<p>
-          {item.label} · {item.value}
-        </p>{/each}
+      {#if limits && !limits.error && (!limits.provider || limits.provider === "?")}
+        <small>This session has no provider yet.</small>
+      {:else}
+        {#each limits?.windows ?? [] as win}
+          <div class="limit">
+            <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
+              {Math.round(win.usedPercent)}%
+            </b><small
+              title={win.resetAtMs
+                ? new Date(win.resetAtMs).toLocaleString()
+                : undefined}
+            >
+              {win.resetIn ? "Resets in " + win.resetIn : ""}
+            </small>
+          </div>
+        {:else}<small>
+            {limits?.error ??
+              limits?.entry?.summary ??
+              (limits?.sessionActive
+                ? "Response in progress"
+                : limits
+                  ? "No rate-limit data"
+                  : "Loading…")}
+          </small>{/each}
+        {#each limits?.entry?.billing ?? [] as item}<p>
+            {item.label} · {item.value}
+          </p>{/each}
+      {/if}
     </section>
     {#each sections as { key, source, rows, shown } (key)}
       <section id={"openclaw-status-section-" + key}>
@@ -315,7 +334,13 @@
               </details>
             {:else}<div class="claw-row">{@render summary()}</div>{/if}
           {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
-                {source ? "No items" : "Loading…"}
+                {!source
+                  ? "Loading…"
+                  : key === "agents" && source.recent
+                    ? "No Claude Code Agent calls in this chat's last " +
+                      source.recent +
+                      " messages."
+                    : empty[key]}
               </small>{/if}{/each}
         {/if}
       </section>
@@ -324,6 +349,7 @@
       <label class="line">
         Thinking level<select
           id="openclaw-thinking-default"
+          aria-describedby="claw-thinking-note"
           disabled={saving || !thinking?.levels}
           value={thinking?.current}
           onchange={(e) => save(e.currentTarget)}
@@ -333,7 +359,16 @@
             </option>{/each}
         </select>
       </label>
-      <small>{thinking?.error ?? saved}</small>
+      <small id="claw-thinking-note" role="status">
+        {#if thinking?.error}{thinking.error}
+        {:else if saving}Saving...
+        {:else if saved}{saved}
+        {:else if thinking}Your default for chats that set no level in Advanced
+          Params (Reasoning Effort).
+          {thinking.unset} keeps the model's own level; a level a model does not support
+          is clamped down.
+        {/if}
+      </small>
     </section>
   </div>
   <footer>
@@ -387,10 +422,14 @@
           {#if item.kind === "tool"}<details>
               <summary>{item.name}</summary>
               <pre dir="auto">{item.args}</pre>
-              <pre dir="auto">{item.result}</pre>
+              {#if item.result == null}<small>No result.</small>
+              {:else}<pre dir="auto">{item.result}</pre>{/if}
             </details>
           {:else}<p>{item.text}</p>{/if}
         {/each}
+        {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task.error && !task.result && !active(task)}
+          <small>No messages.</small>
+        {/if}
         {#if s.detail?.noteText}<small>{s.detail.noteText}</small>{/if}
       </div>
     </Layer>

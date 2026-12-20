@@ -37,6 +37,7 @@ export type Task = {
 };
 type Source = { error?: string; source?: string; fetchedAt?: number };
 type Group = Source & {
+  recent?: number;
   refill?: boolean;
   errors?: string[];
   tasksAvailable?: boolean;
@@ -57,6 +58,7 @@ export type Sections = {
     goal?: { pct: number | null; line: string };
   };
   limits: Source & {
+    provider?: string;
     windows?: {
       label: string;
       usedPercent: number;
@@ -86,7 +88,7 @@ export type Detail = Source & {
     name?: string;
     text?: string;
     args?: string;
-    result?: string;
+    result?: string | null;
   }[];
   noteText?: string;
   earlier?: { count: number; more: boolean };

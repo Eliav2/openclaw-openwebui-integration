@@ -26,7 +26,11 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
 * [Bits UI Dialog](https://bits-ui.com/docs/components/dialog) owns desktop
   modality, portals, focus scope and Escape. Bits UI 2.24.3 has no Drawer
   export. [Vaul Svelte](https://github.com/huntabyte/vaul-svelte) 1.0.0-next.7
-  wraps Bits primitives for mobile Root, NestedRoot and Handle. This is a
+  wraps Bits primitives for mobile Root and Handle. Use the typed
+  `Drawer.Root nested` option, not the scaling wrapper: in this pin
+  `components/drawer/drawer-nested.svelte` calls `onNestedOpenChange(false)`
+  in `use-drawer-root.svelte.js`, which translates the parent to zero even
+  when it was at 68%. The parent owns its own snap. This is a
   prerelease dependency of the isolated preview only. Handle-only gestures
   leave native scrolling to task content. Restore the external composer
   trigger explicitly because it is not a child of the Svelte component.
@@ -40,7 +44,10 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
 The original UI failed initial focus, keeping Status open on child Escape,
 returning focus to the child row and then returning it to the composer in all
 eight combinations. The new probe checks 390x844 touch and 1366x900 desktop,
-light/dark, host LTR/RTL. It checks the socket origin, actual context data,
+light/dark, host LTR/RTL on sandbox Gateway 2026.12.16. Dark cases emulate
+reduced motion and check computed motion styles. Dialog names, the Close
+control, the Thinking label, Tab containment, Escape and focus return are
+browser checks, not a screen reader audit. It checks the socket origin, actual context data,
 task overflow and scrolling, focus containment, layer ordering, two Escapes,
 single-layer dismissal and phone handle drag. On mobile, Vaul owns sequential
 snaps at 68% and 96% of the viewport. The probe drags up, down and then
@@ -69,9 +76,13 @@ The desktop light LTR case also opens from the message toolbar during a
 stock Copy toast, verifies focus while the toast is visible, then navigates
 home and back and checks the reopened chat identity. The light LTR phone test keeps a stock Copy toast visible by stretching
 2–5 second timers during Copy only. It checks the expanded handle below the
-toast and real touch hits through expansion, collapse and dismissal. This
-covers a single-line notification, not stacked or multiline overlays or
-SPA navigation mid-open.
+toast and real touch hits through expansion, collapse and dismissal.
+After expansion the test adds a line to the stock toast and a controlled
+second notification in the same container. This proves stack geometry,
+not delivery of two independent events. While expanded, the sheet watches
+visible Sonner bounds (resize, DOM changes and transition completion);
+the Svelte effect disconnects on collapse or teardown. This avoids a
+fixed single-line offset. SPA navigation mid-open remains unproven.
 
 The guest also presses Compact during a scripted slow turn (real server busy
 refusal). After that turn, the test sets only the disposable Action deadline

@@ -68,14 +68,55 @@ def swipe_handle(cdp, modal, distance):
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
 
+def copy_checks(page):
+    """Controlled renderer fills after the real guest checks."""
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      s.fill('limits', {provider:'?',windows:[]});
+      for (const key of ['background','scheduled','subagents','agents'])
+        s.fill(key, {rows:[]});
+    }""")
+    expect(page.locator("#openclaw-status-section-limits")).to_contain_text("This session has no provider yet.")
+    for key, message in {
+        "background": "Nothing in the background for this chat.",
+        "scheduled": "Nothing scheduled for this chat.",
+        "subagents": "No sub-agents in this chat.",
+        "agents": "No Claude Code Agent calls in this chat.",
+    }.items():
+        section = page.locator("#openclaw-status-section-" + key)
+        fold = section.locator("button.fold")
+        if fold.get_attribute("aria-expanded") == "false":
+            fold.tap()
+        expect(section).to_contain_text(message)
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      const task = {id:'empty',title:'Empty child',status:'done',childSessionKey:'empty'};
+      s.show(task);
+      s.receive({task,childSessionKey:'empty',items:[]});
+    }""")
+    drawer = page.locator(DRAWER)
+    expect(drawer).to_contain_text("No messages.")
+    page.evaluate("""() => {
+      window.__openclawStatus.session.detail.items = [{kind:'tool',name:'Read',result:null}];
+    }""")
+    drawer.locator("summary").tap()
+    expect(drawer.get_by_text("No result.")).to_be_visible()
+    page.keyboard.press("Escape")
+    drawer.wait_for(state="hidden")
+    print("PASS empty groups, missing provider and drawer placeholders", flush=True)
+
+
 def mutation_checks(page, modal):
     """Save via the real Action; inject failures only in this disposable page."""
     select = modal.locator("#openclaw-thinking-default")
+    note = modal.locator("#openclaw-status-section-thinking small")
+    expect(note).to_contain_text("Advanced Params (Reasoning Effort)")
+    expect(select).to_have_accessible_name("Thinking level")
     original = select.input_value()
     alternative = next(v for v in select.locator("option").all_text_contents()
                        if v.strip() != original).strip()
     select.select_option(value=alternative)
-    expect(modal.locator("#openclaw-status-section-thinking small")).to_have_text("Saved")
+    expect(note).to_have_text(f"Saved: {alternative}.")
     page.keyboard.press("Escape")
     modal.wait_for(state="hidden")
     page.locator(BUTTON).tap()
@@ -89,6 +130,9 @@ def mutation_checks(page, modal):
     def inject(route):
         mode = route.request.post_data_json.get("mode")
         if mode in ("thinking-default", "compact"):
+            if mode == "thinking-default":
+                expect(note).to_have_text("Saving...")
+                expect(select).to_be_disabled()
             detail = next(refusals) if mode == "compact" else "Preference refused"
             route.fulfill(json={"status": "error", "detail": detail})
         else:
@@ -97,7 +141,7 @@ def mutation_checks(page, modal):
     page.route(endpoint, inject)
     try:
         select.select_option(value=original)
-        expect(modal.locator("#openclaw-status-section-thinking small")).to_contain_text("Preference refused")
+        expect(note).to_have_text("Could not save: Preference refused")
         expect(select).to_have_value(alternative)
         print("PASS Thinking rollback", flush=True)
         compact = modal.get_by_role("button", name="Compact", exact=True)
@@ -197,6 +241,10 @@ def group_checks(page):
         rows:[{id:'s', title:'Evening', state:'running', cadence:'Weekly'}]})""")
     expect(schedule).to_contain_text("Weekly")
     expect(schedule).not_to_contain_text("Schedule changed")
+    page.evaluate("""() => window.__openclawStatus.session.fill('background', {
+        rows:[{id:'c', title:'Build', status:'done', command:'echo complete'}]})""")
+    expect(command.locator("pre")).to_be_visible()
+    expect(command.locator("pre")).to_have_text("echo complete")
     print("PASS scheduled stale/refill and command expansion across refill", flush=True)
 
 
@@ -290,7 +338,7 @@ def recovery_checks(page, modal):
 def schedule_checks(page, key):
     section = page.locator("#openclaw-status-section-scheduled")
     section.locator("button.fold").tap()
-    expect(section).to_contain_text("No items")
+    expect(section).to_contain_text("Nothing scheduled for this chat.")
     identity = "window.__openclawStatus.identity.dialogId"
     dialog = page.evaluate(identity)
     spec = {"schedule": {"kind": "every", "everyMs": 7200000}, "agentId": "main",
@@ -307,7 +355,7 @@ def schedule_checks(page, key):
         expect(section).not_to_contain_text("Unrelated job")
         capture.gateway_call("cron.remove", {"id": jobs[-1]})
         jobs.pop()
-        expect(section).to_contain_text("No items", timeout=30000)
+        expect(section).to_contain_text("Nothing scheduled for this chat.", timeout=30000)
         assert page.evaluate(identity) == dialog
         print("PASS live chat-scoped schedule add/remove", flush=True)
     finally:
@@ -447,6 +495,7 @@ def identity_checks(browser):
                     mutation_checks(page, modal)
                     recovery_checks(page, modal)
                     server_checks(page, owner, f"agent:main:openwebui-{user}-{chat}")
+                    copy_checks(page)
                     group_checks(page)
                     refill_checks(page)
             finally:
@@ -459,6 +508,7 @@ def observe(browser, output, width, theme, rtl):
     phone = width == 390
     ctx = browser.new_context(
         viewport={"width": width, "height": 844 if phone else 900},
+        reduced_motion="reduce" if theme == "dark" else "no-preference",
         has_touch=phone,
         color_scheme=theme,
     )
@@ -528,6 +578,11 @@ def observe(browser, output, width, theme, rtl):
             mount_ms=round((mounted - start) * 1000),
             filled_ms=round((filled - start) * 1000),
         )
+        expect(modal).to_have_accessible_name("Claw")
+        expect(modal.get_by_role("button", name="Close", exact=True)).to_be_visible()
+        if theme == "dark":
+            assert modal.evaluate("""el => [el,document.querySelector('.claw-scrim')].every(n =>
+              getComputedStyle(n).transitionDuration === '0s' && getComputedStyle(n).animationName === 'none')""")
         row["initial_focus"] = modal.evaluate("el => el.contains(document.activeElement)")
         row["direction"] = modal.evaluate("el => getComputedStyle(el).direction") == ("rtl" if rtl else "ltr")
         row["no_demo"] = not page.get_by_role("button", name=re.compile("demo", re.I)).count()
@@ -548,6 +603,7 @@ def observe(browser, output, width, theme, rtl):
             child.click()
         drawer = page.locator(DRAWER)
         drawer.wait_for()
+        expect(drawer).to_have_accessible_name("Agent details")
         row["portal"] = drawer.evaluate("d=>d.parentElement===document.body")
         settle(drawer)
         assert drawer.evaluate("""el => {
@@ -595,6 +651,8 @@ def observe(browser, output, width, theme, rtl):
         row["scrolled"] = "touch" if phone else "wheel"
         page.keyboard.press("Escape")
         drawer.wait_for(state="hidden")
+        if phone:
+            assert_snap(modal, 0.68)
         row["drawer_closed"] = not drawer.is_visible()
         row["status_preserved"] = modal.is_visible()
         row["child_focus_restored"] = child.count() > 0 and child.evaluate(
@@ -625,7 +683,7 @@ def observe(browser, output, width, theme, rtl):
                   window.restoreExpiry = () => { window.setTimeout = timer; };
                 }""")
                 page.locator('button[aria-label="Copy"]').last.tap()
-                toast = page.locator("[data-sonner-toast]").last
+                toast = page.locator("[data-sonner-toast]:not([data-qa-stack])").last
                 expect(toast).to_be_visible()
                 page.wait_for_timeout(500)
                 page.evaluate("window.restoreExpiry()")
@@ -638,9 +696,33 @@ def observe(browser, output, width, theme, rtl):
             swipe_handle(cdp, modal, -192)
             assert_snap(modal, 0.96)
             if hold_toast:
+                # Exercise the stock toast container at two heights and the
+                # same DOM geometry as an expanded stack, without another API call.
+                toast.evaluate("""el => {
+                  el.append(document.createElement('br'), 'Second notification line');
+                  el.style.height = 'auto';
+                  const extra = document.createElement('li');
+                  extra.dataset.sonnerToast = '';
+                  extra.dataset.visible = 'true';
+                  extra.dataset.qaStack = 'true';
+                  extra.textContent = 'Stacked notification';
+                  el.parentNode.append(extra);
+                  extra.style.cssText = 'position:fixed;top:94px;left:0;width:100%;height:58px;transform:none;opacity:1';
+                }""")
+                page.wait_for_function("""() => {
+                  const handle = document.querySelector('#openclaw-status-modal-root [data-vaul-handle]');
+                  const rows = [...document.querySelectorAll('[data-sonner-toast]')];
+                  return rows.length >= 2 && rows.every(n => n.getBoundingClientRect().bottom <
+                    handle.getBoundingClientRect().top);
+                }""", timeout=4000)
+                assert_snap(modal, 0.96)
                 bounds = toast.bounding_box()
                 assert modal.locator("[data-vaul-handle]").bounding_box()["y"] > bounds["y"] + bounds["height"]
                 expect(toast).to_be_visible()
+                page.screenshot(path=output / "390-stack.png",
+                                clip={"x": 0, "y": 0, "width": 390, "height": 440},
+                                mask=[page.locator(".chat-assistant, #chat-input")])
+                print("PASS stacked toast geometry", flush=True)
             assert_trapped(page, modal)
             swipe_handle(cdp, modal, 192)
             assert_snap(modal, 0.68)
@@ -697,13 +779,14 @@ if __name__ == "__main__":
     root = Path(os.environ["E2E_ROOT"])
     if not (
         os.environ.get("E2E_STACK") == "1"
+        and os.environ.get("OPENCLAW_VERSION") == "2026.12.16"
         and capture.BASE == BASE
         and Path.home() == root / "home"
         and (root / "logs/owui.id").is_file()
         and os.readlink("/proc/self/ns/net") != os.readlink("/proc/1/ns/net")
         and os.environ.get("OWUI_IMAGE") == "ghcr.io/open-webui/open-webui:v0.14.3"
     ):
-        sys.exit("Requires the isolated e2e-local stack and stock 0.14.3")
+        sys.exit("Requires isolated e2e-local, Gateway 2026.12.16 and stock 0.14.3")
     output = root / "evidence"
     output.mkdir(exist_ok=True)
     with sync_playwright() as pw:
