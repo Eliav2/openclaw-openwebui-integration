@@ -2054,6 +2054,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
 
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
+
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
     per-run queues and reconnects with backoff."""
@@ -3230,6 +3234,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 

@@ -1019,8 +1019,16 @@ def _owns_queue_wrapper(current, original):
     return bool(owner and owner == current.__globals__.get("__name__"))
 
 
+def _ensure_no_owui_hold(auto_send):
+    """Register this Function only, including after a hot reload."""
+    if _install_queue_listener() is not None:
+        hook = sys.modules["open_webui.utils.subagents"].queue_user_message
+        fid = _composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")
+        hook._oc_direct_settings[fid] = auto_send
+
+
 def _install_queue_listener():
-    """One post-commit notification per saved queue item. No network or DB work in the hook."""
+    """Dispatch by the saved parent model. Never wrap our own hook twice."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
@@ -1040,12 +1048,19 @@ def _install_queue_listener():
             delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
-    if owned and hasattr(current, "_oc_queue_listeners"):
+    if owned and hasattr(current, "_oc_direct_settings"):
         return current._oc_queue_listeners
-    listeners = {}
+    listeners = getattr(current, "_oc_queue_listeners", {}) if owned else {}
+    settings = {}
 
     @functools.wraps(orig)
     async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        if settings and parent_id:
+            from open_webui.models.chats import Chats
+            parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
+            direct = settings.get(str(parent.get("model") or "").partition(".")[0])
+            if direct and direct():
+                return False
         saved = await orig(request, chat_id, user, user_message, parent_id)
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
@@ -1058,6 +1073,7 @@ def _install_queue_listener():
                     pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
+    queue_user_message._oc_direct_settings = settings
     queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
@@ -7566,6 +7582,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
 
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
+
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
     per-run queues and reconnects with backoff."""
@@ -8742,6 +8762,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -14305,6 +14328,9 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
             if kind == "event":
                 if writer is not None:
                     await writer.feed(item)
+                    if (item and item.get("stream") == _EXEC_EVENT_STREAM
+                            and (item.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        conn._wake_session_waiters(sess)
                 if not (writer is not None and writer.run_id == run and _ends_on_own_final(run, item)):
                     continue
                 # 2026.10.5 pushes no settle for a Gateway-started run (ELI-215),
@@ -20139,6 +20165,10 @@ class Pipe:
                 "Without a follow-up the run stops. Set to 0 to stop immediately. "
                 "Open WebUI's Stop and Send now cancel the running reply without waiting for this window."
         )
+        AUTO_SEND_WHILE_RUNNING: bool = Field(
+            default=True,
+            description="Send follow-ups directly to the Pipe while a reply runs. Turn off to use Open WebUI’s saved message queue."
+        )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",
             description="Open WebUI's own base URL, resolved by the Open WebUI "
@@ -20332,7 +20362,7 @@ class Pipe:
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)
-        _install_queue_listener()
+        _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
         _note_handover_reach()
         models, source = await _discover_models_with_source(self.valves)
 
@@ -20567,7 +20597,7 @@ class Pipe:
         """
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
-            _install_queue_listener()
+            _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
             current = await _current_load(self, __request__)
             if current is not None:
                 pipe_log("Turn admitted by a superseded load of this Function: the current "
@@ -20699,6 +20729,24 @@ _EXEC_TOOL = "exec"
 _EMBEDDED_RUNTIME = "openclaw"
 
 
+def _exec_busy(renderer):
+    if renderer:
+        args = getattr(renderer, "_active_tool_args", {})
+        for call, name in renderer._active_tool_names.items():
+            target = _deferred_call_view(name, args.get(call, "")) or (name, "")
+            if _bare_tool_name(target[0]) == _EXEC_TOOL:
+                return True
+    return False
+
+
+def _running_exec(conn, session, rid):
+    # Direct sends hand the original stream to its writer before admission.
+    pump = conn._turn_pumps.get((session, rid))
+    if pump:
+        return _exec_busy(pump.writer.renderer if pump.writer else (pump.handover or {}).get("renderer"))
+    return _exec_busy(conn._run_renderers.get(f"{session}:{rid}"))
+
+
 class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
@@ -20808,6 +20856,8 @@ class _PipeTurn:
                 or not hasattr(self.queue, "put_control") or not self.__event_emitter__
                 or not self.__user__ or self.__user__.get("id") != self.owui_origin_user_id):
             return
+        if getattr(getattr(self.pipe, "valves", None), "AUTO_SEND_WHILE_RUNNING", False):
+            return
         listeners = _install_queue_listener()
         if listeners is None:
             return
@@ -20870,12 +20920,8 @@ class _PipeTurn:
         # Embedded steering interrupts an outstanding exec wait. Keep its
         # result on the original card; CLI backends own their input boundary.
         renderer = getattr(self, "renderer", None)
-        if runtime == _EMBEDDED_RUNTIME and renderer:
-            args = getattr(renderer, "_active_tool_args", {})
-            for call, name in renderer._active_tool_names.items():
-                target = _deferred_call_view(name, args.get(call, "")) or (name, "")
-                if _bare_tool_name(target[0]) == _EXEC_TOOL:
-                    return True
+        if runtime == _EMBEDDED_RUNTIME and _exec_busy(renderer):
+            return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -21967,6 +22013,11 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
+                    if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME:
+                        runs = self.conn.live_runs(self.session_key)
+                        if any(_running_exec(self.conn, self.session_key, rid) for rid in runs):
+                            pipe_log("Direct steer: waiting for exec result")
+                            return True
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False

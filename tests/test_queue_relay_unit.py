@@ -45,6 +45,34 @@ class ListenerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         modules.start()
         self.addCleanup(modules.stop)
 
+    async def test_direct_by_default_scoped_to_parent_function(self):
+        self.assertTrue(oc.Pipe.Valves().AUTO_SEND_WHILE_RUNNING)
+        lookup = AsyncMock()
+        chats = SimpleNamespace(Chats=SimpleNamespace(get_message_by_id_and_message_id=lookup))
+        with patch.dict(sys.modules, {"open_webui.models.chats": chats}):
+            for fid, direct in (("one", True), ("two", False)):
+                with patch.object(oc, "_composer_own_function_id", return_value=fid):
+                    oc._ensure_no_owui_hold(lambda value=direct: value)
+            for model, held in (("one.default", False), ("two.default", True), ("other", True)):
+                lookup.return_value = {"model": model}
+                self.assertIs(await self.mod.queue_user_message(None, "chat", SimpleNamespace(id="u"),
+                                                                {"content": "hello"}, "r"), held)
+
+    def test_direct_exec_guard_tracks_handoff_and_result_by_run(self):
+        renderer = oc._TurnRenderer("en")
+        renderer._active_tool_names["call"] = "exec"
+        conn = SimpleNamespace(_turn_pumps={}, _run_renderers={"session:run": renderer})
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        pump = SimpleNamespace(writer=None, handover={"renderer": conn._run_renderers.pop("session:run")})
+        conn._turn_pumps["session", "run"] = pump
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        self.assertFalse(oc._running_exec(conn, "other", "run"))
+        self.assertFalse(oc._running_exec(conn, "session", "other"))
+        pump.writer = SimpleNamespace(renderer=renderer)
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        renderer._active_tool_names.clear()
+        self.assertFalse(oc._running_exec(conn, "session", "run"))
+
     def install_old_pipe(self):
         # #505's wrapper predates functools.wraps. Its closure has a direct
         # reference to the original, and its marker names the previous load.

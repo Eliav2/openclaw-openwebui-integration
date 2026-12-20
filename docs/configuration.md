@@ -78,6 +78,12 @@ Type: `float`. Default: `10.0`.
 
 Fallback for clients that provide neither a request ID nor an event callback. After a disconnect, a follow-up can take over the run within this many seconds. Without a follow-up the run stops. Set to 0 to stop immediately. Open WebUI's Stop and Send now cancel the running reply without waiting for this window.
 
+### AUTO_SEND_WHILE_RUNNING
+
+Type: `bool`. Default: `True`.
+
+Send follow-ups directly to the Pipe while a reply runs. Turn off to use Open WebUI’s saved message queue.
+
 ### OWUI_BASE_URL
 
 Type: `str`. Default: `http://127.0.0.1:8080`.

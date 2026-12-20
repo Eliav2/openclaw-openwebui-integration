@@ -668,6 +668,10 @@ class Pipe:
                 "Without a follow-up the run stops. Set to 0 to stop immediately. "
                 "Open WebUI's Stop and Send now cancel the running reply without waiting for this window."
         )
+        AUTO_SEND_WHILE_RUNNING: bool = Field(
+            default=True,
+            description="Send follow-ups directly to the Pipe while a reply runs. Turn off to use Open WebUI’s saved message queue."
+        )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",
             description="Open WebUI's own base URL, resolved by the Open WebUI "
@@ -861,7 +865,7 @@ class Pipe:
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)
-        _install_queue_listener()
+        _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
         _note_handover_reach()
         models, source = await _discover_models_with_source(self.valves)
 
@@ -1096,7 +1100,7 @@ class Pipe:
         """
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
-            _install_queue_listener()
+            _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
             current = await _current_load(self, __request__)
             if current is not None:
                 pipe_log("Turn admitted by a superseded load of this Function: the current "
@@ -1228,6 +1232,24 @@ _EXEC_TOOL = "exec"
 _EMBEDDED_RUNTIME = "openclaw"
 
 
+def _exec_busy(renderer):
+    if renderer:
+        args = getattr(renderer, "_active_tool_args", {})
+        for call, name in renderer._active_tool_names.items():
+            target = _deferred_call_view(name, args.get(call, "")) or (name, "")
+            if _bare_tool_name(target[0]) == _EXEC_TOOL:
+                return True
+    return False
+
+
+def _running_exec(conn, session, rid):
+    # Direct sends hand the original stream to its writer before admission.
+    pump = conn._turn_pumps.get((session, rid))
+    if pump:
+        return _exec_busy(pump.writer.renderer if pump.writer else (pump.handover or {}).get("renderer"))
+    return _exec_busy(conn._run_renderers.get(f"{session}:{rid}"))
+
+
 class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
@@ -1337,6 +1359,8 @@ class _PipeTurn:
                 or not hasattr(self.queue, "put_control") or not self.__event_emitter__
                 or not self.__user__ or self.__user__.get("id") != self.owui_origin_user_id):
             return
+        if getattr(getattr(self.pipe, "valves", None), "AUTO_SEND_WHILE_RUNNING", False):
+            return
         listeners = _install_queue_listener()
         if listeners is None:
             return
@@ -1399,12 +1423,8 @@ class _PipeTurn:
         # Embedded steering interrupts an outstanding exec wait. Keep its
         # result on the original card; CLI backends own their input boundary.
         renderer = getattr(self, "renderer", None)
-        if runtime == _EMBEDDED_RUNTIME and renderer:
-            args = getattr(renderer, "_active_tool_args", {})
-            for call, name in renderer._active_tool_names.items():
-                target = _deferred_call_view(name, args.get(call, "")) or (name, "")
-                if _bare_tool_name(target[0]) == _EXEC_TOOL:
-                    return True
+        if runtime == _EMBEDDED_RUNTIME and _exec_busy(renderer):
+            return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -2496,6 +2516,11 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
+                    if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME:
+                        runs = self.conn.live_runs(self.session_key)
+                        if any(_running_exec(self.conn, self.session_key, rid) for rid in runs):
+                            pipe_log("Direct steer: waiting for exec result")
+                            return True
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False

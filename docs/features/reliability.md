@@ -43,7 +43,9 @@ A waiting reply is not an orphan: the [orphaned reply sweep](#open-webui-restart
 
 ## Messages sent while the agent works
 
-After upgrading, reload existing tabs once to discard the previous click listener.
+With [`AUTO_SEND_WHILE_RUNNING`](../configuration.md#auto_send_while_running) on (the default), keep **Enable Message Queue** on and send your follow-up normally. In a saved OpenClaw chat it goes straight to the Pipe as a new message. No second click is needed. The Gateway can steer a matching active run; Claude CLI takes the message at its next opportunity. For the embedded runtime, the Pipe waits for a running shell command’s result before steering, so its card keeps the output. A sent message does not by itself mean the model has read it.
+
+**Saved queue mode (valve off).**
 
 On Open WebUI releases with the saved queue API (tested on 0.14.0 and 0.14.3), with **Settings > Interface > Enable Message Queue** on in a saved chat, send text normally. No second click is needed. Open WebUI saves it in the queue. The Pipe reads pending text in order, sends it to the active run, and waits for confirmation naming that run. The first reply stays above your message. The agent continues under your message, without a second request to the model. Several messages read together appear as one message separated by blank lines.
 

@@ -362,6 +362,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         import test_pipe_unit as support
         harness = support._TurnCase()
         await harness.asyncSetUp()
+        harness.pipe.valves.AUTO_SEND_WHILE_RUNNING = False
         self.addAsyncCleanup(harness.asyncTearDown)
         self.row.user_id = self.user.id = "u1"
         for mid in ("a", "b"):
