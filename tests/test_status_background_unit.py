@@ -281,11 +281,13 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         return result, emitted
 
     async def test_one_request_per_source_per_open(self):
-        """An idle chat: each source read once, folded transcripts not at all."""
+        """An idle chat: each source read once, folded transcripts not at all. The Thinking section reads the
+        model catalog once and reuses the open's own describe (ELI-652)."""
         calls, chat_reads = [], []
         await self._open(_gateway(calls), chat_reads=chat_reads)
         self.assertEqual(collections.Counter(calls), {
-            "sessions.describe": 1, "usage.status": 1, "sessions.list": 1, "sessions.processes.list": 1, "cron.list": 1})
+            "sessions.describe": 1, "usage.status": 1, "sessions.list": 1, "sessions.processes.list": 1, "cron.list": 1,
+            "models.list": 1})
         self.assertEqual(chat_reads, [CHAT])
 
     async def test_with_a_running_child_the_open_reads_its_transcript_and_follows(self):
@@ -295,7 +297,7 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "following")
         self.assertEqual(collections.Counter(calls), {
             "sessions.describe": 1, "usage.status": 1, "sessions.list": 2, "sessions.preview": 1,
-            "sessions.processes.list": 1, "cron.list": 1})
+            "sessions.processes.list": 1, "cron.list": 1, "models.list": 1})
         self.assertEqual(_fills(emitted)["subagents"]["tasks"][0]["progressSummary"], "halfway")
 
     async def test_every_section_fills(self):

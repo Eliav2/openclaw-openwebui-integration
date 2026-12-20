@@ -179,24 +179,24 @@
       }
     },
     "demos/status-dialog.gif": {
-      "sha": "146cdf7f1916f3cd",
+      "sha": "14c0c18e7b9a2b85",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "demos/status-dialog.mp4": {
-      "sha": "deeb9e3e7187dcf1",
+      "sha": "97832d3bc4708ece",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "demos/status-dialog.webm": {
-      "sha": "c7b8bbccff910a7d",
+      "sha": "c0bd3c93a4a5f0a6",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "demos/stop.gif": {
@@ -397,59 +397,59 @@
       }
     },
     "status-dialog-background-light.png": {
-      "sha": "3f288f6d6a7dd7dd",
+      "sha": "adc17a0542c10274",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-dialog-folded-light.png": {
-      "sha": "00cfae7e295bf5f5",
+      "sha": "82ddd4763e1a2539",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-dialog-light.png": {
-      "sha": "70685f47fecc1ed3",
+      "sha": "334b4e78ca46d713",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-dialog-loading-light.png": {
-      "sha": "e7b17b012d065843",
+      "sha": "2d374c4ad16460f8",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-dialog-scheduled-light.png": {
-      "sha": "a8c647dae399b0f8",
+      "sha": "8fc3cb813b20ee27",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-dialog-scrolled-light.png": {
-      "sha": "fa537b80e9cdcce9",
+      "sha": "2ae640a18ad1a91f",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "status-subagents-retry-light.png": {
       "sha": "a3ad1cf7f95b6e89",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "subagent-drawer-light.png": {
-      "sha": "d557fb2181c2680f",
+      "sha": "82753bd70d315aac",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "subagent-result-light.png": {
@@ -477,10 +477,10 @@
       }
     },
     "tile-status-dialog.jpg": {
-      "sha": "35dfebeed2245de4",
+      "sha": "0ee3d9b1556e2875",
       "groups": {
         "chrome": "0cb6f5daf6a977c9",
-        "status": "5213a839298e49b5"
+        "status": "fcbb98ccdf39b882"
       }
     },
     "tile-sub-agents.jpg": {

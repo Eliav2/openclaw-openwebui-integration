@@ -2358,6 +2358,18 @@ async def _changed_or_ended(changed: asyncio.Event, dialog: dict, superseded: as
     return changed.is_set() and not dialog["closed"].is_set() and not superseded.is_set()
 
 
+def _relay_outcome(source: asyncio.Future, target: asyncio.Future) -> None:
+    """Copy a finished future's outcome (result, exception or cancel) to another, unless it is already set."""
+    if target.done():
+        return
+    if source.cancelled():
+        target.cancel()
+    elif source.exception() is not None:
+        target.set_exception(source.exception())
+    else:
+        target.set_result(source.result())
+
+
 def _render_thinking_fill_js(data: dict) -> str:
     return _THINKING_FILL_JS_TEMPLATE.replace("__OPENCLAW_STATUS_DATA__", _json_for_js({"unset": UNSET, **data}))
 
@@ -3393,12 +3405,13 @@ class Action:
             return {"status": "error", "detail": "no such chat"}
         return _composer_chat_info(chat)
 
-    async def _gateway_thinking(self, body: dict, __user__) -> dict:
+    async def _gateway_thinking(self, body: dict, __user__, describe=None) -> dict:
         """The chat's effective model and the thinking levels the Gateway advertises for it (ELI-652):
         `{"model", "levels", "state"}`. The model is the chat's own Pipe model, else the session's current one
         (sessions.describe); its levels are that model's `models.list` `thinkingLevels` ids, in the Gateway's
         order. `state`: THINKING_ADVERTISED, THINKING_EMPTY (the model offers none), THINKING_UNLISTED (the
         row has no such field, or the model is not known) or THINKING_UNAVAILABLE (the Gateway did not answer).
+        `describe`: an awaitable of the dialog's own sessions.describe, so an open asks for it once.
         Read only: nothing is written."""
         user_id = (__user__ or {}).get("id")
         chat_id = body.get("chat_id")
@@ -3409,8 +3422,8 @@ class Action:
                            if user_id and isinstance(chat_id, str) and chat_id else None)
             if model_key is None and session_key:
                 try:
-                    desc = await conn.send_request("sessions.describe", {"key": session_key},
-                                                   timeout=_THINKING_READ_TIMEOUT_S)
+                    desc = await (describe if describe is not None else conn.send_request(
+                        "sessions.describe", {"key": session_key}, timeout=_THINKING_READ_TIMEOUT_S))
                     model_key = _session_model_key((desc or {}).get("session"))
                 except Exception as ex:
                     pipe_log(f"[status-action] thinking: no session model: {ex}")
@@ -3451,13 +3464,21 @@ class Action:
             return {"status": "error", "detail": "could not save it, try again"}
         return {"status": "ok", "level": level}
 
-    async def _fill_thinking(self, body: dict, __user__, emit) -> None:
+    async def _fill_thinking(self, body: dict, __user__, emit, describe=None) -> None:
+        try:
+            await self._fill_thinking_section(body, __user__, emit, describe)
+        finally:
+            # A chat on its own model never awaits the describe: mark a failure of it as seen.
+            if describe is not None and describe.done() and not describe.cancelled():
+                describe.exception()
+
+    async def _fill_thinking_section(self, body: dict, __user__, emit, describe) -> None:
         """The Thinking level section: inherit, then the levels the Gateway advertises for the chat's model,
         and the user's saved one, marked when the model does not offer it (it is kept, never converted)."""
         try:
             fid = await resolve_function_id(body.get("model"))
             current = await thinking_default_of(__user__ or {}, fid)
-            offered = await self._gateway_thinking(body, __user__)
+            offered = await self._gateway_thinking(body, __user__, describe)
             levels = [UNSET] + offered["levels"]
             await emit(_render_thinking_fill_js({
                 **offered, "levels": levels, "current": current, "unsupported": current not in levels}))
@@ -3513,7 +3534,9 @@ class Action:
                 _RESET_SECTIONS_JS.replace("__OPENCLAW_DIALOG_ID__", _json_for_js(dialog_id)),
                 body.get("dialogId")))
 
-        thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit))
+        # The Thinking section names the session's model from this open's own describe, once it is asked for.
+        describe_shared = asyncio.get_running_loop().create_future()
+        thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit, describe_shared))
 
         # Open WebUI only, so this section fills even with no Gateway.
         chat_task = asyncio.ensure_future(_load_owui_recent(chat_id, user_id))
@@ -3533,6 +3556,7 @@ class Action:
             conn, source = await _get_action_connection(lambda: self.valves)
         except Exception as ex:
             pipe_log(f"[status-action] connect failed: {ex}")
+            describe_shared.set_exception(ex)
             for section in _GATEWAY_SECTIONS:
                 await emit(_render_section_error_js(section, f"Could not connect: {ex}"))
             await asyncio.gather(agents_ready, thinking_ready, return_exceptions=True)
@@ -3546,6 +3570,7 @@ class Action:
         # Every source at once; each section awaits only its own.
         desc_task = asyncio.ensure_future(
             conn.send_request("sessions.describe", dict(key=session_key), timeout=5))
+        desc_task.add_done_callback(lambda task: _relay_outcome(task, describe_shared))
         usage_task = asyncio.ensure_future(conn.send_request("usage.status", {}, timeout=5))
         # `spawnedBy` gives current children (ELI-152), the child index the
         # rest. With each child's last message, as refills read it: the

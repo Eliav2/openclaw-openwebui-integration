@@ -7806,11 +7806,12 @@ class ThinkingWiringTests(unittest.TestCase):
         desc = {"session": {"thinkingOptions": ["Off", "High"]}}
         self.assertIsNone(_session_thinking_ladder(desc))
 
-    def test_no_ladder_is_None_not_empty(self):
-        # None means unknown (pass through); [] would clamp every request away.
-        for desc in ({}, {"session": {}}, {"session": {"thinkingOptions": []}},
-                     {"session": {"thinkingLevels": [{"label": "no id"}]}}, None):
+    def test_no_ladder_is_None_and_an_empty_one_is_kept(self):
+        # None means unknown (pass through); [] is a model that offers no level (ELI-652).
+        for desc in ({}, {"session": {}}, {"session": {"thinkingOptions": []}}, None):
             self.assertIsNone(_session_thinking_ladder(desc), repr(desc))
+        self.assertEqual(_session_thinking_ladder({"session": {"thinkingLevels": []}}), [])
+        self.assertEqual(_session_thinking_ladder({"session": {"thinkingLevels": [{"label": "no id"}]}}), [])
 
     def _cache(self, td):
         path = os.path.join(td, LADDER_CACHE_NAME)

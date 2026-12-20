@@ -2462,9 +2462,8 @@ class _PipeTurn:
             # (the routing key) first: the rejection names that key, and the
             # vendor key alone missed it every turn.
             _state_dir_valve = getattr(self.pipe.valves, "STATE_DIR", "")
-            effective_ladder = (_read_model_thinking_ladder(self.model_override, _state_dir_valve)
-                                or _read_model_thinking_ladder(self.session_model_key, _state_dir_valve)
-                                or self.session_thinking_ladder)
+            effective_ladder = _send_thinking_ladder(
+                (self.model_override, self.session_model_key), self.session_thinking_ladder, _state_dir_valve)
             model_key = self.model_override or self.session_model_key
             runtime = self.session_runtime
             if runtime is None and self.requested_thinking == THINKING_OFF and _off_ignored_on_claude_cli(model_key):
@@ -3655,7 +3654,7 @@ class _PipeTurn:
             # dropdown, not for clamping once the Gateway has ruled.
             self.session_model_key = _session_model_key(row)
             ladder = _session_thinking_ladder(desc)
-            if ladder:
+            if ladder is not None:
                 self.session_thinking_ladder = ladder
                 if (self.session_model_key, ladder) != self._ladder_recorded:
                     # Marked only once cached, so a failed write is retried.

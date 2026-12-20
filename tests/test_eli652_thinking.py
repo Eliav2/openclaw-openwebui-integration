@@ -257,6 +257,63 @@ class OutboundIds(test_pipe_unit.ClaudeCliThinkingOffTests):
         self.assertEqual(thinking, "ultra")
 
 
+class SendLadder(unittest.TestCase):
+    """CodeRabbit on #515: which ladder a send fits against."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.dir = td.name
+        self.ocp = test_pipe_unit.openclaw_pipe
+
+    def catalog(self, levels, at):
+        row = {"key": OPUS, "name": "Opus", "tags": []}
+        if levels is not None:
+            row["thinkingLevels"] = levels
+        with open(os.path.join(self.dir, self.ocp.MODELS_CACHE_NAME), "w") as fh:
+            json.dump({"models": [row], "cachedAt": at}, fh)
+
+    def rejection(self, levels, at):
+        with mock.patch.object(self.ocp.time, "time", return_value=at):
+            self.ocp._record_thinking_ladder(levels, model_key=OPUS, authoritative=True, state_dir=self.dir)
+
+    def ladder(self, session=None):
+        return self.ocp._send_thinking_ladder((OPUS,), session, self.dir)
+
+    def test_a_catalog_newer_than_a_rejection_wins(self):
+        self.rejection(["low"], at=100)
+        self.catalog(["low", "ultra"], at=200)
+        self.assertEqual(self.ladder(), ["low", "ultra"])
+        self.assertEqual(self.ocp.fit_to_ladder("ultra", self.ladder()), ("ultra", None))
+
+    def test_a_rejection_newer_than_the_catalog_wins(self):
+        self.catalog(["low", "ultra"], at=100)
+        self.rejection(["low"], at=200)
+        self.assertEqual(self.ladder(), ["low"])
+
+    def test_the_catalog_beats_a_describe_observation_and_the_session(self):
+        self.ocp._record_thinking_ladder(["low", "high", "max"], model_key=OPUS, state_dir=self.dir)
+        self.catalog(["low", "high"], at=1)
+        self.assertEqual(self.ladder(session=["off"]), ["low", "high"])
+
+    def test_an_empty_ladder_is_known_and_sends_no_level(self):
+        self.catalog([], at=1)
+        self.assertEqual(self.ladder(), [])
+        got, note = self.ocp.fit_to_ladder("high", self.ladder())
+        self.assertIsNone(got)
+        self.assertIn("offers: none", note)
+
+    def test_with_nothing_known_the_session_ladder_or_none(self):
+        self.catalog(None, at=1)
+        self.assertEqual(self.ladder(session=["low"]), ["low"])
+        self.assertIsNone(self.ladder())
+
+    def test_the_models_cache_keeps_the_catalogs_levels(self):
+        entry = self.ocp._normalize_model_entry(_row(ASTRA, LIVE_LADDERS[ASTRA]))
+        self.assertEqual(entry["thinkingLevels"], LIVE_LADDERS[ASTRA])
+        self.assertNotIn("thinkingLevels", self.ocp._normalize_model_entry(_row(ASTRA, None)))
+
+
 # The inherited claude-cli off cases belong to their own module; here only the ELI-652 ones run.
 for _name in [n for n in vars(test_pipe_unit.ClaudeCliThinkingOffTests) if n.startswith("test_")]:
     setattr(OutboundIds, _name, None)
