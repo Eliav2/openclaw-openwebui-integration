@@ -218,6 +218,40 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await t.pickup_job
         self.send.assert_awaited_once()
 
+    async def _fail_exec_restore(self, failures):
+        from unittest.mock import AsyncMock
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+        attempts = []
+
+        async def race(*args, **kwargs):
+            if kwargs.get("restore"):
+                attempts.append((args, kwargs))
+                if len(attempts) <= failures:
+                    raise RuntimeError("db")
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        t._warn_unconfirmed = AsyncMock()
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(*attempts)
+
+    async def test_exec_restore_retries_only_local_transaction(self):
+        await self._fail_exec_restore(1)
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.t._warn_unconfirmed.assert_not_awaited()
+
+    async def test_exec_restore_failure_warns_without_dispatch(self):
+        await self._fail_exec_restore(2)
+        self.t._warn_unconfirmed.assert_awaited_once()
+        self.assertFalse(self.t.queue_deferred)
+
     async def test_cli_exec_still_steers_in_run(self):
         from types import SimpleNamespace as NS
         t = self.t

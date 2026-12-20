@@ -1504,8 +1504,21 @@ class _PipeTurn:
 
         key = (chat, user, reply)
 
+        async def restore_pending():
+            # Keep this exact claim across one local transaction retry.
+            # Never retry an ownership mismatch or a Gateway send.
+            try:
+                return await self._claim_queue(queued, idem, restore=True, key=key)
+            except Exception as ex:
+                pipe_log(f"OWUI queue: retrying local restore: {type(ex).__name__}")
+            try:
+                return await self._claim_queue(queued, idem, restore=True, key=key)
+            except Exception as ex:
+                pipe_log(f"OWUI queue: local restore failed: {type(ex).__name__}")
+                return False
+
         async def release():
-            if await self._claim_queue(queued, idem, restore=True, key=key):
+            if await restore_pending():
                 self._clear_claim()
                 _answer_held_messages(chat, reply)
                 return
@@ -1540,7 +1553,7 @@ class _PipeTurn:
                 # A tool can start during the database await. Restore only
                 # this claim; no RPC left and no native drain while busy.
                 self.queue_deferred = True
-                if not await _uncancellable(self._claim_queue(queued, idem, restore=True, key=key)):
+                if not await _uncancellable(restore_pending()):
                     self.queue_deferred = False
                     await self._warn_unconfirmed()
                 elif not self._queue_active(run):

@@ -1217,16 +1217,14 @@ def _wait_saved_status(page, token: str, message_id: str, ok, what: str) -> list
 
 def _held_exec_event(chat, since, *events):
     """Wait for this chat's server event, even if it raced the browser."""
-    proc = subprocess.Popen(["timeout", str(TURN_MS // 1000), "docker", "logs", "-f", "--since", since, "owui"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    try:
-        for line in proc.stdout:
-            if f"chat_id={chat}" in line and any(event in line for event in events):
-                return line.strip()
-        raise AssertionError(f"missing {events} for {chat}")
-    finally:
-        proc.kill()
-        proc.wait()
+    def event():
+        log = subprocess.run(["docker", "logs", "--since", since, "owui"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=True)
+        return next((line for line in log.stdout.splitlines()
+                     if f"chat_id={chat}" in line and any(marker in line for marker in events)), None)
+
+    return capture.poll(event, bool, f"{events} for {chat}")
+
 
 
 def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page, token):
