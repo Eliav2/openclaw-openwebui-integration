@@ -173,6 +173,94 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await t.pickup_job
         self.send.assert_awaited_once()
 
+    async def test_embedded_exec_keeps_result_before_pickup(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def test_wrapped_exec_defers(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        t.renderer._active_tool_names["call"] = "dispatch_action"
+        t.renderer._active_tool_args["call"] = '{"id":"openclaw:exec"}'
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+
+    async def test_exec_started_during_claim_restores_pending(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+
+        async def race(*args, **kwargs):
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.assertTrue(t.queue_deferred)
+        t._claim_queue = claim
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def _fail_exec_restore(self, failures):
+        from unittest.mock import AsyncMock
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+        attempts = []
+
+        async def race(*args, **kwargs):
+            if kwargs.get("restore"):
+                attempts.append((args, kwargs))
+                if len(attempts) <= failures:
+                    raise RuntimeError("db")
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        t._warn_unconfirmed = AsyncMock()
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(*attempts)
+
+    async def test_exec_restore_retries_only_local_transaction(self):
+        await self._fail_exec_restore(1)
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.t._warn_unconfirmed.assert_not_awaited()
+
+    async def test_exec_restore_failure_warns_without_dispatch(self):
+        await self._fail_exec_restore(2)
+        self.t._warn_unconfirmed.assert_awaited_once()
+        self.assertFalse(self.t.queue_deferred)
+
+    async def test_cli_exec_still_steers_in_run(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "claude-cli"
+        t.queue_ready_run = "run"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
+        self.send.assert_awaited_once()
+
     async def test_codex_still_admits_before_output(self):
         self.t.session_runtime = "codex"
         self.t.model_override = "openai/gpt-6.3-astra"
@@ -375,6 +463,15 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await self.t._pickup_queue()
         self.assertIsNone(self.t.queue_claim)
         self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+
+    async def test_steer_finishes_status_on_original_bubble(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        original = t.__event_emitter__
+        await t._pickup_queue()
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)):
+            await t._queue_boundary({"idem": t.queue_claim[0], "into": "run"})
+        original.assert_any_await({"type": "status", "data": {"description": "", "done": True}})
 
     async def test_migration_error_does_not_lose_the_confirmed_target(self):
         from unittest.mock import AsyncMock, patch

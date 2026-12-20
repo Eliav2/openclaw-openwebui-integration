@@ -1215,6 +1215,18 @@ def _wait_saved_status(page, token: str, message_id: str, ok, what: str) -> list
     return lines
 
 
+def _held_exec_event(chat, since, *events):
+    """Wait for this chat's server event, even if it raced the browser."""
+    def event():
+        log = subprocess.run(["docker", "logs", "--since", since, "owui"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=True)
+        return next((line for line in log.stdout.splitlines()
+                     if f"chat_id={chat}" in line and any(marker in line for marker in events)), None)
+
+    return capture.poll(event, bool, f"{events} for {chat}")
+
+
+
 def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page, token):
     """Release the tool on a pending Steer, not on a user bubble that never appears."""
     hold_token = f"p16{os.getpid()}_{len(_fake_llm_requests())}"
@@ -1229,10 +1241,21 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
     try:
         try:
             capture.new_chat(page)
-            capture.send(page, f"E2E_HOLD {hold_token}")
+            since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            chat = capture.send(page, f"E2E_HOLD {hold_token}")
+            _held_exec_event(chat, since, "Tool start: exec")
             _wait(page, _reply_js(0, RUNNING_HOLD), "the reply running its command")
             original = _replies(page)[0]["id"]
             _queue_text(page, "E2E_ECHO: BROWSER_CORRECTION")
+            if _openclaw_version() >= (2026, 12, 16):
+                # Do not release on the HTTP response: pickup runs asynchronously.
+                deferred = "OWUI queue: pending until exec result"
+                decision = _held_exec_event(chat, since, deferred, "Tool result: exec")
+                assert deferred in decision, decision
+                saved = capture.api("GET", f"/api/v1/chats/{chat}", token=token)["chat"]["history"]["messages"]
+                assert any(m.get("parentId") == original.removeprefix("message-")
+                           and (m.get("meta") or {}).get("status") == "pending"
+                           and m.get("content") == "E2E_ECHO: BROWSER_CORRECTION" for m in saved.values())
             assert not cancels and not _replies(page)[0]["done"]
         finally:
             open(hold, "w").close()

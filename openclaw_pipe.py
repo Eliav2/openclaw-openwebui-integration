@@ -20695,6 +20695,10 @@ class Pipe:
                 yield item
 
 
+_EXEC_TOOL = "exec"
+_EMBEDDED_RUNTIME = "openclaw"
+
+
 class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
@@ -20863,6 +20867,15 @@ class _PipeTurn:
         # A live run id can precede Claude's guarded input backend. An early
         # chat.send can be accepted as a follow-up, so it cannot be retried.
         runtime = getattr(self, "session_runtime", None)
+        # Embedded steering interrupts an outstanding exec wait. Keep its
+        # result on the original card; CLI backends own their input boundary.
+        renderer = getattr(self, "renderer", None)
+        if runtime == _EMBEDDED_RUNTIME and renderer:
+            args = getattr(renderer, "_active_tool_args", {})
+            for call, name in renderer._active_tool_names.items():
+                target = _deferred_call_view(name, args.get(call, "")) or (name, "")
+                if _bare_tool_name(target[0]) == _EXEC_TOOL:
+                    return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -20952,6 +20965,8 @@ class _PipeTurn:
             return
         if not self._queue_active(run) or self._queue_starting(run):
             self.queue_deferred = True
+            if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME and self._queue_active(run):
+                pipe_log("OWUI queue: pending until exec result")
             return
         idem = f"owui-steer:{chat}:{queued[0]['id']}"
         params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),
@@ -20960,8 +20975,21 @@ class _PipeTurn:
 
         key = (chat, user, reply)
 
+        async def restore_pending():
+            # Keep this exact claim across one local transaction retry.
+            # Never retry an ownership mismatch or a Gateway send.
+            try:
+                return await self._claim_queue(queued, idem, restore=True, key=key)
+            except Exception as ex:
+                pipe_log(f"OWUI queue: retrying local restore: {type(ex).__name__}")
+            try:
+                return await self._claim_queue(queued, idem, restore=True, key=key)
+            except Exception as ex:
+                pipe_log(f"OWUI queue: local restore failed: {type(ex).__name__}")
+                return False
+
         async def release():
-            if await self._claim_queue(queued, idem, restore=True, key=key):
+            if await restore_pending():
                 self._clear_claim()
                 _answer_held_messages(chat, reply)
                 return
@@ -20991,6 +21019,19 @@ class _PipeTurn:
                 raise
             if not self._queue_active(run):
                 await _uncancellable(release())
+                return False
+            if self._queue_starting(run):
+                # A tool can start during the database await. Restore only
+                # this claim; no RPC left and no native drain while busy.
+                self.queue_deferred = True
+                if not await _uncancellable(restore_pending()):
+                    self.queue_deferred = False
+                    await self._warn_unconfirmed()
+                elif not self._queue_active(run):
+                    _answer_held_messages(chat, reply)
+                elif self.queue_deferred and not self._queue_starting(run):
+                    self.queue_deferred = False
+                    self._schedule_pickup()
                 return False
             self.queue_claim = idem, run, queued
             self.queue_claim_key = key
@@ -21224,6 +21265,7 @@ class _PipeTurn:
         previous_key = (chat, reply)
         if _live_replies().get(previous_key) is previous:
             _live_replies().pop(previous_key, None)
+        prior_emitter = self.__event_emitter__
         prior_output, prior_text = self.queue_output, getattr(self, "queue_text", "")
         # Commit the output destination synchronously. Subsequent storage or
         # socket failures cannot route tokens back to the original middleware.
@@ -21260,6 +21302,12 @@ class _PipeTurn:
         if prior_output is not None:
             fields.update(output=prior_output, content=prior_text)
         await self._persist_queue_reply(chat, reply, fields)
+        # The continuation owns the new emitter. Finish the previous
+        # bubble’s transient Thinking status even on a tool-only reply.
+        try:
+            await _emit_status(prior_emitter, "", done=True)
+        except Exception as ex:
+            pipe_log(f"OWUI queue: prior status unavailable: {type(ex).__name__}")
         await self.__event_emitter__({"type": "chat:reload"})
 
     async def _move_pending(self, chat, uid, reply, new):
@@ -22305,6 +22353,8 @@ class _PipeTurn:
                                 for event in events:
                                     yield event
                                 await self.show_maps()
+                                if self.queue_deferred:
+                                    self._observe_queue_progress(evt_run_id, stream)
                                 if self.queued_boundary and not self.renderer._active_tool_names:
                                     boundary, self.queued_boundary = self.queued_boundary, None
                                     try:
