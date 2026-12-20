@@ -21234,6 +21234,7 @@ class _PipeTurn:
         previous_key = (chat, reply)
         if _live_replies().get(previous_key) is previous:
             _live_replies().pop(previous_key, None)
+        prior_emitter = self.__event_emitter__
         prior_output, prior_text = self.queue_output, getattr(self, "queue_text", "")
         # Commit the output destination synchronously. Subsequent storage or
         # socket failures cannot route tokens back to the original middleware.
@@ -21270,6 +21271,12 @@ class _PipeTurn:
         if prior_output is not None:
             fields.update(output=prior_output, content=prior_text)
         await self._persist_queue_reply(chat, reply, fields)
+        # The continuation owns the new emitter. Finish the previous
+        # bubble’s transient Thinking status even on a tool-only reply.
+        try:
+            await _emit_status(prior_emitter, "", done=True)
+        except Exception as ex:
+            pipe_log(f"OWUI queue: prior status unavailable: {type(ex).__name__}")
         await self.__event_emitter__({"type": "chat:reload"})
 
     async def _move_pending(self, chat, uid, reply, new):

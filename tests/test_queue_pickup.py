@@ -398,6 +398,15 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.t.queue_claim)
         self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
 
+    async def test_steer_finishes_status_on_original_bubble(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        original = t.__event_emitter__
+        await t._pickup_queue()
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)):
+            await t._queue_boundary({"idem": t.queue_claim[0], "into": "run"})
+        original.assert_any_await({"type": "status", "data": {"description": "", "done": True}})
+
     async def test_migration_error_does_not_lose_the_confirmed_target(self):
         from unittest.mock import AsyncMock, patch
         t = self.t
