@@ -422,7 +422,9 @@ def _record_thinking_ladder(levels, model_key=None, authoritative=False,
                     "source": LADDER_SOURCE_GATEWAY if authoritative else LADDER_SOURCE_DESCRIBE,
                     "updated": int(time.time()),
                 }
-                if (prior.get("levels") != entry["levels"]
+                # A repeated rejection is new evidence: its time moves on, so a catalog read in between does
+                # not outrank it (`_send_thinking_ladder`). A describe repeat changes nothing.
+                if (authoritative or prior.get("levels") != entry["levels"]
                         or prior.get("source") != entry["source"]):
                     models[model_key] = entry
                     model_changed = True

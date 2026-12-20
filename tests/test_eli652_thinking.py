@@ -291,6 +291,20 @@ class SendLadder(unittest.TestCase):
         self.rejection(["low"], at=200)
         self.assertEqual(self.ladder(), ["low"])
 
+    def test_a_repeated_rejection_refreshes_its_time_and_wins_again(self):
+        """CodeRabbit on #515: [low] at 100, catalog [low, high] at 200, the same [low] rejection at 300."""
+        self.rejection(["low"], at=100)
+        self.catalog(["low", "high"], at=200)
+        self.assertEqual(self.ladder(), ["low", "high"])
+        self.rejection(["low"], at=300)
+        self.assertEqual(self.ladder(), ["low"])
+
+    def test_a_describe_never_refreshes_or_replaces_a_rejection(self):
+        self.rejection(["low"], at=100)
+        with mock.patch.object(self.ocp.time, "time", return_value=300):
+            self.ocp._record_thinking_ladder(["low", "high"], model_key=OPUS, state_dir=self.dir)
+        self.assertEqual(self.ocp._model_thinking_entry(OPUS, self.dir), (["low"], "gateway", 100))
+
     def test_the_catalog_beats_a_describe_observation_and_the_session(self):
         self.ocp._record_thinking_ladder(["low", "high", "max"], model_key=OPUS, state_dir=self.dir)
         self.catalog(["low", "high"], at=1)
@@ -312,6 +326,53 @@ class SendLadder(unittest.TestCase):
         entry = self.ocp._normalize_model_entry(_row(ASTRA, LIVE_LADDERS[ASTRA]))
         self.assertEqual(entry["thinkingLevels"], LIVE_LADDERS[ASTRA])
         self.assertNotIn("thinkingLevels", self.ocp._normalize_model_entry(_row(ASTRA, None)))
+
+
+class SharedDescribe(unittest.IsolatedAsyncioTestCase):
+    """CodeRabbit on #515: the open's describe, shared with the Thinking section."""
+
+    async def test_a_failure_nobody_awaits_is_still_marked_seen(self):
+        loop = asyncio.get_running_loop()
+        seen = []
+        loop.set_exception_handler(lambda _loop, ctx: seen.append(ctx.get("message")))
+        target = action._shared_describe_future()
+        source = loop.create_future()
+        source.set_exception(RuntimeError("describe failed"))
+        action._relay_outcome(source, target)
+        source.exception()
+        del source, target
+        import gc
+        gc.collect()
+        await asyncio.sleep(0)
+        self.assertEqual([m for m in seen if m and "never retrieved" in m], [])
+
+    async def test_a_cancelled_open_cancels_the_shared_describe(self):
+        hang = asyncio.Event()
+
+        async def connect(_getter):
+            await hang.wait()
+        o = Owui()
+        o.patch.start()
+        self.addCleanup(o.patch.stop)
+        seen = {}
+        real = action._shared_describe_future
+
+        def capture():
+            seen["f"] = real()
+            return seen["f"]
+        with mock.patch.object(action, "_get_action_connection", connect), \
+                mock.patch.object(action, "_shared_describe_future", capture):
+            task = asyncio.ensure_future(action.Action().action(
+                {"chat_id": "c1", "id": "m1", "model": "openclaw_gateway.default"},
+                __user__={"id": USER}, __event_emitter__=RecordingEmitter()))
+            for _ in range(20):
+                if "f" in seen:
+                    break
+                await asyncio.sleep(0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertTrue(seen["f"].cancelled())
 
 
 # The inherited claude-cli off cases belong to their own module; here only the ELI-652 ones run.

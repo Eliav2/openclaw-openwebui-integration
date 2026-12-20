@@ -2358,6 +2358,14 @@ async def _changed_or_ended(changed: asyncio.Event, dialog: dict, superseded: as
     return changed.is_set() and not dialog["closed"].is_set() and not superseded.is_set()
 
 
+def _shared_describe_future() -> asyncio.Future:
+    """The open's sessions.describe, for the Thinking section. A chat on its own model never awaits it, so a
+    failure is marked seen as soon as it settles (no "exception was never retrieved")."""
+    future = asyncio.get_running_loop().create_future()
+    future.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return future
+
+
 def _relay_outcome(source: asyncio.Future, target: asyncio.Future) -> None:
     """Copy a finished future's outcome (result, exception or cancel) to another, unless it is already set."""
     if target.done():
@@ -3465,14 +3473,6 @@ class Action:
         return {"status": "ok", "level": level}
 
     async def _fill_thinking(self, body: dict, __user__, emit, describe=None) -> None:
-        try:
-            await self._fill_thinking_section(body, __user__, emit, describe)
-        finally:
-            # A chat on its own model never awaits the describe: mark a failure of it as seen.
-            if describe is not None and describe.done() and not describe.cancelled():
-                describe.exception()
-
-    async def _fill_thinking_section(self, body: dict, __user__, emit, describe) -> None:
         """The Thinking level section: inherit, then the levels the Gateway advertises for the chat's model,
         and the user's saved one, marked when the model does not offer it (it is kept, never converted)."""
         try:
@@ -3535,7 +3535,7 @@ class Action:
                 body.get("dialogId")))
 
         # The Thinking section names the session's model from this open's own describe, once it is asked for.
-        describe_shared = asyncio.get_running_loop().create_future()
+        describe_shared = _shared_describe_future()
         thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit, describe_shared))
 
         # Open WebUI only, so this section fills even with no Gateway.
@@ -3554,6 +3554,10 @@ class Action:
 
         try:
             conn, source = await _get_action_connection(lambda: self.valves)
+        except asyncio.CancelledError:
+            # The open was cancelled before its describe was asked for: the Thinking section must not wait on it.
+            describe_shared.cancel()
+            raise
         except Exception as ex:
             pipe_log(f"[status-action] connect failed: {ex}")
             describe_shared.set_exception(ex)
