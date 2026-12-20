@@ -186,6 +186,38 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await t.pickup_job
         self.send.assert_awaited_once()
 
+    async def test_wrapped_exec_defers(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        t.renderer._active_tool_names["call"] = "dispatch_action"
+        t.renderer._active_tool_args["call"] = '{"id":"openclaw:exec"}'
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+
+    async def test_exec_started_during_claim_restores_pending(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+
+        async def race(*args, **kwargs):
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.assertTrue(t.queue_deferred)
+        t._claim_queue = claim
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
     async def test_cli_exec_still_steers_in_run(self):
         from types import SimpleNamespace as NS
         t = self.t

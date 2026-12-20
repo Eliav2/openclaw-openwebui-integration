@@ -20870,9 +20870,12 @@ class _PipeTurn:
         # Embedded steering interrupts an outstanding exec wait. Keep its
         # result on the original card; CLI backends own their input boundary.
         renderer = getattr(self, "renderer", None)
-        if runtime == _EMBEDDED_RUNTIME and renderer and any(
-                name.lower() == _EXEC_TOOL for name in renderer._active_tool_names.values()):
-            return True
+        if runtime == _EMBEDDED_RUNTIME and renderer:
+            args = getattr(renderer, "_active_tool_args", {})
+            for call, name in renderer._active_tool_names.items():
+                target = _deferred_call_view(name, args.get(call, "")) or (name, "")
+                if _bare_tool_name(target[0]) == _EXEC_TOOL:
+                    return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -21001,6 +21004,19 @@ class _PipeTurn:
                 raise
             if not self._queue_active(run):
                 await _uncancellable(release())
+                return False
+            if self._queue_starting(run):
+                # A tool can start during the database await. Restore only
+                # this claim; no RPC left and no native drain while busy.
+                self.queue_deferred = True
+                if not await _uncancellable(self._claim_queue(queued, idem, restore=True, key=key)):
+                    self.queue_deferred = False
+                    await self._warn_unconfirmed()
+                elif not self._queue_active(run):
+                    _answer_held_messages(chat, reply)
+                elif self.queue_deferred and not self._queue_starting(run):
+                    self.queue_deferred = False
+                    self._schedule_pickup()
                 return False
             self.queue_claim = idem, run, queued
             self.queue_claim_key = key
