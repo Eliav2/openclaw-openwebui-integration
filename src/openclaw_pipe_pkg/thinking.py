@@ -3,28 +3,17 @@
 # Source of truth: src/openclaw_pipe_pkg/<module>.py + build.py
 # ------------------------------------------------------------------
 
-# Thinking levels: their ranking, the clamp and the Gateway's rejection text.
-# Shared by the Pipe and the Status Action (its ladder cache helper).
+# Thinking levels: the user's choice, the fit to a model's ladder and the Gateway's rejection text.
+# Shared by the Pipe and the Status Action.
+#
+# ELI-652: the levels are the Gateway's. A model's ladder is the `thinkingLevels` ids it advertises
+# (models.list, sessions.describe), in the Gateway's order. The Pipe keeps no list, rank or alias of its
+# own: a level goes out as the id it was chosen as, and one the model does not offer is not replaced by a
+# guessed one (Eliav 2026-12-19, superseding the 2026-11-09 ultra-as-max rule).
 
-# Mirrors the Gateway's table. Clamp only downward: less thinking is safe,
-# more costs money.
-LEVEL_RANKS = {
-    "off": 0,
-    "minimal": 10,
-    "low": 20,
-    "medium": 30,
-    "adaptive": 30,
-    "high": 40,
-    "xhigh": 60,
-    "max": 70,
-    "ultra": 80,
-}
-
-# Means "send no level": keep the agent's own. "off" is an explicit level.
+# Means "send no level": keep the agent's own (inherit). "off" is an explicit level, offered only when the
+# model advertises it.
 UNSET = "default"
-
-# Levels sent as another (Eliav, 2026-11-09: `ultra` goes out as `max`).
-LEVEL_SENT_AS = {"ultra": "max"}
 
 # The user's own preferences (today the thinking default) are one key in their Open WebUI settings, not a
 # user valve (ELI-442): a Pipe with UserValves makes Open WebUI draw its own Valves button in the composer,
@@ -37,6 +26,8 @@ PREFS_SUFFIX = ":prefs"
 # An Open WebUI Pipe model id is `<function id>.<model>`.
 MODEL_ID_SEPARATOR = "."
 THINKING_PREF = "thinking_default"
+# The Pipe model that runs on the agent's own model: `openclaw_gateway.default`.
+DEFAULT_PRESET = "default"
 
 
 def function_id_of(model):
@@ -56,6 +47,27 @@ async def resolve_function_id(model):
     except Exception as ex:
         pipe_log(f"[prefs] could not look up model {model!r}: {ex}")
     return function_id_of(base) if MODEL_ID_SEPARATOR in str(base or "") else PIPE_FUNCTION_ID
+
+
+async def resolve_base_model(model):
+    """The Pipe model id a chat's Open WebUI model runs on: a workspace model's base model, else the id itself."""
+    try:
+        from open_webui.models.models import Models
+        row = await Models.get_model_by_id(model) if model else None
+        return getattr(row, "base_model_id", None) or model
+    except Exception as ex:
+        pipe_log(f"[prefs] could not look up model {model!r}: {ex}")
+    return model
+
+
+def preset_model_key(base_model):
+    """The Gateway model a Pipe model id names (`openclaw_gateway.<provider/model>`), or None for the agent's
+    default model (`openclaw_gateway.default`) and ids that are not the Pipe's."""
+    base = str(base_model or "")
+    if MODEL_ID_SEPARATOR not in base:
+        return None
+    preset = base.split(MODEL_ID_SEPARATOR, 1)[1]
+    return None if not preset or preset == DEFAULT_PRESET else preset
 
 
 def prefs_key(function_id):
@@ -127,14 +139,11 @@ async def thinking_default_of(user, function_id):
 
 
 def normalize_thinking_level(value):
-    """A level as typed (Advanced Params is free text) or picked: lowercased,
-    an alias sent as its level, None for empty or UNSET."""
+    """A level as typed (Advanced Params is free text) or picked: trimmed and lowercased, as the Gateway's ids
+    are; None for empty or UNSET. No alias: the id is sent as it is."""
     level = str(value or "").strip().lower()
-    level = LEVEL_SENT_AS.get(level, level)
     return None if not level or level == UNSET else level
 
-# Used until the Pipe writes a ladder cache. Every known provider has these.
-FALLBACK_LEVELS = ["off", "minimal", "low", "medium", "high"]
 
 LADDER_CACHE_NAME = "thinking-ladders.json"
 
@@ -150,7 +159,7 @@ _REJECT_TAIL = ". Use one of: "
 
 
 def parse_thinking_rejection(text):
-    """Parse the Gateway's level rejection into the model's real ladder.
+    """Parse the Gateway's level rejection into the model's real ladder, in the order it lists them.
 
     `sessions.describe` builds its ladder without the model catalog, so it
     over-reports levels; only the send path's rejection is accurate.
@@ -184,39 +193,24 @@ def parse_thinking_rejection(text):
     for token in listed.split(","):
         name = token.strip().lower()
         name = LEVEL_LABEL_ALIASES.get(name, name)
-        if name in LEVEL_RANKS and name not in levels:
+        if name and not any(ch.isspace() for ch in name) and name not in levels:
             levels.append(name)
-    levels.sort(key=lambda lv: LEVEL_RANKS[lv])
     return {"level": level, "model": model, "levels": levels}
 
 
-def clamp_to_ladder(level, ladder):
-    """Fit a level to a model's ladder. Returns (level, note to show or None).
+def fit_to_ladder(level, ladder):
+    """The level to send for a model's ladder: (level or None, note to show or None).
 
-    Clamps down to the nearest supported rank, else to the lowest one.
+    A level the ladder offers is sent as it is. With no ladder known the level goes out and the Gateway
+    validates it (a rejection retries once without it). A level the ladder does not offer is not sent and
+    not replaced by another: the model's own level applies, and the note says so.
     """
     if not level or level == UNSET:
         return None, None
-    if not ladder:
-        # Unknown ladder: let the Gateway rule rather than drop the user's pick.
+    if ladder is None:
         return level, None
     if level in ladder:
         return level, None
-
-    want = LEVEL_RANKS.get(level)
-    if want is None:
-        return None, f"Unknown thinking level {level!r}, ignoring it."
-
-    ranked_ladder = [lv for lv in ladder if lv in LEVEL_RANKS]
-    if not ranked_ladder:
-        return None, "This model reported no recognized thinking levels; ignoring the selection."
-
-    at_or_below = [lv for lv in ranked_ladder if LEVEL_RANKS[lv] <= want]
-    if at_or_below:
-        best = max(at_or_below, key=lambda lv: LEVEL_RANKS[lv])
-    else:
-        best = min(ranked_ladder, key=lambda lv: LEVEL_RANKS[lv])
-    return best, (
-        f"This model does not support thinking level {level!r}, "
-        f"using {best!r} instead."
-    )
+    offered = ", ".join(ladder) if ladder else "none"
+    return None, (f"This model does not offer thinking level {level!r} (it offers: {offered}), "
+                  f"so it uses its own level for this message.")

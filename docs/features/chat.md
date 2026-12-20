@@ -122,21 +122,23 @@ How hard the agent thinks before answering, set in Open WebUI's own controls. Tw
 1. **The chat:** **Advanced Params** → **Reasoning Effort** (Chat Controls, or the model's settings for every chat with it). It is free text: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, in any case.
 2. **Your default:** the **Thinking level** in the Status dialog (the Status icon under a reply, or the Claw button in the composer), a list of the levels. It is kept in your own Open WebUI settings, so it applies to every chat that sets no level of its own, on every device. It is not a valve: a Pipe with valves of its own makes Open WebUI draw a second Valves button in the composer. An earlier version's `thinking_default` valve is read until you change it here, and copied over the first time a message finds it.
 
-<img src="../img/thinking-level-light.png" alt="The Status dialog's Thinking level section: a list of the levels, default, off, minimal, low, medium, high" width="320">
+<img src="../img/thinking-level-light.png" alt="The Status dialog's Thinking level section: Model default (inherit), then the levels the Gateway offers for the chat's model" width="320">
 
-- `default` is not a level, it is the absence of one. No `thinking` field is sent, and the agent's own setting applies. It is the starting value, and an empty Reasoning Effort means the same.
-- `off` is an explicit instruction not to think, and it does override the agent's setting.
-- `ultra` is sent as `max`.
+- **Model default (inherit)** is not a level, it is the absence of one. No `thinking` field is sent, and the agent's own setting applies. It is the starting value, and an empty Reasoning Effort means the same.
+- `off` is an explicit instruction not to think, and it does override the agent's setting. It is offered only for models whose Gateway profile has it.
+- Every level goes out as the id you chose: `ultra` is sent as `ultra`.
 
-The list offers the levels the Pipe has seen your Gateway's models offer. The Pipe reads each session's ladder from the `sessions.describe` it already makes before every send, so this costs no extra round trip. Until the Pipe has run once, the list falls back to the five levels every observed provider supports (`off` to `high`). The list is the union across your Gateway's models, not the ladder of the model you picked, and it is read each time you open the Status dialog, so a new model's levels show after its first chat. A model's `sessions.describe` can list a level the model then rejects. The list keeps it; a send the Gateway rejects for its level is sent once more with no level (neither the chat's nor your default), and the Pipe says which level was dropped.
+The list shows exactly the levels your Gateway advertises for this chat's model (`thinkingLevels` in its model list), in the Gateway's order, and nothing else: no fixed list of the Pipe's own and no levels of other models. The chat's model is the one picked for the chat, or, for the agent's default model, the session's current one. The list is read from the Gateway each time you open the Status dialog, so a changed model or ladder shows on the next open, and a save reads it again and refuses a level the model does not offer. When the Gateway lists no levels for the model, or cannot be reached, the list holds only **Model default**.
 
-At send time the Pipe clamps the request to the nearest level the current model supports and says so once in the chat:
+A level you saved earlier that this model does not offer is kept as it is and shown as "not offered by" the model. Opening the dialog or switching models never changes it.
 
-> _This model does not support thinking level 'max', using 'high' instead._
+At send time a level the model does not offer is not sent, and no other level is sent in its place: the model uses its own level, and the chat says so once:
 
-Clamping lands on the nearest level at or below what you asked for, since quietly asking for more shows up on someone's bill. The one exception: if a model has nothing at or below the request, it uses that model's lowest level, which can be higher than what you asked for. Opus 5.5 has no `off`, so `off` there is sent as `low`.
+> _This model does not offer thinking level 'max' (it offers: low, medium, high), so it uses its own level for this message._
 
-`off` can't turn thinking off on Claude Sonnet 5.5 and Haiku 5.5 run through claude-cli. The Gateway sends it as `MAX_THINKING_TOKENS=0`, which Claude Code ignores on those models, so they still think. The Pipe treats `off` as unsupported there and sends `low`, the lowest level they honour, with the note above. Other runtimes and other models keep `off`.
+A send the Gateway rejects for its level is sent once more with no level (neither the chat's nor your default), and the Pipe says which level was dropped.
+
+`off` can't turn thinking off on Claude Sonnet 5.5 and Haiku 5.5 run through claude-cli. The Gateway sends it as `MAX_THINKING_TOKENS=0`, which Claude Code ignores on those models, so they still think. The Pipe treats `off` as not offered there, with the note above. Other runtimes and other models keep `off`.
 
 Earlier versions set the level with a separate Thinking filter. It is gone: the [update notes](../install/update-uninstall.md#the-thinking-filter) say how to remove it.
 

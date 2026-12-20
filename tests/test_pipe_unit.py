@@ -135,8 +135,7 @@ from openclaw_pipe import (
     _read_model_thinking_ladder,
     _thinking_rejection_retry_body,
     parse_thinking_rejection,
-    clamp_to_ladder,
-    LEVEL_RANKS,
+    fit_to_ladder,
     LADDER_CACHE_NAME,
     Pipe,
 )
@@ -1279,9 +1278,9 @@ class SpawnCardTests(unittest.TestCase):
 
 
 class ThinkingNoteAnnouncementTests(unittest.TestCase):
-    """The clamp note shows once per change; the level is a standing setting."""
+    """The thinking note shows once per change; the level is a standing setting."""
 
-    NOTE = "This model does not support thinking level 'high', using 'off' instead."
+    NOTE = "This model does not offer thinking level 'high' (it offers: off), so it uses its own level for this message."
 
     def test_the_same_note_is_shown_once_per_session(self):
         conn = _GatewayConnection(lambda: None)
@@ -1294,7 +1293,7 @@ class ThinkingNoteAnnouncementTests(unittest.TestCase):
         conn = _GatewayConnection(lambda: None)
         conn.should_announce_thinking_note("s", self.NOTE)
         self.assertTrue(conn.should_announce_thinking_note(
-            "s", "This model does not support thinking level 'max', using 'low' instead."))
+            "s", "This model does not offer thinking level 'max' (it offers: low), so it uses its own level for this message."))
 
     def test_sessions_do_not_silence_each_other(self):
         conn = _GatewayConnection(lambda: None)
@@ -7790,7 +7789,7 @@ class ThinkingWiringTests(unittest.TestCase):
         self.assertEqual(params["thinking"], "off")
 
     def test_ladder_read_from_thinking_levels(self):
-        # thinkingLevels carries {id, label}: the ids clamp_to_ladder matches.
+        # thinkingLevels carries {id, label}: the ids fit_to_ladder matches.
         desc = {"session": {"thinkingLevels": [
             {"id": "off", "label": "off"}, {"id": "medium", "label": "medium"}]}}
         self.assertEqual(_session_thinking_ladder(desc), ["off", "medium"])
@@ -7802,74 +7801,43 @@ class ThinkingWiringTests(unittest.TestCase):
                             "thinkingLevels": [{"id": "max"}]}}
         self.assertEqual(_session_thinking_ladder(desc), ["max"])
 
-    def test_ladder_falls_back_to_the_labelled_form_lowercased(self):
-        # thinkingOptions is the last resort, lowercased so "Off" still ranks.
+    def test_the_labelled_form_is_not_read_as_ids(self):
+        # ELI-652: thinkingOptions holds display labels, never ids: no ladder from it.
         desc = {"session": {"thinkingOptions": ["Off", "High"]}}
-        self.assertEqual(_session_thinking_ladder(desc), ["off", "high"])
+        self.assertIsNone(_session_thinking_ladder(desc))
 
-    def test_no_ladder_is_None_not_empty(self):
-        # None means unknown (pass through); [] would clamp every request away.
-        for desc in ({}, {"session": {}}, {"session": {"thinkingOptions": []}},
-                     {"session": {"thinkingLevels": [{"label": "no id"}]}}, None):
+    def test_no_ladder_is_None_and_an_empty_one_is_kept(self):
+        # None means unknown (pass through); [] is a model that offers no level (ELI-652).
+        for desc in ({}, {"session": {}}, {"session": {"thinkingOptions": []}}, None):
             self.assertIsNone(_session_thinking_ladder(desc), repr(desc))
+        self.assertEqual(_session_thinking_ladder({"session": {"thinkingLevels": []}}), [])
+        self.assertEqual(_session_thinking_ladder({"session": {"thinkingLevels": [{"label": "no id"}]}}), [])
 
     def _cache(self, td):
         path = os.path.join(td, LADDER_CACHE_NAME)
         return path, (json.load(open(path)) if os.path.exists(path) else None)
 
-    def test_recording_a_ladder_writes_the_cache_the_filter_reads(self):
+    def test_a_model_ladder_is_cached_as_the_gateway_listed_it_with_no_union(self):
+        # ELI-652: per model only, in the Gateway's order; no union over models, no local filter.
         with tempfile.TemporaryDirectory() as td:
             with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder(["high", "off", "low"])
-            _, data = self._cache(td)
-            # Ordered by rank, as the dropdown shows.
-            self.assertEqual(data["levels"], ["off", "low", "high"])
-            self.assertIsInstance(data["updated"], int)
-
-    def test_the_cache_is_a_union_across_models(self):
-        # The dropdown must not flicker as models change mid-chat.
-        with tempfile.TemporaryDirectory() as td:
-            with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder(["off", "low", "medium", "high"])
-                _record_thinking_ladder(["off", "xhigh", "max"])
-            _, data = self._cache(td)
-            self.assertEqual(data["levels"],
-                             ["off", "low", "medium", "high", "xhigh", "max"])
-
-    def test_unknown_level_ids_never_enter_the_cache(self):
-        with tempfile.TemporaryDirectory() as td:
-            with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder(["low", "turbo", "high"])
-            _, data = self._cache(td)
-            self.assertEqual(data["levels"], ["low", "high"])
-
-    def test_nothing_recognisable_leaves_the_cache_untouched(self):
-        with tempfile.TemporaryDirectory() as td:
-            with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder([])
-                _record_thinking_ladder(["turbo"])
-                _record_thinking_ladder(None)
-            self.assertFalse(os.path.exists(os.path.join(td, LADDER_CACHE_NAME)))
-
-    def test_a_per_model_ladder_is_exact_while_the_union_stays_wide(self):
-        # `levels` is the union for the dropdown; `models[<key>]` is exact for the send clamp, or
-        # `high` reaches an `off`-only model.
-        with tempfile.TemporaryDirectory() as td:
-            with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder(["off", "low", "high"],
-                                        model_key="anthropic/claude-sonnet-5")
-                _record_thinking_ladder(["off"], model_key="claude-cli/claude-opus-5",
-                                        authoritative=True)
-                self.assertEqual(
-                    _read_model_thinking_ladder("claude-cli/claude-opus-5"), ["off"])
-                self.assertEqual(
-                    _read_model_thinking_ladder("anthropic/claude-sonnet-5"),
-                    ["off", "low", "high"])
+                _record_thinking_ladder(["high", "off", "turbo"], model_key="x/y")
+                _record_thinking_ladder(["off"], model_key="claude-cli/claude-opus-5", authoritative=True)
+                self.assertEqual(_read_model_thinking_ladder("x/y"), ["high", "off", "turbo"])
+                self.assertEqual(_read_model_thinking_ladder("claude-cli/claude-opus-5"), ["off"])
                 # A never-seen model is unknown, not unsupported.
                 self.assertIsNone(_read_model_thinking_ladder("openai/gpt-9"))
                 self.assertIsNone(_read_model_thinking_ladder(None))
             _, data = self._cache(td)
-            self.assertEqual(data["levels"], ["off", "low", "high"])
+            self.assertNotIn("levels", data)
+            self.assertIsInstance(data["updated"], int)
+
+    def test_a_ladder_with_no_model_leaves_the_cache_untouched(self):
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
+                _record_thinking_ladder(["low", "high"])
+                _record_thinking_ladder(None)
+            self.assertFalse(os.path.exists(os.path.join(td, LADDER_CACHE_NAME)))
 
     def test_describe_never_overwrites_what_the_gateway_stated(self):
         # `sessions.describe` reports the generic profile with no catalog in scope; a rejection is
@@ -7903,24 +7871,17 @@ class ThinkingWiringTests(unittest.TestCase):
             path = os.path.join(td, LADDER_CACHE_NAME)
             open(path, "w").write("{ not json")
             with mock.patch.dict(os.environ, {"OPENCLAW_BRIDGE_STATE_DIR": td}):
-                _record_thinking_ladder(["off", "high"])
-            self.assertEqual(json.load(open(path))["levels"], ["off", "high"])
+                _record_thinking_ladder(["off", "high"], model_key="x/y")
+            self.assertEqual(json.load(open(path))["models"]["x/y"]["levels"], ["off", "high"])
 
-    def test_the_pipe_shares_the_filter_clamping_rule(self):
-        # Same fragment in both artifacts, so pipe and dropdown clamp alike.
-        got, note = clamp_to_ladder("max", ["off", "minimal", "low", "medium", "high"])
-        self.assertEqual(got, "high")
-        self.assertIn("high", note)
-        self.assertEqual(clamp_to_ladder("medium", ["off", "medium"]), ("medium", None))
-        self.assertEqual(clamp_to_ladder("high", None), ("high", None))
-        self.assertEqual(clamp_to_ladder(None, ["off"]), (None, None))
-        self.assertEqual(LEVEL_RANKS["off"], 0)
-
-    def test_clamp_does_not_crash_on_an_unranked_ladder_entry(self):
-        # A ladder entry outside LEVEL_RANKS degrades gracefully instead of a KeyError.
-        got, note = clamp_to_ladder("high", ["off", "Unranked"])
-        self.assertEqual(got, "off")
-        self.assertIn("high", note)
+    def test_a_level_the_ladder_does_not_offer_is_not_replaced(self):
+        # ELI-652: no rank clamp; the model's own level applies and the note says so.
+        got, note = fit_to_ladder("max", ["off", "minimal", "low", "medium", "high"])
+        self.assertIsNone(got)
+        self.assertIn("'max'", note)
+        self.assertEqual(fit_to_ladder("medium", ["off", "medium"]), ("medium", None))
+        self.assertEqual(fit_to_ladder("high", None), ("high", None))
+        self.assertEqual(fit_to_ladder(None, ["off"]), (None, None))
 
     def test_the_pipe_artifact_exposes_no_Filter_class(self):
         # The shared fragment is class-free so OWUI never sees the pipe as a filter.
@@ -19835,11 +19796,12 @@ async def _drain_text(gen):
 class ClaudeCliThinkingOffTests(_TurnCase):
     """Thinking 'off' on claude-cli is MAX_THINKING_TOKENS=0, which Claude Code ignores on Sonnet 5.5
     and Haiku 5.5: live off turns on both still held signed thinking blocks (W8, 2026-11-09), while
-    the Gateway's ladder still offers off. On claude-cli those two clamp off to the lowest real level,
-    with the usual note. Other runtimes and models keep off."""
+    the Gateway's ladder still offers off. On claude-cli those two do not send off: the model's own
+    level applies, with the usual note (ELI-652: never another level in its place). Other runtimes and
+    models keep off."""
 
     GATEWAY_55 = ["off", "low", "medium", "high", "xhigh", "max"]
-    NOTE = "This model does not support thinking level 'off', using 'low' instead."
+    NOTE = "This model does not offer thinking level 'off'"
 
     async def send_at(self, level, *, runtime, model, user_default=None, ladder=None):
         td = tempfile.mkdtemp()
@@ -19871,14 +19833,14 @@ class ClaudeCliThinkingOffTests(_TurnCase):
         q.put_nowait(self._final("run-1"))
         return sent[0], await asyncio.wait_for(reading, 5)
 
-    async def test_off_on_claude_cli_sonnet_5_5_is_sent_as_low_with_the_note(self):
+    async def test_off_on_claude_cli_sonnet_5_5_is_not_sent_and_the_note_says_so(self):
         thinking, shown = await self.send_at("off", runtime="claude-cli", model="claude-sonnet-5-5")
-        self.assertEqual(thinking, "low")
+        self.assertIsNone(thinking)
         self.assertIn(self.NOTE, shown)
 
-    async def test_off_on_claude_cli_haiku_5_5_is_sent_as_low(self):
+    async def test_off_on_claude_cli_haiku_5_5_is_not_sent(self):
         thinking, _ = await self.send_at("off", runtime="claude-cli", model="claude-haiku-5-5")
-        self.assertEqual(thinking, "low")
+        self.assertIsNone(thinking)
 
     async def test_off_on_another_runtime_stays_off(self):
         thinking, shown = await self.send_at("off", runtime="pi", model="claude-sonnet-5-5")
@@ -19913,12 +19875,12 @@ class ClaudeCliThinkingOffTests(_TurnCase):
                                          user_default=default, ladder=["low", "max", "ultra"])
         return thinking
 
-    async def test_ultra_from_the_chat_is_sent_as_max(self):
-        """Eliav 2026-11-09: `ultra` is sent as `max`, from a chat or the user's default."""
-        self.assertEqual(await self._sent_for_ultra("Ultra ", None), "max")
+    async def test_ultra_from_the_chat_is_sent_as_ultra(self):
+        """ELI-652 (Eliav 2026-12-19, superseding the 2026-11-09 ultra-as-max rule): the id goes out as it is."""
+        self.assertEqual(await self._sent_for_ultra("Ultra ", None), "ultra")
 
-    async def test_ultra_as_the_users_default_is_sent_as_max(self):
-        self.assertEqual(await self._sent_for_ultra(None, "ultra"), "max")
+    async def test_ultra_as_the_users_default_is_sent_as_ultra(self):
+        self.assertEqual(await self._sent_for_ultra(None, "ultra"), "ultra")
 
     async def test_a_rejected_user_default_is_not_sent_again_on_the_retry(self):
         """A rejected level is retried once with no level. The retry drops the chat's level and
@@ -19965,18 +19927,18 @@ class ClaudeCliThinkingOffTests(_TurnCase):
         self.assertEqual(sent, ["high", None])
         self.assertTrue(done, "the retry ended the reply")
 
-    async def test_off_on_opus_5_5_is_sent_as_low_with_the_note(self):
+    async def test_off_on_opus_5_5_is_not_sent_and_the_note_says_so(self):
         """Opus 5.5's ladder has no off (the Gateway's own profile)."""
         thinking, shown = await self.send_at("off", runtime="claude-cli", model="claude-opus-5-5",
                                              ladder=["low", "medium", "high", "xhigh", "max"])
-        self.assertEqual(thinking, "low")
+        self.assertIsNone(thinking)
         self.assertIn(self.NOTE, shown)
 
-    async def test_a_new_chat_on_a_legacy_claude_cli_ref_is_clamped(self):
+    async def test_a_new_chat_on_a_legacy_claude_cli_ref_does_not_send_off(self):
         """Review on #383: a `claude-cli/claude-sonnet-5-5` selection with no runtime recorded yet."""
         self.pipe.valves.DEFAULT_MODEL = "claude-cli/claude-sonnet-5-5"
         thinking, shown = await self.send_at("off", runtime=None, model="claude-sonnet-5-5")
-        self.assertEqual(thinking, "low")
+        self.assertIsNone(thinking)
         self.assertIn(self.NOTE, shown)
 
     async def test_a_new_chat_takes_the_runtime_from_the_gateways_catalog_off_the_loop(self):
@@ -19990,7 +19952,7 @@ class ClaudeCliThinkingOffTests(_TurnCase):
         with mock.patch.object(self.ocp.asyncio, "to_thread", to_thread), \
                 mock.patch.object(self.ocp, "_model_runtime", lambda *a, **k: "claude-cli"):
             thinking, _ = await self.send_at("off", runtime=None, model="claude-sonnet-5-5")
-        self.assertEqual(thinking, "low")
+        self.assertIsNone(thinking)
         self.assertIn("<lambda>", threaded)
 
 

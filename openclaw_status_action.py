@@ -1626,28 +1626,17 @@ def wake_span(messages: list, start_ms: float, end_ms: float) -> list:
 
 
 # --- thinking --------------------------------------------------------------
-# Thinking levels: their ranking, the clamp and the Gateway's rejection text.
-# Shared by the Pipe and the Status Action (its ladder cache helper).
+# Thinking levels: the user's choice, the fit to a model's ladder and the Gateway's rejection text.
+# Shared by the Pipe and the Status Action.
+#
+# ELI-652: the levels are the Gateway's. A model's ladder is the `thinkingLevels` ids it advertises
+# (models.list, sessions.describe), in the Gateway's order. The Pipe keeps no list, rank or alias of its
+# own: a level goes out as the id it was chosen as, and one the model does not offer is not replaced by a
+# guessed one (Eliav 2026-12-19, superseding the 2026-11-09 ultra-as-max rule).
 
-# Mirrors the Gateway's table. Clamp only downward: less thinking is safe,
-# more costs money.
-LEVEL_RANKS = {
-    "off": 0,
-    "minimal": 10,
-    "low": 20,
-    "medium": 30,
-    "adaptive": 30,
-    "high": 40,
-    "xhigh": 60,
-    "max": 70,
-    "ultra": 80,
-}
-
-# Means "send no level": keep the agent's own. "off" is an explicit level.
+# Means "send no level": keep the agent's own (inherit). "off" is an explicit level, offered only when the
+# model advertises it.
 UNSET = "default"
-
-# Levels sent as another (Eliav, 2026-11-09: `ultra` goes out as `max`).
-LEVEL_SENT_AS = {"ultra": "max"}
 
 # The user's own preferences (today the thinking default) are one key in their Open WebUI settings, not a
 # user valve (ELI-442): a Pipe with UserValves makes Open WebUI draw its own Valves button in the composer,
@@ -1660,6 +1649,8 @@ PREFS_SUFFIX = ":prefs"
 # An Open WebUI Pipe model id is `<function id>.<model>`.
 MODEL_ID_SEPARATOR = "."
 THINKING_PREF = "thinking_default"
+# The Pipe model that runs on the agent's own model: `openclaw_gateway.default`.
+DEFAULT_PRESET = "default"
 
 
 def function_id_of(model):
@@ -1679,6 +1670,27 @@ async def resolve_function_id(model):
     except Exception as ex:
         pipe_log(f"[prefs] could not look up model {model!r}: {ex}")
     return function_id_of(base) if MODEL_ID_SEPARATOR in str(base or "") else PIPE_FUNCTION_ID
+
+
+async def resolve_base_model(model):
+    """The Pipe model id a chat's Open WebUI model runs on: a workspace model's base model, else the id itself."""
+    try:
+        from open_webui.models.models import Models
+        row = await Models.get_model_by_id(model) if model else None
+        return getattr(row, "base_model_id", None) or model
+    except Exception as ex:
+        pipe_log(f"[prefs] could not look up model {model!r}: {ex}")
+    return model
+
+
+def preset_model_key(base_model):
+    """The Gateway model a Pipe model id names (`openclaw_gateway.<provider/model>`), or None for the agent's
+    default model (`openclaw_gateway.default`) and ids that are not the Pipe's."""
+    base = str(base_model or "")
+    if MODEL_ID_SEPARATOR not in base:
+        return None
+    preset = base.split(MODEL_ID_SEPARATOR, 1)[1]
+    return None if not preset or preset == DEFAULT_PRESET else preset
 
 
 def prefs_key(function_id):
@@ -1750,14 +1762,11 @@ async def thinking_default_of(user, function_id):
 
 
 def normalize_thinking_level(value):
-    """A level as typed (Advanced Params is free text) or picked: lowercased,
-    an alias sent as its level, None for empty or UNSET."""
+    """A level as typed (Advanced Params is free text) or picked: trimmed and lowercased, as the Gateway's ids
+    are; None for empty or UNSET. No alias: the id is sent as it is."""
     level = str(value or "").strip().lower()
-    level = LEVEL_SENT_AS.get(level, level)
     return None if not level or level == UNSET else level
 
-# Used until the Pipe writes a ladder cache. Every known provider has these.
-FALLBACK_LEVELS = ["off", "minimal", "low", "medium", "high"]
 
 LADDER_CACHE_NAME = "thinking-ladders.json"
 
@@ -1773,7 +1782,7 @@ _REJECT_TAIL = ". Use one of: "
 
 
 def parse_thinking_rejection(text):
-    """Parse the Gateway's level rejection into the model's real ladder.
+    """Parse the Gateway's level rejection into the model's real ladder, in the order it lists them.
 
     `sessions.describe` builds its ladder without the model catalog, so it
     over-reports levels; only the send path's rejection is accurate.
@@ -1807,42 +1816,27 @@ def parse_thinking_rejection(text):
     for token in listed.split(","):
         name = token.strip().lower()
         name = LEVEL_LABEL_ALIASES.get(name, name)
-        if name in LEVEL_RANKS and name not in levels:
+        if name and not any(ch.isspace() for ch in name) and name not in levels:
             levels.append(name)
-    levels.sort(key=lambda lv: LEVEL_RANKS[lv])
     return {"level": level, "model": model, "levels": levels}
 
 
-def clamp_to_ladder(level, ladder):
-    """Fit a level to a model's ladder. Returns (level, note to show or None).
+def fit_to_ladder(level, ladder):
+    """The level to send for a model's ladder: (level or None, note to show or None).
 
-    Clamps down to the nearest supported rank, else to the lowest one.
+    A level the ladder offers is sent as it is. With no ladder known the level goes out and the Gateway
+    validates it (a rejection retries once without it). A level the ladder does not offer is not sent and
+    not replaced by another: the model's own level applies, and the note says so.
     """
     if not level or level == UNSET:
         return None, None
-    if not ladder:
-        # Unknown ladder: let the Gateway rule rather than drop the user's pick.
+    if ladder is None:
         return level, None
     if level in ladder:
         return level, None
-
-    want = LEVEL_RANKS.get(level)
-    if want is None:
-        return None, f"Unknown thinking level {level!r}, ignoring it."
-
-    ranked_ladder = [lv for lv in ladder if lv in LEVEL_RANKS]
-    if not ranked_ladder:
-        return None, "This model reported no recognized thinking levels; ignoring the selection."
-
-    at_or_below = [lv for lv in ranked_ladder if LEVEL_RANKS[lv] <= want]
-    if at_or_below:
-        best = max(at_or_below, key=lambda lv: LEVEL_RANKS[lv])
-    else:
-        best = min(ranked_ladder, key=lambda lv: LEVEL_RANKS[lv])
-    return best, (
-        f"This model does not support thinking level {level!r}, "
-        f"using {best!r} instead."
-    )
+    offered = ", ".join(ladder) if ladder else "none"
+    return None, (f"This model does not offer thinking level {level!r} (it offers: {offered}), "
+                  f"so it uses its own level for this message.")
 
 
 # --- gateway ---------------------------------------------------------------
@@ -2170,20 +2164,37 @@ def _session_thinking_ladder(desc: dict) -> list | None:
     """Thinking levels the session's CURRENT model supports, from a
     `sessions.describe` response.
 
-    `thinkingLevels` ids are authoritative. `thinkingOptions` holds display
-    labels, which break clamping (ELI-85); it is only a fallback. None means
-    "unknown, pass through", unlike [] ("supports nothing").
+    Only the `thinkingLevels` ids count (ELI-652): `thinkingOptions` holds
+    display labels, which are not ids. None means "unknown, pass through";
+    [] means the model offers none.
     """
-    row = (desc or {}).get("session") or {}
-    levels = row.get("thinkingLevels")
-    if isinstance(levels, list) and levels:
-        out = [str(lv.get("id")) for lv in levels
-               if isinstance(lv, dict) and lv.get("id")]
-        if out:
-            return out
-    opts = row.get("thinkingOptions")
-    if isinstance(opts, list) and opts:
-        return [str(x).strip().lower() for x in opts]
+    return _thinking_level_ids((desc or {}).get("session") or {})
+
+
+def _thinking_level_ids(row) -> list | None:
+    """The `thinkingLevels` ids a Gateway row (models.list or sessions.describe) advertises, in its order;
+    None when the row has no such field. Each entry is `{id, label}` or a bare id."""
+    levels = (row or {}).get("thinkingLevels")
+    if not isinstance(levels, list):
+        return None
+    out = []
+    for lv in levels:
+        level_id = lv.get("id") if isinstance(lv, dict) else lv
+        if isinstance(level_id, str) and level_id and level_id not in out:
+            out.append(level_id)
+    return out
+
+
+def _catalog_row(models, model_key):
+    """The `models.list` row for `model_key` (`provider/model`, a legacy `claude-cli/` ref read as
+    `anthropic/`), or None."""
+    want = _standard_model_key(model_key)
+    for row in models or []:
+        if not isinstance(row, dict):
+            continue
+        provider, model_id = str(row.get("provider") or ""), str(row.get("id") or "")
+        if model_id and want in (f"{provider}/{model_id}", model_id):
+            return row
     return None
 
 
@@ -2208,15 +2219,9 @@ def _read_ladder_cache(state_dir: str = "") -> dict:
     return cache if isinstance(cache, dict) else {}
 
 
-def _thinking_default_levels(state_dir: str = "") -> list:
-    """The `thinking_default` dropdown: UNSET, then every level the Gateway's
-    models offer (the ladder cache's union, by rank), less those sent as
-    another. Each send still clamps to its own model's ladder."""
-    cached = _read_ladder_cache(state_dir).get("levels")
-    levels = [lv for lv in cached if lv in LEVEL_RANKS] if isinstance(cached, list) else []
-    levels = {lv for lv in levels or FALLBACK_LEVELS if lv not in LEVEL_SENT_AS}
-    return [UNSET] + sorted(levels, key=lambda lv: (LEVEL_RANKS[lv], lv))
-
+# Where a cached ladder came from: a Gateway rejection (authoritative) or a describe (weak).
+LADDER_SOURCE_GATEWAY = "gateway"
+LADDER_SOURCE_DESCRIBE = "describe"
 
 # Guards the ladder cache's read-merge-write: Pipe and Status Action threads
 # in one OWUI process would otherwise drop each other's updates.
@@ -2225,23 +2230,20 @@ _LADDER_CACHE_LOCK = threading.Lock()
 
 def _record_thinking_ladder(levels, model_key=None, authoritative=False,
                              state_dir: str = "") -> bool:
-    """Fold a ladder into the cache, as a union and per model.
+    """Fold one model's ladder into the cache, as the Gateway listed it.
 
-    `levels` (union) feeds the `thinking_default` dropdown, which OWUI cannot
-    vary per model. `models[key]` is what sends clamp against. An
-    `authoritative` ladder (stated in a Gateway rejection) is never
-    overwritten by a describe-observed one, which can be the generic profile.
-    Best-effort; returns False only when the write failed.
+    `models[key]` is what sends fit against (ELI-652: per model only, no union
+    over models). An `authoritative` ladder (stated in a Gateway rejection) is
+    never overwritten by a describe-observed one, which can be the generic
+    profile. Best-effort; returns False only when the write failed.
     """
-    known = [lv for lv in (levels or []) if lv in LEVEL_RANKS]
+    if levels is None:
+        return True
+    known = [lv for lv in levels if isinstance(lv, str) and lv]
     path = _ladder_cache_path(state_dir)
 
     with _LADDER_CACHE_LOCK:
         current = _read_ladder_cache(state_dir)
-
-        have = current.get("levels")
-        have = [x for x in have if x in LEVEL_RANKS] if isinstance(have, list) else []
-        merged = sorted(set(have) | set(known), key=lambda lv: (LEVEL_RANKS[lv], lv))
 
         models = current.get("models")
         models = dict(models) if isinstance(models, dict) else {}
@@ -2249,28 +2251,25 @@ def _record_thinking_ladder(levels, model_key=None, authoritative=False,
         if model_key:
             prior = models.get(model_key)
             prior = prior if isinstance(prior, dict) else {}
-            if prior.get("source") == "gateway" and not authoritative:
+            if prior.get("source") == LADDER_SOURCE_GATEWAY and not authoritative:
                 pass
             else:
                 entry = {
                     "levels": known,
-                    "source": "gateway" if authoritative else "describe",
+                    "source": LADDER_SOURCE_GATEWAY if authoritative else LADDER_SOURCE_DESCRIBE,
                     "updated": int(time.time()),
                 }
-                if (prior.get("levels") != entry["levels"]
+                # A repeated rejection is new evidence: its time moves on, so a catalog read in between does
+                # not outrank it (`_send_thinking_ladder`). A describe repeat changes nothing.
+                if (authoritative or prior.get("levels") != entry["levels"]
                         or prior.get("source") != entry["source"]):
                     models[model_key] = entry
                     model_changed = True
 
-        if merged == have and not model_changed:
+        if not model_changed:
             return True
-        payload = {"levels": merged, "updated": int(time.time())}
-        if models:
-            payload["models"] = models
-        if not _write_json_file(path, payload):
+        if not _write_json_file(path, {"models": models, "updated": int(time.time())}):
             return False
-    if merged != have:
-        pipe_log(f"thinking ladder cache updated: {merged}")
     if model_changed:
         pipe_log(
             f"thinking ladder for {model_key}: {known} "
@@ -2279,21 +2278,54 @@ def _record_thinking_ladder(levels, model_key=None, authoritative=False,
     return True
 
 
-def _read_model_thinking_ladder(model_key, state_dir: str = ""):
-    """The exact ladder for one model, or None if unknown (empty counts as unknown)."""
+def _model_thinking_entry(model_key, state_dir: str = ""):
+    """The ladder cache's entry for one model as (levels, source, updated), or None when it has none.
+    [] is a known ladder offering nothing."""
     if not model_key:
         return None
     models = _read_ladder_cache(state_dir).get("models")
-    if not isinstance(models, dict):
+    entry = models.get(model_key) if isinstance(models, dict) else None
+    if not isinstance(entry, dict) or not isinstance(entry.get("levels"), list):
         return None
-    entry = models.get(model_key)
-    if not isinstance(entry, dict):
+    levels = [lv for lv in entry["levels"] if isinstance(lv, str) and lv]
+    return levels, entry.get("source"), entry.get("updated") or 0
+
+
+def _read_model_thinking_ladder(model_key, state_dir: str = ""):
+    """The cached ladder for one model, or None if unknown. [] is known: it offers nothing."""
+    entry = _model_thinking_entry(model_key, state_dir)
+    return entry[0] if entry else None
+
+
+def _catalog_thinking_ladder(model_key, state_dir: str = ""):
+    """The model's `thinkingLevels` as `pipes()` last cached the Gateway's catalog, with the cache's time:
+    (levels, cachedAt), or None when the catalog has no row or no such field for it."""
+    if not model_key:
         return None
-    levels = entry.get("levels")
-    if not isinstance(levels, list):
+    cache = _read_json_file(os.path.join(_state_dir(state_dir), MODELS_CACHE_NAME))
+    if not isinstance(cache, dict):
         return None
-    known = [lv for lv in levels if lv in LEVEL_RANKS]
-    return known or None
+    key = _standard_model_key(model_key)
+    for row in cache.get("models") or []:
+        if isinstance(row, dict) and row.get("key") == key and isinstance(row.get("thinkingLevels"), list):
+            return list(row["thinkingLevels"]), cache.get("cachedAt") or 0
+    return None
+
+
+def _send_thinking_ladder(model_keys, session_ladder, state_dir: str = ""):
+    """The ladder a send fits against (ELI-652). A ladder the Gateway stated in a rejection wins only while it
+    is newer than the catalog's; else the catalog (`models.list`, which knows the model) wins; then a
+    describe-observed one; then this session's describe. None: unknown, the Gateway validates."""
+    keys = [k for k in model_keys if k]
+    cached = next((e for e in (_model_thinking_entry(k, state_dir) for k in keys) if e), None)
+    catalog = next((c for c in (_catalog_thinking_ladder(k, state_dir) for k in keys) if c), None)
+    if cached and cached[1] == LADDER_SOURCE_GATEWAY and (catalog is None or cached[2] >= catalog[1]):
+        return cached[0]
+    if catalog is not None:
+        return catalog[0]
+    if cached:
+        return cached[0]
+    return session_ladder
 
 
 # claude-cli sends thinking `off` as MAX_THINKING_TOKENS=0 (OpenClaw
@@ -9684,18 +9716,39 @@ _THINKING_FILL_JS_TEMPLATE = r"""
   select.id = 'openclaw-thinking-default';
   select.className = 'w-full text-sm rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 '
     + 'dark:border-gray-700 px-2 py-1.5 mb-1';
-  (DATA.levels || []).forEach(function(level) {
+  // ELI-652: the levels are the ones the Gateway offers for this chat's model, as its ids; DATA.unset sends no
+  // level (the model's own). A saved level the model does not offer is kept and shown as such, never converted.
+  const modelName = DATA.model || 'this chat\'s model';
+  const addOption = function(level, text, disabled) {
     const option = document.createElement('option');
     option.value = level;
-    option.textContent = level;
+    option.textContent = text;
+    option.disabled = !!disabled;
     select.appendChild(option);
+  };
+  (DATA.levels || []).forEach(function(level) {
+    addOption(level, level === DATA.unset ? 'Model default (inherit)' : level, false);
   });
+  // Only an advertised or empty ladder says what the model does not offer; otherwise it is not known.
+  const known = DATA.state === 'advertised' || DATA.state === 'empty';
+  if (DATA.unsupported) {
+    addOption(DATA.current, DATA.current + (known ? ' (not offered by ' + modelName + ')' : ' (saved, not checked)'), true);
+  }
   select.value = DATA.current;
   // What is stored: the level this dialog loaded, then the last one a save went through for. A failed save puts
   // the list back to it, not to the level the dialog opened with.
   let saved = DATA.current;
+  const source = {
+    advertised: 'The levels are the ones the Gateway offers for ' + modelName + '.',
+    empty: 'The Gateway offers no thinking levels for ' + modelName + '.',
+    unknown: 'The Gateway lists no thinking levels for ' + modelName + '.',
+    unavailable: 'Could not read the thinking levels from the Gateway; only Model default can be saved now.',
+  }[DATA.state] || '';
+  const kept = !DATA.unsupported ? ''
+    : known ? ' Your saved level ' + DATA.current + ' is kept, but ' + modelName + ' does not offer it, so it uses its own level.'
+      : ' Your saved level ' + DATA.current + ' is kept; the Gateway decides at send time.';
   const note = S.noteEl('Your default for chats that set no level in Advanced Params (Reasoning Effort). '
-    + DATA.unset + ' keeps the model\'s own level; a level a model does not support is clamped down.');
+    + 'Model default sends no level, so the model uses its own. ' + source + kept);
   select.onchange = function() {
     const level = select.value;
     select.disabled = true;
@@ -9705,7 +9758,7 @@ _THINKING_FILL_JS_TEMPLATE = r"""
       .then(function(r) {
         if (!r || r.status !== 'ok') throw new Error((r && r.detail) || 'not saved');
         saved = level;
-        note.textContent = 'Saved: ' + level + '.';
+        note.textContent = 'Saved: ' + (level === DATA.unset ? 'Model default' : level) + '.';
       })
       .catch(function(err) {
         note.textContent = 'Could not save: ' + err.message;
@@ -10480,6 +10533,26 @@ async def _changed_or_ended(changed: asyncio.Event, dialog: dict, superseded: as
     return changed.is_set() and not dialog["closed"].is_set() and not superseded.is_set()
 
 
+def _shared_describe_future() -> asyncio.Future:
+    """The open's sessions.describe, for the Thinking section. A chat on its own model never awaits it, so a
+    failure is marked seen as soon as it settles (no "exception was never retrieved")."""
+    future = asyncio.get_running_loop().create_future()
+    future.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return future
+
+
+def _relay_outcome(source: asyncio.Future, target: asyncio.Future) -> None:
+    """Copy a finished future's outcome (result, exception or cancel) to another, unless it is already set."""
+    if target.done():
+        return
+    if source.cancelled():
+        target.cancel()
+    elif source.exception() is not None:
+        target.set_exception(source.exception())
+    else:
+        target.set_result(source.result())
+
+
 def _render_thinking_fill_js(data: dict) -> str:
     return _THINKING_FILL_JS_TEMPLATE.replace("__OPENCLAW_STATUS_DATA__", _json_for_js({"unset": UNSET, **data}))
 
@@ -10656,6 +10729,15 @@ async def _cut_spawn_tasks(conn, previews_resp, texts) -> dict:
 _SCHEDULED_ROWS_MODE = "scheduled-rows"
 # The Thinking level section's save (`_save_thinking_default`).
 THINKING_DEFAULT_MODE = "thinking-default"
+# The Thinking section's Gateway reads (ELI-652): how long each may take, and the models.list view that keeps
+# the current model's row with its metadata.
+_THINKING_READ_TIMEOUT_S = 5
+_THINKING_CATALOG_VIEW = "configured"
+# Where the Thinking section's levels came from (`_gateway_thinking`).
+THINKING_ADVERTISED = "advertised"
+THINKING_EMPTY = "empty"
+THINKING_UNLISTED = "unknown"
+THINKING_UNAVAILABLE = "unavailable"
 # A page of `cron.list`: the Gateway's largest `limit`.
 _CRON_PAGE_LIMIT = 200
 # A job's message as its row shows it: the first line, at most this long.
@@ -11506,15 +11588,58 @@ class Action:
             return {"status": "error", "detail": "no such chat"}
         return _composer_chat_info(chat)
 
+    async def _gateway_thinking(self, body: dict, __user__, describe=None) -> dict:
+        """The chat's effective model and the thinking levels the Gateway advertises for it (ELI-652):
+        `{"model", "levels", "state"}`. The model is the chat's own Pipe model, else the session's current one
+        (sessions.describe); its levels are that model's `models.list` `thinkingLevels` ids, in the Gateway's
+        order. `state`: THINKING_ADVERTISED, THINKING_EMPTY (the model offers none), THINKING_UNLISTED (the
+        row has no such field, or the model is not known) or THINKING_UNAVAILABLE (the Gateway did not answer).
+        `describe`: an awaitable of the dialog's own sessions.describe, so an open asks for it once.
+        Read only: nothing is written."""
+        user_id = (__user__ or {}).get("id")
+        chat_id = body.get("chat_id")
+        model_key = preset_model_key(await resolve_base_model(body.get("model")))
+        try:
+            conn, _source = await _get_action_connection(lambda: self.valves)
+            session_key = (_owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
+                           if user_id and isinstance(chat_id, str) and chat_id else None)
+            if model_key is None and session_key:
+                try:
+                    desc = await (describe if describe is not None else conn.send_request(
+                        "sessions.describe", {"key": session_key}, timeout=_THINKING_READ_TIMEOUT_S))
+                    model_key = _session_model_key((desc or {}).get("session"))
+                except Exception as ex:
+                    pipe_log(f"[status-action] thinking: no session model: {ex}")
+            params = {"view": _THINKING_CATALOG_VIEW}
+            if session_key:
+                params = {"sessionKey": session_key, **params}
+            catalog = await conn.send_request("models.list", params, timeout=_THINKING_READ_TIMEOUT_S)
+        except Exception as ex:
+            pipe_log(f"[status-action] thinking: could not read the Gateway's levels: {ex}")
+            return {"model": model_key, "levels": [], "state": THINKING_UNAVAILABLE}
+        row = _catalog_row((catalog or {}).get("models"), model_key) if model_key else None
+        levels = _thinking_level_ids(row)
+        if levels is None:
+            return {"model": model_key, "levels": [], "state": THINKING_UNLISTED}
+        return {"model": model_key, "levels": levels, "state": THINKING_ADVERTISED if levels else THINKING_EMPTY}
+
     async def _save_thinking_default(self, body: dict, __user__):
-        """The dialog's Thinking level: a known level, saved in the user's own settings (thinking.py)."""
+        """The dialog's Thinking level, saved in the user's own settings (thinking.py): UNSET (inherit), or a
+        level the Gateway advertises for the chat's model right now, read again for this save."""
         level = body.get("level")
-        levels = _thinking_default_levels(self.valves.STATE_DIR)
-        if not isinstance(level, str) or level not in levels:
+        if not isinstance(level, str) or not level:
             return {"status": "error", "detail": "not a thinking level"}
         user_id = (__user__ or {}).get("id")
         if not user_id:
             return {"status": "error", "detail": "no user"}
+        if level != UNSET:
+            offered = await self._gateway_thinking(body, __user__)
+            if offered["state"] == THINKING_UNAVAILABLE:
+                return {"status": "error",
+                        "detail": "could not read this model's thinking levels from the Gateway, try again"}
+            if level not in offered["levels"]:
+                return {"status": "error", "detail": f"{offered['model'] or 'this model'} does not offer "
+                                                     f"thinking level {level!r}"}
         try:
             await write_prefs(user_id, await resolve_function_id(body.get("model")), {THINKING_PREF: level})
         except Exception as ex:
@@ -11522,16 +11647,16 @@ class Action:
             return {"status": "error", "detail": "could not save it, try again"}
         return {"status": "ok", "level": level}
 
-    async def _fill_thinking(self, body: dict, __user__, emit) -> None:
-        """The Thinking level section: the levels and the user's current one. Open WebUI only, so it
-        fills even with no Gateway."""
+    async def _fill_thinking(self, body: dict, __user__, emit, describe=None) -> None:
+        """The Thinking level section: inherit, then the levels the Gateway advertises for the chat's model,
+        and the user's saved one, marked when the model does not offer it (it is kept, never converted)."""
         try:
             fid = await resolve_function_id(body.get("model"))
             current = await thinking_default_of(__user__ or {}, fid)
-            levels = _thinking_default_levels(self.valves.STATE_DIR)
-            if current not in levels:
-                levels = levels + [current]
-            await emit(_render_thinking_fill_js({"levels": levels, "current": current}))
+            offered = await self._gateway_thinking(body, __user__, describe)
+            levels = [UNSET] + offered["levels"]
+            await emit(_render_thinking_fill_js({
+                **offered, "levels": levels, "current": current, "unsupported": current not in levels}))
         except Exception as ex:
             pipe_log(f"[status-action] thinking level failed: {ex}")
             await emit(_render_section_error_js("thinking", f"Could not read your thinking level: {ex}"))
@@ -11584,7 +11709,9 @@ class Action:
                 _RESET_SECTIONS_JS.replace("__OPENCLAW_DIALOG_ID__", _json_for_js(dialog_id)),
                 body.get("dialogId")))
 
-        thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit))
+        # The Thinking section names the session's model from this open's own describe, once it is asked for.
+        describe_shared = _shared_describe_future()
+        thinking_ready = asyncio.ensure_future(self._fill_thinking(body, __user__, emit, describe_shared))
 
         # Open WebUI only, so this section fills even with no Gateway.
         chat_task = asyncio.ensure_future(_load_owui_recent(chat_id, user_id))
@@ -11602,8 +11729,13 @@ class Action:
 
         try:
             conn, source = await _get_action_connection(lambda: self.valves)
+        except asyncio.CancelledError:
+            # The open was cancelled before its describe was asked for: the Thinking section must not wait on it.
+            describe_shared.cancel()
+            raise
         except Exception as ex:
             pipe_log(f"[status-action] connect failed: {ex}")
+            describe_shared.set_exception(ex)
             for section in _GATEWAY_SECTIONS:
                 await emit(_render_section_error_js(section, f"Could not connect: {ex}"))
             await asyncio.gather(agents_ready, thinking_ready, return_exceptions=True)
@@ -11617,6 +11749,7 @@ class Action:
         # Every source at once; each section awaits only its own.
         desc_task = asyncio.ensure_future(
             conn.send_request("sessions.describe", dict(key=session_key), timeout=5))
+        desc_task.add_done_callback(lambda task: _relay_outcome(task, describe_shared))
         usage_task = asyncio.ensure_future(conn.send_request("usage.status", {}, timeout=5))
         # `spawnedBy` gives current children (ELI-152), the child index the
         # rest. With each child's last message, as refills read it: the

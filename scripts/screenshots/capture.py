@@ -1966,10 +1966,12 @@ class Scenes:
         finally:
             pipe_valves(self.token, **old)
 
-    def thinking_level(self, page: Page) -> None:
+    def thinking_level(self, page: Page, name: str = "thinking-level") -> None:
         """The thinking level: the Status dialog's Thinking level section, the user's own default with its
-        choices (ELI-442). A <select>'s native popup is not in a headless screenshot, so the same element
-        is drawn as a list (size = its option count)."""
+        choices (ELI-442), the levels the Gateway offers for the chat's model (ELI-652). A <select>'s native
+        popup is not in a headless screenshot, so the same element is drawn as a list (size = its option
+        count). `thinking-level` is the phone shot the docs show; `thinking-level-desktop` the same at 1280
+        px, for review only."""
         page.goto(f"{BASE}/c/{self.hero_chat}")
         page.wait_for_selector("#chat-input")
         page.locator('button[aria-label="OpenClaw status"]').last.click()
@@ -1978,7 +1980,7 @@ class Scenes:
         sel = page.locator(f"{STATUS_ROOT} #openclaw-thinking-default")
         print("  levels: " + json.dumps(sel.evaluate("s => [...s.options].map(o => o.value)")), flush=True)
         sel.evaluate("s => { s.size = s.options.length; }")
-        self.s.shot(page, "thinking-level", selector="#openclaw-status-section-thinking")
+        self.s.shot(page, name, selector="#openclaw-status-section-thinking")
         page.keyboard.press("Escape")
 
     def admin_valves(self, page: Page) -> None:
@@ -2048,7 +2050,7 @@ def main(argv=None) -> int:
             page = signed_in_page(browser, token, PHONE)
             shooter.run("hero-tool-cards", scenes.hero, page,
                         needed_by=("tool-card-expanded", "composer-status", "thinking-level",
-                                   "compact-before", "toolbar-button"))
+                                   "thinking-level-desktop", "compact-before", "toolbar-button"))
             if scenes.hero_chat:
                 shooter.run("tool-card-expanded", scenes.expanded, page)
                 shooter.run("composer-status", scenes.composer_status, page)
@@ -2114,6 +2116,8 @@ def main(argv=None) -> int:
             if scenes.hero_chat:
                 dpage = signed_in_page(browser, token, DESKTOP)
                 shooter.run("toolbar-button", scenes.toolbar, dpage)
+                shooter.run("thinking-level-desktop", scenes.thinking_level, signed_in_page(browser, token, DESKTOP),
+                            "thinking-level-desktop")
             cpage = signed_in_page(browser, token, DESKTOP)
             shooter.run("channel-thread", scenes.channel_thread, cpage)
             qpage = signed_in_page(browser, token, DESKTOP)

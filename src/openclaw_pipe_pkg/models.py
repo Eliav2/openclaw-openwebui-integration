@@ -37,7 +37,7 @@ def _provider_from_key(key: str) -> str:
 
 def _normalize_model_entry(raw: dict) -> dict:
     """Gateway `models.list` entry {id, name, provider, alias, agentRuntime, ...}
-    -> {key, name, tags, runtime}."""
+    -> {key, name, tags, runtime, thinkingLevels}."""
     provider = raw.get("provider", "")
     model_id = raw.get("id", "")
     key = f"{provider}/{model_id}" if provider and model_id else (model_id or provider)
@@ -49,6 +49,9 @@ def _normalize_model_entry(raw: dict) -> dict:
     runtime = (raw.get("agentRuntime") or {}).get("id")
     if runtime:
         entry["runtime"] = runtime   # the thinking clamp's source for a new chat
+    levels = _thinking_level_ids(raw)
+    if levels is not None:
+        entry["thinkingLevels"] = levels   # ELI-652: the catalog's ladder, which sends fit against
     return entry
 
 

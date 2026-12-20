@@ -34,7 +34,6 @@ def load(state_dir):
     return mod
 
 
-FALLBACK = ["default", "off", "minimal", "low", "medium", "high"]
 
 
 class _StateDirCase(unittest.TestCase):
@@ -57,45 +56,27 @@ class _StateDirCase(unittest.TestCase):
         return load(td.name)
 
 
-class DropdownTests(_StateDirCase):
-    """The thinking default's choices in the Status dialog: the levels the Gateway's
-    models offer, from the ladder cache the Pipe writes."""
+class LadderCacheTests(_StateDirCase):
+    """ELI-652: the cache holds each model's ladder as the Gateway listed it; no union over models."""
 
-    def _choices(self, mod):
-        return mod._thinking_default_levels(os.environ["OPENCLAW_BRIDGE_STATE_DIR"])
+    def test_a_ladder_is_kept_per_model_in_the_gateways_order(self):
+        self.assertTrue(self.mod._record_thinking_ladder(["low", "ultra", "medium"], model_key="x/y"))
+        self.assertEqual(self.mod._read_model_thinking_ladder("x/y"), ["low", "ultra", "medium"])
+        cache = json.loads((Path(os.environ["OPENCLAW_BRIDGE_STATE_DIR"]) / "thinking-ladders.json").read_text())
+        self.assertNotIn("levels", cache)
 
-    def test_falls_back_when_there_is_no_cache(self):
-        self.assertEqual(self._choices(self.mod), FALLBACK)
-
-    def test_the_cache_drives_the_list_ordered_by_rank_without_ultra(self):
-        mod = self._load(json.dumps({"levels": ["high", "off", "ultra", "max", "medium", "xhigh", "low",
-                                                "minimal"], "updated": 1786784049}))
-        self.assertEqual(self._choices(mod),
-                         ["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"])
-
-    def test_unknown_level_ids_in_the_cache_are_dropped(self):
-        self.assertEqual(self._choices(self._load(json.dumps({"levels": ["low", "bogus", "medium"]}))),
-                         ["default", "low", "medium"])
-
-    def test_a_corrupt_or_empty_cache_degrades_to_the_fallback(self):
-        self.assertEqual(self._choices(self._load("{ not json")), FALLBACK)
-        self.assertEqual(self._choices(self._load(json.dumps({"levels": []}))), FALLBACK)
-
-    def test_a_cache_that_is_not_an_object_degrades_to_the_fallback(self):
-        """CodeRabbit (#388): valid JSON of another shape must not break the Valves dialog."""
+    def test_a_cache_that_is_not_an_object_is_unknown_and_replaced_by_a_write(self):
+        """CodeRabbit (#388): valid JSON of another shape must not break a read."""
         for text in ('["low", "high"]', '"low"', "7", "true"):
             mod = self._load(text)
-            self.assertEqual(self._choices(mod), FALLBACK, text)
             self.assertIsNone(mod._read_model_thinking_ladder("anthropic/claude-opus-5-5"), text)
-            # A write replaces it with a valid cache.
             self.assertTrue(mod._record_thinking_ladder(["low"], model_key="anthropic/claude-opus-5-5"))
             self.assertEqual(mod._read_model_thinking_ladder("anthropic/claude-opus-5-5"), ["low"])
 
-    def test_levels_learned_after_load_are_listed(self):
-        """No re-save of the Pipe: the cache is read when the valves are shown."""
-        cache = Path(os.environ["OPENCLAW_BRIDGE_STATE_DIR"]) / "thinking-ladders.json"
-        cache.write_text(json.dumps({"levels": ["low", "high", "xhigh"]}))
-        self.assertEqual(self._choices(self.mod), ["default", "low", "high", "xhigh"])
+    def test_no_local_level_list_or_alias_is_left(self):
+        for name in ("LEVEL_RANKS", "LEVEL_SENT_AS", "FALLBACK_LEVELS", "_thinking_default_levels",
+                     "clamp_to_ladder"):
+            self.assertFalse(hasattr(self.mod, name), name)
 
 
 class NormalizeTests(_StateDirCase):
@@ -104,8 +85,8 @@ class NormalizeTests(_StateDirCase):
     def test_case_and_spaces_are_ignored(self):
         self.assertEqual(self.mod.normalize_thinking_level(" XHigh "), "xhigh")
 
-    def test_ultra_is_sent_as_max(self):
-        self.assertEqual(self.mod.normalize_thinking_level("Ultra"), "max")
+    def test_ultra_is_sent_as_ultra(self):
+        self.assertEqual(self.mod.normalize_thinking_level("Ultra"), "ultra")
 
     def test_empty_and_default_mean_no_level(self):
         for value in (None, "", "  ", "default", "Default"):
@@ -113,35 +94,25 @@ class NormalizeTests(_StateDirCase):
                 self.assertIsNone(self.mod.normalize_thinking_level(value))
 
 
-class ClampTests(_StateDirCase):
+class FitTests(_StateDirCase):
     LADDER = ["off", "minimal", "low", "medium", "high"]
 
-    def test_a_supported_level_passes_through(self):
-        c = self.mod.clamp_to_ladder
-        self.assertEqual(c("medium", self.LADDER), ("medium", None))
-        self.assertEqual(c("default", self.LADDER), (None, None))
-        self.assertEqual(c("", self.LADDER), (None, None))
-        self.assertEqual(c("minimal", self.LADDER)[0], "minimal", "clamping never goes up")
+    def test_an_offered_level_passes_through(self):
+        f = self.mod.fit_to_ladder
+        self.assertEqual(f("medium", self.LADDER), ("medium", None))
+        self.assertEqual(f("default", self.LADDER), (None, None))
+        self.assertEqual(f("", self.LADDER), (None, None))
+        self.assertEqual(f("ultra", ["low", "ultra"]), ("ultra", None))
 
-    def test_an_unsupported_level_clamps_down_and_says_so(self):
-        got, note = self.mod.clamp_to_ladder("max", self.LADDER)
-        self.assertEqual(got, "high")
-        self.assertIn("max", note)
-        self.assertIn("high", note)
-        got, note = self.mod.clamp_to_ladder("xhigh", ["off"])
-        self.assertEqual(got, "off")
-        self.assertTrue(note)
-
-    def test_a_ladder_with_nothing_at_or_below_yields_its_lowest(self):
-        self.assertEqual(self.mod.clamp_to_ladder("low", ["medium", "high"])[0], "medium")
+    def test_a_level_not_offered_is_not_sent_or_replaced_and_says_so(self):
+        for level, ladder in (("max", self.LADDER), ("xhigh", ["off"]), ("low", ["medium", "high"]),
+                              ("nonsense", self.LADDER), ("high", [])):
+            got, note = self.mod.fit_to_ladder(level, ladder)
+            self.assertIsNone(got, level)
+            self.assertIn(repr(level), note)
 
     def test_an_unknown_ladder_passes_the_request_through(self):
-        self.assertEqual(self.mod.clamp_to_ladder("high", None), ("high", None))
-
-    def test_an_unknown_level_is_dropped_not_guessed(self):
-        got, note = self.mod.clamp_to_ladder("nonsense", self.LADDER)
-        self.assertIsNone(got)
-        self.assertTrue(note)
+        self.assertEqual(self.mod.fit_to_ladder("high", None), ("high", None))
 
 
 class RejectionTests(_StateDirCase):
@@ -157,7 +128,7 @@ class RejectionTests(_StateDirCase):
         self.assertEqual(p('Thinking level "max" is not supported for anthropic/claude-sonnet-5.'
                            ' Use one of: off, on.')["levels"], ["off", "low"])
         self.assertEqual(p('Thinking level "ultra" is not supported for x/y.'
-                           ' Use one of: high, off, medium.')["levels"], ["off", "medium", "high"])
+                           ' Use one of: high, off, medium.')["levels"], ["high", "off", "medium"])
         self.assertEqual(p('Thinking level "max" is not supported for x/y.'
                            ' Use one of: Off, High.')["levels"], ["off", "high"])
         self.assertEqual(p('Thinking level "max" is not supported for x/y. Use one of: off, low.'
@@ -165,12 +136,11 @@ class RejectionTests(_StateDirCase):
         self.assertEqual(p('Thinking level "max" is not supported for x/y.'
                            ' Use one of: off, off.')["levels"], ["off"])
 
-    def test_an_all_unknown_ladder_is_still_a_rejection(self):
-        # It still says which model rejected which level: test for None.
+    def test_a_level_the_pipe_has_never_seen_is_kept_as_listed(self):
+        # ELI-652: the Gateway's ids, not a local list.
         parsed = self.mod.parse_thinking_rejection(
             'Thinking level "max" is not supported for x/y. Use one of: turbo.')
-        self.assertIsNotNone(parsed)
-        self.assertEqual(parsed["levels"], [])
+        self.assertEqual(parsed["levels"], ["turbo"])
 
     def test_not_a_rejection(self):
         for text in (
