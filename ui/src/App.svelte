@@ -62,7 +62,9 @@
     return () => clearInterval(clock);
   });
   function request(mode: string, opts: Record<string, unknown> = {}) {
-    return s.ask(mode, opts).catch((e) => s.fail(e));
+    return s.ask(mode, opts).catch((e) => {
+      if (!s.busy) s.message = String(e);
+    });
   }
   async function compact() {
     const dialog = s.identity.dialogId;
@@ -102,9 +104,10 @@
       saving = false;
     }
   }
-  function read(t: Task, earlier = false) {
-    if (t.childSessionKey)
-      void request("subagent-detail", {
+  async function read(earlier = false) {
+    const t = s.selected;
+    if (t?.childSessionKey)
+      await request("subagent-detail", {
         opened: true,
         first: !s.detail,
         taskId: t.childSessionKey,
@@ -116,7 +119,7 @@
     s.detail = undefined;
     s.selected = row.agent ?? row;
     more = false;
-    read(s.selected);
+    void read();
   }
   async function back() {
     s.selected = undefined;
@@ -124,20 +127,28 @@
     await tick();
     trigger?.focus({ preventScroll: true });
   }
+  // Each fill replaces this effect. Retry only if no fill took ownership.
+  function follow(delay: number, ask: () => Promise<unknown>) {
+    let stopped = false;
+    async function poll() {
+      await ask();
+      if (!stopped) timer = setTimeout(poll, delay);
+    }
+    let timer = setTimeout(poll, delay);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }
   $effect(() => {
     const child = s.selected;
     if (!child?.childSessionKey || !active(s.detail?.task ?? child)) return;
-    const timer = setTimeout(() => read(child), s.identity.subagentPollMs);
-    return () => clearTimeout(timer);
+    return follow(s.identity.subagentPollMs, () => read());
   });
   $effect(() => {
     const bg = s.sections.background;
-    if (!bg?.rows?.some(active)) return;
-    const timer = setTimeout(
-      () => void request("background-rows"),
-      s.identity.backgroundPollMs,
-    );
-    return () => clearTimeout(timer);
+    if (!bg?.errors?.length && !bg?.rows?.some(active)) return;
+    return follow(s.identity.backgroundPollMs, () => request("background-rows"));
   });
   $effect(() => {
     const revision = s.sections.scheduled?.revision;
@@ -366,7 +377,7 @@
             {task.error || s.detail?.error}
           </p>{/if}
         {#if task.result}<p>{task.result}</p>{/if}
-        {#if s.detail?.earlier}<button onclick={() => read(task, true)}>
+        {#if s.detail?.earlier}<button onclick={() => read(true)}>
             Show earlier steps
           </button>{/if}
         {#each s.detail?.items ?? [] as item}

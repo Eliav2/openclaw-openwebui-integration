@@ -33,8 +33,9 @@ The probe refuses the host network namespace. Each case signs in via the form
 in an empty Chromium context, navigates to the Pipe model and runs the repo's
 scripted E2E_SPAWN_LONG fixture to seed a disposable parent and child.
 No production model, account, chat, token injection or real task is involved.
-Status reads their real sandbox session data. No compact, cancel or other
-management operation is invoked.
+Status reads their real sandbox session data. After the visual cases the guest saves Thinking
+and sends a real Compact to the disposable session, after removing the
+browser-injected refusal and timeout routes. No cancellation is performed.
 
 The JSON records activation to visible dialog and to context text, in ms
 (one local sample per case, not a performance threshold). The checks require

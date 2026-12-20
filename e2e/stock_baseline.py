@@ -122,8 +122,58 @@ def mutation_checks(page, modal):
     expect(compact).to_be_enabled()
     expect(modal.locator("#openclaw-status-section-context")).to_contain_text("200k tokens")
     if result["status"] == "error":
-        expect(modal.get_by_role("alert").filter(has_text=result["detail"])).to_be_visible()
-    print("PASS sandbox Compact", result["status"], flush=True)
+        detail = result["detail"]
+        alert = "timed out" if detail == "timeout" else detail
+        expect(modal.get_by_role("alert").filter(has_text=alert)).to_be_visible()
+        print("PASS sandbox Compact error handling", flush=True)
+    else:
+        print("PASS sandbox Compact success", flush=True)
+
+
+def refill_checks(page):
+    endpoint = "**/api/chat/actions/openclaw_status_action"
+    calls = []
+
+    def no_fill(route):
+        body = route.request.post_data_json
+        if body.get("mode") in ("background-rows", "subagent-detail"):
+            calls.append(body)
+            route.fulfill(status=503, json={})
+        else:
+            route.continue_()
+
+    page.route(endpoint, no_fill)
+    try:
+        page.evaluate("""() => {
+          const s = window.__openclawStatus.session;
+          s.identity.backgroundPollMs = s.identity.subagentPollMs = 250;
+          s.busy = true;
+          s.fill('background', {rows:[{id:'a', title:'Running job', status:'running'}]});
+          s.fill('background', {rows:[], refill:true, errors:['Read failed']});
+          const childSessionKey = 'test-child';
+          const task = {id:'b', title:'Child', status:'running'};
+          s.show({...task, childSessionKey});
+          s.receive({task, childSessionKey, parent:{title:'Parent'}});
+          s.receive({task, childSessionKey, parent:null, earlier:{count:1, more:false}});
+        }""")
+        drawer = page.locator(DRAWER)
+        expect(drawer).to_contain_text("From Parent")
+        drawer.get_by_text("Show earlier steps").tap()
+        for _ in range(30):
+            if all(sum(c["mode"] == mode and not c.get("earlier") for c in calls) >= 2
+                   for mode in ("background-rows", "subagent-detail")):
+                break
+            page.wait_for_timeout(100)
+        else:
+            raise AssertionError("Missing no-fill retry")
+        assert any(c.get("earlier") and c["taskId"] == "test-child" for c in calls)
+        assert page.evaluate("""() => {
+          const s = window.__openclawStatus.session;
+          return s.busy && s.sections.background.rows[0].id === 'a';
+        }""")
+        print("PASS retained rows, parent, pagination, busy and no-fill retries", flush=True)
+    finally:
+        page.unroute(endpoint, no_fill)
 
 
 def recovery_checks(page, modal):
@@ -227,6 +277,7 @@ def identity_checks(browser):
                 if kind == "guest":
                     mutation_checks(page, modal)
                     recovery_checks(page, modal)
+                    refill_checks(page)
             finally:
                 page.context.close()
     finally:

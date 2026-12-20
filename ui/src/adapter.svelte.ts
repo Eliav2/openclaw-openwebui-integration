@@ -37,6 +37,7 @@ export type Task = {
 };
 type Source = { error?: string; source?: string; fetchedAt?: number };
 type Group = Source & {
+  refill?: boolean;
   errors?: string[];
   tasksAvailable?: boolean;
   tasks?: Task[];
@@ -79,7 +80,7 @@ export type Sections = {
 export type Detail = Source & {
   childSessionKey: string;
   task: Task;
-  parent?: { title: string; chatId?: string };
+  parent?: null | { title: string; chatId?: string };
   items?: {
     kind: string;
     name?: string;
@@ -109,6 +110,14 @@ export class Session {
     this.identity = identity;
   }
   fill<K extends keyof Sections>(key: K, data: Sections[K]) {
+    if (key === "background") {
+      const next = data as Group;
+      const previous = this.sections.background;
+      if (next.refill && next.errors?.length && previous?.rows) {
+        this.sections.background = { ...previous, errors: next.errors };
+        return;
+      }
+    }
     this.sections[key] = data;
     if (data.source) this.source = data.source;
     if (data.fetchedAt) this.fetched = data.fetchedAt;
@@ -124,7 +133,7 @@ export class Session {
   }
   receive(data: Detail) {
     if (data.childSessionKey === this.selected?.childSessionKey)
-      this.detail = data;
+      this.detail = { ...data, parent: data.parent ?? this.detail?.parent };
   }
   async ask(mode: string, extra: Record<string, unknown> = {}) {
     const closing = mode === "status-closed";
