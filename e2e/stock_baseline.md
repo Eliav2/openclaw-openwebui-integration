@@ -35,7 +35,9 @@ scripted E2E_SPAWN_LONG fixture to seed a disposable parent and child.
 No production model, account, chat, token injection or real task is involved.
 Status reads their real sandbox session data. After the visual cases the guest saves Thinking
 and sends a real Compact to the disposable session, after removing the
-browser-injected refusal and timeout routes. No cancellation is performed.
+browser-injected refusal and timeout routes. It also checks refusal during
+a slow turn and timeout with the disposable Action deadline set to zero
+(restored in finally). No cancellation is performed.
 
 The JSON records activation to visible dialog and to context text, in ms
 (one local sample per case, not a performance threshold). The checks require

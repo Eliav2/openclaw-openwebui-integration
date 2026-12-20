@@ -65,6 +65,21 @@ not real Gateway outages. Run the visual matrix first: stock overlays have
 covered the expanded handle in runs after account setup. The test requires
 an actual hit and never bypasses the overlay.
 
+The desktop light LTR case also opens from the message toolbar during a
+stock Copy toast, verifies focus while the toast is visible, then navigates
+home and back and checks the reopened chat identity. This does not establish
+mobile behavior under a persistent overlay or SPA navigation mid-open.
+
+The guest also presses Compact during a scripted slow turn (real server busy
+refusal). After that turn, the test sets only the disposable Action deadline
+to zero, sends another real Compact and verifies the server timeout and
+re-enabled control. The Action source is restored in finally. This exercises
+the deadline branch, not a 180-second outage. Synthetic mounted-session fills
+check scheduled stale text and replacement, command expansion across updates,
+parent retention, earlier-step request identity and failed-refill rows.
+Browser 503s exercise retries without fills and Compact busy isolation.
+Live schedule pushes, real child paging and deleted children remain unproven.
+
 No cutover until the following have independent parity evidence:
 
 - Owner and restricted users, cross-tab and stale events, old task markers,

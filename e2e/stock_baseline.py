@@ -130,6 +130,70 @@ def mutation_checks(page, modal):
         print("PASS sandbox Compact success", flush=True)
 
 
+def server_checks(page, owner):
+    """Real Action requests. Only the disposable server's deadline changes."""
+    modal = page.locator(ROOT)
+    page.keyboard.press("Escape")
+    modal.wait_for(state="hidden")
+    capture.send(page, "E2E_SLOW:12 CompactProbe")
+    page.locator(".chat-assistant").filter(has_text="CompactProbe slow-1").first.wait_for()
+    page.locator(BUTTON).tap()
+    compact = modal.get_by_role("button", name="Compact", exact=True)
+
+    def check(detail, pattern):
+        with page.expect_response(lambda r: r.url.endswith("/openclaw_status_action")
+                                  and r.request.post_data_json.get("mode") == "compact") as response:
+            compact.tap()
+        result = response.value.json()
+        assert result == {"status": "error", "detail": detail}, result.get("status")
+        expect(modal.get_by_role("alert").filter(has_text=pattern)).to_be_visible()
+        expect(compact).to_be_enabled()
+
+    check("session busy", re.compile("in progress|session busy"))
+    print("PASS server busy refusal", flush=True)
+    page.locator(".chat-assistant").filter(has_text="slow-12").first.wait_for(timeout=30000)
+    page.locator("#stop-button").wait_for(state="hidden")
+    path = "/api/v1/functions/id/openclaw_status_action"
+    action = capture.api("GET", path, token=owner)
+    original = {k: action[k] for k in ("id", "name", "content", "meta")}
+    deadline = "_COMPACT_DEADLINE_S = 180"
+    assert original["content"].count(deadline) == 1
+    try:
+        capture.api("POST", path + "/update", {
+            **original, "content": original["content"].replace(deadline, "_COMPACT_DEADLINE_S = 0")
+        }, owner)
+        check("timeout", "timed out")
+        print("PASS server deadline (zero seconds)", flush=True)
+    finally:
+        capture.api("POST", path + "/update", original, owner)
+
+
+def group_checks(page):
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      s.fill('scheduled', {rows:[{id:'s', title:'Morning', state:'running', cadence:'Daily'}]});
+      s.fill('background', {rows:[{id:'c', title:'Build', status:'running', command:'echo QA'}]});
+    }""")
+    schedule = page.locator("#openclaw-status-section-scheduled")
+    expect(schedule).to_contain_text("Daily")
+    command = page.locator("#openclaw-status-section-background details")
+    command.locator("summary").tap()
+    expect(command.locator("pre")).to_be_visible()
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      s.stale = 'Schedule changed';
+      s.fill('background', {rows:[{id:'c', title:'Build', status:'running', command:'echo updated'}]});
+    }""")
+    expect(schedule).to_contain_text("Schedule changed")
+    expect(command.locator("pre")).to_be_visible()
+    expect(command.locator("pre")).to_have_text("echo updated")
+    page.evaluate("""() => window.__openclawStatus.session.fill('scheduled', {
+        rows:[{id:'s', title:'Evening', state:'running', cadence:'Weekly'}]})""")
+    expect(schedule).to_contain_text("Weekly")
+    expect(schedule).not_to_contain_text("Schedule changed")
+    print("PASS scheduled stale/refill and command expansion across refill", flush=True)
+
+
 def refill_checks(page):
     endpoint = "**/api/chat/actions/openclaw_status_action"
     calls = []
@@ -217,7 +281,7 @@ def recovery_checks(page, modal):
 
 
 def identity_checks(browser):
-    """Only called inside the disposable stock stack, before the visual matrix."""
+    """Only called inside the disposable stock stack, after the visual matrix."""
     from uuid import uuid4
 
     owner = capture.sign_in(os.environ["OWUI_EMAIL"], os.environ["OWUI_PASSWORD"])
@@ -277,6 +341,8 @@ def identity_checks(browser):
                 if kind == "guest":
                     mutation_checks(page, modal)
                     recovery_checks(page, modal)
+                    server_checks(page, owner)
+                    group_checks(page)
                     refill_checks(page)
             finally:
                 page.context.close()
@@ -457,6 +523,32 @@ def observe(browser, output, width, theme, rtl):
             modal.wait_for(state="hidden", timeout=4000)
             expect(button).to_be_focused()
             row["drag_closed"] = True
+        if label == "1366-light-ltr":
+            toolbar = page.locator('button[aria-label="OpenClaw Status"]').last
+            page.locator(".chat-assistant").last.hover()
+            ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+            page.locator('button[aria-label="Copy"]').last.click()
+            toast = page.locator("[data-sonner-toast]").last
+            expect(toast).to_be_visible()
+            toolbar.click()
+            modal.wait_for()
+            expect(toast).to_be_visible()
+            page.wait_for_function("root => document.querySelector(root)?.contains(document.activeElement)",
+                                   arg=ROOT, timeout=3000)
+            expect(toast).to_be_visible()
+            print("PASS stock Copy toast coexists with toolbar dialog", flush=True)
+            expect(context).to_contain_text("200k tokens")
+            assert page.evaluate("window.__openclawStatus.identity.chatId === location.pathname.split('/').pop()")
+            page.keyboard.press("Escape")
+            modal.wait_for(state="hidden")
+            page.goto(BASE + "/")
+            page.locator("#chat-input").wait_for()
+            expect(modal).to_have_count(0)
+            page.go_back()
+            button.click()
+            expect(context).to_contain_text("200k tokens")
+            assert page.evaluate("window.__openclawStatus.identity.chatId === location.pathname.split('/').pop()")
+            print("PASS toolbar and history navigation", flush=True)
         assert not errors, errors
         print(json.dumps(row))
         (output / f"{label}.json").write_text(json.dumps(row, indent=2))
