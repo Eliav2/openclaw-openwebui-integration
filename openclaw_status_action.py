@@ -9687,7 +9687,11 @@ _THINKING_FILL_JS_TEMPLATE = r"""
   (DATA.levels || []).forEach(function(level) {
     addOption(level, level === DATA.unset ? 'Model default (inherit)' : level, false);
   });
-  if (DATA.unsupported) addOption(DATA.current, DATA.current + ' (not offered by ' + modelName + ')', true);
+  // Only an advertised or empty ladder says what the model does not offer; otherwise it is not known.
+  const known = DATA.state === 'advertised' || DATA.state === 'empty';
+  if (DATA.unsupported) {
+    addOption(DATA.current, DATA.current + (known ? ' (not offered by ' + modelName + ')' : ' (saved, not checked)'), true);
+  }
   select.value = DATA.current;
   // What is stored: the level this dialog loaded, then the last one a save went through for. A failed save puts
   // the list back to it, not to the level the dialog opened with.
@@ -9698,9 +9702,9 @@ _THINKING_FILL_JS_TEMPLATE = r"""
     unknown: 'The Gateway lists no thinking levels for ' + modelName + '.',
     unavailable: 'Could not read the thinking levels from the Gateway; only Model default can be saved now.',
   }[DATA.state] || '';
-  const kept = DATA.unsupported
-    ? ' Your saved level ' + DATA.current + ' is kept, but ' + modelName + ' does not offer it, so it uses its own level.'
-    : '';
+  const kept = !DATA.unsupported ? ''
+    : known ? ' Your saved level ' + DATA.current + ' is kept, but ' + modelName + ' does not offer it, so it uses its own level.'
+      : ' Your saved level ' + DATA.current + ' is kept; the Gateway decides at send time.';
   const note = S.noteEl('Your default for chats that set no level in Advanced Params (Reasoning Effort). '
     + 'Model default sends no level, so the model uses its own. ' + source + kept);
   select.onchange = function() {

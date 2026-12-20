@@ -175,6 +175,19 @@ class ShowsTheGatewaysLadder(_Case):
         self.assertEqual(o.writes, [])
 
 
+class Renderer(unittest.TestCase):
+    """The section's text: "not offered" only when the Gateway's ladder says so."""
+
+    def test_unsupported_wording_follows_the_state(self):
+        known = action._render_thinking_fill_js({"levels": ["default", "off"], "current": "xhigh", "model": KIMI,
+                                                 "state": "advertised", "unsupported": True})
+        self.assertIn("not offered by", known)
+        for state in ("unknown", "unavailable"):
+            code = action._render_thinking_fill_js({"levels": ["default"], "current": "high", "model": None,
+                                                    "state": state, "unsupported": True})
+            self.assertIn("saved, not checked", code)
+
+
 class SavedValues(_Case):
     async def test_an_unsupported_saved_level_is_kept_and_marked_not_converted(self):
         o = self.owui(saved="xhigh")
