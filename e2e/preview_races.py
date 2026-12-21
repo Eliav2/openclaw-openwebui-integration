@@ -33,6 +33,27 @@ def check(page):
     toggle.click()
     assert page.evaluate("window.rowRequests") == 2
     checks["lost rows fill"] = page.get_by_text("Retry", exact=True).count() == 1
+    for order in ("fill-first", "save-first"):
+        page.evaluate("""order => {
+          const s = window.__openclawStatus.session;
+          s.reset(order);
+          window.refill = () => s.fill('thinking', {
+            levels:['default','high'], current:'default', unset:'default'
+          });
+          window.refill();
+          s.ask = () => new Promise(resolve => { window.finishSave = resolve; });
+        }""", order)
+        page.locator("select").select_option("high")
+        assert page.locator("#claw-thinking-note").inner_text() == "Saving..."
+        page.evaluate("""async order => {
+          window.__openclawStatus.session.reset(order + '-compact');
+          if (order === 'fill-first') window.refill();
+          window.finishSave({status:'ok'});
+          await new Promise(requestAnimationFrame);
+          if (order === 'save-first') window.refill();
+        }""", order)
+        checks["compact " + order] = (page.locator("select").input_value() == "high"
+                                       and page.locator("#claw-thinking-note").inner_text() == "Saved: high.")
     checks.update(page.evaluate("""() => {
       const s = window.__openclawStatus.session, childSessionKey = 'child';
       const task = {id:'a', title:'Child', status:'done', childSessionKey};

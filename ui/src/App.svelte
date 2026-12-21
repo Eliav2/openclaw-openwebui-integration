@@ -137,25 +137,23 @@
   }
   async function save(el: HTMLSelectElement) {
     const level = el.value;
-    const dialog = s.identity.dialogId;
     const original = thinking;
     savedFor = original;
     saving = true;
     try {
       const res = await s.ask("thinking-default", { level });
       if (res.status !== "ok") throw Error(res.detail || "Not saved");
-      if (dialog !== s.identity.dialogId) return;
+      // Compact rotates the dialog ID, not this session. A successful
+      // preference write also wins if the new catalog has not arrived yet.
       s.savedLevel = level;
+      saved =
+        "Saved: " + (level === original?.unset ? "Model default" : level) + ".";
       if (thinking) {
         savedFor = thinking;
         if (thinking.unsupported) thinking.retained = thinking.current;
         else if (original?.unsupported) thinking.retained = original.current;
         thinking.current = level;
         thinking.unsupported = !thinking.levels?.includes(level);
-        saved =
-          "Saved: " +
-          (level === thinking.unset ? "Model default" : level) +
-          ".";
       }
     } catch (e) {
       savedFor = thinking;
