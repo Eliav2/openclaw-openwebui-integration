@@ -1230,6 +1230,12 @@ class Pipe:
 
 _EXEC_TOOL = "exec"
 _EMBEDDED_RUNTIME = "openclaw"
+_EXEC_INTERRUPTION_FROM = (2026, 12, 7)
+
+
+def _interrupts_exec(conn):
+    version = getattr(conn, "gateway_version", None)
+    return not version or _version_at_least(version, _EXEC_INTERRUPTION_FROM)
 
 
 def _exec_busy(renderer):
@@ -1359,8 +1365,6 @@ class _PipeTurn:
                 or not hasattr(self.queue, "put_control") or not self.__event_emitter__
                 or not self.__user__ or self.__user__.get("id") != self.owui_origin_user_id):
             return
-        if getattr(getattr(self.pipe, "valves", None), "AUTO_SEND_WHILE_RUNNING", False):
-            return
         listeners = _install_queue_listener()
         if listeners is None:
             return
@@ -1385,7 +1389,10 @@ class _PipeTurn:
                 self.queue.put_control({"type": _QUEUE_NOTICE, "reply": key[-1]})
 
         listeners[key] = notify
-        notify(saved=False)  # one read after registration closes the save-before-subscribe gap
+        # In direct mode no catch-up read or pickup. Keep a passive listener
+        # for a real save if the administrator switches modes mid-reply.
+        if not getattr(getattr(self.pipe, "valves", None), "AUTO_SEND_WHILE_RUNNING", False):
+            notify(saved=False)  # close the save-before-subscribe gap
 
     def _unlisten_queue(self):
         if getattr(self, "queue_listener", None):
@@ -1423,7 +1430,7 @@ class _PipeTurn:
         # Embedded steering interrupts an outstanding exec wait. Keep its
         # result on the original card; CLI backends own their input boundary.
         renderer = getattr(self, "renderer", None)
-        if runtime == _EMBEDDED_RUNTIME and _exec_busy(renderer):
+        if runtime == _EMBEDDED_RUNTIME and _interrupts_exec(self.conn) and _exec_busy(renderer):
             return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
@@ -2493,6 +2500,21 @@ class _PipeTurn:
         return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
                     and self.conn.has_open_consumer(self.session_key, ids[0]))
 
+    def _busy_direct_exec(self):
+        return (getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME
+                and _interrupts_exec(self.conn)
+                and any(_running_exec(self.conn, self.session_key, rid)
+                        for rid in self.conn.live_runs(self.session_key)))
+
+    async def _before_direct_send(self):
+        # Permission resolution and startup retries can race a new tool.
+        if self.to_be_steered and self.session_runtime == _EMBEDDED_RUNTIME:
+            while True:
+                changed = self.conn.session_change_event(self.session_key)
+                if not self._busy_direct_exec():
+                    return
+                await changed.wait()
+
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""
         if gateway_below_minimum(self.conn.gateway_version):
@@ -2516,11 +2538,9 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
-                    if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME:
-                        runs = self.conn.live_runs(self.session_key)
-                        if any(_running_exec(self.conn, self.session_key, rid) for rid in runs):
-                            pipe_log("Direct steer: waiting for exec result")
-                            return True
+                    if self._busy_direct_exec():
+                        pipe_log("Direct steer: waiting for exec result")
+                        return True
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False
@@ -2598,7 +2618,8 @@ class _PipeTurn:
                 for resend in (False, True):
                     try:
                         send_resp = await _run_request(self.conn, RUN_SEND, send_params,
-                                                       timeout=30, started=send_started)
+                                                       timeout=30, started=send_started,
+                                                       before_send=self._before_direct_send)
                         break
                     except GatewayError as ex:
                         if resend or not is_unpublished_input(ex):

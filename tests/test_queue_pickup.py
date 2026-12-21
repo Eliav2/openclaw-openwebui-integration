@@ -114,6 +114,20 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(t._close_steering)
         self.addCleanup(t._clear_claim)
 
+    async def test_direct_listener_idle_until_saved_queue_enabled(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        t = self.t
+        t._unlisten_queue()
+        t.pipe = SimpleNamespace(valves=SimpleNamespace(AUTO_SEND_WHILE_RUNNING=True))
+        t.queue = Mock()
+        t._listen_queue()
+        t.queue.put_control.assert_not_called()
+        listeners, key = t.queue_listener
+        t.pipe.valves.AUTO_SEND_WHILE_RUNNING = False
+        listeners[key]()
+        t.queue.put_control.assert_called_once_with({"type": oc._QUEUE_NOTICE, "reply": "r"})
+
     async def test_explicit_pi_overrides_claude_model_prefix(self):
         t = self.t
         t.session_runtime = "pi"

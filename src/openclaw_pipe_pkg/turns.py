@@ -368,7 +368,8 @@ def _install_queue_listener():
         if settings and parent_id:
             from open_webui.models.chats import Chats
             parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
-            direct = settings.get(str(parent.get("model") or "").partition(".")[0])
+            model = await resolve_base_model(parent.get("model"))
+            direct = settings.get(str(model or "").partition(".")[0])
             if direct and direct():
                 return False
         saved = await orig(request, chat_id, user, user_message, parent_id)

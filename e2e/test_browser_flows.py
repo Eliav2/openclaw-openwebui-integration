@@ -1278,7 +1278,8 @@ def test_a_message_sent_while_a_tool_runs_leaves_the_first_reply_unstopped(page,
                 deferred = "Direct steer: waiting for exec result"
                 decision = _held_exec_event(chat, since, deferred, "Tool result: exec")
                 assert deferred in decision, decision
-            assert not cancels and not _replies(page)[0]["done"]
+            _wait(page, _reply_js(0, "!r.done"), "writer keeps original reply open")
+            assert not cancels
         finally:
             open(hold, "w").close()
 
