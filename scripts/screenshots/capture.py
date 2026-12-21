@@ -1731,8 +1731,12 @@ class Scenes:
         raise RuntimeError(f"stored replies of {chat_id} do not match the page: {last}")
 
     def sent_mid_run(self, page: Page) -> None:
-        """Show immediate steering, independent of the installed queue setting."""
-        self._capture_sent_mid_run(page)
+        """Show the optional saved queue."""
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=False)
+        try:
+            self._capture_sent_mid_run(page)
+        finally:
+            pipe_valves(self.token, **old)
 
     def _capture_sent_mid_run(self, page: Page) -> None:
         self._send_while_busy(page, "Cache rebuild")
@@ -1766,7 +1770,11 @@ class Scenes:
         wait behind it and go to the agent as one turn. The first two
         replies say their message went with the next; the last answers all
         three."""
-        self._capture_queued_together(page, name)
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=False)
+        try:
+            self._capture_queued_together(page, name)
+        finally:
+            pipe_valves(self.token, **old)
 
     def _capture_queued_together(self, page: Page, name: str) -> None:
         new_chat(page)
@@ -1820,11 +1828,15 @@ class Scenes:
 
     def send_now(self, page: Page) -> None:
         """Record the native arrow for an item waiting in WebUI's queue."""
-        self._send_while_busy(page, "Cache rebuild, send now")
-        page.locator('button[aria-label="Send now"]').first.click(timeout=30_000)
-        wait_js(page, f"() => {FIRST_ASSISTANT}.innerText.includes('Stopped')",
-                "the native cancel marked the original reply stopped", 30_000)
-        self.s.shot(page, "send-now")
+        old = pipe_valves(self.token, AUTO_SEND_WHILE_RUNNING=False)
+        try:
+            self._send_while_busy(page, "Cache rebuild, send now")
+            page.locator('button[aria-label="Send now"]').first.click(timeout=30_000)
+            wait_js(page, f"() => {FIRST_ASSISTANT}.innerText.includes('Stopped')",
+                    "the native cancel marked the original reply stopped", 30_000)
+            self.s.shot(page, "send-now")
+        finally:
+            pipe_valves(self.token, **old)
 
     def map_phone(self, page: Page) -> None:
         """The in-chat map on a phone (the screenshot plugin's `map`, a two-day walk in Lisbon that

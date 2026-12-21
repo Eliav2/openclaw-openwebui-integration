@@ -2054,6 +2054,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
 
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
+
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
     per-run queues and reconnects with backoff."""
@@ -3230,6 +3234,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -4970,7 +4977,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None, admit_once=None):
+                       started: "float | None" = None, admit_once=None, before_send=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -4990,11 +4997,11 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                                               else f"run-{uuid.uuid4().hex[:8]}",
                                               method=method, params=params)))
         return None
-    return await _send_when_prepared(target, method, params, timeout=timeout, started=started)
+    return await _send_when_prepared(target, method, params, timeout=timeout, started=started, before_send=before_send)
 
 
 async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float = 10,
-                              started: "float | None" = None):
+                              started: "float | None" = None, before_send=None):
     """`conn.send_request`, resent while the Gateway is still preparing the
     agent (up to STARTUP_REFUSAL_WAIT_S), or on any other retryable refusal
     (up to RETRYABLE_REFUSAL_WAIT_S): 2026.10.5 refuses sessions.patch that
@@ -5004,6 +5011,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
     told = set()
     while True:
         try:
+            if before_send is not None:
+                await before_send()
             return await conn.send_request(method, params, timeout=timeout)
         except GatewayError as ex:
             retry_ms, why = _startup_refusal_retry_ms(ex), "preparing"

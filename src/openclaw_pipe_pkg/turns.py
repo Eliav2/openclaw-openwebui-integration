@@ -329,8 +329,16 @@ def _owns_queue_wrapper(current, original):
     return bool(owner and owner == current.__globals__.get("__name__"))
 
 
+def _ensure_no_owui_hold(auto_send):
+    """Register this Function only, including after a hot reload."""
+    if _install_queue_listener() is not None:
+        hook = sys.modules["open_webui.utils.subagents"].queue_user_message
+        fid = _composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")
+        hook._oc_direct_settings[fid] = auto_send
+
+
 def _install_queue_listener():
-    """One post-commit notification per saved queue item. No network or DB work in the hook."""
+    """Dispatch by the saved parent model. Never wrap our own hook twice."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
@@ -350,12 +358,20 @@ def _install_queue_listener():
             delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
-    if owned and hasattr(current, "_oc_queue_listeners"):
+    if owned and hasattr(current, "_oc_direct_settings"):
         return current._oc_queue_listeners
-    listeners = {}
+    listeners = getattr(current, "_oc_queue_listeners", {}) if owned else {}
+    settings = {}
 
     @functools.wraps(orig)
     async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        if settings and parent_id:
+            from open_webui.models.chats import Chats
+            parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
+            model = await resolve_base_model(parent.get("model"))
+            direct = settings.get(str(model or "").partition(".")[0])
+            if direct and direct():
+                return False
         saved = await orig(request, chat_id, user, user_message, parent_id)
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
@@ -368,6 +384,7 @@ def _install_queue_listener():
                     pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
+    queue_user_message._oc_direct_settings = settings
     queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message

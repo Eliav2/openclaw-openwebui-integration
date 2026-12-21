@@ -2929,6 +2929,9 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
             if kind == "event":
                 if writer is not None:
                     await writer.feed(item)
+                    if (item and item.get("stream") == _EXEC_EVENT_STREAM
+                            and (item.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        conn._wake_session_waiters(sess)
                 if not (writer is not None and writer.run_id == run and _ends_on_own_final(run, item)):
                     continue
                 # 2026.10.5 pushes no settle for a Gateway-started run (ELI-215),

@@ -1013,8 +1013,16 @@ def _owns_queue_wrapper(current, original):
     return bool(owner and owner == current.__globals__.get("__name__"))
 
 
+def _ensure_no_owui_hold(auto_send):
+    """Register this Function only, including after a hot reload."""
+    if _install_queue_listener() is not None:
+        hook = sys.modules["open_webui.utils.subagents"].queue_user_message
+        fid = _composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")
+        hook._oc_direct_settings[fid] = auto_send
+
+
 def _install_queue_listener():
-    """One post-commit notification per saved queue item. No network or DB work in the hook."""
+    """Dispatch by the saved parent model. Never wrap our own hook twice."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
@@ -1034,12 +1042,20 @@ def _install_queue_listener():
             delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
-    if owned and hasattr(current, "_oc_queue_listeners"):
+    if owned and hasattr(current, "_oc_direct_settings"):
         return current._oc_queue_listeners
-    listeners = {}
+    listeners = getattr(current, "_oc_queue_listeners", {}) if owned else {}
+    settings = {}
 
     @functools.wraps(orig)
     async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        if settings and parent_id:
+            from open_webui.models.chats import Chats
+            parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
+            model = await resolve_base_model(parent.get("model"))
+            direct = settings.get(str(model or "").partition(".")[0])
+            if direct and direct():
+                return False
         saved = await orig(request, chat_id, user, user_message, parent_id)
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
@@ -1052,6 +1068,7 @@ def _install_queue_listener():
                     pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
+    queue_user_message._oc_direct_settings = settings
     queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
@@ -3891,6 +3908,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
 
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
+
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
     per-run queues and reconnects with backoff."""
@@ -5067,6 +5088,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -6807,7 +6831,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None, admit_once=None):
+                       started: "float | None" = None, admit_once=None, before_send=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -6827,11 +6851,11 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                                               else f"run-{uuid.uuid4().hex[:8]}",
                                               method=method, params=params)))
         return None
-    return await _send_when_prepared(target, method, params, timeout=timeout, started=started)
+    return await _send_when_prepared(target, method, params, timeout=timeout, started=started, before_send=before_send)
 
 
 async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float = 10,
-                              started: "float | None" = None):
+                              started: "float | None" = None, before_send=None):
     """`conn.send_request`, resent while the Gateway is still preparing the
     agent (up to STARTUP_REFUSAL_WAIT_S), or on any other retryable refusal
     (up to RETRYABLE_REFUSAL_WAIT_S): 2026.10.5 refuses sessions.patch that
@@ -6841,6 +6865,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
     told = set()
     while True:
         try:
+            if before_send is not None:
+                await before_send()
             return await conn.send_request(method, params, timeout=timeout)
         except GatewayError as ex:
             retry_ms, why = _startup_refusal_retry_ms(ex), "preparing"

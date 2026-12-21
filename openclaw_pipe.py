@@ -1019,8 +1019,16 @@ def _owns_queue_wrapper(current, original):
     return bool(owner and owner == current.__globals__.get("__name__"))
 
 
+def _ensure_no_owui_hold(auto_send):
+    """Register this Function only, including after a hot reload."""
+    if _install_queue_listener() is not None:
+        hook = sys.modules["open_webui.utils.subagents"].queue_user_message
+        fid = _composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")
+        hook._oc_direct_settings[fid] = auto_send
+
+
 def _install_queue_listener():
-    """One post-commit notification per saved queue item. No network or DB work in the hook."""
+    """Dispatch by the saved parent model. Never wrap our own hook twice."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
@@ -1040,12 +1048,20 @@ def _install_queue_listener():
             delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
-    if owned and hasattr(current, "_oc_queue_listeners"):
+    if owned and hasattr(current, "_oc_direct_settings"):
         return current._oc_queue_listeners
-    listeners = {}
+    listeners = getattr(current, "_oc_queue_listeners", {}) if owned else {}
+    settings = {}
 
     @functools.wraps(orig)
     async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        if settings and parent_id:
+            from open_webui.models.chats import Chats
+            parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
+            model = await resolve_base_model(parent.get("model"))
+            direct = settings.get(str(model or "").partition(".")[0])
+            if direct and direct():
+                return False
         saved = await orig(request, chat_id, user, user_message, parent_id)
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
@@ -1058,6 +1074,7 @@ def _install_queue_listener():
                     pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
+    queue_user_message._oc_direct_settings = settings
     queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
@@ -7566,6 +7583,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
 
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
+
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
     per-run queues and reconnects with backoff."""
@@ -8742,6 +8763,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -10482,7 +10506,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None, admit_once=None):
+                       started: "float | None" = None, admit_once=None, before_send=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -10502,11 +10526,11 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                                               else f"run-{uuid.uuid4().hex[:8]}",
                                               method=method, params=params)))
         return None
-    return await _send_when_prepared(target, method, params, timeout=timeout, started=started)
+    return await _send_when_prepared(target, method, params, timeout=timeout, started=started, before_send=before_send)
 
 
 async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float = 10,
-                              started: "float | None" = None):
+                              started: "float | None" = None, before_send=None):
     """`conn.send_request`, resent while the Gateway is still preparing the
     agent (up to STARTUP_REFUSAL_WAIT_S), or on any other retryable refusal
     (up to RETRYABLE_REFUSAL_WAIT_S): 2026.10.5 refuses sessions.patch that
@@ -10516,6 +10540,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
     told = set()
     while True:
         try:
+            if before_send is not None:
+                await before_send()
             return await conn.send_request(method, params, timeout=timeout)
         except GatewayError as ex:
             retry_ms, why = _startup_refusal_retry_ms(ex), "preparing"
@@ -14305,6 +14331,9 @@ async def _turn_pump_loop(conn: "_GatewayConnection", sess: str, run: str,
             if kind == "event":
                 if writer is not None:
                     await writer.feed(item)
+                    if (item and item.get("stream") == _EXEC_EVENT_STREAM
+                            and (item.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        conn._wake_session_waiters(sess)
                 if not (writer is not None and writer.run_id == run and _ends_on_own_final(run, item)):
                     continue
                 # 2026.10.5 pushes no settle for a Gateway-started run (ELI-215),
@@ -19579,6 +19608,8 @@ async def _current_load(pipe, request):
 
 _QUEUE_SOCKET_EVENT = "events:chat"
 _QUEUE_READ_EVENT = "last_read_at"
+_QUEUE_JOIN_EVENT = "join"
+_QUEUE_LEAVE_EVENT = "leave"
 _QUEUE_SOCKET_NAMESPACE = "/"
 
 
@@ -19615,9 +19646,13 @@ class _QueueVisibility:
         if entry and entry[0] == claim:
             self.entries[key] = (claim, entry[1], answer)
 
-    async def loaded(self, sid, chat):
-        candidates = {uid: entry for (uid, cid), entry in self.entries.items()
-                      if cid == chat and entry[2] and sid not in entry[1]}
+    def candidates(self, sid, chat):
+        return {uid: entry for (uid, cid), entry in self.entries.items()
+                if cid == chat and entry[2] and sid not in entry[1]}
+
+    async def loaded(self, sid, chat, candidates=None):
+        if candidates is None:
+            candidates = self.candidates(sid, chat)
         if not candidates:
             return
         session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid) or {}
@@ -19652,12 +19687,37 @@ def _queue_visibility(room, read):
     # Chat.svelte 0.14.0:3858 / 0.14.3:4017: after installing the
     # initial history and tick(), the visible page reports last_read_at.
     # A room join alone is too early: the pending GET can still win.
+    joining = {}
+
     @functools.wraps(original)
     async def chat_events(sid, data):
-        result = await original(sid, data)
+        chat = data.get("chat_id") if isinstance(data, dict) else None
+        if not isinstance(chat, str) or not isinstance(data.get("data"), dict):
+            return await original(sid, data)
+        event = data["data"].get("type")
+        key = sid, chat
+        # Socket handlers can overlap. A read received while OWUI authorizes
+        # the join must wait for membership. Never emit for a join alone.
+        pending = None
+        if event == _QUEUE_JOIN_EVENT:
+            pending = joining[key] = {}
+        elif event == _QUEUE_LEAVE_EVENT:
+            joining.pop(key, None)
         try:
-            if watch.entries and (data.get("data") or {}).get("type") == _QUEUE_READ_EVENT:
-                await watch.loaded(sid, data.get("chat_id"))
+            result = await original(sid, data)
+        finally:
+            if pending is not None and joining.get(key) is pending:
+                joining.pop(key)
+            else:
+                pending = None
+        try:
+            if watch.entries and event == _QUEUE_READ_EVENT:
+                if key in joining:
+                    joining[key].update(watch.candidates(sid, chat))
+                else:
+                    await watch.loaded(sid, chat)
+            elif result is True and pending:
+                await watch.loaded(sid, chat, pending)
         except Exception as ex:
             pipe_log(f"Queue visibility: {type(ex).__name__}")
         return result
@@ -20139,6 +20199,10 @@ class Pipe:
                 "Without a follow-up the run stops. Set to 0 to stop immediately. "
                 "Open WebUI's Stop and Send now cancel the running reply without waiting for this window."
         )
+        AUTO_SEND_WHILE_RUNNING: bool = Field(
+            default=True,
+            description="Send follow-ups directly to the Pipe while a reply runs. Turn off to use Open WebUI’s saved message queue."
+        )
         OWUI_BASE_URL: str = Field(
             default="http://127.0.0.1:8080",
             description="Open WebUI's own base URL, resolved by the Open WebUI "
@@ -20332,7 +20396,7 @@ class Pipe:
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)
-        _install_queue_listener()
+        _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
         _note_handover_reach()
         models, source = await _discover_models_with_source(self.valves)
 
@@ -20567,7 +20631,7 @@ class Pipe:
         """
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
-            _install_queue_listener()
+            _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
             current = await _current_load(self, __request__)
             if current is not None:
                 pipe_log("Turn admitted by a superseded load of this Function: the current "
@@ -20697,6 +20761,30 @@ class Pipe:
 
 _EXEC_TOOL = "exec"
 _EMBEDDED_RUNTIME = "openclaw"
+_EXEC_INTERRUPTION_FROM = (2026, 12, 7)
+
+
+def _interrupts_exec(conn):
+    version = getattr(conn, "gateway_version", None)
+    return not version or _version_at_least(version, _EXEC_INTERRUPTION_FROM)
+
+
+def _exec_busy(renderer):
+    if renderer:
+        args = getattr(renderer, "_active_tool_args", {})
+        for call, name in renderer._active_tool_names.items():
+            target = _deferred_call_view(name, args.get(call, "")) or (name, "")
+            if _bare_tool_name(target[0]) == _EXEC_TOOL:
+                return True
+    return False
+
+
+def _running_exec(conn, session, rid):
+    # Direct sends hand the original stream to its writer before admission.
+    pump = conn._turn_pumps.get((session, rid))
+    if pump:
+        return _exec_busy(pump.writer.renderer if pump.writer else (pump.handover or {}).get("renderer"))
+    return _exec_busy(conn._run_renderers.get(f"{session}:{rid}"))
 
 
 class _PipeTurn:
@@ -20832,7 +20920,10 @@ class _PipeTurn:
                 self.queue.put_control({"type": _QUEUE_NOTICE, "reply": key[-1]})
 
         listeners[key] = notify
-        notify(saved=False)  # one read after registration closes the save-before-subscribe gap
+        # In direct mode no catch-up read or pickup. Keep a passive listener
+        # for a real save if the administrator switches modes mid-reply.
+        if not getattr(getattr(self.pipe, "valves", None), "AUTO_SEND_WHILE_RUNNING", False):
+            notify(saved=False)  # close the save-before-subscribe gap
 
     def _unlisten_queue(self):
         if getattr(self, "queue_listener", None):
@@ -20870,12 +20961,8 @@ class _PipeTurn:
         # Embedded steering interrupts an outstanding exec wait. Keep its
         # result on the original card; CLI backends own their input boundary.
         renderer = getattr(self, "renderer", None)
-        if runtime == _EMBEDDED_RUNTIME and renderer:
-            args = getattr(renderer, "_active_tool_args", {})
-            for call, name in renderer._active_tool_names.items():
-                target = _deferred_call_view(name, args.get(call, "")) or (name, "")
-                if _bare_tool_name(target[0]) == _EXEC_TOOL:
-                    return True
+        if runtime == _EMBEDDED_RUNTIME and _interrupts_exec(self.conn) and _exec_busy(renderer):
+            return True
         if runtime:
             return runtime == CLAUDE_CLI_RUNTIME and self.queue_ready_run != run
         model = getattr(self, "model_override", None) or getattr(self, "session_model_key", None) or ""
@@ -21944,6 +22031,21 @@ class _PipeTurn:
         return bool(parsed and parsed["kind"] == PIPE_RUN_REPLY and parsed["chat"] == self.chat_id
                     and self.conn.has_open_consumer(self.session_key, ids[0]))
 
+    def _busy_direct_exec(self):
+        return (getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME
+                and _interrupts_exec(self.conn)
+                and any(_running_exec(self.conn, self.session_key, rid)
+                        for rid in self.conn.live_runs(self.session_key)))
+
+    async def _before_direct_send(self):
+        # Permission resolution and startup retries can race a new tool.
+        if self.to_be_steered and self.session_runtime == _EMBEDDED_RUNTIME:
+            while True:
+                changed = self.conn.session_change_event(self.session_key)
+                if not self._busy_direct_exec():
+                    return
+                await changed.wait()
+
     async def wait_and_send(self, reply_id):
         """Wait for the run to settle, then send as a fresh run (ELI-56) or hand on."""
         if gateway_below_minimum(self.conn.gateway_version):
@@ -21967,12 +22069,19 @@ class _PipeTurn:
                 # Steerable: the Gateway steers it in at the next tool boundary.
                 busy = await self._session_run_active()
                 if busy and self.steers_into_active_run():
+                    if self._busy_direct_exec():
+                        pipe_log("Direct steer: waiting for exec result")
+                        return True
                     pipe_log("Session has an active run; sending now, to be steered into it")
                     self.to_be_steered = True
                     return False
                 return busy
 
             async def queued():
+                if self._busy_direct_exec():
+                    await _emit_status(self.__event_emitter__, ui_text("steer_pending", self.lang), done=False)
+                    self.wait_line_shown = True
+                    return
                 pipe_log("Session has an active run (gateway-authoritative); "
                          "queueing behind it")
                 await _emit_status(
@@ -22044,7 +22153,8 @@ class _PipeTurn:
                 for resend in (False, True):
                     try:
                         send_resp = await _run_request(self.conn, RUN_SEND, send_params,
-                                                       timeout=30, started=send_started)
+                                                       timeout=30, started=send_started,
+                                                       before_send=self._before_direct_send)
                         break
                     except GatewayError as ex:
                         if resend or not is_unpublished_input(ex):
