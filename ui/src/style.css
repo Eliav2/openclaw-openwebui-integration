@@ -210,7 +210,7 @@
     padding-bottom: env(safe-area-inset-bottom);
     touch-action: auto;
   }
-  /* Vaul translates the entire viewport-sized surface. Reserve the part
+  /* Zag translates the entire viewport-sized surface. Reserve the part
      below the fold so only the body scrolls, never the action footer. */
   .claw-window:not(.claw-detail) {
     height: 100dvh;

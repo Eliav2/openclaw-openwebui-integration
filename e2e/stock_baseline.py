@@ -14,8 +14,8 @@ import capture  # noqa: E402
 
 BASE = "http://localhost:8080"
 BUTTON = 'button[aria-label="OpenClaw status"]'
-ROOT = "#openclaw-status-modal-root"
-DRAWER = "#openclaw-drawer-root"
+ROOT = "[data-testid=openclaw-status-modal-root]"
+DRAWER = "[data-testid=openclaw-drawer-root]"
 
 
 def settle(layer):
@@ -47,17 +47,16 @@ def assert_snap(modal, fraction):
 
 
 def swipe_handle(cdp, modal, distance):
-    handle = modal.locator("[data-vaul-handle]")
+    handle = modal.locator("[data-part=grabber]")
     settle(modal)
-    # Vaul shouldDrag rejects touches for 500 ms after opening or expanding.
-    modal.page.wait_for_timeout(500)
+
     rect = handle.bounding_box()
     assert rect
     x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
     # Stock overlays can cover the expanded grab handle.
     # Wait for an actual hit, never click through or hide the notification.
     modal.page.wait_for_function("""([x,y]) =>
-        !!document.elementFromPoint(x,y)?.closest('[data-vaul-handle]')
+        !!document.elementFromPoint(x,y)?.closest('[data-part=grabber]')
     """, arg=[x, y], timeout=12000)
     assert handle.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", [x, y])
     for n in range(13):
@@ -654,6 +653,8 @@ def observe(browser, output, width, theme, rtl):
         button.wait_for()
         page.screenshot(path=output / f"{label}-composer.png")
         button.focus()
+        overflow = "() => [document.documentElement,document.body].map(el=>getComputedStyle(el).overflow)"
+        unlocked = page.evaluate(overflow)
         start = monotonic()
         if phone:
             button.tap()
@@ -693,6 +694,9 @@ def observe(browser, output, width, theme, rtl):
         settle(modal)
         assert modal.evaluate("el => el.scrollWidth <= el.clientWidth")
         assert_trapped(page, modal)
+        assert button.evaluate("el=>!!el.closest('[inert],[aria-hidden=true]')")
+        assert page.evaluate("document.body.hasAttribute('data-scroll-lock')")
+        assert "hidden" in page.evaluate(overflow)
         page.screenshot(path=output / f"{label}-status.png")
         bounds = modal.bounding_box()
         bounds["height"] = min(bounds["height"], page.viewport_size["height"] - bounds["y"])
@@ -708,11 +712,11 @@ def observe(browser, output, width, theme, rtl):
         drawer = page.locator(DRAWER)
         drawer.wait_for()
         expect(drawer).to_have_accessible_name("Agent details")
-        row["portal"] = drawer.evaluate("d=>d.parentElement===document.body")
+        row["portal"] = drawer.evaluate("d=>!document.querySelector('[data-testid=openclaw-status-modal-root]').contains(d)")
         settle(drawer)
         assert drawer.evaluate("""el => {
             const z = n => Number(getComputedStyle(n).zIndex);
-            const parent = document.querySelector('#openclaw-status-modal-root');
+            const parent = document.querySelector('[data-testid=openclaw-status-modal-root]');
             const shade = document.querySelector('.claw-child-scrim');
             return !!shade && z(parent) < z(shade) && z(shade) < z(el)
         }""")
@@ -759,12 +763,24 @@ def observe(browser, output, width, theme, rtl):
             assert_snap(modal, 0.68)
         row["drawer_closed"] = not drawer.is_visible()
         row["status_preserved"] = modal.is_visible()
+        expect(child).to_be_focused()
         row["child_focus_restored"] = child.count() > 0 and child.evaluate(
             "e=>e===document.activeElement"
         )
+        if not phone:
+            child.click()
+            drawer.wait_for()
+            assert_trapped(page, drawer)
+            page.mouse.click(8, 8)
+            drawer.wait_for(state="hidden")
+            expect(modal).to_be_visible()
+            expect(child).to_be_focused()
         if modal.is_visible():
             page.keyboard.press("Escape")
             modal.wait_for(state="hidden")
+        page.wait_for_function("!document.body.hasAttribute('data-scroll-lock')")
+        assert page.evaluate(overflow) == unlocked
+        expect(button).to_be_focused()
         row["composer_focus_restored"] = button.evaluate(
             "e=>e===document.activeElement"
         )
@@ -773,6 +789,7 @@ def observe(browser, output, width, theme, rtl):
         modal.wait_for()
         page.keyboard.press("Escape")
         modal.wait_for(state="hidden")
+        expect(button).to_be_focused()
         row["single_focus_restored"] = button.evaluate("e=>e===document.activeElement")
         if phone:
             hold_toast = label == "390-light-ltr"
@@ -792,7 +809,7 @@ def observe(browser, output, width, theme, rtl):
                 page.wait_for_timeout(500)
                 page.evaluate("window.restoreExpiry()")
             button.tap()
-            modal.locator("[data-vaul-handle]").wait_for()
+            modal.locator("[data-part=grabber]").wait_for()
             assert_snap(modal, 0.68)
             # Exercise hybrid input: stationary cursor over the moving rows.
             if not hold_toast:
@@ -814,14 +831,14 @@ def observe(browser, output, width, theme, rtl):
                   extra.style.cssText = 'position:fixed;top:94px;left:0;width:100%;height:58px;transform:none;opacity:1';
                 }""")
                 page.wait_for_function("""() => {
-                  const handle = document.querySelector('#openclaw-status-modal-root [data-vaul-handle]');
+                  const handle = document.querySelector('[data-testid=openclaw-status-modal-root] [data-part=grabber]');
                   const rows = [...document.querySelectorAll('[data-sonner-toast]')];
                   return rows.length >= 2 && rows.every(n => n.getBoundingClientRect().bottom <
                     handle.getBoundingClientRect().top);
                 }""", timeout=4000)
                 assert_snap(modal, 0.96)
                 bounds = toast.bounding_box()
-                assert modal.locator("[data-vaul-handle]").bounding_box()["y"] > bounds["y"] + bounds["height"]
+                assert modal.locator("[data-part=grabber]").bounding_box()["y"] > bounds["y"] + bounds["height"]
                 expect(toast).to_be_visible()
                 page.screenshot(path=output / "390-stack.png",
                                 clip={"x": 0, "y": 0, "width": 390, "height": 440},
@@ -831,7 +848,7 @@ def observe(browser, output, width, theme, rtl):
             swipe_handle(cdp, modal, 192)
             assert_snap(modal, 0.68)
             row["snap_cycle"] = True
-            swipe_handle(cdp, modal, 264)
+            swipe_handle(cdp, modal, 300)
             modal.wait_for(state="hidden", timeout=4000)
             expect(button).to_be_focused()
             row["drag_closed"] = True
@@ -869,7 +886,7 @@ def observe(browser, output, width, theme, rtl):
         (output / f"{label}.json").write_text(json.dumps(row, indent=2))
     except Exception:
         print(label, "Status state:", page.evaluate("""() => ({
-            mounted: !!document.getElementById('openclaw-status-modal-root'),
+            mounted: !!document.querySelector('[data-testid=openclaw-status-modal-root]'),
             active: document.activeElement?.tagName,
             sources: Object.keys(window.__openclawStatus?.session?.sections ?? {}),
             childButtons: document.querySelectorAll('#openclaw-status-section-subagents button').length

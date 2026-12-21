@@ -5,14 +5,16 @@ from playwright.sync_api import sync_playwright
 
 
 def check(page):
-    page.set_content("<!doctype html><body></body>")
+    page.set_content("<!doctype html><body><button id=outside>Outside</button></body>")
     page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "ui/dist/claw.js"))
     page.evaluate("""() => {
       ClawPreview.open({dialogId:'test', subagentPollMs:60000});
       const s = window.__openclawStatus.session;
       s.fill('thinking',{levels:['default','high'], current:'default', unset:'default'});
       s.fill('subagents',{rows:[{id:'a',title:'Child',status:'running'}]});
+      window.rowRequests = 0;
       s.ask = async mode => {
+        if (mode === "subagent-rows") window.rowRequests++;
         if (mode === 'thinking-default')
           s.fill('thinking',{levels:['default'],current:'default',unset:'default'});
         return {status:'ok'};
@@ -26,8 +28,10 @@ def check(page):
                                     and "Saved: high." in page.locator("#claw-thinking-note").inner_text())
     page.evaluate("() => window.__openclawStatus.session.fill('subagents',{pending:true})")
     toggle = page.locator("#openclaw-status-section-subagents button.fold")
+    assert page.evaluate("window.rowRequests") == 1
     toggle.click()
     toggle.click()
+    assert page.evaluate("window.rowRequests") == 2
     checks["lost rows fill"] = page.get_by_text("Retry", exact=True).count() == 1
     checks.update(page.evaluate("""() => {
       const s = window.__openclawStatus.session, childSessionKey = 'child';
@@ -44,6 +48,7 @@ def check(page):
       return {'detail retained': retained, 'late detail': s.detail.task.status === 'done' && !s.detail.error};
     }"""))
     print(checks)
+    assert page.locator("#outside").evaluate("el=>!!el.closest('[inert],[aria-hidden=true]')")
     assert all(checks.values())
 
 

@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Dialog } from "bits-ui";
-  import { Drawer } from "vaul-svelte";
+  import { LocaleProvider } from "@ark-ui/svelte/locale";
+  import { Dialog } from "@ark-ui/svelte/dialog";
+  import { Drawer } from "@ark-ui/svelte/drawer";
+  import { Portal } from "@ark-ui/svelte/portal";
   import type { Snippet } from "svelte";
   let {
     mobile,
@@ -15,7 +17,7 @@
     children: Snippet;
     title: string;
   } = $props();
-  const id = $derived(
+  const testId = $derived(
     nested ? "openclaw-drawer-root" : "openclaw-status-modal-root",
   );
   const cls = $derived("claw-window " + (nested ? "claw-detail" : ""));
@@ -83,74 +85,62 @@
       toastBottom = 0;
     };
   });
-  function change(value: boolean) {
-    if (!value) close();
+  const shade = $derived(nested ? "claw-scrim claw-child-scrim" : "claw-scrim");
+  function change({ open }: { open: boolean }) {
+    if (!open) close();
   }
 </script>
 
-{#if mobile}
-  {#snippet surface()}
-    <Drawer.Portal>
-      <Drawer.Overlay
-        class={nested ? "claw-scrim claw-child-scrim" : "claw-scrim"}
-      />
-      <Drawer.Content {id} class={cls} aria-describedby={undefined}>
-        <Drawer.Title class="claw-sr">{title}</Drawer.Title>
-        <Drawer.Handle
-          class="claw-grab"
-          style={snap === EXPANDED && toastBottom
-            ? "margin-top:max(11px, calc(" + toastBottom + "px - 4dvh + 11px))"
-            : undefined}
-        />
-        <div
-          class="claw-sheet-region"
-          role="presentation"
-          onpointerout={(event) => {
-            // Vaul releases on any bubbling pointerout. A stationary mouse
-            // crosses rows under a moving touch sheet. Only the handle owns
-            // a drag, so exits from the body cannot end one.
-            event.stopPropagation();
-          }}
-          style:padding-bottom={nested
-            ? undefined
-            : `${(1 - Number(snap ?? MID)) * 100}dvh`}
-        >
-          {@render children()}
-        </div>
-      </Drawer.Content>
-    </Drawer.Portal>
-  {/snippet}
-  {#if nested}
-    <!-- NestedRoot's scaling callbacks reset the parent's translate to 0
-         on close, losing its snap. Root nested keeps Vaul's nested lifecycle
-         without taking ownership of the parent transform. -->
-    <Drawer.Root nested open={true} onOpenChange={change} autoFocus handleOnly>
-      {@render surface()}
+<LocaleProvider
+  locale={getComputedStyle(document.body).direction === "rtl" ? "ar" : "en"}
+>
+  {#if mobile}
+    <Drawer.Root
+      defaultOpen
+      onOpenChange={change}
+      snapPoints={nested ? undefined : snaps}
+      defaultSnapPoint={nested ? undefined : MID}
+      snapToSequentialPoints
+      onSnapPointChange={({ snapPoint }) => (snap = snapPoint)}
+    >
+      <Portal>
+        <Drawer.Backdrop class={shade} />
+        <Drawer.Positioner>
+          <Drawer.Content data-testid={testId} class={cls} draggable={false}>
+            <Drawer.Title class="claw-sr">{title}</Drawer.Title>
+            <Drawer.Grabber
+              class="claw-grab"
+              style={snap === EXPANDED && toastBottom
+                ? "margin-top:max(11px, calc(" +
+                  toastBottom +
+                  "px - 4dvh + 11px))"
+                : undefined}
+            >
+              <Drawer.GrabberIndicator />
+            </Drawer.Grabber>
+            <div
+              class="claw-sheet-region"
+              style:padding-bottom={nested
+                ? undefined
+                : "var(--drawer-snap-point-offset-y)"}
+            >
+              {@render children()}
+            </div>
+          </Drawer.Content>
+        </Drawer.Positioner>
+      </Portal>
     </Drawer.Root>
   {:else}
-    <Drawer.Root
-      open={true}
-      onOpenChange={change}
-      autoFocus
-      handleOnly
-      snapPoints={snaps}
-      fadeFromIndex={0}
-      bind:activeSnapPoint={snap}
-      snapToSequentialPoint
-    >
-      {@render surface()}
-    </Drawer.Root>
+    <Dialog.Root defaultOpen onOpenChange={change}>
+      <Portal>
+        <Dialog.Backdrop class={shade} />
+        <Dialog.Positioner>
+          <Dialog.Content data-testid={testId} class={cls}>
+            <Dialog.Title class="claw-sr">{title}</Dialog.Title>
+            {@render children()}
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   {/if}
-{:else}
-  <Dialog.Root open={true} onOpenChange={change}>
-    <Dialog.Portal>
-      <Dialog.Overlay
-        class={nested ? "claw-scrim claw-child-scrim" : "claw-scrim"}
-      />
-      <Dialog.Content {id} class={cls} aria-describedby={undefined}>
-        <Dialog.Title class="claw-sr">{title}</Dialog.Title>
-        {@render children()}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>
-{/if}
+</LocaleProvider>

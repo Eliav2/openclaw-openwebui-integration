@@ -23,16 +23,13 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
   Closing aborts its reads, sends status-closed and unmounts. Timers are
   [effect resources with teardown](https://svelte.dev/docs/svelte/$effect);
   computed view data is derived. No system theme or direction override.
-* [Bits UI Dialog](https://bits-ui.com/docs/components/dialog) owns desktop
-  modality, portals, focus scope and Escape. Bits UI 2.24.3 has no Drawer
-  export. [Vaul Svelte](https://github.com/huntabyte/vaul-svelte) 1.0.0-next.7
-  wraps Bits primitives for mobile Root and Handle. Use the typed
-  `Drawer.Root nested` option, not the scaling wrapper: in this pin
-  `components/drawer/drawer-nested.svelte` calls `onNestedOpenChange(false)`
-  in `use-drawer-root.svelte.js`, which translates the parent to zero even
-  when it was at 68%. The parent owns its own snap. This is a
-  prerelease dependency of the isolated preview only. Handle-only gestures
-  leave native scrolling to task content. Restore the external composer
+* [Ark Dialog](https://ark-ui.com/docs/components/dialog) and
+  [Ark Drawer](https://ark-ui.com/docs/components/drawer) from @ark-ui/svelte
+  5.25.4 own modality, portals, focus scope and Escape. Leave part IDs to
+  Zag: overriding them breaks element lookup. Use data-testid for probes.
+  The locale provider follows the page direction; UI copy stays English.
+  Drawer.Content draggable=false limits swiping to the grabber;
+  native scrolling stays with the body. Restore the external composer
   trigger explicitly because it is not a child of the Svelte component.
   Avoid parallel global Escape listeners or an independent focus trap.
 * [Vite library mode](https://vite.dev/guide/build#library-mode) builds one
@@ -40,6 +37,10 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
   routing, keyboard handlers and stacking, so it cannot prove integration.
 
 ## Evidence and cutover gates
+
+Before cutover the production Action must echo detailRequest on both
+success and error. Only the isolated stock adapter does so today; without
+it a late response can replace a newer snapshot of the same child.
 
 The original UI failed initial focus, keeping Status open on child Escape,
 returning focus to the child row and then returning it to the composer in all
@@ -49,13 +50,10 @@ reduced motion and check computed motion styles. Dialog names, the Close
 control, the Thinking label, Tab containment, Escape and focus return are
 browser checks, not a screen reader audit. It checks the socket origin, actual context data,
 task overflow and scrolling, focus containment, layer ordering, two Escapes,
-single-layer dismissal and phone handle drag. On mobile, Vaul owns sequential
+single-layer dismissal and phone handle drag. On mobile, Ark owns sequential
 snaps at 68% and 96% of the viewport. The probe drags up, down and then
 dismisses, checking footer visibility at both stops with a stationary mouse
-over the moving list. Vaul releases on bubbling pointerout, so the non-handle
-region keeps row exits local. The probe respects Vaul's 500 ms opening guard.
-See [Vaul Svelte](https://github.com/huntabyte/vaul-svelte) and the pinned
-package's use-drawer-root and use-snap-points modules. Only synthetic QA images belong
+over the moving list. Only synthetic QA images belong
 on the review PR. CI checks compilation and renderer substitution, not this
 private stock matrix.
 
