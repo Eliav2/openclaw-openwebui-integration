@@ -53,18 +53,23 @@
   let requested: typeof s.sections.subagents;
   $effect(() => {
     const source = s.sections.subagents;
-    if (expanded.subagents && source?.pending && requested !== source) {
+    if (!expanded.subagents) requested = undefined;
+    else if (source?.pending && requested !== source) {
       requested = source;
       void loadRows();
     }
   });
   let rowError = $state("");
   async function loadRows() {
+    const source = s.sections.subagents;
     rowError = "";
     try {
       await s.ask("subagent-rows");
+      if (source?.pending && source === s.sections.subagents)
+        rowError = "Still waiting for subagents.";
     } catch {
-      rowError = "Could not load subagents.";
+      if (source === s.sections.subagents)
+        rowError = "Could not load subagents.";
     }
   }
   const minute = 60;
@@ -92,7 +97,9 @@
       : "",
   );
   let limits = $derived(s.sections.limits);
-  const retained = $derived(thinking?.unsupported ? thinking.current : thinking?.retained);
+  const retained = $derived(
+    thinking?.unsupported ? thinking.current : thinking?.retained,
+  );
   let task = $derived(s.detail?.task ?? s.selected);
   const ago = (date: number) =>
     Math.max(0, Math.floor((now - date) / second)) + "s";
@@ -130,18 +137,21 @@
   }
   async function save(el: HTMLSelectElement) {
     const level = el.value;
+    const dialog = s.identity.dialogId;
     const original = thinking;
     savedFor = original;
     saving = true;
     try {
       const res = await s.ask("thinking-default", { level });
       if (res.status !== "ok") throw Error(res.detail || "Not saved");
+      if (dialog !== s.identity.dialogId) return;
+      s.savedLevel = level;
       if (thinking) {
         savedFor = thinking;
         if (thinking.unsupported) thinking.retained = thinking.current;
         else if (original?.unsupported) thinking.retained = original.current;
         thinking.current = level;
-        thinking.unsupported = false;
+        thinking.unsupported = !thinking.levels?.includes(level);
         saved =
           "Saved: " +
           (level === thinking.unset ? "Model default" : level) +
@@ -159,13 +169,16 @@
   async function read(earlier = false) {
     const t = s.selected;
     if (earlier) expandedChild = t;
-    if (t?.childSessionKey)
+    if (t?.childSessionKey) {
+      s.detailRequest = crypto.randomUUID();
       await request("subagent-detail", {
+        detailRequest: s.detailRequest,
         opened: true,
         first: !s.detail,
         taskId: t.childSessionKey,
         earlier: expandedChild === t,
       });
+    }
   }
   function inspect(row: Task, el: HTMLElement) {
     trigger = el;
@@ -175,6 +188,7 @@
     void read();
   }
   async function back() {
+    s.detailRequest = undefined;
     expandedChild = undefined;
     s.selected = undefined;
     s.detail = undefined;
@@ -304,7 +318,6 @@
           aria-expanded={shown}
           onclick={() => {
             expanded[key] = !shown;
-
           }}
         >
           <b>{groups[key]}</b><small>
@@ -409,7 +422,7 @@
       <small id="claw-thinking-note" role="status">
         {#if thinking?.error}{thinking.error}
         {:else if saving}Saving...
-        {:else if saved && savedFor === thinking}{saved}
+        {:else if saved && (savedFor === thinking || (s.savedLevel === thinking?.current && s.savedLevel !== undefined))}{saved}
         {:else if thinking}Your default for chats that set no level in Advanced
           Params (Reasoning Effort). Model default sends no level, so the model
           uses its own. {sourceNote}

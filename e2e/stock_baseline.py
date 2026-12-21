@@ -894,7 +894,11 @@ if __name__ == "__main__":
     output = root / "evidence"
     output.mkdir(exist_ok=True)
     with sync_playwright() as pw:
+        from preview_races import check
         browser = pw.chromium.launch()
+        race_page = browser.new_page()
+        check(race_page)
+        race_page.close()
         for width in (390, 1366):
             for theme in ("light", "dark"):
                 for rtl in (False, True):

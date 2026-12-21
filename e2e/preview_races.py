@@ -1,0 +1,54 @@
+"""Exercise response ordering against the built preview, without a server."""
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+def check(page):
+    page.set_content("<!doctype html><body></body>")
+    page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "ui/dist/claw.js"))
+    page.evaluate("""() => {
+      ClawPreview.open({dialogId:'test', subagentPollMs:60000});
+      const s = window.__openclawStatus.session;
+      s.fill('thinking',{levels:['default','high'], current:'default', unset:'default'});
+      s.fill('subagents',{rows:[{id:'a',title:'Child',status:'running'}]});
+      s.ask = async mode => {
+        if (mode === 'thinking-default')
+          s.fill('thinking',{levels:['default'],current:'default',unset:'default'});
+        return {status:'ok'};
+      };
+    }""")
+    page.locator("select").select_option("high")
+    checks = {"unsupported after save": page.locator("option:checked:disabled").count() == 1}
+    page.evaluate("""() => window.__openclawStatus.session.fill('thinking',
+        {levels:['default','high'], current:'default', unset:'default'})""")
+    checks["late thinking fill"] = (page.locator("select").input_value() == "high"
+                                    and "Saved: high." in page.locator("#claw-thinking-note").inner_text())
+    page.evaluate("() => window.__openclawStatus.session.fill('subagents',{pending:true})")
+    toggle = page.locator("#openclaw-status-section-subagents button.fold")
+    toggle.click()
+    toggle.click()
+    checks["lost rows fill"] = page.get_by_text("Retry", exact=True).count() == 1
+    checks.update(page.evaluate("""() => {
+      const s = window.__openclawStatus.session, childSessionKey = 'child';
+      const task = {id:'a', title:'Child', status:'done', childSessionKey};
+      s.show(task);
+      const data = {task, childSessionKey, items:[{kind:'text',text:'kept'}], earlier:{count:1}};
+      s.receive(data);
+      s.drawerError(childSessionKey,'failed');
+      const retained = s.detail.items?.length === 1 && s.detail.earlier?.count === 1;
+      s.detailRequest = 'new';
+      s.receive(data, 'new');
+      s.receive({...data, task:{...task,status:'running'}}, 'old');
+      s.drawerError(childSessionKey,'late','old');
+      return {'detail retained': retained, 'late detail': s.detail.task.status === 'done' && !s.detail.error};
+    }"""))
+    print(checks)
+    assert all(checks.values())
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        check(browser.new_page())
+        browser.close()

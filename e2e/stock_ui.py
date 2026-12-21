@@ -27,8 +27,8 @@ def preview(source, bundle):
         "_SECTIONS_ERROR_JS_TEMPLATE": session + "?.fail(__OPENCLAW_ERROR_MESSAGE__);",
         "_SECTION_ERROR_JS_TEMPLATE": session + "?.fill(__OPENCLAW_SECTION__,{error:__OPENCLAW_ERROR_MESSAGE__});",
         "_SCHEDULED_STALE_JS": "if(window.__openclawStatus)window.__openclawStatus.session.stale=__OPENCLAW_TEXT__;",
-        "_DRAWER_FILL_JS_TEMPLATE": session + "?.receive(__OPENCLAW_STATUS_DATA__);",
-        "_DRAWER_ERROR_JS_TEMPLATE": session + "?.drawerError(__OPENCLAW_TASK_KEY__,__OPENCLAW_ERROR_MESSAGE__);",
+        "_DRAWER_FILL_JS_TEMPLATE": session + "?.receive(__OPENCLAW_STATUS_DATA__,requestId);",
+        "_DRAWER_ERROR_JS_TEMPLATE": session + "?.drawerError(__OPENCLAW_TASK_KEY__,__OPENCLAW_ERROR_MESSAGE__,requestId);",
         "_DRAWER_OPEN_JS_TEMPLATE": session + "?.show(__OPENCLAW_TASK__);",
     }
     for section in ("context", "limits", "subagents", "background", "scheduled", "thinking", "agents"):
@@ -45,6 +45,22 @@ def preview(source, bundle):
     if replacements:
         raise ValueError(f"Missing renderer contracts: {list(replacements)}")
     code = "".join(lines)
+    # Only the sandbox echoes the preview's request token. Keep stock
+    # authorization and every detail success/error path in the same handler.
+    call = "return await self._run_subagent_detail(body, __user__, __event_emitter__)"
+    if code.count(call) != 1:
+        raise ValueError("Unexpected detail dispatch")
+    code = code.replace(call, """token = body.get("detailRequest")
+            if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f-]{36}", token):
+                token = None
+
+            async def tagged(event):
+                if event.get("type") == "execute":
+                    data = event["data"]
+                    data["code"] = "(()=>{const requestId=" + json.dumps(token) + ";" + data["code"] + "})();"
+                return await __event_emitter__(event)
+
+            return await self._run_subagent_detail(body, __user__, tagged)""")
     compile(code, "<isolated action>", "exec")
     return code
 

@@ -113,6 +113,10 @@ export class Session {
   stale = $state("");
   source = $state("");
   fetched = $state(0);
+  detailRequest?: string;
+  // Status fills carry no write revision. A confirmed local write wins
+  // within this dialog only; Refresh/Compact starts a new epoch.
+  savedLevel?: string;
   private calls: number[] = [];
   private halted = false;
   private abort = new AbortController();
@@ -128,6 +132,12 @@ export class Session {
         return;
       }
     }
+    if (key === "thinking" && this.savedLevel !== undefined) {
+      const next = data as Sections["thinking"];
+      next.current = this.savedLevel;
+      next.unsupported = !next.levels?.includes(this.savedLevel);
+      next.retained = this.sections.thinking?.retained;
+    }
     this.sections[key] = data;
     if (data.source) this.source = data.source;
     if (data.fetchedAt) this.fetched = data.fetchedAt;
@@ -137,16 +147,18 @@ export class Session {
     this.selected = task;
     this.detail = undefined;
   }
-  drawerError(key: string | null, error: string) {
+  drawerError(key: string | null, error: string, request?: string) {
+    if (request && request !== this.detailRequest) return;
     if (this.selected && (!key || key === this.selected.childSessionKey))
       this.detail = {
+        ...this.detail,
         task: this.detail?.task ?? this.selected,
-        parent: this.detail?.parent,
         childSessionKey: this.selected.childSessionKey ?? "",
         error,
       };
   }
-  receive(data: Detail) {
+  receive(data: Detail, request?: string) {
+    if (request && request !== this.detailRequest) return;
     if (data.childSessionKey === this.selected?.childSessionKey)
       this.detail = { ...data, parent: data.parent ?? this.detail?.parent };
   }
@@ -191,6 +203,7 @@ export class Session {
   }
   reset(dialogId: string) {
     this.identity.dialogId = dialogId;
+    this.savedLevel = undefined;
     this.sections = {};
     this.busy = false;
     this.message = "";
