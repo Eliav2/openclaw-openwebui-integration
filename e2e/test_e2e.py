@@ -956,18 +956,32 @@ def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
     chat_id, _ = _chat_turn(token, "Respond with exactly: E2E_STEER_CHAT")
     word = f"E2E_STEER_{uuid.uuid4().hex[:6]}"
     key = _session_key(token, chat_id)
-    hold_token = f"steer{uuid.uuid4().hex[:8]}"
+    interruptible = _gateway_at_least(2026, 12, 7)
+    prefix = "afterexec" if interruptible else "steer"
+    hold_token = f"{prefix}{uuid.uuid4().hex[:8]}"
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
+    since = str(int(time.time()))
+
+    def logged(marker):
+        lines = subprocess.run(["docker", "logs", "--since", since, "owui"],
+                               capture_output=True, text=True, timeout=60, check=True)
+        return any(chat_id in line and marker in line for line in (lines.stdout + lines.stderr).splitlines())
+
     held = _post_turn(token, chat_id, f"E2E_HOLD {hold_token}")
     try:
         _until("the held run", lambda: _gw("sessions.describe", {"key": key})
                .get("session", {}).get("hasActiveRun"), timeout_s=60, every_s=0.5)
-        since = str(int(time.time()))
+        if interruptible:
+            _until("exec start", lambda: logged("Tool start: exec"), timeout_s=60, every_s=0.5)
         aside = _post_turn(token, chat_id, f"E2E_ECHO: {word}")
-        # Sent to the Gateway while the run works, not held in the Pipe. The
-        # tool is let go only once the Gateway took the send (its run id came
-        # back): the Gateway decides steer or follow-up then, and a run whose
-        # reply already ended gets a follow-up ("reply-owner-ended").
+        # 12.7+ interrupts a held exec on injection. Release that tool only
+        # after the Pipe defers, then keep the SAME run open at its next
+        # model request until the Gateway has taken the aside.
+        if interruptible:
+            _until("the aside deferred during exec", lambda: logged("Direct steer: waiting for exec result"),
+                   timeout_s=60, every_s=0.5)
+            open(gate, "w").close()
+
         def sent_into_run():
             log = subprocess.run(["docker", "logs", "--since", since, "owui"],
                                  capture_output=True, text=True, timeout=60)
@@ -977,13 +991,14 @@ def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
         _until("the Gateway taking the aside into the active run", sent_into_run, timeout_s=60, every_s=0.5)
     finally:
         open(gate, "w").close()
+        if interruptible:
+            open(gate + ".dispatch", "w").close()
     _until("both replies done", lambda: all(
         _chat_messages(token, chat_id)[r].get("done") for r in (held, aside)))
     msgs = _chat_messages(token, chat_id)
     assert msgs[aside]["content"].strip() == word, msgs[aside]["content"]
     assert msgs[held]["content"].strip() == "E2E_HOLD_START", msgs[held]["content"]
-    # From OpenClaw 2026.12.7 the message cuts the held command short (it goes on in the
-    # background): its card says so, and nothing failed.
+    # The first exec must finish successfully even on interruptible versions.
     cards = [o for o in msgs[held].get("output") or [] if o.get("type") == "function_call"]
     assert cards and not [o for o in cards if o.get("status") == "failed" or "❌" in (o.get("name") or "")], cards
     statuses = json.dumps([msgs[r].get("statusHistory") for r in (held, aside)])

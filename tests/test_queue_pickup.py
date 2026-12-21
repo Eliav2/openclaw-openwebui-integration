@@ -878,6 +878,55 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
 
 
 class QueueVisibility(unittest.IsolatedAsyncioTestCase):
+    async def test_read_during_room_join_reconciles_after_join(self):
+        import asyncio
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        pool = {"new": {"id": "u", "rooms": []}}
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def native(sid, data):
+            if data["data"]["type"] == "join":
+                entered.set()
+                await release.wait()
+                pool[sid]["rooms"] = ["chat:c"]
+            return True
+
+        sio = NS(handlers={"/": {"events:chat": native}}, emit=AsyncMock())
+        watch = oc._queue_visibility(NS(sio=sio, SESSION_POOL=pool),
+                                     AsyncMock(return_value=NS(user_id="u", current_message_id="b")))
+        hook = sio.handlers["/"]["events:chat"]
+        watch.begin("u", "c", "claim", set())
+        watch.committed("u", "c", "claim", "b")
+        job = asyncio.create_task(hook("new", {"chat_id": "c", "data": {"type": "join"}}))
+        await asyncio.wait_for(entered.wait(), 2)
+        await hook("new", {"chat_id": "c", "data": {"type": "last_read_at"}})
+        sio.emit.assert_not_awaited()
+        release.set()
+        await job
+        sio.emit.assert_awaited_once_with("events", {"chat_id": "c", "message_id": "b",
+                                          "data": {"type": "chat:reload"}}, to="new")
+
+    async def test_failed_or_abandoned_join_never_refreshes(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        for abandoned in (True, False):
+            async def native(sid, data):
+                if data["data"]["type"] == "join":
+                    await hook(sid, {"chat_id": "c", "data": {"type": "last_read_at"}})
+                    if abandoned:
+                        await hook(sid, {"chat_id": "c", "data": {"type": "leave"}})
+                    return abandoned
+                return True
+            sio = NS(handlers={"/": {"events:chat": native}}, emit=AsyncMock())
+            room = NS(sio=sio, SESSION_POOL={"sid": {"id": "u", "rooms": ["chat:c"]}})
+            watch = oc._queue_visibility(room, AsyncMock(return_value=NS(user_id="u", current_message_id="a")))
+            hook = sio.handlers["/"]["events:chat"]
+            watch.begin("u", "c", "claim", set())
+            watch.committed("u", "c", "claim", "a")
+            await hook("sid", {"chat_id": "c", "data": {"type": "join"}})
+            sio.emit.assert_not_awaited()
+
     async def test_rejoin_after_missed_commit_is_private_and_one_shot(self):
         from types import SimpleNamespace as NS
         from unittest.mock import AsyncMock

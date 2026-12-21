@@ -108,6 +108,8 @@ async def _current_load(pipe, request):
 
 _QUEUE_SOCKET_EVENT = "events:chat"
 _QUEUE_READ_EVENT = "last_read_at"
+_QUEUE_JOIN_EVENT = "join"
+_QUEUE_LEAVE_EVENT = "leave"
 _QUEUE_SOCKET_NAMESPACE = "/"
 
 
@@ -144,9 +146,13 @@ class _QueueVisibility:
         if entry and entry[0] == claim:
             self.entries[key] = (claim, entry[1], answer)
 
-    async def loaded(self, sid, chat):
-        candidates = {uid: entry for (uid, cid), entry in self.entries.items()
-                      if cid == chat and entry[2] and sid not in entry[1]}
+    def candidates(self, sid, chat):
+        return {uid: entry for (uid, cid), entry in self.entries.items()
+                if cid == chat and entry[2] and sid not in entry[1]}
+
+    async def loaded(self, sid, chat, candidates=None):
+        if candidates is None:
+            candidates = self.candidates(sid, chat)
         if not candidates:
             return
         session = await asyncio.to_thread(self.room.SESSION_POOL.get, sid) or {}
@@ -181,12 +187,37 @@ def _queue_visibility(room, read):
     # Chat.svelte 0.14.0:3858 / 0.14.3:4017: after installing the
     # initial history and tick(), the visible page reports last_read_at.
     # A room join alone is too early: the pending GET can still win.
+    joining = {}
+
     @functools.wraps(original)
     async def chat_events(sid, data):
-        result = await original(sid, data)
+        chat = data.get("chat_id") if isinstance(data, dict) else None
+        if not isinstance(chat, str) or not isinstance(data.get("data"), dict):
+            return await original(sid, data)
+        event = data["data"].get("type")
+        key = sid, chat
+        # Socket handlers can overlap. A read received while OWUI authorizes
+        # the join must wait for membership. Never emit for a join alone.
+        pending = None
+        if event == _QUEUE_JOIN_EVENT:
+            pending = joining[key] = {}
+        elif event == _QUEUE_LEAVE_EVENT:
+            joining.pop(key, None)
         try:
-            if watch.entries and (data.get("data") or {}).get("type") == _QUEUE_READ_EVENT:
-                await watch.loaded(sid, data.get("chat_id"))
+            result = await original(sid, data)
+        finally:
+            if pending is not None and joining.get(key) is pending:
+                joining.pop(key)
+            else:
+                pending = None
+        try:
+            if watch.entries and event == _QUEUE_READ_EVENT:
+                if key in joining:
+                    joining[key].update(watch.candidates(sid, chat))
+                else:
+                    await watch.loaded(sid, chat)
+            elif result is True and pending:
+                await watch.loaded(sid, chat, pending)
         except Exception as ex:
             pipe_log(f"Queue visibility: {type(ex).__name__}")
         return result
@@ -2547,6 +2578,10 @@ class _PipeTurn:
                 return busy
 
             async def queued():
+                if self._busy_direct_exec():
+                    await _emit_status(self.__event_emitter__, ui_text("steer_pending", self.lang), done=False)
+                    self.wait_line_shown = True
+                    return
                 pipe_log("Session has an active run (gateway-authoritative); "
                          "queueing behind it")
                 await _emit_status(

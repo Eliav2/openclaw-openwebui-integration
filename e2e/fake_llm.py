@@ -667,6 +667,14 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
         return call or {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
     m = _HOLD.search(user_text)
     if m:
+        if m.group(1).startswith("afterexec") and len(tool_results) == 1:
+            # Yield a real second tool boundary if the first model call
+            # started before the aside. Never synthesize the aside itself.
+            _wait_for_file(hold_file(m.group(1)) + ".dispatch")
+            call = _call("session_status", offered)
+            if call:
+                return {"text": "", **call}
+            return {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
         if tool_results:
             return {"text": "E2E_HOLD_END"}
         gate = hold_file(m.group(1))
