@@ -257,3 +257,11 @@
 .claw-window .claw-body [data-openclaw-block-text] {
   unicode-bidi: plaintext;
 }
+
+.claw-window label.line {
+  white-space: nowrap;
+}
+.claw-window select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}

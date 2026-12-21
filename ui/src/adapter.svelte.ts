@@ -80,6 +80,7 @@ export type Sections = {
     model?: string | null;
     state?: "advertised" | "empty" | "unknown" | "unavailable";
     unsupported?: boolean;
+    retained?: string;
   };
   background: Group;
   scheduled: Group;
@@ -138,7 +139,12 @@ export class Session {
   }
   drawerError(key: string | null, error: string) {
     if (this.selected && (!key || key === this.selected.childSessionKey))
-      this.detail = { task: this.selected, childSessionKey: key ?? "", error };
+      this.detail = {
+        task: this.detail?.task ?? this.selected,
+        parent: this.detail?.parent,
+        childSessionKey: this.selected.childSessionKey ?? "",
+        error,
+      };
   }
   receive(data: Detail) {
     if (data.childSessionKey === this.selected?.childSessionKey)

@@ -50,6 +50,14 @@
   let saving = $state(false);
   let saved = $state("");
   let savedFor: typeof thinking = $state();
+  let requested: typeof s.sections.subagents;
+  $effect(() => {
+    const source = s.sections.subagents;
+    if (expanded.subagents && source?.pending && requested !== source) {
+      requested = source;
+      void loadRows();
+    }
+  });
   let rowError = $state("");
   async function loadRows() {
     rowError = "";
@@ -84,6 +92,7 @@
       : "",
   );
   let limits = $derived(s.sections.limits);
+  const retained = $derived(thinking?.unsupported ? thinking.current : thinking?.retained);
   let task = $derived(s.detail?.task ?? s.selected);
   const ago = (date: number) =>
     Math.max(0, Math.floor((now - date) / second)) + "s";
@@ -121,12 +130,16 @@
   }
   async function save(el: HTMLSelectElement) {
     const level = el.value;
-    savedFor = thinking;
+    const original = thinking;
+    savedFor = original;
     saving = true;
     try {
       const res = await s.ask("thinking-default", { level });
       if (res.status !== "ok") throw Error(res.detail || "Not saved");
-      if (thinking && thinking === savedFor) {
+      if (thinking) {
+        savedFor = thinking;
+        if (thinking.unsupported) thinking.retained = thinking.current;
+        else if (original?.unsupported) thinking.retained = original.current;
         thinking.current = level;
         thinking.unsupported = false;
         saved =
@@ -135,6 +148,7 @@
           ".";
       }
     } catch (e) {
+      savedFor = thinking;
       saved = "Could not save: " + (e instanceof Error ? e.message : String(e));
       el.value = thinking?.current ?? "";
     } finally {
@@ -290,7 +304,7 @@
           aria-expanded={shown}
           onclick={() => {
             expanded[key] = !shown;
-            if (!shown && source?.pending) void loadRows();
+
           }}
         >
           <b>{groups[key]}</b><small>
@@ -383,9 +397,9 @@
               {level === thinking?.unset ? "Model default (inherit)" : level}
             </option>
           {/each}
-          {#if thinking?.unsupported}
-            <option value={thinking.current} disabled>
-              {thinking.current}{known
+          {#if retained && !thinking?.levels?.includes(retained)}
+            <option value={retained} disabled>
+              {retained}{known
                 ? " (not offered by " + modelName + ")"
                 : " (saved, not checked)"}
             </option>

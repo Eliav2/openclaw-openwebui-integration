@@ -136,8 +136,14 @@ def thinking_checks(context, output, token, user):
             expect(select.locator("option").first).to_have_text("Model default (inherit)")
             settle(page.locator(ROOT))
             section.screenshot(path=output / f"{width}-unsupported.png")
+            assert section.locator("label").evaluate("""label => {
+                const range = document.createRange();
+                range.selectNodeContents(label.firstChild);
+                return range.getClientRects().length === 1 && label.scrollWidth <= label.clientWidth + 1;
+            }""")
             select.select_option(value="default")
             expect(section.locator("small")).to_have_text("Saved: Model default.")
+            expect(select.locator("option:disabled")).to_have_text("high (not offered by fake/e2e-default)")
             page.keyboard.press("Escape")
             page.locator(ROOT).wait_for(state="hidden")
             page.locator(BUTTON).click()
@@ -172,8 +178,20 @@ def mutation_checks(page, modal):
     original = select.input_value()
     values = select.locator("option:enabled").evaluate_all("opts => opts.map(o => o.value)")
     alternative = next(value for value in values if value != original)
+    def refill(route):
+        if route.request.post_data_json.get("mode") == "thinking-default":
+            page.evaluate("""() => {
+              const s = window.__openclawStatus.session;
+              s.fill('thinking', {...s.sections.thinking});
+            }""")
+        route.continue_()
+
+    endpoint = "**/api/chat/actions/openclaw_status_action"
+    page.route(endpoint, refill)
     select.select_option(value=alternative)
     expect(note).to_have_text(f"Saved: {alternative}.")
+    expect(select).to_have_value(alternative)
+    page.unroute(endpoint, refill)
     page.keyboard.press("Escape")
     modal.wait_for(state="hidden")
     page.locator(BUTTON).tap()
@@ -302,6 +320,28 @@ def group_checks(page):
         rows:[{id:'c', title:'Build', status:'done', command:'echo complete'}]})""")
     expect(command.locator("pre")).to_be_visible()
     expect(command.locator("pre")).to_have_text("echo complete")
+    endpoint = "**/api/chat/actions/openclaw_status_action"
+    requests = []
+
+    def rows(route):
+        if route.request.post_data_json.get("mode") != "subagent-rows":
+            route.continue_()
+            return
+        requests.append(True)
+        route.fulfill(json={"status": "ok"})
+        page.evaluate("""() => window.__openclawStatus.session.fill('subagents', {
+           rows:[{id:'completed', title:'Replaced child', status:'done'}]})""")
+
+    page.route(endpoint, rows)
+    try:
+        toggle = page.locator("button[aria-expanded]").filter(has_text="Subagents")
+        if toggle.get_attribute("aria-expanded") == "false":
+            toggle.tap()
+        page.evaluate("() => window.__openclawStatus.session.fill('subagents', {pending:true})")
+        expect(page.get_by_text("Replaced child", exact=True)).to_be_visible()
+        assert len(requests) == 1
+    finally:
+        page.unroute(endpoint, rows)
     print("PASS scheduled stale/refill and command expansion across refill", flush=True)
 
 
@@ -346,6 +386,12 @@ def refill_checks(page):
         assert page.evaluate("""() => {
           const s = window.__openclawStatus.session;
           return s.busy && s.sections.background.rows[0].id === 'a';
+        }""")
+        assert page.evaluate("""() => {
+          const s = window.__openclawStatus.session;
+          s.receive({task:{...s.detail.task, status:'completed'}, childSessionKey:'test-child'});
+          s.drawerError('test-child', 'Read failed');
+          return s.detail.task.status === 'completed' && s.detail.parent.title === 'Parent';
         }""")
         print("PASS retained rows, parent, pagination, busy and no-fill retries", flush=True)
     finally:
