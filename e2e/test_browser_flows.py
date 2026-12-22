@@ -3333,11 +3333,13 @@ def test_cli_final_stream_steer(page, token, owner_is_the_admin):
     finally:
         for marker in (takeover, gate):
             open(marker, "w").close()
+    first_answer = "Start at the orchard and follow the river."
     samples = []
     for view in ("live", "reload"):
         if view == "reload":
+            _saved_whole(page, token, first_answer, lambda m: (m.get("content") or "").strip() == first_answer)
             _reload(page)
         _wait(page, _reply_js(-1, "all.length === 2 && r.done && r.text.includes('picnic')"), view, 30_000)
         samples.append([body.inner_text().strip() for body in page.locator(f".chat-assistant {REPLY_BODY}").all()])
         page.screenshot(path=os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"walk-{view}.png"))
-    assert samples == [["Start at the orchard and follow the river.", "Enjoy a picnic by the bridge."]] * 2
+    assert samples == [[first_answer, "Enjoy a picnic by the bridge."]] * 2
