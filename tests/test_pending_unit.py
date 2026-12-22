@@ -346,13 +346,17 @@ class QuietTests(_Db):
         self.assertEqual(self.chat.meta, {})
 
     async def test_only_chats_with_a_list_are_pending_work(self):
-        async def stubs(_prefixes):
+        async def stubs(prefixes):
+            # The Pipe's own models and the workspace model that runs one of them.
+            self.assertEqual(prefixes, [BASE.split(".")[0] + ".", MODEL])
             return [(CHAT, M1), ("c-streaming", "m")]
 
         async def waiting(chat_id):
             return chat_id == CHAT
 
         with mock.patch.object(openclaw_pipe, "_orphan_stub_ids", stubs), \
+                mock.patch.object(openclaw_pipe, "_workspace_models_on", mock.AsyncMock(return_value=[MODEL]),
+                                  create=True), \
                 mock.patch.object(openclaw_pipe, "_pending_waiting", waiting):
             self.assertEqual(await openclaw_pipe._pending_chats(), [CHAT])
 

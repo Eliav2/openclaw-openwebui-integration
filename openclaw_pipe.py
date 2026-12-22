@@ -16999,10 +16999,22 @@ def _pending_process_token() -> str:
     return token
 
 
+async def _workspace_models_on(prefixes: list) -> list:
+    """The ids of the workspace models (Admin > Models) that run a model starting with one of `prefixes`."""
+    from sqlalchemy import or_, select
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.models import Model
+    async with get_async_db_context() as db:
+        return list((await db.execute(select(Model.id).where(
+            or_(*[Model.base_model_id.startswith(p) for p in prefixes])))).scalars().all())
+
+
 async def _pending_chats() -> list:
     """Chats with a message waiting, once each: those with an unfinished reply (the orphan
-    sweep's own query) whose list is not empty. A chat with only a streaming reply is not one."""
-    stubs = await _orphan_stub_ids(_composer_model_prefixes(own_id=_composer_own_function_id()))
+    sweep's own query) whose list is not empty. A chat with only a streaming reply is not one.
+    A reply names the model it was asked of, so a workspace model's own id counts too."""
+    own = _composer_model_prefixes(own_id=_composer_own_function_id())
+    stubs = await _orphan_stub_ids(own + await _workspace_models_on(own))
     return [c for c in dict.fromkeys(chat_id for chat_id, _message_id in stubs) if await _pending_waiting(c)]
 
 
