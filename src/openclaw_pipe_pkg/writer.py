@@ -4171,6 +4171,12 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
     return "done"
 
 
+def _own_model_prefixes() -> list[str]:
+    """What the model ids of this Pipe function start with. Another Pipe function in the same Open WebUI
+    has its own Gateway and finishes its own replies."""
+    return [(_composer_own_function_id() or PIPE_FUNCTION_ID) + MODEL_ID_SEPARATOR]
+
+
 def _of_own_models(prefixes: list[str]):
     """The SQL condition for replies of this pipe's models: ids starting with one of `prefixes`, and the
     workspace models (Admin > Models) that run one of those. A reply names the model it was asked of, so
@@ -4178,8 +4184,9 @@ def _of_own_models(prefixes: list[str]):
     from sqlalchemy import or_, select
     from open_webui.models.chat_messages import ChatMessage
     from open_webui.models.models import Model
-    runs_ours = select(Model.id).where(or_(*[Model.base_model_id.startswith(p) for p in prefixes]))
-    return or_(*[ChatMessage.model_id.startswith(p) for p in prefixes], ChatMessage.model_id.in_(runs_ours))
+    def ours(column):
+        return or_(*[column.startswith(p, autoescape=True) for p in prefixes])  # `_` is a LIKE wildcard
+    return or_(ours(ChatMessage.model_id), ChatMessage.model_id.in_(select(Model.id).where(ours(Model.base_model_id))))
 
 
 async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
@@ -4209,8 +4216,7 @@ async def _reconcile_orphan_stubs(valves_getter) -> None:
     try:
         conn = await _get_gateway_connection(valves_getter)
         agent_id = getattr(valves_getter(), "AGENT_ID", "") or "main"
-        stubs = await _orphan_stub_ids(
-            _composer_model_prefixes(own_id=_composer_own_function_id()))
+        stubs = await _orphan_stub_ids(_own_model_prefixes())
     except Exception as ex:
         pipe_log(f"  orphan stub reconcile could not start: {ex}")
         return
@@ -4221,8 +4227,7 @@ async def _reconcile_orphan_stubs(valves_getter) -> None:
                  "repl(y/ies) in Open WebUI")
     # When Open WebUI went down: its last finished OpenClaw reply. Read first: a
     # reply this process finishes is not done yet (ELI-513).
-    down_since = await _owui_last_reply_at(
-        _composer_model_prefixes(own_id=_composer_own_function_id()))
+    down_since = await _owui_last_reply_at(_own_model_prefixes())
     # Each chat's last write before this process adopts anything: an adopted
     # writer's own saves are no proof that a result reached Open WebUI.
     written_before = {chat_id: await _chat_written_at(chat_id) for chat_id in {c for c, _ in stubs}}

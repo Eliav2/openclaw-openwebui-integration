@@ -358,6 +358,67 @@ class QuietTests(_Db):
             self.assertEqual(await openclaw_pipe._pending_chats(), [CHAT])
 
 
+class TwoPipesTests(_Db):
+    """Two Pipe functions in one Open WebUI: each delivers and finishes what it kept itself."""
+
+    def as_pipe(self, function_id):
+        return mock.patch.object(openclaw_pipe, "_composer_own_function_id", lambda: function_id)
+
+    async def asyncSetUp(self):
+        with self.as_pipe("other_pipe"):
+            await self.defer(M1, 100.0)
+        self.kept = copy.deepcopy((self.chat.meta, self.msg(M1)))
+
+    async def test_the_other_pipes_message_is_left_alone(self):
+        with self.as_pipe("openclaw_gateway"):
+            self.assertIsNone(await self.claim())
+        self.assertEqual((self.chat.meta, self.msg(M1)), self.kept)
+        with self.as_pipe("other_pipe"):
+            self.assertEqual((await self.claim())["message_id"], M1)
+
+    async def test_a_message_does_not_wait_behind_the_other_pipes(self):
+        with self.as_pipe("openclaw_gateway"):
+            await self.defer(M2, 101.0)
+            self.assertEqual((await self.claim())["message_id"], M2)
+            await openclaw_pipe._pending_delivered(CHAT, M2)
+            self.assertIsNone(await self.claim())
+        self.assertEqual((self.chat.meta, self.msg(M1)), self.kept)
+
+    async def test_the_other_pipes_unarmed_message_is_not_armed(self):
+        self.msg(M1)["meta"].pop(openclaw_pipe.PENDING_ARMED)
+        with self.as_pipe("openclaw_gateway"), \
+                mock.patch.object(openclaw_pipe, "_owui_request_task", lambda _id: None):
+            self.assertEqual(await openclaw_pipe._pending_arm_orphans(CHAT), 0)
+
+    async def test_a_message_kept_before_the_pipe_was_recorded_is_still_delivered(self):
+        self.chat.meta[openclaw_pipe.PENDING_META_KEY] = [{"id": M1, "at": 100.0}]
+        with self.as_pipe("openclaw_gateway"):
+            self.assertEqual((await self.claim())["message_id"], M1)
+
+    async def test_each_pipe_looks_for_replies_of_its_own_models_only(self):
+        for function_id, prefix in (("other_pipe", "other_pipe."), ("openclaw_gateway", "openclaw_gateway."),
+                                    (None, "openclaw_gateway.")):
+            asked = []
+
+            async def stubs(prefixes):
+                asked.append(prefixes)
+                return []
+
+            async def last(prefixes):
+                asked.append(prefixes)
+
+            with self.subTest(function_id=function_id), self.as_pipe(function_id), \
+                    mock.patch.object(openclaw_pipe, "_orphan_stub_ids", stubs), \
+                    mock.patch.object(openclaw_pipe, "_owui_last_reply_at", last), \
+                    mock.patch.object(openclaw_pipe, "_get_gateway_connection", mock.AsyncMock()), \
+                    mock.patch.object(openclaw_pipe, "_drop_chat_finished_claims_of_deleted_replies",
+                                      mock.AsyncMock()), \
+                    mock.patch.object(openclaw_pipe, "_reconcile_ended_while_down", mock.AsyncMock()):
+                await openclaw_pipe._pending_chats()
+                await openclaw_pipe._reconcile_orphan_stubs(lambda: types.SimpleNamespace(AGENT_ID="main"))
+                self.assertEqual(asked, [[prefix]] * 3)
+
+
 class RecoverTests(_Db):
     async def test_an_entry_whose_request_ended_unarmed_is_armed(self):
         await self.defer(M1, armed=False)
