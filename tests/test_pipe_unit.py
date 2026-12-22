@@ -19622,6 +19622,85 @@ class MidRunSteeringTests(_TurnCase):
         self.assertEqual(feed("OK now"), [" now"])
         self.assertEqual(renderer.received, "OK now")
 
+    def test_cli_snapshot_is_authoritative_across_merged_reset_and_gap(self):
+        def event(text, delta, item="host"):
+            return {"stream": "assistant", "data": {
+                "itemId": f"cli-assistant:{item}", "text": text, "delta": delta}}
+
+        for label, text, delta, expected in (
+                ("merged reset", "One end.Two", " end.One end.Two", " end.Two"),
+                ("gap", "One, two, three", " three", ", two, three"),
+                ("plain", "One more", " more", " more"),
+                ("intentional repeat", "OneOne", "", "One")):
+            for steer in (False, True):
+                with self.subTest(label=label, steer=steer):
+                    host = openclaw_pipe._TurnRenderer()
+                    host.feed(event("One", "One"))
+                    reply = host
+                    if steer:
+                        reply = openclaw_pipe._TurnRenderer()
+                        reply.seed(host.steer_baseline())
+                    self.assertEqual(reply.feed(event(text, delta)), [expected])
+                    self.assertEqual(reply.received, text)
+                    self.assertEqual(reply.feed(event(text + "!", text + "!")), ["!"])
+                    self.assertEqual(reply.feed(event("One more", "One more", "new")), ["\n\nOne more"])
+
+    def test_cli_snapshot_with_refused_metadata_keeps_clean_incremental_delta(self):
+        renderer = openclaw_pipe._TurnRenderer()
+        def feed(snapshot, delta):
+            return renderer.feed({"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": snapshot, "delta": delta}})
+        refused = "Sender (untrusted metadata) sample"
+        self.assertEqual(feed("Hi", "Hi"), ["Hi"])
+        self.assertEqual(feed("Hi" + refused, refused), [])
+        self.assertEqual(feed("Hi" + refused + " there", " there"), [" there"])
+        self.assertNotIn(refused, str(renderer.steer_baseline()))
+        self.assertEqual(renderer.text, "Hi there")
+
+    def test_cli_split_quote_does_not_suppress_next_reply(self):
+        def frame(text, delta):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        for parts in (("Next answer.",), ("Next answer.", " More.")):
+            with self.subTest(parts=parts):
+                host = openclaw_pipe._TurnRenderer()
+                text = ""
+                for chunk in ("The line Sender (untru", "sted metadata) is by design."):
+                    text += chunk
+                    host.feed(frame(text, chunk))
+                self.assertEqual(host.text, text)
+                reply = openclaw_pipe._TurnRenderer()
+                reply.seed(host.steer_baseline())
+                for index, chunk in enumerate(parts):
+                    text += chunk
+                    reply.feed(frame(text, chunk if index else text))
+                self.assertEqual(reply.text, "".join(parts))
+
+    def test_cli_refused_block_cannot_be_recovered_by_a_later_reset(self):
+        def frame(text, delta):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        host = openclaw_pipe._TurnRenderer()
+        host.feed(frame("Hello", "Hello"))
+        block = "Sender (untrusted metadata):\n"
+        self.assertEqual(host.feed(frame("Hello" + block, block)), [])
+        reply = openclaw_pipe._TurnRenderer()
+        reply.seed(host.steer_baseline())
+        whole = "Hello" + block + "synthetic payload"
+        self.assertEqual(reply.feed(frame(whole, whole)), [])
+        self.assertEqual(reply.text, "")
+        self.assertNotIn("synthetic payload", str(reply.steer_baseline()))
+
+        # A marker split across the cursor is not an already accepted quote.
+        partial = openclaw_pipe._TurnRenderer()
+        partial.feed(frame("Sender (untru", "Sender (untru"))
+        reset = openclaw_pipe._TurnRenderer()
+        reset.seed(partial.steer_baseline())
+        full = block + "synthetic payload"
+        self.assertEqual(reset.feed(frame(full, full)), [])
+
     def test_cli_final_stream_tail_stays_with_writer_at_steer(self):
         def frame(text, delta=None):
             return {"stream": "assistant", "data": {
