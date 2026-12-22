@@ -46,6 +46,8 @@
   );
   let trigger: HTMLElement | undefined;
   let more = $state(false);
+  let visibleHeight = $state(0);
+  let contentHeight = $state(0);
   let now = $state(Date.now());
   let saving = $state(false);
   let saved = $state("");
@@ -194,6 +196,19 @@
   // One mobile history entry per detail layer, not per parent hop.
   // Never traverse a history entry owned by the host router.
   let entry: string | undefined;
+  function followChat(event: MouseEvent) {
+    // OWUI may still be loading the destination when it unmounts Status.
+    // Never rewind a same-tab navigation already handed to the router.
+    if (
+      event.button === 0 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.defaultPrevented
+    )
+      entry = undefined;
+  }
   function releaseEntry() {
     const owned = entry && history.state?.clawDetail === entry;
     entry = undefined;
@@ -265,6 +280,15 @@
     if (revision != null) void request("scheduled-rows", { revision });
   });
 </script>
+
+<!-- Stock Action inline/prose subset: keep code literal and emit only escaped text. -->
+{#snippet prose(text: string)}
+  {#each text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\*\*[^*\n]+\*\*)/) as part, i}{#if i % 2 === 0}{part}{:else if part.startsWith("**")}<strong>
+        {part.slice(2, -2)}
+      </strong>{:else if part.startsWith("```")}<code>
+        {part.slice(3).replace(/```$/, "")}
+      </code>{:else}<code>{part.slice(1, -1)}</code>{/if}{/each}
+{/snippet}
 
 {#snippet bar(value: number)}
   <div class="claw-meter">
@@ -391,7 +415,7 @@
                 <b>{row.title}</b><small>
                   {row.status ??
                     row.state}{#if row.startedAt && (row.endedAt || active(row))}
-                    · {duration(row.startedAt, row.endedAt ?? now)}{/if}
+                    {" · "}{duration(row.startedAt, row.endedAt ?? now)}{/if}
                 </small>
               </div>
               <small>
@@ -507,6 +531,7 @@
               <a
                 data-openclaw-parent="1"
                 class="underline"
+                onclick={followChat}
                 href={"/c/" + encodeURIComponent(parent.chatId)}
               >
                 {parent.title}
@@ -539,18 +564,26 @@
             <button onclick={() => void read()}>Retry</button>
           {/if}
           {#if task?.task || !initialFailure || s.detail}
-            <div data-openclaw-block-text class={{ more }}>
-              {task?.task ?? "Loading…"}
+            <div
+              data-openclaw-block-text
+              class={{ more }}
+              bind:clientHeight={visibleHeight}
+            >
+              <div bind:offsetHeight={contentHeight}>
+                {@render prose(task?.task ?? "Loading…")}
+              </div>
             </div>
-            <button data-openclaw-more="task" onclick={() => (more = !more)}>
-              {more ? "Show less" : "Show more"}
-            </button>
+            {#if more || contentHeight > visibleHeight}
+              <button data-openclaw-more="task" onclick={() => (more = !more)}>
+                {more ? "Show less" : "Show more"}
+              </button>
+            {/if}
           {/if}
         </section>
         {#if task?.error || s.detail?.error}<p role="alert">
             {task?.error || s.detail?.error}
           </p>{/if}
-        {#if task?.result}<p>{task?.result}</p>{/if}
+        {#if task?.result}<p>{@render prose(task?.result ?? "")}</p>{/if}
         {#if s.detail?.earlier}<button onclick={() => read(true)}>
             Show earlier steps
           </button>{/if}
@@ -561,7 +594,7 @@
               {#if item.result == null}<small>No result.</small>
               {:else}<pre dir="auto">{item.result}</pre>{/if}
             </details>
-          {:else}<p>{item.text}</p>{/if}
+          {:else}<p>{@render prose(item.text ?? "")}</p>{/if}
         {/each}
         {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
           <small>No messages.</small>
