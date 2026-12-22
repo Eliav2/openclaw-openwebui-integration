@@ -436,8 +436,11 @@ class RunTests(_Db):
         async def wait_writer(chat_id, message_id):
             self.waited.append((chat_id, message_id))
 
+        async def owner(chat_id):
+            return self.chat.user_id
+
         for name, repl in (("_pending_emitter", emitter), ("_publish_chat_finished", publish),
-                           ("_pending_wait_writer", wait_writer)):
+                           ("_pending_wait_writer", wait_writer), ("_chat_owner_id", owner)):
             p = mock.patch.object(openclaw_pipe, name, repl)
             p.start()
             self.addCleanup(p.stop)
@@ -468,6 +471,29 @@ class RunTests(_Db):
         self.assertIsNone(seen["request"])
         self.assertEqual(self.events[-1]["data"]["content"], "note answer")
         self.assertTrue(self.events[-1]["data"]["done"])
+
+    async def test_the_turn_is_the_chat_owners_in_this_chat_whatever_was_kept(self):
+        seen = {}
+
+        async def fake_impl(self_, body, emitter, **kw):
+            seen.update(kw["__metadata__"])
+            yield "answer"
+            await openclaw_pipe._pending_delivered(CHAT, M1)
+
+        kept = {**PAYLOAD["metadata"], "user_id": "someone", "chat_id": "elsewhere", "message_id": "m9",
+                "task_id": "t9", "run_id": "r9"}
+        with mock.patch.dict(PAYLOAD, metadata=kept):
+            self.assertTrue(await self.run_with(fake_impl, publish=True))
+        self.assertEqual((seen["user_id"], seen["chat_id"], seen["message_id"]), (USER, CHAT, M1))
+        self.assertEqual({"task_id", "run_id"} & set(seen), set())
+        self.assertEqual(self.published, [(CHAT, M1, USER)])
+
+    async def test_a_chat_whose_owner_cannot_be_read_keeps_waiting(self):
+        impl = mock.Mock()
+        with mock.patch.object(openclaw_pipe, "_chat_owner_id", mock.AsyncMock(side_effect=RuntimeError("db"))):
+            self.assertFalse(await self.run_with(impl))
+        impl.assert_not_called()
+        self.assertEqual(self.msg(M1)["meta"][openclaw_pipe.PENDING_DELIVERY], openclaw_pipe.PENDING_STATE_PENDING)
 
     async def test_a_waiting_bubble_open_webui_0_14_shows_done_gets_the_whole_reply(self):
         """ELI-615: Open WebUI 0.14.0 holds the waiting bubble done and skips a `response:completion`

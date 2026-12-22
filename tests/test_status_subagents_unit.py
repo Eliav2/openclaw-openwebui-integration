@@ -11,12 +11,12 @@ from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
 from _test_helpers import action_gateway, fresh_child_index, RecordingEmitter, run_page
-from test_status_action_unit import _drawer_conn, _emitted_codes, _open_dialog
+from test_status_action_unit import _drawer_conn, _emitted_codes, _open_dialog, DRAWER_USER
 
 import openclaw_status_action
 from openclaw_status_action import Action
 
-PARENT_CHAT, PARENT_USER = "chat-1", "user-1"
+PARENT_CHAT, PARENT_USER = "cccccccc-2222-4222-8222-cccccccccccc", DRAWER_USER
 PARENT_KEY = f"agent:main:openwebui-{PARENT_USER}-{PARENT_CHAT}"
 CHILD_A = "agent:main:subagent:aaaaaaaa-0000-0000-0000-000000000001"
 CHILD_B = "agent:main:subagent:bbbbbbbb-0000-0000-0000-000000000002"
@@ -1006,7 +1006,7 @@ class ChildIndexTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_seed_picks_the_chats_children_by_either_parent_field(self):
         """ELI-152: a child names its parent in `spawnedBy` or `parentSessionKey`."""
         os.unlink(os.path.join(self.state, openclaw_status_action._SUBAGENT_INDEX_NAME))
-        other = "agent:main:openwebui-user-1-other-chat"
+        other = f"agent:main:openwebui-{PARENT_USER}-other-chat"
         rows = [
             _child(CHILD_A, "done", startedAt=1000, endedAt=1050),
             {"key": CHILD_B, "status": "failed", "parentSessionKey": PARENT_KEY, "startedAt": 2000,

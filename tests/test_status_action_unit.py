@@ -1305,10 +1305,23 @@ async def _open_dialog(opening, conn):
     return "following"
 
 
+# Whose sub-agents the drawer tests open: a chat of this user spawned them.
+DRAWER_USER = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+DRAWER_CHAT_KEY = f"agent:main:openwebui-{DRAWER_USER}-cccccccc-2222-4222-8222-cccccccccccc"
+
+
 def _drawer_conn(send_request):
-    """Fake gateway connection for the drawer's poll loop."""
+    """Fake gateway connection for the drawer's poll loop. A described session whose row
+    names no parent is DRAWER_USER's."""
+    async def with_parent(method, params, timeout=5):
+        got = await send_request(method, params, timeout)
+        row = got.get("session") if method == "sessions.describe" else None
+        if row and not (row.get("spawnedBy") or row.get("parentSessionKey")):
+            return {**got, "session": {**row, "spawnedBy": DRAWER_CHAT_KEY}}
+        return got
+
     conn = mock.Mock()
-    conn.send_request = mock.AsyncMock(side_effect=send_request)
+    conn.send_request = mock.AsyncMock(side_effect=with_parent)
     return conn
 
 
@@ -1415,7 +1428,7 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
         fake_conn = _drawer_conn(fake_send_request)
 
         with action_gateway(fake_conn):
-            result = await action._run_subagent_detail(self.DETAIL_BODY, {"id": "u1"}, emitter)
+            result = await action._run_subagent_detail(self.DETAIL_BODY, {"id": DRAWER_USER}, emitter)
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(get_calls["n"], 1)
@@ -1428,7 +1441,7 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
 
         emitted.clear()
         with action_gateway(fake_conn):
-            await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": "u1"}, emitter)
+            await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": DRAWER_USER}, emitter)
         self.assertFalse(any("openDrawer" in c for c in _emitted_codes(emitted)))   # a page refresh
 
 
@@ -1447,7 +1460,7 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
         async def fake_send_request(method, params, timeout=5):
             if method == "sessions.describe":
                 return {"session": {"status": "done", "startedAt": 1, "endedAt": 2,
-                                     "spawnedBy": "agent:main:parent"}}
+                                     "spawnedBy": DRAWER_CHAT_KEY}}
             if method == "chat.history":
                 return {"messages": [{"role": "user", "content": task},
                                      {"role": "assistant", "content": [{"type": "text", "text": "done it"}]}]}
@@ -1458,7 +1471,7 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(f"unexpected RPC: {method}")
 
         with action_gateway(_drawer_conn(fake_send_request)):
-            await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": "u1"},
+            await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": DRAWER_USER},
                                               RecordingEmitter(emitted))
         fill = next(c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c)
         data = json.loads(fill[fill.index("const DATA = ") + 13:fill.index(";\n", fill.index("const DATA = "))])

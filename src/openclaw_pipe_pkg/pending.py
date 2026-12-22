@@ -380,8 +380,16 @@ async def _pending_run(pipe, claim: dict) -> bool:
     here, sent or with an error."""
     chat_id, message_id = claim["chat_id"], claim["message_id"]
     payload = claim["payload"] or {}
-    metadata = {**(payload.get("metadata") or {}), PENDING_REPLAY_META: claim["sent_at"]}
-    user_id = metadata.get("user_id")
+    try:
+        user_id = await _chat_owner_id(chat_id)
+    except Exception as ex:
+        pipe_log(f"  pending: the owner of chat {chat_id[:8]}... could not be read: {ex!r}")
+        await _pending_release(chat_id, message_id, _pending_process_token())
+        return False
+    # Where the turn runs and whose it is come from the chat's row, never from what was kept with the message.
+    metadata = {**_pending_meta_without(payload.get("metadata") or {}, *PENDING_REQUEST_ONLY_META),
+                "chat_id": chat_id, "message_id": message_id, "user_id": user_id,
+                PENDING_REPLAY_META: claim["sent_at"]}
     emit = await _pending_emitter(chat_id, message_id, user_id)
     turn = _TurnState()
     text, output, sent_output = "", [], []
