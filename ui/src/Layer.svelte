@@ -21,6 +21,10 @@
     nested ? "openclaw-drawer-root" : "openclaw-status-modal-root",
   );
   const cls = $derived("claw-window " + (nested ? "claw-detail" : ""));
+  // Focus the sheet itself: focusing its first input can open the mobile keyboard.
+  // No opening keyframe to restart on swipe release. Closed layers unmount;
+  // the positioner never overrides the host's hidden styles.
+  let content = $state<HTMLElement | null>(null);
   const MID = 0.68;
   const EXPANDED = 0.96;
   const snaps = [MID, EXPANDED];
@@ -96,6 +100,7 @@
 >
   {#if mobile}
     <Drawer.Root
+      initialFocusEl={() => content}
       defaultOpen
       onOpenChange={change}
       snapPoints={nested ? undefined : snaps}
@@ -106,7 +111,12 @@
       <Portal>
         <Drawer.Backdrop class={shade} />
         <Drawer.Positioner>
-          <Drawer.Content data-testid={testId} class={cls} draggable={false}>
+          <Drawer.Content
+            bind:ref={content}
+            data-testid={testId}
+            class={cls}
+            draggable={false}
+          >
             <Drawer.Title class="claw-sr">{title}</Drawer.Title>
             <Drawer.Grabber
               class="claw-grab"

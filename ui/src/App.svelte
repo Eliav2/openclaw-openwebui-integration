@@ -196,6 +196,7 @@
   // One mobile history entry per detail layer, not per parent hop.
   // Never traverse a history entry owned by the host router.
   let entry: string | undefined;
+  let handedOff = false;
   function followChat(event: MouseEvent) {
     // OWUI may still be loading the destination when it unmounts Status.
     // Never rewind a same-tab navigation already handed to the router.
@@ -207,12 +208,13 @@
       !event.altKey &&
       !event.defaultPrevented
     )
-      entry = undefined;
+      handedOff = true;
   }
   function releaseEntry() {
     const owned = entry && history.state?.clawDetail === entry;
     entry = undefined;
-    if (owned) history.back();
+    if (owned && !handedOff) history.back();
+    handedOff = false;
   }
   function onHistory() {
     if (entry && history.state?.clawDetail !== entry) {
@@ -222,6 +224,7 @@
   }
   function inspect(row: Task, el: HTMLElement) {
     if (phone.current && !entry) {
+      handedOff = false;
       entry = crypto.randomUUID();
       history.pushState({ ...history.state, clawDetail: entry }, "");
     }
@@ -583,7 +586,9 @@
         {#if task?.error || s.detail?.error}<p role="alert">
             {task?.error || s.detail?.error}
           </p>{/if}
-        {#if task?.result}<p>{@render prose(task?.result ?? "")}</p>{/if}
+        {#if task?.result}<p dir="auto">
+            {@render prose(task?.result ?? "")}
+          </p>{/if}
         {#if s.detail?.earlier}<button onclick={() => read(true)}>
             Show earlier steps
           </button>{/if}
@@ -594,7 +599,7 @@
               {#if item.result == null}<small>No result.</small>
               {:else}<pre dir="auto">{item.result}</pre>{/if}
             </details>
-          {:else}<p>{@render prose(item.text ?? "")}</p>{/if}
+          {:else}<p dir="auto">{@render prose(item.text ?? "")}</p>{/if}
         {/each}
         {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
           <small>No messages.</small>
