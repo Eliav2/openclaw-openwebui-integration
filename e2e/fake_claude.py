@@ -168,7 +168,7 @@ def prompt_hook(prompt):
         answered.wait_for(lambda: rid in responses, timeout=60)
 
 
-def say(text, stop="end_turn"):
+def say(text, stop="end_turn", pause_after=None):
     """One assistant message, streamed first as `--include-partial-messages`
     does (the Gateway shows a claude-cli reply from these deltas, and starts a
     new paragraph at each `message_start`)."""
@@ -181,6 +181,11 @@ def say(text, stop="end_turn"):
                   {"type": "message_stop"}):
         emit({"type": "stream_event", "event": event, "uuid": str(uuid.uuid4()), "session_id": sid,
               "parent_tool_use_id": None})
+        if pause_after and event["type"] == "content_block_delta":
+            tail = pause_after()
+            stream_events([{"type": "content_block_delta", "index": 0,
+                            "delta": {"type": "text_delta", "text": tail}}])
+            text += tail
     message = {"id": mid, "type": "message", "role": "assistant", "model": model,
                "content": [{"type": "text", "text": text}], "stop_reason": stop, "stop_sequence": None,
                "usage": {"input_tokens": 10, "output_tokens": 2, "cache_creation_input_tokens": 0,
@@ -395,6 +400,30 @@ while True:
             f.write(token)
         mcp_step("sessions_yield", {"acknowledgment": f"E2E_YIELD_ACK {token}"})
         note(f"yielded {token}")
+        continue
+    if "Plan a morning walk by the river." in text_of(msg):
+        arriving = []
+        first_answer = "Start at the orchard and follow the river."
+
+        def pause():
+            arriving.append(inputs.get(timeout=45))
+            return " and follow the river."
+
+        say("Start at the orchard", pause_after=pause)
+        lifecycle("completed", msg.get("uuid"))
+        result(first_answer)
+        follow = arriving.pop()
+        assert "Where should we stop for lunch?" in text_of(follow)
+        take_in(follow)
+        deadline = time.monotonic() + 60
+        while not os.path.exists(os.path.join(DIR, "walk-ready")):
+            if time.monotonic() > deadline:
+                raise TimeoutError("no steer handoff")
+            time.sleep(0.1)
+        lunch = "Enjoy a picnic by the bridge."
+        say(lunch)
+        lifecycle("completed", follow.get("uuid"))
+        result(lunch)
         continue
     late = LATE_STEER.search(text_of(msg))
     if late:

@@ -148,6 +148,7 @@ SHARDS = {
         f"{E2E}::test_messages_sent_while_the_gateway_is_down_wait_in_the_chat_and_arrive_in_order_once",
         f"{BROWSER}::test_a_message_sent_while_the_gateway_is_down_waits_in_its_bubble_and_is_answered_there",
         f"{BROWSER}::test_a_message_sent_while_a_reply_runs_is_in_the_chat_at_once",
+        f"{BROWSER}::test_cli_final_stream_steer",
         f"{BROWSER}::test_a_message_queued_behind_a_run_waits_out_a_socket_drop",
     ],
     # The rest of the browser flows.

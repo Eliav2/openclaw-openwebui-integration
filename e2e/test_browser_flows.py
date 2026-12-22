@@ -3289,3 +3289,33 @@ def test_a_map_without_webgl_keeps_the_drawing_of_its_stops_and_route(page, toke
         _shot(pg, "map-phone-no-webgl")
     finally:
         close()
+
+
+def test_cli_final_stream_steer(page, token, owner_is_the_admin):
+    """Steer before the final block closes; the next CLI segment resets its delta cursor."""
+    capture.new_chat(page, capture.CLI_MODEL)
+    directory = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
+    gate = os.path.join(directory, "walk-ready")
+    if os.path.exists(gate):
+        os.unlink(gate)
+    since = str(int(time.time()))
+    chat = capture.send(page, "Plan a morning walk by the river.")
+    _wait(page, _reply_js(0, "r.text.includes('Start at the orchard') && !r.done"), "open final block")
+    try:
+        _type_and_send(page, "Where should we stop for lunch?")
+
+        def switched():
+            log = subprocess.run(["docker", "logs", "--since", since, "owui"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=True)
+            return any(f"run msg-{chat[:12]}" in line and "steered into" in line for line in log.stdout.splitlines())
+        capture.poll(switched, bool, "the CLI steer handoff")
+    finally:
+        open(gate, "w").close()
+    samples = []
+    for view in ("live", "reload"):
+        if view == "reload":
+            _reload(page)
+        _wait(page, _reply_js(-1, "all.length === 2 && r.done && r.text.includes('picnic')"), view, 30_000)
+        samples.append([body.inner_text().strip() for body in page.locator(f".chat-assistant {REPLY_BODY}").all()])
+        page.screenshot(path=os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"walk-{view}.png"))
+    assert samples == [["Start at the orchard and follow the river.", "Enjoy a picnic by the bridge."]] * 2
