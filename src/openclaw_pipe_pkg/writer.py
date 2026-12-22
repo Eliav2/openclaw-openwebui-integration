@@ -979,6 +979,15 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
             # a turn writer ends when the session settled.
             await _settle_waits(conn, refs)
             hist = await conn.session_history(session_key, limit=RUN_HISTORY_LIMIT)
+            # The session commit may precede the CLI transcript flush.
+            # Only wait on a confirmed steer into this exact host.
+            host, last = refs[0]["span_run"], refs[-1]["span_run"]
+            if (_history_steer_target(hist, last) == host and not _history_ran(hist, host)
+                    and not _history_later_turn(hist, last)
+                    and any(_cli_interim_for(m, host) for m in hist.get("messages", []))):
+                hist = await _await_steered_answer(
+                    conn, session_key, last, "steer settlement", steered=True, host=host) or hist
+            hist = _ordered_cli_steers(hist)
             chain = _steer_chain(hist, refs)
             if chain == refs:
                 break
@@ -2387,9 +2396,69 @@ async def _transcript_view(conn: "_GatewayConnection", *, session_key: str, chat
     return output, "" if text in _SILENT_SENTINELS else text
 
 
+_CLI_INTERIM_SEGMENT = ":interim:"
+
+
+def _ordered_cli_steers(history: dict) -> dict:
+    """Move a consecutive group of early commits to CLI delivery positions.
+
+    The keyed records give identity and order. Require a complete one-to-one
+    match in that order, crossing only interim messages of the same host.
+    A missing or ambiguous copy must not let a suffix of the group match.
+    """
+    rows = (history or {}).get("messages")
+    if not isinstance(rows, list):
+        return history
+
+    def target(row):
+        if not _history_user_run_id(row):
+            return None
+        return (row.get("__openclaw") or {}).get("steerTargetRunId")
+
+    ordered, start = [], 0
+    while start < len(rows):
+        host = target(rows[start])
+        if not host:
+            ordered.append(rows[start])
+            start += 1
+            continue
+        end = start + 1
+        while end < len(rows) and target(rows[end]) == host:
+            end += 1
+        group, pos = [], end
+        for marker in rows[start:end]:
+            while pos < len(rows) and _cli_interim_for(rows[pos], host):
+                group.append(rows[pos])
+                pos += 1
+            row = rows[pos] if pos < len(rows) else None
+            prompt = marker.get("content")
+            if (not isinstance(row, dict) or row.get("role") != _USER_ROLE
+                    or (row.get("__openclaw") or {}).get("importedFrom") != CLAUDE_CLI_RUNTIME
+                    or _history_user_run_id(row) or not isinstance(prompt, str) or not prompt):
+                break
+            imported = row.get("content")
+            if not isinstance(imported, str) or not (imported == prompt or imported.endswith("\n" + prompt)):
+                break
+            group.append(marker)
+            pos += 1
+        else:
+            if pos > end + (end - start):
+                ordered.extend(group)
+                start = pos
+                continue
+        ordered.extend(rows[start:end])
+        start = end
+    return {**history, "messages": ordered} if len(ordered) != len(rows) else history
+
+
+def _cli_interim_for(message, host: str) -> bool:
+    return (_run_closed_by(message) or "").startswith(f"{host}{_CLI_INTERIM_SEGMENT}")
+
+
 def _history_span_messages(history: dict, run_id: str, started_ms: float | None = None) -> list | None:
     """One run's messages, or None while it may still write. A run cut off
     with no closing turn ends where the next admitted turn begins."""
+    history = _ordered_cli_steers(history)
     closed = _history_run_messages(history, run_id, started_ms)
     if closed is not None:
         # After a steered-in message comes that message's answer.
@@ -3456,7 +3525,8 @@ def _history_run_messages(history: dict, run_id: str, started_ms: float | None =
         if run_id not in _idempotency_keys(message) and _run_closed_by(message) != run_id:
             continue
         start, queued = end, set()
-        while start > 0 and _run_closed_by(messages[start - 1]) in (None, run_id) \
+        while start > 0 and (_run_closed_by(messages[start - 1]) in (None, run_id)
+                             or _cli_interim_for(messages[start - 1], run_id)) \
                 and not _stamped_before(messages[start - 1], started_ms) \
                 and not _is_cli_synthetic_no_response(messages[start - 1]) \
                 and not (announce and _ends_with_accepted_yield(messages[start - 1])):
@@ -3499,7 +3569,7 @@ def _history_steered_into(history: dict, index: int) -> str | None:
         rid = _history_user_run_id(m)
         if rid:
             if _history_ran(history, rid):
-                closers = {_run_closed_by(x) for x in messages[k + 1:index]} - {None}
+                closers = {_run_closed_by(x) for x in messages[k + 1:index] if not _cli_interim_for(x, rid)} - {None}
                 return rid if closers <= {rid} else None
             continue
         if isinstance(m, dict) and m.get("role") == "user" and not _history_imported_copy(messages, k):
@@ -3571,6 +3641,7 @@ def _history_steered_span(history: dict, run_id: str) -> list | None:
     """The answer to a steered message: the host run's messages after it, up
     to the next turn or the host's closing message. None if not steered or
     the host has not closed."""
+    history = _ordered_cli_steers(history)
     messages = (history or {}).get("messages")
     if not isinstance(messages, list) or not run_id or _history_ran(history, run_id):
         return None
@@ -3612,6 +3683,7 @@ def _history_steered_tail(history: dict, run_id: str) -> list | None:
     """What follows `run_id`'s message up to the next turn, without the host's
     closing copy (the whole run): its answer when the run it went into never
     closed it. None without the message."""
+    history = _ordered_cli_steers(history)
     messages = (history or {}).get("messages")
     if not isinstance(messages, list):
         return None

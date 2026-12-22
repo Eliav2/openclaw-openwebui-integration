@@ -19500,6 +19500,157 @@ class MidRunSteeringTests(_TurnCase):
             messages.append(said(self.WHOLE, run=self.R1, key=f"cli-assistant:{self.R1}"))
         return {"messages": [*messages, *after]}
 
+    async def test_final_steer_import_position_controls_live_recovery_and_settle(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "continue")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        prefix = f"cli-assistant:{self.R1}"
+        rows = [user(self.R1, "initial"), marker,
+                said("Intro", self.R1, key=prefix + ":interim:a"),
+                said("Analysis", self.R1, key=prefix + ":interim:b"),
+                {"role": "user", "content": "context\ncontinue", "__openclaw": {"importedFrom": "claude-cli"}},
+                said("Next", self.R1, key=prefix)]
+        history = {"messages": rows}
+        first, second = self._refs()[:2]
+        saved = {first["message_id"]: self._msg("Intro Analysis"),
+                 second["message_id"]: self._msg("Intro Analysis Next")}
+        updates, logs = await self._settle([first, second], saved, history)
+        mid = second["message_id"]
+        self.assertIn(mid, updates, logs)
+        self.assertEqual(updates[mid]["content"], "Next")
+        self.assertEqual(owui_014_page_shows(self.emitted[mid], dict(saved[mid], done=True))["content"], "Next")
+        self.assertEqual(openclaw_pipe._history_steered_span(history, self.R2), rows[-1:])
+        self.assertEqual(openclaw_pipe._history_span_messages(history, self.R1), rows[2:4])
+
+    def test_final_steer_cli_cursor_reset_after_writer_handoff(self):
+        pump = openclaw_pipe._RunPump()
+        previous = openclaw_pipe._TurnRenderer()
+        pump.writer = types.SimpleNamespace(renderer=previous)
+        def event(text, delta):
+            return {"stream": "assistant", "data": {"itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        previous.feed(event("Part ", "Part "))
+        pump.queue.put_nowait((openclaw_pipe._PUMP_EVENT, event("Part A", "A")))
+        baseline = openclaw_pipe._pump_baselines(pump)
+        self.assertEqual(baseline["received"], "Part A")
+        for answer in ("Part A", "Other"):
+            following = openclaw_pipe._TurnRenderer()
+            following.seed(baseline)
+            # The first CLI delta after completedText starts again at offset zero.
+            whole = "Part A" + answer
+            chunks = following.feed(event(whole, whole))
+            chunks += following.feed(event(whole + "!", "!"))
+            chunks += following.feed(event(whole + "!", ""))
+            self.assertEqual("".join(chunks), answer + "!")
+            self.assertEqual(following.received, whole + "!")
+            self.assertEqual(following.finished_output()[-1]["content"][0]["text"], answer + "!")
+
+            # A second steer inherits the advanced cursor, not the first seed.
+            third = openclaw_pipe._TurnRenderer()
+            third.seed(following.steer_baseline())
+            cumulative = whole + "!Again"
+            self.assertEqual(third.feed(event(cumulative, cumulative)), ["Again"])
+            self.assertEqual(third.finished_output()[-1]["content"][0]["text"], "Again")
+
+        # A real incremental delta may itself repeat everything already seen.
+        repeat = openclaw_pipe._TurnRenderer()
+        repeat.seed(baseline)
+        self.assertEqual(repeat.feed(event("Part APart A", "Part A")), ["Part A"])
+
+    async def test_final_steer_waits_for_cli_closer_before_repair(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "next")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        rows = [user(self.R1, "first"), said("Alpha", self.R1, key=f"cli-assistant:{self.R1}:interim:a"), marker]
+        closed = {"messages": [*rows, said("Beta", self.R1, key=f"cli-assistant:{self.R1}")]}
+        a, b = self._refs()[:2]
+        saved = {a["message_id"]: self._msg("Alpha"), b["message_id"]: self._msg("Alpha Beta")}
+        with mock.patch.object(openclaw_pipe, "_await_steered_answer", mock.AsyncMock(return_value=closed)):
+            updates, logs = await self._settle([a, b], saved, {"messages": rows})
+        self.assertIn(b["message_id"], updates, logs)
+        self.assertEqual(updates[b["message_id"]]["content"], "Beta")
+
+    def test_final_steer_never_moves_past_foreign_interim_or_other_prompt(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "more")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        for host, prompt in ((self.R3, "more"), (self.R1, "anymore")):
+            history = {"messages": [
+                marker, said("A", host, key=f"cli-assistant:{host}:interim:x"),
+                {"role": "user", "content": prompt, "__openclaw": {"importedFrom": "claude-cli"}}]}
+            self.assertIs(openclaw_pipe._ordered_cli_steers(history), history)
+
+    async def test_final_steer_matches_multiple_early_markers_in_order(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        for other in ("go", "next"):
+            markers = [user(self.R2, "go"), user(self.R3, other)]
+            for marker in markers:
+                marker["__openclaw"]["steerTargetRunId"] = self.R1
+            def imported(prompt):
+                return {"role": "user", "content": prompt, "__openclaw": {"importedFrom": "claude-cli"}}
+            prefix = f"cli-assistant:{self.R1}"
+            rows = [user(self.R1, "start"), *markers,
+                    said("A", self.R1, key=prefix + ":interim:a"), imported("go"),
+                    said("B", self.R1, key=prefix + ":interim:b"), imported(other),
+                    said("C", self.R1, key=prefix)]
+            history = {"messages": rows}
+            refs = self._refs()
+            saved = {r["message_id"]: self._msg(text) for r, text in zip(refs, "ABC")}
+            updates, _ = await self._settle(refs, saved, history)
+            self.assertEqual(updates, {})
+            for ref, expected in zip(refs, "ABC"):
+                span = openclaw_pipe._history_span_messages(history, ref["span_run"])
+                self.assertEqual(openclaw_pipe._history_renderer(span).text, expected)
+            incomplete = {"messages": rows[:5]}
+            self.assertIs(openclaw_pipe._ordered_cli_steers(incomplete), incomplete)
+
+    def test_final_steer_new_item_owns_its_entire_delta(self):
+        def event(run, text):
+            return {"stream": "assistant", "data": {"itemId": f"cli-assistant:{run}", "text": text, "delta": text}}
+        first = openclaw_pipe._TurnRenderer()
+        first.feed(event("host", "OK"))
+        second = openclaw_pipe._TurnRenderer()
+        second.seed(first.steer_baseline())
+        self.assertEqual(second.feed(event("resume", "OK it is")), ["OK it is"])
+
+    def test_final_steer_cursor_reset_without_handoff(self):
+        renderer = openclaw_pipe._TurnRenderer()
+        def feed(value):
+            return renderer.feed({"stream": "assistant", "data": {
+                "itemId": "cli-assistant:one", "text": value, "delta": value}})
+        self.assertEqual(feed("OK"), ["OK"])
+        self.assertEqual(feed("OK now"), [" now"])
+        self.assertEqual(renderer.received, "OK now")
+
+    def test_cli_final_stream_tail_stays_with_writer_at_steer(self):
+        def frame(text, delta=None):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:run", "text": text, "delta": delta}}
+
+        for parts in ((), (" rest",), (" more", " text", " here")):
+            for snapshots in ("both", "snapshot", "delta"):
+                with self.subTest(parts=parts, snapshots=snapshots):
+                    writer = openclaw_pipe._TurnRenderer()
+                    writer.feed(frame("Opening", "Opening"))
+                    pump = openclaw_pipe._RunPump()
+                    pump.writer = types.SimpleNamespace(renderer=writer)
+                    whole = "Opening"
+                    # The new prompt has been sent but its admission hasn't
+                    # switched consumers. The writer owns these final frames.
+                    for part in parts:
+                        whole += part
+                        payload = frame(whole if snapshots != "delta" else None,
+                                        None if snapshots == "snapshot" else part)
+                        pump.queue.put_nowait((openclaw_pipe._PUMP_EVENT, payload))
+                    following = openclaw_pipe._TurnRenderer()
+                    following.seed(openclaw_pipe._pump_baselines(pump))
+                    while not pump.queue.empty():
+                        writer.feed(pump.queue.get_nowait()[1])
+                    self.assertEqual(writer.text, whole)
+                    snapshot = whole + " next"
+                    self.assertEqual(following.feed(frame(snapshot, snapshot)), [" next"])
+                    self.assertEqual(following.text, " next")
+
     async def _settle(self, refs, saved, history, *, hold=None, tasks=None):
         """Run `_settle_steered_replies` on `refs`. `saved`: message id -> the saved message, or a
         callable giving it. `hold`: an Event the settle must wait for before it reads the replies

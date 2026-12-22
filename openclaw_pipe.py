@@ -6997,6 +6997,8 @@ class _TurnRenderer:
         self.text = ""
         self.output: list[dict] = []
         self._assistant_stream_text = ""
+        self._cli_cursor_id = None
+        self._cli_cursor_text = ""
         # A steered message's answer is a new `itemId` in the same run.
         self._assistant_item_id: str | None = None
         self._last_item_text = ""
@@ -7041,6 +7043,8 @@ class _TurnRenderer:
     def steer_baseline(self) -> dict:
         """Carry unfinished call IDs across steers, never the call arguments."""
         baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        if self._cli_cursor_id:
+            baseline.update(cli_cursor_id=self._cli_cursor_id, cli_cursor_text=self._cli_cursor_text)
         pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
         if pending:
             baseline["prior_open_calls"] = sorted(pending)
@@ -7051,6 +7055,8 @@ class _TurnRenderer:
         if run_text:
             self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
+            self._cli_cursor_id = run_text.get("cli_cursor_id")
+            self._cli_cursor_text = run_text.get("cli_cursor_text", "")
             self._last_item_text = run_text.get("item", "")
 
     def restore(self, output: list, text: str) -> None:
@@ -7290,8 +7296,16 @@ class _TurnRenderer:
             events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
+            item_id = data.get("itemId")
+            cli_item = isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
             if raw_delta:
                 delta = raw_delta
+                # CLI completed-reply resets the publisher's delta cursor,
+                # not the parser's run-wide text. The first event can carry
+                # the entire snapshot as its delta. Resume at our cursor.
+                if (cli_item and item_id == self._cli_cursor_id and data.get("text") == raw_delta
+                        and raw_delta.startswith(self._cli_cursor_text)):
+                    delta = raw_delta[len(self._cli_cursor_text):]
             else:
                 raw_text = data.get("text") or ""
                 delta = (
@@ -7308,6 +7322,12 @@ class _TurnRenderer:
                 ):
                     pipe_log("  filtered metadata block")
                     return events
+                # projectAssistantWireDelta omits text, not itemId. Advance
+                # on every accepted fragment, including snapshot-only frames.
+                if cli_item:
+                    if item_id != self._cli_cursor_id:
+                        self._cli_cursor_id, self._cli_cursor_text = item_id, ""
+                    self._cli_cursor_text += delta
                 self._assistant_stream_text += delta
                 self._mark_new_reply(data.get("itemId"))
                 events.append(self._add_text(delta))
@@ -12381,6 +12401,15 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
             # a turn writer ends when the session settled.
             await _settle_waits(conn, refs)
             hist = await conn.session_history(session_key, limit=RUN_HISTORY_LIMIT)
+            # The session commit may precede the CLI transcript flush.
+            # Only wait on a confirmed steer into this exact host.
+            host, last = refs[0]["span_run"], refs[-1]["span_run"]
+            if (_history_steer_target(hist, last) == host and not _history_ran(hist, host)
+                    and not _history_later_turn(hist, last)
+                    and any(_cli_interim_for(m, host) for m in hist.get("messages", []))):
+                hist = await _await_steered_answer(
+                    conn, session_key, last, "steer settlement", steered=True, host=host) or hist
+            hist = _ordered_cli_steers(hist)
             chain = _steer_chain(hist, refs)
             if chain == refs:
                 break
@@ -13789,9 +13818,69 @@ async def _transcript_view(conn: "_GatewayConnection", *, session_key: str, chat
     return output, "" if text in _SILENT_SENTINELS else text
 
 
+_CLI_INTERIM_SEGMENT = ":interim:"
+
+
+def _ordered_cli_steers(history: dict) -> dict:
+    """Move a consecutive group of early commits to CLI delivery positions.
+
+    The keyed records give identity and order. Require a complete one-to-one
+    match in that order, crossing only interim messages of the same host.
+    A missing or ambiguous copy must not let a suffix of the group match.
+    """
+    rows = (history or {}).get("messages")
+    if not isinstance(rows, list):
+        return history
+
+    def target(row):
+        if not _history_user_run_id(row):
+            return None
+        return (row.get("__openclaw") or {}).get("steerTargetRunId")
+
+    ordered, start = [], 0
+    while start < len(rows):
+        host = target(rows[start])
+        if not host:
+            ordered.append(rows[start])
+            start += 1
+            continue
+        end = start + 1
+        while end < len(rows) and target(rows[end]) == host:
+            end += 1
+        group, pos = [], end
+        for marker in rows[start:end]:
+            while pos < len(rows) and _cli_interim_for(rows[pos], host):
+                group.append(rows[pos])
+                pos += 1
+            row = rows[pos] if pos < len(rows) else None
+            prompt = marker.get("content")
+            if (not isinstance(row, dict) or row.get("role") != _USER_ROLE
+                    or (row.get("__openclaw") or {}).get("importedFrom") != CLAUDE_CLI_RUNTIME
+                    or _history_user_run_id(row) or not isinstance(prompt, str) or not prompt):
+                break
+            imported = row.get("content")
+            if not isinstance(imported, str) or not (imported == prompt or imported.endswith("\n" + prompt)):
+                break
+            group.append(marker)
+            pos += 1
+        else:
+            if pos > end + (end - start):
+                ordered.extend(group)
+                start = pos
+                continue
+        ordered.extend(rows[start:end])
+        start = end
+    return {**history, "messages": ordered} if len(ordered) != len(rows) else history
+
+
+def _cli_interim_for(message, host: str) -> bool:
+    return (_run_closed_by(message) or "").startswith(f"{host}{_CLI_INTERIM_SEGMENT}")
+
+
 def _history_span_messages(history: dict, run_id: str, started_ms: float | None = None) -> list | None:
     """One run's messages, or None while it may still write. A run cut off
     with no closing turn ends where the next admitted turn begins."""
+    history = _ordered_cli_steers(history)
     closed = _history_run_messages(history, run_id, started_ms)
     if closed is not None:
         # After a steered-in message comes that message's answer.
@@ -14858,7 +14947,8 @@ def _history_run_messages(history: dict, run_id: str, started_ms: float | None =
         if run_id not in _idempotency_keys(message) and _run_closed_by(message) != run_id:
             continue
         start, queued = end, set()
-        while start > 0 and _run_closed_by(messages[start - 1]) in (None, run_id) \
+        while start > 0 and (_run_closed_by(messages[start - 1]) in (None, run_id)
+                             or _cli_interim_for(messages[start - 1], run_id)) \
                 and not _stamped_before(messages[start - 1], started_ms) \
                 and not _is_cli_synthetic_no_response(messages[start - 1]) \
                 and not (announce and _ends_with_accepted_yield(messages[start - 1])):
@@ -14901,7 +14991,7 @@ def _history_steered_into(history: dict, index: int) -> str | None:
         rid = _history_user_run_id(m)
         if rid:
             if _history_ran(history, rid):
-                closers = {_run_closed_by(x) for x in messages[k + 1:index]} - {None}
+                closers = {_run_closed_by(x) for x in messages[k + 1:index] if not _cli_interim_for(x, rid)} - {None}
                 return rid if closers <= {rid} else None
             continue
         if isinstance(m, dict) and m.get("role") == "user" and not _history_imported_copy(messages, k):
@@ -14973,6 +15063,7 @@ def _history_steered_span(history: dict, run_id: str) -> list | None:
     """The answer to a steered message: the host run's messages after it, up
     to the next turn or the host's closing message. None if not steered or
     the host has not closed."""
+    history = _ordered_cli_steers(history)
     messages = (history or {}).get("messages")
     if not isinstance(messages, list) or not run_id or _history_ran(history, run_id):
         return None
@@ -15014,6 +15105,7 @@ def _history_steered_tail(history: dict, run_id: str) -> list | None:
     """What follows `run_id`'s message up to the next turn, without the host's
     closing copy (the whole run): its answer when the run it went into never
     closed it. None without the message."""
+    history = _ordered_cli_steers(history)
     messages = (history or {}).get("messages")
     if not isinstance(messages, list):
         return None
@@ -22843,9 +22935,7 @@ class _PipeTurn:
             # /stop would also abort the separately admitted queue request.
             send_stop=self.pipe.valves.SEND_STOP_ON_CANCEL and not self.turn.pickup_in_flight,
             attachments=self.turn.attachments,
-            run_text={"received": self.renderer.received,
-                      "stream": self.assistant_stream_text,
-                      "item": self.renderer.last_item},
+            run_text={**self.renderer.steer_baseline(), "stream": self.assistant_stream_text},
             settle=functools.partial(
                 _settle_cancel_intent, self.conn, self.session_key, self.our_run_id,
                 self.owui_origin_chat_id, self.__event_call__, self.owui_message_id,

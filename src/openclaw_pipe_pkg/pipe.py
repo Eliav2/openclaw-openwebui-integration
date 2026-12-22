@@ -3343,9 +3343,7 @@ class _PipeTurn:
             # /stop would also abort the separately admitted queue request.
             send_stop=self.pipe.valves.SEND_STOP_ON_CANCEL and not self.turn.pickup_in_flight,
             attachments=self.turn.attachments,
-            run_text={"received": self.renderer.received,
-                      "stream": self.assistant_stream_text,
-                      "item": self.renderer.last_item},
+            run_text={**self.renderer.steer_baseline(), "stream": self.assistant_stream_text},
             settle=functools.partial(
                 _settle_cancel_intent, self.conn, self.session_key, self.our_run_id,
                 self.owui_origin_chat_id, self.__event_call__, self.owui_message_id,
