@@ -983,7 +983,8 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
             # Only wait on a confirmed steer into this exact host.
             host, last = refs[0]["span_run"], refs[-1]["span_run"]
             if (_history_steer_target(hist, last) == host and not _history_ran(hist, host)
-                    and not _history_later_turn(hist, last)):
+                    and not _history_later_turn(hist, last)
+                    and any(_cli_interim_for(m, host) for m in hist.get("messages", []))):
                 hist = await _await_steered_answer(
                     conn, session_key, last, "steer settlement", steered=True, host=host) or hist
             hist = _ordered_cli_steers(hist)
@@ -2399,36 +2400,55 @@ _CLI_INTERIM_SEGMENT = ":interim:"
 
 
 def _ordered_cli_steers(history: dict) -> dict:
-    """Use the CLI delivery position, retaining the Gateway's keyed identity.
+    """Move a consecutive group of early commits to CLI delivery positions.
 
-    A steer can be journaled before Claude flushes the prior answer. Only
-    cross uninterrupted interim records for the explicitly targeted host.
-    Never reorder assistant output, or cross a different user or run.
+    The keyed records give identity and order. Require a complete one-to-one
+    match in that order, crossing only interim messages of the same host.
+    A missing or ambiguous copy must not let a suffix of the group match.
     """
-    messages = (history or {}).get("messages")
-    if not isinstance(messages, list):
+    rows = (history or {}).get("messages")
+    if not isinstance(rows, list):
         return history
-    ordered = []
-    for row in messages:
-        if (isinstance(row, dict) and row.get("role") == _USER_ROLE
-                and (row.get("__openclaw") or {}).get("importedFrom") == CLAUDE_CLI_RUNTIME
-                and not _history_user_run_id(row)):
-            start = len(ordered)
-            while start and _CLI_INTERIM_SEGMENT in (_run_closed_by(ordered[start - 1]) or ""):
-                start -= 1
-            if 0 < start < len(ordered):
-                marker = ordered[start - 1]
-                meta = marker.get("__openclaw") or {} if isinstance(marker, dict) else {}
-                host = meta.get("steerTargetRunId")
-                prompt = marker.get("content") if isinstance(marker, dict) else None
-                imported = row.get("content")
-                if (host and _history_user_run_id(marker) and isinstance(prompt, str) and prompt
-                        and isinstance(imported, str) and (imported == prompt or imported.endswith("\n" + prompt))
-                        and all(_cli_interim_for(m, host) for m in ordered[start:])):
-                    ordered.append(ordered.pop(start - 1))
-                    continue
-        ordered.append(row)
-    return {**history, "messages": ordered} if len(ordered) != len(messages) else history
+
+    def target(row):
+        if not _history_user_run_id(row):
+            return None
+        return (row.get("__openclaw") or {}).get("steerTargetRunId")
+
+    ordered, start = [], 0
+    while start < len(rows):
+        host = target(rows[start])
+        if not host:
+            ordered.append(rows[start])
+            start += 1
+            continue
+        end = start + 1
+        while end < len(rows) and target(rows[end]) == host:
+            end += 1
+        group, pos = [], end
+        for marker in rows[start:end]:
+            while pos < len(rows) and _cli_interim_for(rows[pos], host):
+                group.append(rows[pos])
+                pos += 1
+            row = rows[pos] if pos < len(rows) else None
+            prompt = marker.get("content")
+            if (not isinstance(row, dict) or row.get("role") != _USER_ROLE
+                    or (row.get("__openclaw") or {}).get("importedFrom") != CLAUDE_CLI_RUNTIME
+                    or _history_user_run_id(row) or not isinstance(prompt, str) or not prompt):
+                break
+            imported = row.get("content")
+            if not isinstance(imported, str) or not (imported == prompt or imported.endswith("\n" + prompt)):
+                break
+            group.append(marker)
+            pos += 1
+        else:
+            if pos > end + (end - start):
+                ordered.extend(group)
+                start = pos
+                continue
+        ordered.extend(rows[start:end])
+        start = end
+    return {**history, "messages": ordered} if len(ordered) != len(rows) else history
 
 
 def _cli_interim_for(message, host: str) -> bool:

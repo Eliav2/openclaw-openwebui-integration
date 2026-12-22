@@ -1468,7 +1468,8 @@ class _TurnRenderer:
         self.text = ""
         self.output: list[dict] = []
         self._assistant_stream_text = ""
-        self._seeded_cli_cursor = False
+        self._cli_cursor_id = None
+        self._cli_cursor_text = ""
         # A steered message's answer is a new `itemId` in the same run.
         self._assistant_item_id: str | None = None
         self._last_item_text = ""
@@ -1513,6 +1514,8 @@ class _TurnRenderer:
     def steer_baseline(self) -> dict:
         """Carry unfinished call IDs across steers, never the call arguments."""
         baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        if self._cli_cursor_id:
+            baseline.update(cli_cursor_id=self._cli_cursor_id, cli_cursor_text=self._cli_cursor_text)
         pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
         if pending:
             baseline["prior_open_calls"] = sorted(pending)
@@ -1523,7 +1526,8 @@ class _TurnRenderer:
         if run_text:
             self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
-            self._seeded_cli_cursor = bool(self._assistant_stream_text)
+            self._cli_cursor_id = run_text.get("cli_cursor_id")
+            self._cli_cursor_text = run_text.get("cli_cursor_text", "")
             self._last_item_text = run_text.get("item", "")
 
     def restore(self, output: list, text: str) -> None:
@@ -1768,10 +1772,13 @@ class _TurnRenderer:
                 # CLI completed-reply resets the publisher's delta cursor,
                 # not the parser's run-wide text. The first event can carry
                 # the entire snapshot as its delta. Resume at our cursor.
-                if (self._seeded_cli_cursor and data.get("text") == raw_delta
-                        and str(data.get("itemId") or "").startswith(_CLI_ASSISTANT_KEY_PREFIX)
-                        and raw_delta.startswith(self._assistant_stream_text)):
-                    delta = raw_delta[len(self._assistant_stream_text):]
+                item_id, snapshot = data.get("itemId"), data.get("text")
+                if (isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
+                        and isinstance(snapshot, str)):
+                    if (item_id == self._cli_cursor_id and snapshot == raw_delta
+                            and snapshot.startswith(self._cli_cursor_text)):
+                        delta = snapshot[len(self._cli_cursor_text):]
+                    self._cli_cursor_id, self._cli_cursor_text = item_id, snapshot
             else:
                 raw_text = data.get("text") or ""
                 delta = (
