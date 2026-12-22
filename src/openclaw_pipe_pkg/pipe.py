@@ -2454,7 +2454,7 @@ class _PipeTurn:
                 self.turn.deferred = True  # `_pending_run` leaves a reply that waits again as it is
             pipe_log(f"  pending: {message_id[:8]}... waits again ({error})")
             return True
-        payload = _pending_payload(self.body, meta, self.__user__)
+        payload = _pending_payload(self.body, meta)
         sent_at = pending_sent_time(meta)
         if payload is None or not await _pending_enqueue(
                 chat_id, message_id, payload, sent_at, _owui_request_run_id(meta)):

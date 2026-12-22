@@ -243,6 +243,15 @@ UI_TEXT = {
                            "he": "**התשובה לקחה יותר מדי זמן.** כדאי לנסות שוב."},
     "pending_sent": {"en": "_(Sent at {when}, while the gateway was down. Delivered now.)_",
                      "he": "_(נשלחה ב-{when}, כשלא היה חיבור. נמסרה עכשיו.)_"},
+    "pending_no_sender": {"en": "**Not sent.** This message waited for the connection, and it is no longer known "
+                                "who wrote it. Please send it again.",
+                          "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, וכבר לא ידוע מי כתב אותה. אפשר לשלוח שוב."},
+    "pending_no_chat_access": {"en": "**Not sent.** This message waited for the connection, and whoever wrote it can "
+                                     "no longer write in this chat.",
+                               "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, ומי שכתב אותה כבר לא יכול לכתוב בשיחה הזו."},
+    "pending_no_model": {"en": "**Not sent.** This message waited for the connection, and its model is no longer "
+                               "available to you. Please choose another model and send it again.",
+                         "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, והמודל שלה כבר לא זמין לך. אפשר לבחור מודל אחר ולשלוח שוב."},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
     "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",

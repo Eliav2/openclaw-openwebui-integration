@@ -57,8 +57,21 @@ PENDING_TIME_FORMAT = "%H:%M"
 PENDING_DAY_TIME_FORMAT = "%d/%m %H:%M"
 PENDING_SECONDS_PER_DAY = 86400
 PENDING_ERROR_TEXT = "**Error delivering your message:** {error}"
-# Metadata keys a replay must not carry: they belong to the request that ended.
-PENDING_REQUEST_ONLY_META = (OWUI_RUN_ID_KEY, OWUI_TASK_ID_KEY)
+# What a kept message carries, for the send that comes later. Who sent it, the model and the chat are read
+# again then (`_pending_turn`): a field is added here only when it says nothing about them.
+PENDING_KEPT_BODY = ("messages", "reasoning_effort")
+PENDING_KEPT_META = ("session_id", "features", "chat_context", "base_user_prompt", "sources", "variables",
+                     "chat_variables")
+PENDING_KEPT_INSIDE = {"features": ("voice",), "chat_context": ("messages",)}
+# Open WebUI's `share_mode` of a shared chat or folder: others may write in it.
+OWUI_SHARE_MODE = "share_mode"
+OWUI_SHARE_CONTINUE = "continue"
+# Of the user's message, what the pipe reads from a request's `user_message`.
+PENDING_ASKED_FIELDS = ("id", "parentId", "models", "timestamp")
+# Why a kept message is not sent (UI_TEXT).
+PENDING_NO_SENDER = "pending_no_sender"
+PENDING_NO_CHAT_ACCESS = "pending_no_chat_access"
+PENDING_NO_MODEL = "pending_no_model"
 # Not a Gateway failure: an earlier message of the chat still waits, so this one queues behind it.
 PENDING_BEHIND_CODE = "earlier-message-waits"
 
@@ -100,19 +113,22 @@ def pending_sent_time(metadata, now: float | None = None) -> float:
     return now
 
 
-def _pending_payload(body, metadata, user) -> dict | None:
-    """What the pipe needs to run this turn again, as JSON; None when it is too big or
+def _pending_kept(body, metadata) -> dict:
+    """The fields of a request that are kept with its message, and nothing else."""
+    def only(source, keys) -> dict:
+        return {k: source[k] for k in keys if k in source} if isinstance(source, dict) else {}
+    meta = only(metadata, PENDING_KEPT_META)
+    for key, inside in PENDING_KEPT_INSIDE.items():
+        if key in meta:
+            meta[key] = only(meta[key], inside)
+    return {"body": only(body, PENDING_KEPT_BODY), "metadata": meta}
+
+
+def _pending_payload(body, metadata) -> dict | None:
+    """What a later send of this message needs of the request, as JSON; None when it is too big or
     cannot be stored."""
-    def plain(obj):
-        return json.loads(json.dumps(obj, default=lambda _o: None))
     try:
-        user_valves = (user or {}).get("valves")
-        valves = (user_valves if isinstance(user_valves, dict)
-                  else {"thinking_default": getattr(user_valves, "thinking_default", None)})
-        payload = {"body": plain(body), "metadata": plain(metadata or {}),
-                   "user": {"valves": plain(valves)}}
-        for key in PENDING_REQUEST_ONLY_META:
-            payload["metadata"].pop(key, None)
+        payload = json.loads(json.dumps(_pending_kept(body, metadata), default=lambda _o: None))
         if len(json.dumps(payload)) > PENDING_PAYLOAD_MAX_BYTES:
             pipe_log("  pending: the message is too big to keep for later")
             return None
@@ -235,8 +251,9 @@ def _pending_claim_stale(held: dict, proc: str, now: float) -> bool:
 
 
 async def _pending_claim_head(chat_id: str, proc: str, now: float) -> dict | None:
-    """The chat's first waiting message, claimed for `proc`: {chat_id, message_id, payload,
-    sent_at}, or None (nothing waits, it is not armed yet, or somebody else holds it).
+    """The chat's first waiting message, claimed for `proc`: {chat_id, message_id, payload, sent_at,
+    user_id, model, asked, authors}, the last four as the chat has them now, or None (nothing waits,
+    it is not armed yet, or somebody else holds it).
     Entries whose reply is gone or was ended meanwhile are dropped on the way."""
     def edit(messages, chat_meta):
         queue = _pending_queue_of(chat_meta)
@@ -260,8 +277,12 @@ async def _pending_claim_head(chat_id: str, proc: str, now: float) -> dict | Non
             if meta.get(PENDING_ARMED) and not held_live:
                 saves[head] = {"meta": {**meta, PENDING_DELIVERY: PENDING_STATE_SENDING,
                                         PENDING_CLAIM: {"proc": proc, "at": now}}}
-                claim = {"chat_id": chat_id, "message_id": head, "payload": meta.get(PENDING_PAYLOAD),
-                         "sent_at": meta.get(PENDING_SENT_AT)}
+                payload = meta.get(PENDING_PAYLOAD)
+                claim = {"chat_id": chat_id, "message_id": head,
+                         "payload": payload if isinstance(payload, dict) else {},
+                         "sent_at": meta.get(PENDING_SENT_AT), "user_id": message.get("user_id"),
+                         "model": message.get("model"), "asked": messages.get(message.get("parentId")) or {},
+                         "authors": {m["user_id"] for m in messages.values() if m.get("user_id")}}
             break
         _pending_set_queue(chat_meta, queue)
         return claim, saves
@@ -371,6 +392,102 @@ async def _pending_wait_writer(chat_id: str, message_id: str) -> None:
         await asyncio.sleep(PENDING_WRITER_POLL_S)
 
 
+class _PendingNotSent(Exception):
+    """A kept message that is not sent. `reason` is its line in UI_TEXT, shown in the reply."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def _pending_only_owner_writes(chat, authors: set) -> bool:
+    """Whether nobody but its owner can write in this chat, or did: it is not shared, its folder is the
+    owner's and does not let others continue its chats, and it holds no message of anybody else."""
+    from open_webui.models.folders import Folders
+    from open_webui.models.shared_chats import SharedChats
+    if authors - {chat.user_id} or await SharedChats.get_by_chat_id(chat.id):
+        return False
+    if not chat.folder_id:
+        return True
+    folder = await Folders.get_folder_by_id(chat.folder_id)
+    return bool(folder and folder.user_id == chat.user_id
+                and (folder.data or {}).get(OWUI_SHARE_MODE) != OWUI_SHARE_CONTINUE)
+
+
+async def _pending_sender(chat, claim: dict):
+    """The Open WebUI user a kept message is sent as, read now: the one its reply was made for. Open WebUI
+    writes that id itself, whoever saves the chat; before 0.13.5 the first reply of a new chat can lack it,
+    and is its owner's when nobody else can write there."""
+    from open_webui.models.chats import Chats
+    from open_webui.models.users import Users
+    user_id = claim["user_id"]
+    if not user_id and await _pending_only_owner_writes(chat, claim["authors"]):
+        user_id = chat.user_id
+    user = await Users.get_user_by_id(user_id) if user_id else None
+    if user is None:
+        raise _PendingNotSent(PENDING_NO_SENDER)
+    if await Chats.get_accessible_chat_by_id(chat.id, user, permission="write", chat=chat) is None:
+        raise _PendingNotSent(PENDING_NO_CHAT_ACCESS)
+    return user
+
+
+async def _pending_model(user, model_id) -> str:
+    """The Pipe's model that `model_id` runs, when `user` may use it now: Open WebUI's own check for a
+    request (functions.py)."""
+    from fastapi import HTTPException
+    from open_webui.config import BYPASS_ADMIN_ACCESS_CONTROL
+    from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL
+    from open_webui.models.models import Models
+    from open_webui.utils.access_control import check_model_access
+    row = await Models.get_model_by_id(model_id) if model_id else None
+    try:
+        await check_model_access(user, row, BYPASS_MODEL_ACCESS_CONTROL or (
+            user.role == OWUI_ADMIN_ROLE and BYPASS_ADMIN_ACCESS_CONTROL))
+    except HTTPException as ex:
+        raise _PendingNotSent(PENDING_NO_MODEL) from ex
+    runs = str((row.base_model_id if row else None) or model_id or "")
+    if not runs.startswith(tuple(_composer_model_prefixes(own_id=_composer_own_function_id()))):
+        raise _PendingNotSent(PENDING_NO_MODEL)
+    return runs
+
+
+async def _pending_turn(chat, claim: dict) -> tuple[dict, dict, dict]:
+    """(body, metadata, user) of a claimed message's send: what was kept with it, and the user, the model
+    and the chat as Open WebUI has them now. Raises `_PendingNotSent` when it may not go."""
+    user = await _pending_sender(chat, claim)
+    model = await _pending_model(user, claim["model"])
+    kept = _pending_kept(claim["payload"].get("body"), claim["payload"].get("metadata"))
+    asked = {k: claim["asked"][k] for k in PENDING_ASKED_FIELDS if k in claim["asked"]}
+    metadata = {**kept["metadata"], "chat_id": chat.id, "message_id": claim["message_id"], "user_id": user.id,
+                "user_message_id": asked.get("id"), "user_message": asked, "folder_id": chat.folder_id,
+                "model": {"id": claim["model"]}, PENDING_REPLAY_META: claim["sent_at"]}
+    return {**kept["body"], "model": model}, metadata, user.model_dump()
+
+
+async def _pending_finish(emit, claim: dict, text: str, output: list) -> None:
+    """The reply ends here, with `text` (and `output`) when there is any."""
+    fields = {"done": True}
+    if text.strip() or output:
+        fields.update(content=text, output=output)
+    await _owui_upsert_message(claim["chat_id"], claim["message_id"], fields)
+    await emit({"type": "status", "data": {"description": "", "done": True}})
+    await _emit_completion(emit, {"done": True, "content": text, **({"output": output} if output else {})})
+
+
+async def _pending_refuse(chat, claim: dict, reason: str) -> None:
+    """A kept message that may not go: off the list, and its reply says why (to the chat's owner when
+    its sender is not known)."""
+    chat_id, message_id = claim["chat_id"], claim["message_id"]
+    pipe_log(f"  pending: {message_id[:8]}... in chat {chat_id[:8]}... is not sent ({reason})")
+    await _pending_delivered(chat_id, message_id, PENDING_STATE_FAILED, proc=_pending_process_token())
+    text = ui_text(reason, ui_lang(claim["payload"].get("metadata")))
+    output: list = []
+    _pending_fold(output, text)
+    shown_to = chat.user_id if reason == PENDING_NO_SENDER else claim["user_id"] or chat.user_id
+    emit = await _pending_emitter(chat_id, message_id, shown_to)
+    await _pending_finish(emit, claim, text, output)
+
+
 async def _pending_run(pipe, claim: dict) -> bool:
     """Run the kept turn through the pipe, with no request of Open WebUI's: its text and tool cards
     go into the waiting reply as a request's would, and the reply is finished at the end. The
@@ -378,18 +495,21 @@ async def _pending_run(pipe, claim: dict) -> bool:
     did decides the rest, not what it showed: it went back to waiting (`turn.deferred`, already
     released), the turn writer took the reply over (`turn.handed_over`, left open), or it ended
     here, sent or with an error."""
+    from open_webui.models.chats import Chats
     chat_id, message_id = claim["chat_id"], claim["message_id"]
-    payload = claim["payload"] or {}
     try:
-        user_id = await _chat_owner_id(chat_id)
+        chat = await Chats.get_chat_by_id(chat_id)
+        if chat is None:  # Open WebUI answers a failed read the same way: the message keeps waiting
+            raise LookupError("the chat could not be read")
+        body, metadata, user = await _pending_turn(chat, claim)
+    except _PendingNotSent as ex:
+        await _pending_refuse(chat, claim, ex.reason)
+        return False
     except Exception as ex:
-        pipe_log(f"  pending: the owner of chat {chat_id[:8]}... could not be read: {ex!r}")
+        pipe_log(f"  pending: {message_id[:8]}... in chat {chat_id[:8]}... could not be prepared, it waits: {ex!r}")
         await _pending_release(chat_id, message_id, _pending_process_token())
         return False
-    # Where the turn runs and whose it is come from the chat's row, never from what was kept with the message.
-    metadata = {**_pending_meta_without(payload.get("metadata") or {}, *PENDING_REQUEST_ONLY_META),
-                "chat_id": chat_id, "message_id": message_id, "user_id": user_id,
-                PENDING_REPLAY_META: claim["sent_at"]}
+    user_id = user["id"]
     emit = await _pending_emitter(chat_id, message_id, user_id)
     turn = _TurnState()
     text, output, sent_output = "", [], []
@@ -397,7 +517,7 @@ async def _pending_run(pipe, claim: dict) -> bool:
         # A replayed message is a turn like any other: it starts outside a running session change and
         # counts as open (a plugin approval it asks must not meet one).
         async with _turn_in_flight(), contextlib.aclosing(pipe._pipe_impl(
-            payload.get("body") or {}, emit, __event_call__=None, __user__=payload.get("user") or {},
+            body, emit, __event_call__=None, __user__=user,
             __metadata__=metadata, __request__=None, __task__=None, _turn=turn,
         )) as turn_gen:
             async for chunk in turn_gen:
@@ -421,12 +541,7 @@ async def _pending_run(pipe, claim: dict) -> bool:
         return sent
     if not sent:
         await _pending_delivered(chat_id, message_id, PENDING_STATE_FAILED, proc=_pending_process_token())
-    fields = {"done": True}
-    if text.strip() or output:
-        fields.update(content=text, output=output)
-    await _owui_upsert_message(chat_id, message_id, fields)
-    await emit({"type": "status", "data": {"description": "", "done": True}})
-    await _emit_completion(emit, {"done": True, "content": text, **({"output": output} if output else {})})
+    await _pending_finish(emit, claim, text, output)
     if sent and getattr(pipe.valves, "PUBLISH_CHAT_FINISHED", False):
         await _publish_chat_finished(chat_id, message_id, user_id)
     pipe_log(f"  pending: {message_id[:8]}... in chat {chat_id[:8]}...: "
