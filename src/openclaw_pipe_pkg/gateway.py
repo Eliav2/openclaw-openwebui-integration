@@ -819,6 +819,13 @@ def _one_break(text: str) -> str:
     return _LINE_BREAKS_RE.sub("\n", text)
 
 
+_SENDER_METADATA_MARKERS = ("Sender (untrusted metadata)", "UnTrustedMetadata")
+
+
+def _contains_sender_metadata(text: str) -> bool:
+    return any(marker in text for marker in _SENDER_METADATA_MARKERS)
+
+
 def _item_delta_text(item_text: str, last_item_text: str, assistant_stream_text: str) -> str:
     """The new text an `item` event adds beyond what was already shown. Some
     items echo the complete final text, which must not be shown twice."""
@@ -1769,16 +1776,19 @@ class _TurnRenderer:
             raw_delta = data.get("delta")
             item_id = data.get("itemId")
             cli_item = isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
-            if raw_delta:
+            raw_text = data.get("text") or ""
+            # mergeAgentTextPayload concatenates buffered deltas across
+            # CLI cursor resets but retains only the newest snapshot. Use
+            # that snapshot's offset, even for a snapshot-only repeat.
+            # Never recover refused metadata from a cumulative snapshot.
+            if (cli_item and item_id == self._cli_cursor_id and raw_text
+                    and raw_text.startswith(self._cli_cursor_text)
+                    and not _contains_sender_metadata(raw_text)
+                    and not _contains_sender_metadata(raw_delta or "")):
+                delta = raw_text[len(self._cli_cursor_text):]
+            elif raw_delta:
                 delta = raw_delta
-                # CLI completed-reply resets the publisher's delta cursor,
-                # not the parser's run-wide text. The first event can carry
-                # the entire snapshot as its delta. Resume at our cursor.
-                if (cli_item and item_id == self._cli_cursor_id and data.get("text") == raw_delta
-                        and raw_delta.startswith(self._cli_cursor_text)):
-                    delta = raw_delta[len(self._cli_cursor_text):]
             else:
-                raw_text = data.get("text") or ""
                 delta = (
                     _item_delta_text(raw_text, "", self._assistant_stream_text)
                     if raw_text else ""
@@ -1787,10 +1797,7 @@ class _TurnRenderer:
                     pipe_log("  suppressed duplicate catch-all assistant text")
                 delta = _suppress_already_shown(delta, self.visible_text)
             if delta:
-                if (
-                    "Sender (untrusted metadata)" in delta
-                    or "UnTrustedMetadata" in delta
-                ):
+                if _contains_sender_metadata(delta):
                     pipe_log("  filtered metadata block")
                     return events
                 # projectAssistantWireDelta omits text, not itemId. Advance
