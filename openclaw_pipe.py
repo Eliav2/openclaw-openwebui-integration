@@ -6351,8 +6351,11 @@ def _one_break(text: str) -> str:
 _SENDER_METADATA_MARKERS = ("Sender (untrusted metadata)", "UnTrustedMetadata")
 
 
-def _contains_sender_metadata(text: str) -> bool:
-    return any(marker in text for marker in _SENDER_METADATA_MARKERS)
+def _contains_sender_metadata(text: str, offset: int = 0) -> bool:
+    # A complete quote before the cursor belongs to the accepted prefix.
+    # Include markers that straddle the cursor, not only those starting after it.
+    return any(text.find(marker, max(0, offset - len(marker) + 1)) >= 0
+               for marker in _SENDER_METADATA_MARKERS)
 
 
 def _item_delta_text(item_text: str, last_item_text: str, assistant_stream_text: str) -> str:
@@ -7312,8 +7315,7 @@ class _TurnRenderer:
             # Never recover refused metadata from a cumulative snapshot.
             if (cli_item and item_id == self._cli_cursor_id and raw_text
                     and raw_text.startswith(self._cli_cursor_text)
-                    and not _contains_sender_metadata(raw_text)
-                    and not _contains_sender_metadata(raw_delta or "")):
+                    and not _contains_sender_metadata(raw_text, len(self._cli_cursor_text))):
                 delta = raw_text[len(self._cli_cursor_text):]
             elif raw_delta:
                 delta = raw_delta
