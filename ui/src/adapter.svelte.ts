@@ -87,7 +87,13 @@ export type Sections = {
   subagents: Group;
   agents: Group;
 };
+export type ChildList =
+  | { state: "loading"; rows: Task[] }
+  | { state: "ready"; rows: Task[] }
+  | { state: "error"; rows: Task[]; error: string };
+
 export type Detail = Source & {
+  children?: { rows: Task[]; error?: string };
   childSessionKey: string;
   task: Task;
   parent?: null | { title: string; chatId?: string; childKey?: string };
@@ -107,6 +113,13 @@ export class Session {
   identity: Identity;
   sections = $state<Partial<Sections>>({});
   detail = $state<Detail>();
+  get children(): ChildList {
+    const list = this.detail?.children;
+    const error = list?.error ?? this.detail?.error;
+    if (error) return { state: "error", rows: list?.rows ?? [], error };
+    if (!list) return { state: "loading", rows: [] };
+    return { state: "ready", rows: list.rows };
+  }
   selected = $state<Task>();
   message = $state("");
   busy = $state(false);
