@@ -2420,6 +2420,14 @@ def test_the_status_action_lists_a_running_subagent_and_opens_its_drawer(token):
     assert drawer["items"][-1]["text"].startswith("E2E_CHILDTASK slow-1"), drawer
     assert drawer["parent"]["chatId"] == chat_id, drawer
 
+    # The drawer is the chat's own user's: another id gets the answer of a session that does not exist.
+    def ask(key, user_id):
+        codes = _run_action(token, lambda a, emit: a._run_subagent_detail(
+            {"mode": "subagent-detail", "taskId": key, "opened": True}, {"id": user_id}, emit))
+        return [c.replace(key, "KEY") for c in codes]
+    absent = f"agent:main:subagent:{uuid.uuid4()}"
+    assert ask(child, str(uuid.uuid4())) == ask(absent, me["id"])
+
 
 def test_a_subagent_spawned_after_the_status_dialog_opened_is_listed_while_it_stays_open(token):
     """ELI-260: opened while the chat's run went on, the dialog

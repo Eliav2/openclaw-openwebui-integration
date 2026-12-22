@@ -22,10 +22,11 @@ from openclaw_pipe import (
     GATEWAY_REFUSED_CODE, GatewayError, Pipe, _run_id_sent_at, parse_pipe_run_id, pipe_run_id,
 )
 
-CHAT, USER = "22222222-2222-2222-2222-222222222222", "u1"
+CHAT, USER, OTHER = "22222222-2222-2222-2222-222222222222", "u1", "u2"
+MODEL, BASE = "team-helper", "openclaw_gateway.default"  # a workspace model, and the Pipe's model it runs
 M1, M2 = "33333333-3333-3333-3333-333333333331", "33333333-3333-3333-3333-333333333332"
 PAYLOAD = {"body": {"model": "openclaw_gateway.default", "messages": [{"role": "user", "content": "hi"}]},
-           "metadata": {"chat_id": CHAT, "message_id": M1, "user_id": USER}, "user": {}}
+           "metadata": {"session_id": "s1", "variables": {"{{USER_LANGUAGE}}": "en-US"}}}
 
 
 class RetryableTests(unittest.TestCase):
@@ -85,19 +86,40 @@ class SentTimeTests(unittest.TestCase):
         self.assertEqual(openclaw_pipe.pending_sent_time({"sent_at": self.NOW + 3600}, self.NOW), self.NOW)
 
 
+class _Refused(Exception):
+    """Stands in for fastapi's HTTPException."""
+
+
+class _User(types.SimpleNamespace):
+    """A row of Open WebUI's users."""
+
+    def __init__(self, user_id, role="user"):
+        super().__init__(id=user_id, role=role, email=f"{user_id}@example.com",
+                         settings={"ui": {"of": user_id}})
+
+    def model_dump(self):
+        return dict(vars(self))
+
+
 class _Db(unittest.IsolatedAsyncioTestCase):
     """A chat with two user turns and their (empty) replies, in a fake Open WebUI."""
 
     def setUp(self):
         openclaw_pipe._PENDING_SENT.clear()
-        msgs = {"q1": {"id": "q1", "role": "user", "parentId": None, "childrenIds": [M1]},
+        msgs = {"q1": {"id": "q1", "role": "user", "parentId": None, "childrenIds": [M1], "content": "hi",
+                       "timestamp": 90, "models": [MODEL], "user_id": USER},
                 M1: {"id": M1, "role": "assistant", "parentId": "q1", "childrenIds": ["q2"], "done": True,
-                     "content": "", "model": "openclaw_gateway.m", "meta": {}},
+                     "content": "", "model": MODEL, "user_id": USER, "meta": {}},
                 "q2": {"id": "q2", "role": "user", "parentId": M1, "childrenIds": [M2]},
                 M2: {"id": M2, "role": "assistant", "parentId": "q2", "childrenIds": [], "done": True,
-                     "content": "", "model": "openclaw_gateway.m", "meta": {}}}
-        self.chat = types.SimpleNamespace(chat={"history": {"currentId": M2, "messages": msgs}},
-                                          meta={}, updated_at=0, user_id=USER)
+                     "content": "", "model": MODEL, "user_id": USER, "meta": {}}}
+        self.chat = types.SimpleNamespace(chat={"history": {"currentId": M2, "messages": msgs}}, id=CHAT,
+                                          meta={}, updated_at=0, user_id=USER, folder_id=None)
+        # Open WebUI's own rows: who exists, who else may write in the chat, who may use which model.
+        self.users = {u: _User(u) for u in (USER, OTHER)}
+        self.writers, self.shared, self.folder = set(), None, None
+        self.models = {MODEL: types.SimpleNamespace(id=MODEL, base_model_id=BASE)}
+        self.may_use = {USER, OTHER}
         self.rows = {}
         lock = asyncio.Lock()
         test = self
@@ -124,6 +146,12 @@ class _Db(unittest.IsolatedAsyncioTestCase):
                 return test.chat if chat_id == CHAT else None
 
             @staticmethod
+            async def get_accessible_chat_by_id(chat_id, user, *, permission, chat):
+                assert permission == "write"
+                ok = user.role in ("user", "admin") and (user.id == chat.user_id or user.id in test.writers)
+                return chat if ok else None
+
+            @staticmethod
             async def upsert_message_to_chat_by_id_and_message_id(chat_id, message_id, fields):
                 messages = test.chat.chat["history"]["messages"]
                 messages[message_id] = {**messages.get(message_id, {}), **fields}
@@ -138,12 +166,42 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         chats_mod.Chats = Chats
         cm_mod = types.ModuleType("open_webui.models.chat_messages")
         cm_mod.ChatMessages = ChatMessages
+
+        def module(name, **attributes):
+            made = types.ModuleType(name)
+            vars(made).update(attributes)
+            return {name: made}
+
+        def lookup(attribute):
+            async def get(wanted):
+                return getattr(test, attribute).get(wanted)
+            return get
+
+        async def shared_row(_chat_id):
+            return test.shared
+
+        async def folder_row(_folder_id):
+            return test.folder
+
+        async def check_model_access(user, row, bypass=False):
+            if not bypass and (row is None or user.id not in test.may_use) and user.role != "admin":
+                raise _Refused(403)
+
         attrs = types.ModuleType("sqlalchemy.orm.attributes")
         attrs.flag_modified = lambda obj, name: None
         mods = {**owui_modules(),
                 "open_webui.models": types.ModuleType("open_webui.models"),
                 "open_webui.models.chats": chats_mod,
                 "open_webui.models.chat_messages": cm_mod,
+                **module("open_webui.models.users", Users=types.SimpleNamespace(get_user_by_id=lookup("users"))),
+                **module("open_webui.models.models", Models=types.SimpleNamespace(get_model_by_id=lookup("models"))),
+                **module("open_webui.models.shared_chats", SharedChats=types.SimpleNamespace(get_by_chat_id=shared_row)),
+                **module("open_webui.models.folders", Folders=types.SimpleNamespace(get_folder_by_id=folder_row)),
+                **module("open_webui.utils"),
+                **module("open_webui.utils.access_control", check_model_access=check_model_access),
+                **module("open_webui.config", BYPASS_ADMIN_ACCESS_CONTROL=True),
+                **module("open_webui.env", BYPASS_MODEL_ACCESS_CONTROL=False),
+                **module("fastapi", HTTPException=_Refused),
                 "sqlalchemy": types.ModuleType("sqlalchemy"),
                 "sqlalchemy.orm": types.ModuleType("sqlalchemy.orm"),
                 "sqlalchemy.orm.attributes": attrs}
@@ -158,8 +216,7 @@ class _Db(unittest.IsolatedAsyncioTestCase):
         return [e["id"] for e in self.chat.meta.get(openclaw_pipe.PENDING_META_KEY) or []]
 
     async def defer(self, mid, sent_at=100.0, armed=True):
-        payload = {**PAYLOAD, "metadata": {**PAYLOAD["metadata"], "message_id": mid}}
-        self.assertTrue(await openclaw_pipe._pending_enqueue(CHAT, mid, payload, sent_at))
+        self.assertTrue(await openclaw_pipe._pending_enqueue(CHAT, mid, copy.deepcopy(PAYLOAD), sent_at))
         if armed:
             self.assertTrue(await openclaw_pipe._pending_arm(CHAT, mid))
 
@@ -289,13 +346,17 @@ class QuietTests(_Db):
         self.assertEqual(self.chat.meta, {})
 
     async def test_only_chats_with_a_list_are_pending_work(self):
-        async def stubs(_prefixes):
+        async def stubs(prefixes):
+            # The Pipe's own models and the workspace model that runs one of them.
+            self.assertEqual(prefixes, [BASE.split(".")[0] + ".", MODEL])
             return [(CHAT, M1), ("c-streaming", "m")]
 
         async def waiting(chat_id):
             return chat_id == CHAT
 
         with mock.patch.object(openclaw_pipe, "_orphan_stub_ids", stubs), \
+                mock.patch.object(openclaw_pipe, "_workspace_models_on", mock.AsyncMock(return_value=[MODEL]),
+                                  create=True), \
                 mock.patch.object(openclaw_pipe, "_pending_waiting", waiting):
             self.assertEqual(await openclaw_pipe._pending_chats(), [CHAT])
 
@@ -413,13 +474,8 @@ class PassTests(_Db):
         self.assertFalse(await openclaw_pipe._pending_pass([CHAT], "p1", deliver))
 
 
-class RunTests(_Db):
-    """`_pending_run`: the stored turn goes through the pipe again, its text and tool cards into the
-    waiting reply, and what the turn did (not what it showed) decides how it ends."""
-
-    CARD = {"type": "response.output_item.added", "output_index": 1 << 30,
-            "item": {"type": "function_call", "id": "call-1", "call_id": "call-1", "name": "Bash",
-                     "arguments": "{}", "status": "completed"}}
+class _Run(_Db):
+    """Runs a kept message through `_pending_run` with the pipe's turn faked."""
 
     def setUp(self):
         super().setUp()
@@ -437,7 +493,8 @@ class RunTests(_Db):
             self.waited.append((chat_id, message_id))
 
         for name, repl in (("_pending_emitter", emitter), ("_publish_chat_finished", publish),
-                           ("_pending_wait_writer", wait_writer)):
+                           ("_pending_wait_writer", wait_writer),
+                           ("_chat_owner_id", mock.AsyncMock(return_value=USER))):
             p = mock.patch.object(openclaw_pipe, name, repl)
             p.start()
             self.addCleanup(p.stop)
@@ -449,6 +506,15 @@ class RunTests(_Db):
         pipe.valves.PUBLISH_CHAT_FINISHED = publish
         with mock.patch.object(Pipe, "_pipe_impl", impl):
             return await openclaw_pipe._pending_run(pipe, claim)
+
+
+class RunTests(_Run):
+    """`_pending_run`: the stored turn goes through the pipe again, its text and tool cards into the
+    waiting reply, and what the turn did (not what it showed) decides how it ends."""
+
+    CARD = {"type": "response.output_item.added", "output_index": 1 << 30,
+            "item": {"type": "function_call", "id": "call-1", "call_id": "call-1", "name": "Bash",
+                     "arguments": "{}", "status": "completed"}}
 
     async def test_the_text_lands_in_the_reply_and_it_is_finished(self):
         seen = {}
@@ -462,7 +528,7 @@ class RunTests(_Db):
         self.assertTrue(await self.run_with(fake_impl))
         self.assertEqual(self.msg(M1)["content"], "note answer")
         self.assertIs(self.msg(M1)["done"], True)
-        self.assertEqual(seen["body"], PAYLOAD["body"])
+        self.assertEqual(seen["body"], {**PAYLOAD["body"], "model": BASE})
         self.assertEqual(seen["meta"][openclaw_pipe.PENDING_REPLAY_META], 100.0)
         self.assertNotIn("task_id", seen["meta"])
         self.assertIsNone(seen["request"])
@@ -593,6 +659,153 @@ class RunTests(_Db):
         self.assertEqual(self.queue(), [])
 
 
+class SentAsTests(_Run):
+    """The send of a kept message reads its user, its model and its chat again."""
+
+    async def sent(self, payload=None):
+        """Run the kept message; {body, meta, user} the pipe got, or None when it was not called."""
+        seen = {}
+
+        async def fake_impl(self_, body, emitter, **kw):
+            seen.update(body=body, meta=kw["__metadata__"], user=kw["__user__"])
+            yield "answer"
+            await openclaw_pipe._pending_delivered(CHAT, M1)
+
+        with mock.patch.dict(PAYLOAD, payload or {}):
+            self.result = await self.run_with(fake_impl, publish=True)
+        return seen or None
+
+    def assert_not_sent(self, seen, reason):
+        self.assertIsNone(seen)
+        self.assertFalse(self.result)
+        text = openclaw_pipe.ui_text(reason, "en")
+        self.assertEqual((self.msg(M1)["content"], self.msg(M1)["done"]), (text, True))
+        self.assertEqual(self.msg(M1)["meta"][openclaw_pipe.PENDING_DELIVERY], openclaw_pipe.PENDING_STATE_FAILED)
+        self.assertEqual(self.queue(), [])
+        self.assertEqual(self.events[-1]["data"]["content"], text)
+        self.assertEqual(self.published, [])
+
+    async def test_a_message_goes_out_as_its_own_sender_with_its_model_and_thinking_level(self):
+        for role in ("user", "admin"):
+            with self.subTest(role=role):
+                self.users[USER] = _User(USER, role)
+                seen = await self.sent({"body": {**PAYLOAD["body"], "reasoning_effort": "high"}})
+                self.assertTrue(self.result)
+                self.assertEqual(seen["user"], self.users[USER].model_dump())
+                self.assertEqual((seen["body"]["model"], seen["body"]["reasoning_effort"]), (BASE, "high"))
+                self.assertEqual(seen["meta"]["model"], {"id": MODEL})
+                self.assertEqual((seen["meta"]["user_id"], seen["meta"]["chat_id"], seen["meta"]["message_id"]),
+                                 (USER, CHAT, M1))
+                self.assertEqual(seen["meta"]["user_message_id"], "q1")
+                self.assertEqual(seen["meta"]["user_message"],
+                                 {"id": "q1", "parentId": None, "models": [MODEL], "timestamp": 90})
+                self.assertEqual(self.published[-1], (CHAT, M1, USER))
+
+    async def test_a_message_of_a_second_person_stays_theirs(self):
+        self.msg(M1)["user_id"], self.writers = OTHER, {OTHER}
+        seen = await self.sent()
+        self.assertEqual((seen["user"]["id"], seen["meta"]["user_id"]), (OTHER, OTHER))
+        self.assertEqual(seen["user"]["email"], f"{OTHER}@example.com")
+        self.assertEqual(self.published, [(CHAT, M1, OTHER)])
+
+    async def test_a_second_person_who_can_no_longer_write_in_the_chat_is_told(self):
+        self.msg(M1)["user_id"] = OTHER
+        self.assert_not_sent(await self.sent(), "pending_no_chat_access")
+
+    async def test_a_sender_whose_account_is_not_active_is_told(self):
+        self.users[USER] = _User(USER, "pending")
+        self.assert_not_sent(await self.sent(), "pending_no_chat_access")
+
+    async def test_a_sender_who_no_longer_exists_is_nobody_else(self):
+        self.msg(M1)["user_id"] = "gone"
+        self.assert_not_sent(await self.sent(), "pending_no_sender")
+
+    async def test_without_a_sender_a_private_chat_is_its_owners(self):
+        for folder in (None, types.SimpleNamespace(user_id=USER, data={}), types.SimpleNamespace(user_id=USER, data=None)):
+            with self.subTest(folder=folder):
+                self.msg(M1).pop("user_id", None)
+                self.folder, self.chat.folder_id = folder, folder and "f1"
+                self.assertEqual((await self.sent())["user"]["id"], USER)
+
+    async def test_without_a_sender_a_chat_others_can_write_in_does_not_send(self):
+        def shared_chat():
+            self.shared = types.SimpleNamespace(chat={"share_mode": "continue"})
+
+        def shared_folder():
+            self.chat.folder_id = "f1"
+            self.folder = types.SimpleNamespace(user_id=USER, data={"share_mode": "continue"})
+
+        def folder_of_another():
+            self.chat.folder_id, self.folder = "f1", types.SimpleNamespace(user_id=OTHER, data={})
+
+        def folder_not_read():
+            self.chat.folder_id, self.folder = "f1", None
+
+        def message_of_another():
+            self.msg("q2")["user_id"] = OTHER
+
+        for case in (shared_chat, shared_folder, folder_of_another, folder_not_read, message_of_another):
+            with self.subTest(case=case.__name__):
+                self.shared = self.folder = self.chat.folder_id = None
+                self.msg("q2").pop("user_id", None)
+                self.msg(M1).pop("user_id", None)
+                self.events.clear()
+                case()
+                self.assert_not_sent(await self.sent(), "pending_no_sender")
+
+    async def test_only_the_listed_fields_of_what_was_kept_are_used(self):
+        kept = {"user": {"id": OTHER, "email": "x@example.com", "role": "admin"},
+                "body": {**PAYLOAD["body"], "model": "openclaw_gateway.other", "extra": 1},
+                "metadata": {**PAYLOAD["metadata"], "user_id": OTHER, "chat_id": "elsewhere", "message_id": "m9",
+                             "model": {"id": "other"}, "folder_id": "f9", "user_message_id": "q9",
+                             "user_message": {"id": "q9"}, "task_id": "t9", "run_id": "r9",
+                             openclaw_pipe.PENDING_REPLAY_META: 1.0, "features": {"voice": True, "x": 1}}}
+        seen = await self.sent(kept)
+        self.assertEqual(seen["user"], self.users[USER].model_dump())
+        self.assertEqual(seen["body"], {**PAYLOAD["body"], "model": BASE})
+        self.assertEqual(seen["meta"], {
+            **PAYLOAD["metadata"], "features": {"voice": True}, "user_id": USER, "chat_id": CHAT, "message_id": M1,
+            "model": {"id": MODEL}, "folder_id": None, "user_message_id": "q1",
+            "user_message": {"id": "q1", "parentId": None, "models": [MODEL], "timestamp": 90},
+            openclaw_pipe.PENDING_REPLAY_META: 100.0})
+
+    async def test_a_payload_that_is_no_object_does_not_break_the_send(self):
+        for payload in ({"body": [], "metadata": "x"}, {"body": None, "metadata": None}):
+            with self.subTest(payload=payload):
+                self.assertEqual((await self.sent(payload))["body"], {"model": BASE})
+
+    async def test_a_model_the_sender_may_no_longer_use_is_told(self):
+        self.may_use = {OTHER}
+        self.assert_not_sent(await self.sent(), "pending_no_model")
+
+    async def test_a_model_that_is_gone_or_not_the_pipes_is_told(self):
+        for rows in ({}, {MODEL: types.SimpleNamespace(id=MODEL, base_model_id="another.model")}):
+            for role in ("user", "admin"):
+                with self.subTest(rows=rows, role=role):
+                    self.models, self.users[USER] = rows, _User(USER, role)
+                    self.events.clear()
+                    self.assert_not_sent(await self.sent(), "pending_no_model")
+
+    async def test_the_pipes_own_model_needs_no_workspace_model(self):
+        self.msg(M1)["model"] = BASE
+        self.models = {BASE: types.SimpleNamespace(id=BASE, base_model_id=None)}
+        self.assertEqual((await self.sent())["body"]["model"], BASE)
+
+    async def test_what_cannot_be_read_now_keeps_the_message_waiting(self):
+        impl = mock.Mock()
+        users = sys.modules["open_webui.models.users"].Users
+        with mock.patch.object(users, "get_user_by_id", mock.AsyncMock(side_effect=RuntimeError("db"))):
+            self.assertFalse(await self.run_with(impl))
+        impl.assert_not_called()
+        self.assertEqual(self.msg(M1)["meta"][openclaw_pipe.PENDING_DELIVERY], openclaw_pipe.PENDING_STATE_PENDING)
+        self.assertEqual(self.queue(), [M1])
+
+    async def test_the_note_is_in_the_senders_language(self):
+        self.may_use = set()
+        await self.sent({"metadata": {"variables": {"{{USER_LANGUAGE}}": "he-IL"}}})
+        self.assertEqual(self.msg(M1)["content"], openclaw_pipe.ui_text("pending_no_model", "he"))
+
+
 class WorkerSlotTests(unittest.IsolatedAsyncioTestCase):
     """One worker per process, across function loads."""
 
@@ -704,15 +917,16 @@ class DeferTests(unittest.IsolatedAsyncioTestCase):
             "variables": {"{{USER_LANGUAGE}}": "he-IL"}, "user_message": {"timestamp": STAMP}}
 
     async def test_a_refused_gateway_keeps_the_message_and_shows_no_error(self):
-        out = await self._run(GatewayError("down", {"code": GATEWAY_REFUSED_CODE}), self.META,
-                              user={"id": USER, "valves": {"thinking_default": "high"}})
+        out = await self._run(GatewayError("down", {"code": GATEWAY_REFUSED_CODE}), self.META, body={
+            "model": BASE, "messages": [{"role": "user", "content": "hi"}], "reasoning_effort": "high"})
         self.assertEqual("".join(out), "")
         self.assertEqual(len(self.enqueued), 1)
         chat_id, message_id, payload, sent_at = self.enqueued[0]
         self.assertEqual((chat_id, message_id), (CHAT, M1))
         self.assertEqual(payload["body"]["messages"][-1]["content"], "hi")
-        self.assertEqual(payload["metadata"]["message_id"], M1)
-        self.assertEqual(payload["user"]["valves"]["thinking_default"], "high")
+        self.assertEqual(payload["body"]["reasoning_effort"], "high")
+        self.assertEqual(set(payload), {"body", "metadata"})
+        self.assertEqual(payload["metadata"], {k: self.META[k] for k in ("session_id", "variables")})
         self.assertEqual(sent_at, self.STAMP)  # the message's own time, not the time it was kept
         status = [e for e in self.events if e["type"] == "status"][-1]["data"]
         self.assertEqual(status["done"], False)

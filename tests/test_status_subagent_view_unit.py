@@ -9,7 +9,7 @@ from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
 from _test_helpers import action_gateway, RecordingEmitter, run_page
-from test_status_action_unit import _FAKE_DOM_JS, _drawer_conn, _emitted_codes
+from test_status_action_unit import _FAKE_DOM_JS, _drawer_conn, DRAWER_USER, _emitted_codes
 
 import openclaw_status_action
 from openclaw_status_action import (
@@ -378,7 +378,7 @@ class FinalReplyTests(unittest.IsolatedAsyncioTestCase):
         emitter = RecordingEmitter(emitted)
 
         with action_gateway(_drawer_conn(send_request)):
-            await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD}, {"id": "u"}, emitter)
+            await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD}, {"id": DRAWER_USER}, emitter)
         code = [c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c][-1]
         return json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0])["items"]
 
@@ -426,7 +426,7 @@ class PollTests(unittest.IsolatedAsyncioTestCase):
 
         with action_gateway(_drawer_conn(send_request)):
             result = await asyncio.wait_for(Action()._run_subagent_detail(
-                {"mode": "subagent-detail", "taskId": CHILD}, {"id": "u"}, emitter), 5)
+                {"mode": "subagent-detail", "taskId": CHILD}, {"id": DRAWER_USER}, emitter), 5)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(describes, [CHILD])
 
@@ -492,7 +492,7 @@ async def _drawer_fill(send_request, body=None, user=None):
     conn = _drawer_conn(send_request)
     with action_gateway(conn):
         await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD, "opened": True,
-                                             **(body or {})}, user or {"id": "u"}, emitter)
+                                             **(body or {})}, user or {"id": DRAWER_USER}, emitter)
     code = [c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c][-1]
     return (json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0]),
             [(c.args[0], c.args[1]) for c in conn.send_request.call_args_list])
