@@ -3296,13 +3296,18 @@ def test_cli_final_stream_steer(page, token, owner_is_the_admin):
     capture.new_chat(page, capture.CLI_MODEL)
     directory = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
     gate = os.path.join(directory, "walk-ready")
-    if os.path.exists(gate):
-        os.unlink(gate)
+    takeover = os.path.join(directory, "walk-takeover")
+    for marker in (takeover, gate):
+        if os.path.exists(marker):
+            os.unlink(marker)
     since = str(int(time.time()))
     chat = capture.send(page, "Plan a morning walk by the river.")
     _wait(page, _reply_js(0, "r.text.includes('Start at the orchard') && !r.done"), "open final block")
     try:
         _type_and_send(page, "Where should we stop for lunch?")
+
+        _held_exec_event(chat, since, "handed run")
+        open(takeover, "w").close()
 
         def switched():
             log = subprocess.run(["docker", "logs", "--since", since, "owui"],
@@ -3310,7 +3315,8 @@ def test_cli_final_stream_steer(page, token, owner_is_the_admin):
             return any(f"run msg-{chat[:12]}" in line and "steered into" in line for line in log.stdout.splitlines())
         capture.poll(switched, bool, "the CLI steer handoff")
     finally:
-        open(gate, "w").close()
+        for marker in (takeover, gate):
+            open(marker, "w").close()
     samples = []
     for view in ("live", "reload"):
         if view == "reload":

@@ -405,8 +405,16 @@ while True:
         arriving = []
         first_answer = "Start at the orchard and follow the river."
 
+        def wait_for_gate(name):
+            deadline = time.monotonic() + 60
+            while not os.path.exists(os.path.join(DIR, name)):
+                if time.monotonic() > deadline:
+                    raise TimeoutError(name)
+                time.sleep(0.1)
+
         def pause():
             arriving.append(inputs.get(timeout=45))
+            wait_for_gate("walk-takeover")
             return " and follow the river."
 
         say("Start at the orchard", pause_after=pause)
@@ -415,11 +423,7 @@ while True:
         follow = arriving.pop()
         assert "Where should we stop for lunch?" in text_of(follow)
         take_in(follow)
-        deadline = time.monotonic() + 60
-        while not os.path.exists(os.path.join(DIR, "walk-ready")):
-            if time.monotonic() > deadline:
-                raise TimeoutError("no steer handoff")
-            time.sleep(0.1)
+        wait_for_gate("walk-ready")
         lunch = "Enjoy a picnic by the bridge."
         say(lunch)
         lifecycle("completed", follow.get("uuid"))

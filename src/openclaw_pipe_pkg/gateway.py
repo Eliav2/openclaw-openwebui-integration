@@ -1767,18 +1767,16 @@ class _TurnRenderer:
             events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
+            item_id = data.get("itemId")
+            cli_item = isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
             if raw_delta:
                 delta = raw_delta
                 # CLI completed-reply resets the publisher's delta cursor,
                 # not the parser's run-wide text. The first event can carry
                 # the entire snapshot as its delta. Resume at our cursor.
-                item_id, snapshot = data.get("itemId"), data.get("text")
-                if (isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
-                        and isinstance(snapshot, str)):
-                    if (item_id == self._cli_cursor_id and snapshot == raw_delta
-                            and snapshot.startswith(self._cli_cursor_text)):
-                        delta = snapshot[len(self._cli_cursor_text):]
-                    self._cli_cursor_id, self._cli_cursor_text = item_id, snapshot
+                if (cli_item and item_id == self._cli_cursor_id and data.get("text") == raw_delta
+                        and raw_delta.startswith(self._cli_cursor_text)):
+                    delta = raw_delta[len(self._cli_cursor_text):]
             else:
                 raw_text = data.get("text") or ""
                 delta = (
@@ -1795,6 +1793,12 @@ class _TurnRenderer:
                 ):
                     pipe_log("  filtered metadata block")
                     return events
+                # projectAssistantWireDelta omits text, not itemId. Advance
+                # on every accepted fragment, including snapshot-only frames.
+                if cli_item:
+                    if item_id != self._cli_cursor_id:
+                        self._cli_cursor_id, self._cli_cursor_text = item_id, ""
+                    self._cli_cursor_text += delta
                 self._assistant_stream_text += delta
                 self._mark_new_reply(data.get("itemId"))
                 events.append(self._add_text(delta))

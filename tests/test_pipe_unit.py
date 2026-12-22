@@ -19622,6 +19622,35 @@ class MidRunSteeringTests(_TurnCase):
         self.assertEqual(feed("OK now"), [" now"])
         self.assertEqual(renderer.received, "OK now")
 
+    def test_cli_final_stream_tail_stays_with_writer_at_steer(self):
+        def frame(text, delta=None):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:run", "text": text, "delta": delta}}
+
+        for parts in ((), (" rest",), (" more", " text", " here")):
+            for snapshots in ("both", "snapshot", "delta"):
+                with self.subTest(parts=parts, snapshots=snapshots):
+                    writer = openclaw_pipe._TurnRenderer()
+                    writer.feed(frame("Opening", "Opening"))
+                    pump = openclaw_pipe._RunPump()
+                    pump.writer = types.SimpleNamespace(renderer=writer)
+                    whole = "Opening"
+                    # The new prompt has been sent but its admission hasn't
+                    # switched consumers. The writer owns these final frames.
+                    for part in parts:
+                        whole += part
+                        payload = frame(whole if snapshots != "delta" else None,
+                                        None if snapshots == "snapshot" else part)
+                        pump.queue.put_nowait((openclaw_pipe._PUMP_EVENT, payload))
+                    following = openclaw_pipe._TurnRenderer()
+                    following.seed(openclaw_pipe._pump_baselines(pump))
+                    while not pump.queue.empty():
+                        writer.feed(pump.queue.get_nowait()[1])
+                    self.assertEqual(writer.text, whole)
+                    snapshot = whole + " next"
+                    self.assertEqual(following.feed(frame(snapshot, snapshot)), [" next"])
+                    self.assertEqual(following.text, " next")
+
     async def _settle(self, refs, saved, history, *, hold=None, tasks=None):
         """Run `_settle_steered_replies` on `refs`. `saved`: message id -> the saved message, or a
         callable giving it. `hold`: an Event the settle must wait for before it reads the replies
