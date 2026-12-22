@@ -8,6 +8,7 @@ The emitted Python still owns all reads, user checks, notifications and Action
 modes. Replace only the renderer constants in memory, never the release file.
 """
 import ast
+import inspect
 import os
 import sys
 from pathlib import Path
@@ -16,6 +17,26 @@ from http import HTTPStatus
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://localhost:8080"
 sys.path.insert(0, str(ROOT))
+
+
+async def preview_children(conn, parent, helpers):
+    """One generation only; use the same row format and index as Status."""
+    belongs = helpers["_is_child_of"]
+    known = helpers["_subagent_children"](parent)
+    rows = {key: row for key, row in known.items() if row and belongs(row, parent)}
+    result = {}
+    try:
+        response = await conn.send_request(
+            "sessions.list", dict(spawnedBy=parent, limit=50, includeLastMessage=True), timeout=5)
+        for row in response["sessions"]:
+            if belongs(row, parent):
+                rows[row["key"]] = row
+    except Exception:
+        result["error"] = "Could not load child sessions."
+    tasks = helpers["_subagent_tasks"](parent)
+    ordered = sorted(rows.values(), key=helpers["_subagent_started"], reverse=True)
+    result["rows"] = [helpers["_subagent_row"](row, tasks.get(row["key"])) for row in ordered]
+    return result
 
 
 def preview(source, bundle):
@@ -61,6 +82,11 @@ def preview(source, bundle):
                 return await __event_emitter__(event)
 
             return await self._run_subagent_detail(body, __user__, tagged)""")
+    marker = '"childSessionKey": child_key,\n            "task":'
+    if code.count(marker) != 1:
+        raise ValueError("Unexpected detail payload")
+    code = code.replace(marker, '"children": await preview_children(conn, child_key, globals()),\n            ' + marker)
+    code += "\n" + inspect.getsource(preview_children)
     compile(code, "<isolated action>", "exec")
     return code
 

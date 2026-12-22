@@ -60,15 +60,20 @@ def check(page):
       const s = window.__openclawStatus.session, childSessionKey = 'child';
       const task = {id:'a', title:'Child', status:'done', childSessionKey};
       s.show(task);
-      const data = {task, childSessionKey, items:[{kind:'text',text:'kept'}], earlier:{count:1}};
+      const loading = s.children.state === 'loading';
+      s.receive({task, childSessionKey, children:{rows:[]}});
+      const empty = s.children.state === 'ready' && s.children.rows.length === 0;
+      const data = {task, childSessionKey, children:{rows:[{id:'next',title:'Next'}]}, items:[{kind:'text',text:'kept'}], earlier:{count:1}};
       s.receive(data);
+      const ready = s.children.state === 'ready' && s.children.rows[0]?.id === 'next';
       s.drawerError(childSessionKey,'failed');
+      const failed = s.children.state === 'error' && s.children.rows[0]?.id === 'next';
       const retained = s.detail.items?.length === 1 && s.detail.earlier?.count === 1;
       s.detailRequest = 'new';
       s.receive(data, 'new');
       s.receive({...data, task:{...task,status:'running'}}, 'old');
       s.drawerError(childSessionKey,'late','old');
-      return {'detail retained': retained, 'late detail': s.detail.task.status === 'done' && !s.detail.error};
+      return {'children lifecycle': loading && empty && ready && failed, 'detail retained': retained, 'late detail': s.detail.task.status === 'done' && !s.detail.error};
     }"""))
     page.evaluate("""() => {
       const s = window.__openclawStatus.session;
