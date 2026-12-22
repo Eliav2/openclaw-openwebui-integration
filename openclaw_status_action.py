@@ -3322,6 +3322,7 @@ class _TurnRenderer:
         self.text = ""
         self.output: list[dict] = []
         self._assistant_stream_text = ""
+        self._seeded_cli_cursor = False
         # A steered message's answer is a new `itemId` in the same run.
         self._assistant_item_id: str | None = None
         self._last_item_text = ""
@@ -3376,6 +3377,7 @@ class _TurnRenderer:
         if run_text:
             self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
+            self._seeded_cli_cursor = bool(self._assistant_stream_text)
             self._last_item_text = run_text.get("item", "")
 
     def restore(self, output: list, text: str) -> None:
@@ -3617,6 +3619,13 @@ class _TurnRenderer:
             raw_delta = data.get("delta")
             if raw_delta:
                 delta = raw_delta
+                # CLI completed-reply resets the publisher's delta cursor,
+                # not the parser's run-wide text. The first event can carry
+                # the entire snapshot as its delta. Resume at our cursor.
+                if (self._seeded_cli_cursor and data.get("text") == raw_delta
+                        and str(data.get("itemId") or "").startswith(_CLI_ASSISTANT_KEY_PREFIX)
+                        and raw_delta.startswith(self._assistant_stream_text)):
+                    delta = raw_delta[len(self._assistant_stream_text):]
             else:
                 raw_text = data.get("text") or ""
                 delta = (
