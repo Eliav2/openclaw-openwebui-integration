@@ -1052,33 +1052,49 @@ def _message_text_js(index: int) -> str:
             f"const m = a && a.closest('[id^=\"message-\"]'); return m ? m.innerText : ''; }})()")
 
 
+def _reload_claim(messages, chat, prompt):
+    """Only a real, still childless pipe claim is a valid stale GET."""
+    row, = [m for m in messages.values() if m["role"] == "user" and m["content"] == prompt]
+    meta = row.get("meta") or {}
+    if meta.get("status") == "pending" and not row.get("childrenIds"):
+        return None
+    assert not row.get("childrenIds") and meta == {
+        "status": "openclaw_unconfirmed", "request": f"owui-steer:{chat}:{row['id']}"
+    }, f"{prompt} went out before the test observed its queue claim"
+    return row
+
+
 @pytest.mark.usefixtures("saved_queue")
 def test_reload_across_queue_commit(page, token):
     """Replay a GET captured before commit into a page that missed the settlement event."""
     capture.new_chat(page)
     hold = f"reload{os.getpid()}_{len(_fake_llm_requests())}"
-    gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold}")
+    directory = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
+    gate = os.path.join(directory, f"hold-{hold}")
+    first_gate = gate + "first"
+    chat = capture.send(page, f"E2E_HOLD_WRITE {hold}")
+    path = "/api/v1/chats/" + chat
+
+    def queue_and_claim(prompt):
+        _queue_text(page, prompt)
+
+        def claim():
+            messages = capture.api("GET", path, token=token)["chat"]["history"]["messages"]
+            return _reload_claim(messages, chat, prompt)
+
+        return capture.poll(claim, bool, f"pipe claim for {prompt}", timeout_s=TURN_MS / 1000)
+
     try:
-        capture.send(page, f"E2E_HOLD_WRITE {hold}")
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
-        path = "/api/v1/chats/" + _chat_id(page)
-        _queue_text(page, "E2E_ECHO: RELOAD_FIRST")
-        # POST success only means pending. Until the first claim commits,
-        # a second submission could legitimately be batched with the first.
-        page.wait_for_function("""async path => {
-            const headers = localStorage.token ? {Authorization: 'Bearer ' + localStorage.token} : {};
-            const response = await fetch(path, {headers, cache: 'no-store'});
-            if (!response.ok) throw Error('chat GET ' + response.status);
-            const {messages} = (await response.json()).chat.history;
-            return Object.values(messages).some(m => m.role === 'user' &&
-                m.content === 'E2E_ECHO: RELOAD_FIRST' && m.meta?.status === 'openclaw_unconfirmed' &&
-                m.meta.request === 'owui-steer:' + path.split('/').pop() + ':' + m.id);
-        }""", arg=path, timeout=TURN_MS)
-        _queue_text(page, "E2E_ECHO: RELOAD_SECOND")
-        saved = capture.api("GET", path, token=token)["chat"]["history"]["messages"]
-        pending, = [m for m in saved.values() if m["role"] == "user" and "RELOAD_SECOND" in m["content"]]
-    finally:
+        queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
         open(gate, "w").close()
+        # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
+        # after the host ends, leaving no visibility receipt for B.
+        _wait(page, _reply_js(1, "r.text.includes('E2E_HOLD_START') && !r.done"), "first reply held")
+        pending = queue_and_claim("E2E_ECHO: RELOAD_SECOND")
+    finally:
+        for release in (gate, first_gate):
+            open(release, "w").close()
     _wait(page, _reply_js(-1, "all.length === 3 && r.done && r.text.includes('RELOAD_SECOND')"),
           "both queued replies committed")
     final = capture.api("GET", path, token=token)["chat"]["history"]
@@ -1097,8 +1113,8 @@ def test_reload_across_queue_commit(page, token):
     for old in branch[:2]:
         del rows[old]
     rows[branch[2]]["childrenIds"] = [pending["id"]]
-    pending["parentId"] = branch[2]
-    pending["meta"] = {"status": "openclaw_unconfirmed", "request": f"owui-steer:{_chat_id(page)}:{pending['id']}"}
+    assert pending["parentId"] == branch[2] and pending["id"] not in final["messages"], (
+        "RELOAD_SECOND went out as a normal turn instead of a pipe queue claim")
     rows[pending["id"]] = pending
     stale["current_message_id"] = history["currentId"] = pending["id"]
     capture.type_in_composer(page, "UNSENT_VISIBILITY_DRAFT")
@@ -3317,11 +3333,13 @@ def test_cli_final_stream_steer(page, token, owner_is_the_admin):
     finally:
         for marker in (takeover, gate):
             open(marker, "w").close()
+    first_answer = "Start at the orchard and follow the river."
     samples = []
     for view in ("live", "reload"):
         if view == "reload":
+            _saved_whole(page, token, first_answer, lambda m: (m.get("content") or "").strip() == first_answer)
             _reload(page)
         _wait(page, _reply_js(-1, "all.length === 2 && r.done && r.text.includes('picnic')"), view, 30_000)
         samples.append([body.inner_text().strip() for body in page.locator(f".chat-assistant {REPLY_BODY}").all()])
         page.screenshot(path=os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"walk-{view}.png"))
-    assert samples == [["Start at the orchard and follow the river.", "Enjoy a picnic by the bridge."]] * 2
+    assert samples == [[first_answer, "Enjoy a picnic by the bridge."]] * 2
