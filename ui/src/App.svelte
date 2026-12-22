@@ -105,7 +105,12 @@
     Math.max(0, Math.floor((now - date) / second)) + "s";
   onMount(() => {
     const clock = setInterval(() => (now = Date.now()), second);
-    return () => clearInterval(clock);
+    window.addEventListener("popstate", onHistory);
+    return () => {
+      clearInterval(clock);
+      window.removeEventListener("popstate", onHistory);
+      releaseEntry();
+    };
   });
   function request(mode: string, opts: Record<string, unknown> = {}) {
     return s.ask(mode, opts).catch((e) => {
@@ -171,7 +176,6 @@
     if (t?.childSessionKey) {
       const detailRequest = crypto.randomUUID();
       s.detailRequest = detailRequest;
-      initialFailure = false;
       try {
         await s.ask("subagent-detail", {
           detailRequest,
@@ -187,7 +191,25 @@
       }
     }
   }
+  // One mobile history entry per detail layer, not per parent hop.
+  // Never traverse a history entry owned by the host router.
+  let entry: string | undefined;
+  function releaseEntry() {
+    const owned = entry && history.state?.clawDetail === entry;
+    entry = undefined;
+    if (owned) history.back();
+  }
+  function onHistory() {
+    if (entry && history.state?.clawDetail !== entry) {
+      entry = undefined;
+      if (s.selected) void back();
+    }
+  }
   function inspect(row: Task, el: HTMLElement) {
+    if (phone.current && !entry) {
+      entry = crypto.randomUUID();
+      history.pushState({ ...history.state, clawDetail: entry }, "");
+    }
     trigger = el;
     openTask(row);
   }
@@ -205,6 +227,7 @@
     void read();
   }
   async function back() {
+    releaseEntry();
     s.detailRequest = undefined;
     expandedChild = undefined;
     s.selected = undefined;
@@ -473,10 +496,10 @@
   {#if task}
     <Layer mobile={phone.current} nested close={back} title="Agent details">
       <header>
-        <button onclick={back}>Back</button><strong>{task.title}</strong>
+        <button onclick={back}>Back</button><strong>{task?.title}</strong>
       </header>
       <div class="claw-body">
-        <small>{task.status ?? task.state} {task.model ?? ""}</small>
+        <small>{task?.status ?? task?.state} {task?.model ?? ""}</small>
         {#if parent}
           <p>
             From
@@ -514,19 +537,20 @@
           {#if initialFailure && !s.detail}
             <p role="alert">Could not load task details.</p>
             <button onclick={() => void read()}>Retry</button>
-          {:else}
+          {/if}
+          {#if task?.task || !initialFailure || s.detail}
             <div data-openclaw-block-text class={{ more }}>
-              {task.task ?? "Loading…"}
+              {task?.task ?? "Loading…"}
             </div>
             <button data-openclaw-more="task" onclick={() => (more = !more)}>
               {more ? "Show less" : "Show more"}
             </button>
           {/if}
         </section>
-        {#if task.error || s.detail?.error}<p role="alert">
-            {task.error || s.detail?.error}
+        {#if task?.error || s.detail?.error}<p role="alert">
+            {task?.error || s.detail?.error}
           </p>{/if}
-        {#if task.result}<p>{task.result}</p>{/if}
+        {#if task?.result}<p>{task?.result}</p>{/if}
         {#if s.detail?.earlier}<button onclick={() => read(true)}>
             Show earlier steps
           </button>{/if}
@@ -539,7 +563,7 @@
             </details>
           {:else}<p>{item.text}</p>{/if}
         {/each}
-        {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task.error && !task.result && !active(task)}
+        {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
           <small>No messages.</small>
         {/if}
         {#if s.detail?.noteText}<small>{s.detail.noteText}</small>{/if}
