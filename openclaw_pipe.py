@@ -15611,10 +15611,21 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
     return "done"
 
 
+def _of_own_models(prefixes: list[str]):
+    """The SQL condition for replies of this pipe's models: ids starting with one of `prefixes`, and the
+    workspace models (Admin > Models) that run one of those. A reply names the model it was asked of, so
+    a workspace model's reply has that model's own id."""
+    from sqlalchemy import or_, select
+    from open_webui.models.chat_messages import ChatMessage
+    from open_webui.models.models import Model
+    runs_ours = select(Model.id).where(or_(*[Model.base_model_id.startswith(p) for p in prefixes]))
+    return or_(*[ChatMessage.model_id.startswith(p) for p in prefixes], ChatMessage.model_id.in_(runs_ours))
+
+
 async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
     """(chat_id, message_id) of this pipe's unfinished assistant messages.
     `chat_message` ids are `<chat_id>-<message_id>`."""
-    from sqlalchemy import or_, select
+    from sqlalchemy import select
     from open_webui.internal.db import get_async_db_context
     from open_webui.models.chat_messages import ChatMessage
     async with get_async_db_context() as db:
@@ -15622,7 +15633,7 @@ async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
             select(ChatMessage.chat_id, ChatMessage.id)
             .where(ChatMessage.role == "assistant")
             .where(ChatMessage.done.is_(False))
-            .where(or_(*[ChatMessage.model_id.startswith(p) for p in prefixes]))
+            .where(_of_own_models(prefixes))
         )).all()
     out = []
     for chat_id, composite in rows:
@@ -15703,7 +15714,7 @@ async def _owui_last_reply_at(prefixes: list[str]) -> int | None:
     unknown. Read at startup, it is when the previous process last wrote: a
     result committed before it was not committed while Open WebUI was down."""
     try:
-        from sqlalchemy import func, or_, select
+        from sqlalchemy import func, select
         from open_webui.internal.db import get_async_db_context
         from open_webui.models.chat_messages import ChatMessage
         async with get_async_db_context() as db:
@@ -15711,7 +15722,7 @@ async def _owui_last_reply_at(prefixes: list[str]) -> int | None:
                 select(func.max(ChatMessage.updated_at))
                 .where(ChatMessage.role == _ASSISTANT_ROLE)
                 .where(ChatMessage.done.is_(True))
-                .where(or_(*[ChatMessage.model_id.startswith(p) for p in prefixes]))
+                .where(_of_own_models(prefixes))
             )).scalar()
     except Exception as ex:
         pipe_log(f"  Open WebUI's last reply could not be read: {ex!r}")
@@ -17008,22 +17019,10 @@ def _pending_process_token() -> str:
     return token
 
 
-async def _workspace_models_on(prefixes: list) -> list:
-    """The ids of the workspace models (Admin > Models) that run a model starting with one of `prefixes`."""
-    from sqlalchemy import or_, select
-    from open_webui.internal.db import get_async_db_context
-    from open_webui.models.models import Model
-    async with get_async_db_context() as db:
-        return list((await db.execute(select(Model.id).where(
-            or_(*[Model.base_model_id.startswith(p) for p in prefixes])))).scalars().all())
-
-
 async def _pending_chats() -> list:
     """Chats with a message waiting, once each: those with an unfinished reply (the orphan
-    sweep's own query) whose list is not empty. A chat with only a streaming reply is not one.
-    A reply names the model it was asked of, so a workspace model's own id counts too."""
-    own = _composer_model_prefixes(own_id=_composer_own_function_id())
-    stubs = await _orphan_stub_ids(own + await _workspace_models_on(own))
+    sweep's own query) whose list is not empty. A chat with only a streaming reply is not one."""
+    stubs = await _orphan_stub_ids(_composer_model_prefixes(own_id=_composer_own_function_id()))
     return [c for c in dict.fromkeys(chat_id for chat_id, _message_id in stubs) if await _pending_waiting(c)]
 
 
