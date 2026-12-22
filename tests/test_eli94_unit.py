@@ -11,7 +11,7 @@ from unittest import mock
 
 import test_pipe_unit  # noqa: F401  (installs the module stubs openclaw_pipe needs)
 from test_pipe_unit import _turn_history
-from _test_helpers import owui_modules
+from _test_helpers import accessible_chat, owui_modules, owui_people
 
 import openclaw_pipe
 from openclaw_pipe import _owui_session_key, _GatewayConnection, turn_message_id
@@ -72,6 +72,8 @@ class _EndedWhileDownCase(unittest.IsolatedAsyncioTestCase):
                 self.updated_at = test.updated_at
 
         class FakeChats:
+            get_accessible_chat_by_id = accessible_chat()
+
             @staticmethod
             async def get_chat_by_id(chat_id):
                 return FakeChat() if chat_id == CHAT else None
@@ -242,7 +244,7 @@ class EndedWhileDownTests(_EndedWhileDownCase):
         full = _closed_history()
         self.msg()["content"] = "Reading them.\n\nFound it."
         self.msg()["output"] = openclaw_pipe._history_renderer(
-            openclaw_pipe._stub_turn(full, M, "")["messages"]).finished_output()
+            openclaw_pipe._stub_turn(full, M)["messages"]).finished_output()
         await self.startup()
         self.assertEqual(self.writes, [])
 

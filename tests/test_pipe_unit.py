@@ -28,7 +28,8 @@ from unittest import mock
 import conftest  # noqa: F401  (imports real pydantic before the stubs can shadow it)
 
 from _test_helpers import (  # noqa: E402
-    FakeSio, RecordingEmitter, fake_owui, owui_014_page_shows, owui_modules, run_on_virtual_clock,
+    FakeSio, RecordingEmitter, accessible_chat, fake_owui, owui_014_page_shows, owui_modules, owui_people,
+    run_on_virtual_clock,
 )
 from _paged_sessions import PagedSessions, crowd  # noqa: E402
 from _test_stubs import install_stubs  # noqa: E402
@@ -619,7 +620,7 @@ class StubTurnTests(unittest.TestCase):
     """ELI-90: an orphaned reply stub is matched to its run in the transcript."""
 
     def test_found_by_the_reply_id_inside_the_run_id(self):
-        turn = _stub_turn(_turn_history(), "stub-1", "some other text")
+        turn = _stub_turn(_turn_history(), "stub-1")
         self.assertEqual(turn["run_id"], "msg-c-stub-1-1.0")
         self.assertTrue(turn["closed"])
         self.assertEqual(turn["messages"][-1]["idempotencyKey"], "cli-assistant:msg-c-stub-1-1.0")
@@ -627,32 +628,20 @@ class StubTurnTests(unittest.TestCase):
         self.assertEqual(r.text, "Reading them.\n\nFound it.")
         self.assertEqual(sum(1 for i in r.output if i["type"] == "function_call"), 1)
 
-    def test_older_run_ids_fall_back_to_the_user_text(self):
-        hist = _turn_history(run="msg-c-1.0")
-        self.assertEqual(_stub_turn(hist, "stub-1", "check the logs")["run_id"], "msg-c-1.0")
-        self.assertIsNone(_stub_turn(hist, "stub-1", "never sent"))
-
     def test_open_turn_is_not_closed_until_the_transcript_says_so(self):
-        self.assertFalse(_stub_turn(_turn_history(closed=False), "stub-1", "")["closed"])
+        self.assertFalse(_stub_turn(_turn_history(closed=False), "stub-1")["closed"])
         # A later turn means a run that wrote is over even without a closing message.
         hist = _turn_history(closed=False, later=True)
         hist["messages"][5]["idempotencyKey"] = "msg-c-stub-1-1.0"     # it wrote: it ran
-        turn = _stub_turn(hist, "stub-1", "")
+        turn = _stub_turn(hist, "stub-1")
         self.assertTrue(turn["closed"])
         self.assertNotIn("later answer", json.dumps(turn["messages"]))
         # One that never wrote was steered into the run before it (2026.10.10+): not this turn's to close.
-        self.assertFalse(_stub_turn(_turn_history(closed=False, later=True), "stub-1", "")["closed"])
+        self.assertFalse(_stub_turn(_turn_history(closed=False, later=True), "stub-1")["closed"])
 
-    def test_a_repeated_text_matches_the_first_run_sent_after_the_stub(self):
-        hist = _turn_history(run="msg-c-100.5", text="works?")
-        hist["messages"] += [
-            {"role": "user", "content": "works?", "idempotencyKey": "msg-c-200.5:user"},
-            {"role": "assistant", "content": [{"type": "text", "text": "second"}],
-             "idempotencyKey": "cli-assistant:msg-c-200.5"}]
-        self.assertEqual(_stub_turn(hist, "s", "works?", 100.0)["run_id"], "msg-c-100.5")
-        self.assertEqual(_stub_turn(hist, "s", "works?", 199.0)["run_id"], "msg-c-200.5")
-        self.assertIsNone(_stub_turn(hist, "s", "works?", 300.0))
-        self.assertEqual(_stub_turn(hist, "s", "works?", 100.0)["by"], "text")
+    def test_the_same_text_of_another_message_is_not_its_run(self):
+        for run in ("msg-c-other-100.5", "msg-c-100.5"):
+            self.assertIsNone(_stub_turn(_turn_history(run=run, text="ok"), "stub-1"))
 
     def test_the_imported_copy_of_the_user_message_starts_no_turn(self):
         self.assertIsNone(_history_user_run_id(_turn_history()["messages"][3]))
@@ -664,12 +653,14 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
     waiting for a running run's pushed settle, never on a clock."""
 
     USER = "11111111-1111-1111-1111-111111111111"
+    OTHER = "44444444-4444-4444-4444-444444444444"
     CHAT = "22222222-2222-2222-2222-222222222222"
     STUB = "stub-1"
     RUN = "msg-c-stub-1-1.0"
 
     def setUp(self):
         self.sk = _owui_session_key("main", self.USER, self.CHAT)
+        self.read = []  # the sessions whose transcript was asked for
         self.chat = {"history": {"currentId": self.STUB, "messages": {
             "u1": {"role": "user", "content": "check the logs", "childrenIds": [self.STUB]},
             self.STUB: {"role": "assistant", "content": "", "done": False,
@@ -683,11 +674,15 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.live_task = False
         test = self
 
+        self.writers = set()
+
         class FakeChat:
             def __init__(self):
-                self.chat, self.id, self.user_id = test.chat, test.CHAT, test.USER
+                self.chat, self.id, self.user_id, self.folder_id = test.chat, test.CHAT, test.USER, None
 
         class FakeChats:
+            get_accessible_chat_by_id = accessible_chat(self.writers)
+
             @staticmethod
             async def get_chat_by_id(chat_id):
                 return FakeChat()
@@ -702,7 +697,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         chats_mod = types.ModuleType("open_webui.models.chats")
         chats_mod.Chats = FakeChats
         self.sio = mock.AsyncMock()
-        self.modules = {**owui_modules(sio=self.sio),
+        self.modules = {**owui_modules(sio=self.sio), **owui_people(self.USER, self.OTHER),
                         "open_webui.models": types.ModuleType("open_webui.models"),
                         "open_webui.models.chats": chats_mod}
         self.conn = _GatewayConnection(lambda: types.SimpleNamespace(AGENT_ID="main"))
@@ -711,7 +706,10 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
             if method == "chat.history":
                 if test.on_history:
                     test.on_history()
-                return copy.deepcopy(test.history)
+                test.read.append(params["sessionKey"])
+                if isinstance(test.history, dict) and test.sk not in test.history:
+                    return copy.deepcopy(test.history)
+                return copy.deepcopy(test.history.get(params["sessionKey"]) or {"messages": []})
             if method == "sessions.list":
                 return {"sessions": [{"key": test.sk, "hasActiveRun": test.active}]}
             raise AssertionError(method)
@@ -794,6 +792,89 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.sk, asked)
         self.assertIs(self._stub()["done"], True)
 
+    def _asked_by(self, user_id, text="check the logs"):
+        for m in self.chat["history"]["messages"].values():
+            m["user_id"] = user_id
+        self.chat["history"]["messages"]["u1"]["content"] = text
+
+    async def test_the_owners_own_reply_is_recovered_from_their_session(self):
+        self._asked_by(self.USER)
+        self.history, self.active = _turn_history(), False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual((self.read, self._stub()["content"]), ([self.sk], "Reading them.\n\nFound it."))
+
+    async def test_a_reply_a_second_person_asked_for_is_recovered_from_their_session(self):
+        """Both wrote the same short text: each session holds its own answer."""
+        self._asked_by(self.OTHER, "ok")
+        self.writers.add(self.OTHER)
+        theirs = _owui_session_key("main", self.OTHER, self.CHAT)
+        owners = _turn_history(run="msg-c-other-9.0", text="ok")
+        owners["messages"][-1]["content"][0]["text"] = "the owner's answer"
+        self.history, self.active = {self.sk: owners, theirs: _turn_history(text="ok")}, False
+        published = mock.AsyncMock()
+        self.conn._valves = lambda: types.SimpleNamespace(AGENT_ID="main", PUBLISH_CHAT_FINISHED=True)
+        with mock.patch.object(openclaw_pipe, "_publish_chat_finished", published):
+            await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual((self.read, self._stub()["content"]), ([theirs], "Reading them.\n\nFound it."))
+        published.assert_awaited_once_with(self.CHAT, self.STUB, self.OTHER)
+        rooms = {c.kwargs["room"] for c in self.sio.emit.await_args_list}
+        self.assertEqual(rooms, {f"user:{self.OTHER}", f"user:{self.USER}"})
+
+    async def test_a_reply_whose_run_is_not_found_says_so_however_alike_the_texts(self):
+        for asker in (self.USER, self.OTHER):
+            with self.subTest(asker=asker):
+                self._stub().update(done=False, content="")
+                self._stub().pop("output", None)
+                self._asked_by(asker, "ok")
+                self.writers.add(self.OTHER)
+                self.history, self.active = {
+                    _owui_session_key("main", u, self.CHAT): _turn_history(run="msg-c-other-9.0", text="ok")
+                    for u in (self.USER, self.OTHER)}, False
+                await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                self.assertEqual((self._stub()["content"], self._stub()["done"]), (ui_text("orphan_stub"), True))
+
+    async def test_a_reply_whose_user_is_not_certain_is_closed_and_no_session_is_read(self):
+        def unknown():
+            self._asked_by("gone")
+
+        def no_longer_writes_here():
+            self._asked_by(self.OTHER)
+
+        def not_named_beside_another_person():
+            self._asked_by(self.OTHER)
+            self._stub().pop("user_id")
+
+        self.history, self.active = _turn_history(), False
+        for case in (unknown, no_longer_writes_here, not_named_beside_another_person):
+            for meta in ({"task_id": "task-dead"}, {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}):
+                with self.subTest(case=case.__name__, meta=meta), \
+                        mock.patch("openclaw_pipe._adopt_turn_message", mock.AsyncMock()) as adopt:
+                    self._stub().update(done=False, content="", meta=meta)
+                    self._stub().pop("output", None)
+                    case()
+                    self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+                    adopt.assert_not_awaited()
+                    self.assertEqual((self.read, self._stub()["content"]), ([], ui_text("orphan_stub")))
+
+    async def test_a_user_that_cannot_be_read_now_leaves_the_reply_as_it_is(self):
+        self.history, self.active = _turn_history(), False
+        users = sys.modules["open_webui.models.users"].Users
+        with mock.patch.object(users, "get_user_by_id", mock.AsyncMock(side_effect=RuntimeError("db"))):
+            got = await openclaw_pipe._reconcile_stub_logged(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual((got, self._stub()["done"], self.read), ("failed", False, []))
+
+    async def test_a_gone_writers_message_is_adopted_for_the_user_it_was_made_for(self):
+        self.writers.add(self.OTHER)
+        for user in (self.USER, self.OTHER):
+            with self.subTest(user=user):
+                self._asked_by(user)
+                self._stub()["meta"] = {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}
+                with mock.patch("openclaw_pipe._adopt_turn_message", mock.AsyncMock(return_value="adopted")) as adopt:
+                    await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                got = adopt.await_args.kwargs
+                self.assertEqual((got["user_id"], got["session_key"]),
+                                 (user, _owui_session_key("main", user, self.CHAT)))
+
     async def test_a_gone_writers_message_is_adopted_even_with_another_task_in_the_chat(self):
         self._stub()["meta"] = {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}
         self.live_task = True
@@ -816,7 +897,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self._stub()["done"], True)
         self.assertEqual(self._stub()["content"], ui_text("orphan_stub"))
 
-    async def test_content_a_stub_already_shows_is_not_replaced_on_a_text_match(self):
+    async def test_content_a_stub_already_shows_is_not_replaced_by_another_messages_run(self):
         self.history, self.active = _turn_history(run="msg-c-1.0"), False
         self._stub()["content"] = "what streamed before"
         await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
@@ -18332,7 +18413,7 @@ class SteeredTranscriptSpanTests(unittest.TestCase):
             self._user("R1", "hold"), copy("hold"), self._said("HOLD_START", stop="end_turn"),
             self._user(r2, "aside"), copy("aside"), self._said("STEERED: aside", stop="end_turn"),
             self._said("HOLD_START\n\nSTEERED: aside", run="R1", key="cli-assistant:R1")]}
-        turn = openclaw_pipe._stub_turn(hist, stub, "")
+        turn = openclaw_pipe._stub_turn(hist, stub)
         self.assertTrue(turn["closed"])
         self.assertEqual(self._texts(turn["messages"]), ["STEERED: aside"])
 

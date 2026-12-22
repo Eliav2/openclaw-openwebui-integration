@@ -615,6 +615,7 @@ class ContinuationEmbedsTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecoveredStubEmbedTests(unittest.IsolatedAsyncioTestCase):
+    OTHER = T.OrphanStubReconcileTests.OTHER
     USER, CHAT, STUB, RUN = (T.OrphanStubReconcileTests.USER, T.OrphanStubReconcileTests.CHAT,
                              T.OrphanStubReconcileTests.STUB, T.OrphanStubReconcileTests.RUN)
     setUp = T.OrphanStubReconcileTests.setUp

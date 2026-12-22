@@ -282,7 +282,7 @@ async def _pending_claim_head(chat_id: str, proc: str, now: float) -> dict | Non
                          "payload": payload if isinstance(payload, dict) else {},
                          "sent_at": meta.get(PENDING_SENT_AT), "user_id": message.get("user_id"),
                          "model": message.get("model"), "asked": messages.get(message.get("parentId")) or {},
-                         "authors": {m["user_id"] for m in messages.values() if m.get("user_id")}}
+                         "authors": _message_authors(messages)}
             break
         _pending_set_queue(chat_meta, queue)
         return claim, saves
@@ -400,6 +400,11 @@ class _PendingNotSent(Exception):
         self.reason = reason
 
 
+def _message_authors(messages: dict) -> set:
+    """The user ids on a chat's messages."""
+    return {m["user_id"] for m in messages.values() if m.get("user_id")}
+
+
 async def _pending_only_owner_writes(chat, authors: set) -> bool:
     """Whether nobody but its owner can write in this chat, or did: it is not shared, its folder is the
     owner's and does not let others continue its chats, and it holds no message of anybody else."""
@@ -414,14 +419,14 @@ async def _pending_only_owner_writes(chat, authors: set) -> bool:
                 and (folder.data or {}).get(OWUI_SHARE_MODE) != OWUI_SHARE_CONTINUE)
 
 
-async def _pending_sender(chat, claim: dict):
-    """The Open WebUI user a kept message is sent as, read now: the one its reply was made for. Open WebUI
-    writes that id itself, whoever saves the chat; before 0.13.5 the first reply of a new chat can lack it,
-    and is its owner's when nobody else can write there."""
+async def _reply_user(chat, user_id: str | None, authors: set):
+    """The Open WebUI user a reply was made for, read now: `user_id` is the reply's own, `authors` the ids on
+    the chat's messages. Open WebUI writes that id itself, whoever saves the chat; before 0.13.5 the first
+    reply of a new chat can lack it, and is its owner's when nobody else can write there. Raises
+    `_PendingNotSent` when the user is not known or can no longer write in the chat."""
     from open_webui.models.chats import Chats
     from open_webui.models.users import Users
-    user_id = claim["user_id"]
-    if not user_id and await _pending_only_owner_writes(chat, claim["authors"]):
+    if not user_id and await _pending_only_owner_writes(chat, authors):
         user_id = chat.user_id
     user = await Users.get_user_by_id(user_id) if user_id else None
     if user is None:
@@ -454,7 +459,7 @@ async def _pending_model(user, model_id) -> str:
 async def _pending_turn(chat, claim: dict) -> tuple[dict, dict, dict]:
     """(body, metadata, user) of a claimed message's send: what was kept with it, and the user, the model
     and the chat as Open WebUI has them now. Raises `_PendingNotSent` when it may not go."""
-    user = await _pending_sender(chat, claim)
+    user = await _reply_user(chat, claim["user_id"], claim["authors"])
     model = await _pending_model(user, claim["model"])
     kept = _pending_kept(claim["payload"].get("body"), claim["payload"].get("metadata"))
     asked = {k: claim["asked"][k] for k in PENDING_ASKED_FIELDS if k in claim["asked"]}
