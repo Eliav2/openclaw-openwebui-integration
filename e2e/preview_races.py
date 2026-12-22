@@ -78,12 +78,27 @@ def check(page):
     page.evaluate("""() => {
       const s = window.__openclawStatus.session;
       s.receive({...s.detail, parent:{title:'Parent agent', childKey:'qa-agent'}});
-      s.ask = async (mode, args) => { window.parentRead = [mode, args.taskId]; };
+      window.parentReads = [];
+      s.ask = async (mode, args) => {
+        window.parentReads.push([mode, args.taskId, args.first]);
+        if (window.parentReads.length === 1) throw Error('Action failed: 503');
+        s.receive({childSessionKey:args.taskId, task:{...s.selected, status:'done', task:'Recovered'}},
+                  args.detailRequest);
+        return {status:'ok'};
+      };
     }""")
     parent = page.get_by_role("button", name="Parent agent")
     if parent.count():
         parent.click()
-    checks['agent parent'] = page.evaluate("window.parentRead") == ['subagent-detail', 'qa-agent']
+    expected = ["subagent-detail", "qa-agent", True]
+    checks["agent parent"] = page.evaluate("window.parentReads") == [expected]
+    drawer = page.locator("[data-testid=openclaw-drawer-root]")
+    retry = drawer.get_by_role("button", name="Retry", exact=True)
+    checks["initial failure"] = retry.count() == 1 and "Loading…" not in drawer.inner_text()
+    if retry.count():
+        retry.click()
+    checks["parent retry"] = (page.evaluate("window.parentReads") == [expected, expected]
+                              and "Recovered" in drawer.inner_text() and not retry.count())
     print(checks)
     assert page.locator("#outside").evaluate("el=>!!el.closest('[inert],[aria-hidden=true]')")
     assert all(checks.values())

@@ -164,18 +164,27 @@
     }
   }
   let expandedChild: Task | undefined;
+  let initialFailure = $state(false);
   async function read(earlier = false) {
     const t = s.selected;
     if (earlier) expandedChild = t;
     if (t?.childSessionKey) {
-      s.detailRequest = crypto.randomUUID();
-      await request("subagent-detail", {
-        detailRequest: s.detailRequest,
-        opened: true,
-        first: !s.detail,
-        taskId: t.childSessionKey,
-        earlier: expandedChild === t,
-      });
+      const detailRequest = crypto.randomUUID();
+      s.detailRequest = detailRequest;
+      initialFailure = false;
+      try {
+        await s.ask("subagent-detail", {
+          detailRequest,
+          opened: true,
+          first: !s.detail,
+          taskId: t.childSessionKey,
+          earlier: expandedChild === t,
+        });
+      } catch (error) {
+        if (s.detailRequest !== detailRequest) return;
+        if (!s.detail) initialFailure = true;
+        else if (!s.busy) s.message = String(error);
+      }
     }
   }
   function inspect(row: Task, el: HTMLElement) {
@@ -189,6 +198,7 @@
   }
   function openTask(row: Task) {
     expandedChild = undefined;
+    initialFailure = false;
     s.detail = undefined;
     s.selected = row.agent ?? row;
     more = false;
@@ -501,12 +511,17 @@
           </a>{/if}
         <section id="openclaw-drawer-task">
           <b>Task</b>
-          <div data-openclaw-block-text class={{ more }}>
-            {task.task ?? "Loading…"}
-          </div>
-          <button data-openclaw-more="task" onclick={() => (more = !more)}>
-            {more ? "Show less" : "Show more"}
-          </button>
+          {#if initialFailure && !s.detail}
+            <p role="alert">Could not load task details.</p>
+            <button onclick={() => void read()}>Retry</button>
+          {:else}
+            <div data-openclaw-block-text class={{ more }}>
+              {task.task ?? "Loading…"}
+            </div>
+            <button data-openclaw-more="task" onclick={() => (more = !more)}>
+              {more ? "Show less" : "Show more"}
+            </button>
+          {/if}
         </section>
         {#if task.error || s.detail?.error}<p role="alert">
             {task.error || s.detail?.error}
