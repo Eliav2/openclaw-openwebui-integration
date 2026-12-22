@@ -20369,6 +20369,28 @@ class Pipe:
                 "queues behind your conversation."
         )
 
+        # Open WebUI looks an `options` method up on the Valves class itself (utils/plugin.py
+        # resolve_valves_schema_options).
+        @classmethod
+        def get_model_options(cls):
+            """Model options for the DEFAULT_MODEL valve dropdown, from the cache
+            in the live Pipe's STATE_DIR (`Pipe._current_state_dir`).
+            """
+            cache = _read_json_file(
+                os.path.join(_state_dir(Pipe._current_state_dir()), MODELS_CACHE_NAME)
+            )
+            cached = cache.get("models") if cache else None
+            models = cached or _FALLBACK_MODELS
+            # Before the first connection this is an example list, as in pipes().
+            suffix = "" if cached else UNVERIFIED_MODEL_SUFFIX
+            return [
+                {
+                    "value": m["key"],
+                    "label": f"{_friendly_name(m)} ({_provider_from_key(m['key'])}){suffix}",
+                }
+                for m in models
+            ]
+
     # The Pipe has no user valves: Open WebUI draws its own Valves button in the composer for a Pipe that has
     # them (ELI-442). The user's thinking default is a key in their settings (thinking.py), changed in the
     # Status dialog. Some readers are classmethods with no valves of their own: they read STATE_DIR off the live
@@ -20421,26 +20443,6 @@ class Pipe:
         if unverified and not entries:
             default_name += UNVERIFIED_MODEL_SUFFIX
         return [{"id": "default", "name": default_name}] + entries
-
-    @classmethod
-    def get_model_options(cls):
-        """Model options for the DEFAULT_MODEL valve dropdown, from the cache
-        in the live Pipe's STATE_DIR (`_current_state_dir`).
-        """
-        cache = _read_json_file(
-            os.path.join(_state_dir(cls._current_state_dir()), MODELS_CACHE_NAME)
-        )
-        cached = cache.get("models") if cache else None
-        models = cached or _FALLBACK_MODELS
-        # Before the first connection this is an example list, as in pipes().
-        suffix = "" if cached else UNVERIFIED_MODEL_SUFFIX
-        return [
-            {
-                "value": m["key"],
-                "label": f"{_friendly_name(m)} ({_provider_from_key(m['key'])}){suffix}",
-            }
-            for m in models
-        ]
 
     def _selected_preset(self, body):
         """Extract the model key from the OWUI model string."""

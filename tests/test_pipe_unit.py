@@ -6987,9 +6987,33 @@ class DiscoverModelsTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ValveOptionsTests(unittest.TestCase):
+    """Open WebUI resolves a valve's `input.options` method on the Valves or UserValves class itself
+    (utils/plugin.py resolve_valves_schema_options, the same from 0.12.4 to 0.14.3)."""
+
+    def test_every_options_method_resolves_to_a_list_of_choices(self):
+        found = []
+        for module, owner in ((openclaw_pipe, Pipe), (openclaw_status_action, openclaw_status_action.Action)):
+            for cls in (getattr(owner, name, None) for name in ("Valves", "UserValves")):
+                for name, field in getattr(cls, "model_fields", {}).items():
+                    extra = field.json_schema_extra
+                    options = (extra.get("input") or {}).get("options") if isinstance(extra, dict) else None
+                    if not isinstance(options, str):
+                        continue
+                    found.append(name)
+                    with self.subTest(valve=f"{module.__name__} {cls.__name__}.{name}"):
+                        method = getattr(cls, options, None)
+                        self.assertTrue(callable(method), f"{options} is not on {cls.__name__}")
+                        choices = method()
+                        self.assertIsInstance(choices, list)
+                        self.assertTrue(choices)
+                        self.assertTrue(all({"value", "label"} <= set(c) for c in choices), choices)
+        self.assertIn("DEFAULT_MODEL", found)
+
+
 class GetModelOptionsTests(unittest.TestCase):
     def test_returns_fallback_when_no_cache(self):
-        options = Pipe.get_model_options()
+        options = Pipe.Valves.get_model_options()
         self.assertEqual(len(options), 5)
         values = {opt["value"] for opt in options}
         self.assertIn("deepseek/deepseek-v4-flash", values)
@@ -7395,7 +7419,7 @@ class ReviewFollowupRegressionTests(unittest.TestCase):
                 {"models": [{"key": "vendor/real", "name": "Real", "tags": []}]},
             )
             asyncio.run(p.pipes())
-            labels = [o["label"] for o in Pipe.get_model_options()]
+            labels = [o["label"] for o in Pipe.Valves.get_model_options()]
             self.assertTrue(any("Real" in l for l in labels), labels)
             for l in labels:
                 self.assertNotIn(UNVERIFIED_MODEL_SUFFIX, l)
