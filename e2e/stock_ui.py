@@ -8,6 +8,7 @@ The emitted Python still owns all reads, user checks, notifications and Action
 modes. Replace only the renderer constants in memory, never the release file.
 """
 import ast
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -18,10 +19,23 @@ BASE = "http://localhost:8080"
 sys.path.insert(0, str(ROOT))
 
 
+def preview_pipe(source, bundle):
+    digest = hashlib.sha256(bundle.encode()).hexdigest()
+    glue = Path(__file__).with_name("preview_composer.js").read_text().replace("__PREVIEW_DIGEST__", digest)
+    start = source.index("  // Paint a fresh shell synchronously.")
+    end = source.index("  function openStatus()", start)
+    source = source[:start] + glue + "\n" + source[end:]
+    source = source.replace("const CFG = __OPENCLAW_COMPOSER_CONFIG__;",
+                            f"const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-{digest}';")
+    compile(source, "<isolated composer>", "exec")
+    return source
+
+
 def preview(source, bundle):
+    source = preview_pipe(source, bundle)
     session = "window.__openclawStatus?.session"
     replacements = {
-        "_MODAL_OPEN_JS_TEMPLATE": "(()=>{" + bundle + "\nClawPreview.open(__OPENCLAW_IDENTITY__);})();",
+        "_MODAL_OPEN_JS_TEMPLATE": "window.__clawPreviewBuild.ready.then(ui => ui.open(__OPENCLAW_IDENTITY__));",
         "_RESET_SECTIONS_JS": session + "?.reset(__OPENCLAW_DIALOG_ID__);",
         "_MODAL_COMPACTING_JS": "if(window.__openclawStatus)window.__openclawStatus.session.busy=true;",
         "_SECTIONS_ERROR_JS_TEMPLATE": session + "?.fail(__OPENCLAW_ERROR_MESSAGE__);",
@@ -61,6 +75,9 @@ def preview(source, bundle):
                 return await __event_emitter__(event)
 
             return await self._run_subagent_detail(body, __user__, tagged)""")
+    mode = '        mode = body.get("mode")'
+    assert code.count(mode) == 1
+    code = code.replace(mode, mode + '\n        if mode == "preview-ui": return {"code": ' + repr(bundle) + '}')
     compile(code, "<isolated action>", "exec")
     return code
 
@@ -81,7 +98,8 @@ if __name__ == "__main__":
         sys.exit("Requires isolated stock harness")
     from install import OwuiClient
     from install_action import SPEC
-    code = preview(SPEC.artifact.read_text(), (ROOT / "ui/dist/claw.js").read_text())
+    bundle = (ROOT / "ui/dist/claw.js").read_text()
+    code = preview(SPEC.artifact.read_text(), bundle)
     client = OwuiClient(BASE, os.environ["OWUI_EMAIL"], os.environ["OWUI_PASSWORD"])
     client.login()
     status, result = client.request("POST", f"/api/v1/functions/id/{SPEC.id}/update", {
@@ -89,4 +107,12 @@ if __name__ == "__main__":
     })
     if status != HTTPStatus.OK or not isinstance(result, dict) or result.get("content") != code:
         sys.exit(f"Sandbox Action update failed ({status})")
-    print("Sandbox Action verified")
+    from install import FUNCTION_ID
+    path = f"/api/v1/functions/id/{FUNCTION_ID}"
+    _, pipe = client.request("GET", path)
+    pipe_code = preview_pipe((ROOT / "openclaw_pipe.py").read_text(), bundle)
+    status, result = client.request("POST", path + "/update", {
+        **{k: pipe[k] for k in ("id", "name", "meta")}, "content": pipe_code})
+    if status != HTTPStatus.OK or result.get("content") != pipe_code:
+        sys.exit("Sandbox composer update failed")
+    print("Sandbox Action and composer verified")

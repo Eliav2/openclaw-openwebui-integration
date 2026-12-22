@@ -121,3 +121,26 @@ No cutover until the following have independent parity evidence:
   per open, and the production packaging path. A later single cutover must
   remove the old templates, not leave two live paths. No production artifact,
   dependency pin or stock application has been replaced by this experiment.
+
+### Loading the isolated preview
+
+Use **both** stock_ui.preview_pipe(pipe_source, bundle) for the sandbox Pipe
+and stock_ui.preview(action_source, bundle) for its Action. Swap both on
+the same build. The Action also emits the composer on each status run;
+both snippets use the bundle digest in their version guard.
+
+The idle callback issues one authenticated POST (preview-ui mode on the
+existing Action endpoint, not a new route). The response holds code only,
+never a chat message. The browser verifies SHA-256 before importing a
+temporary Blob URL and revokes it after import. A shared page promise
+coalesces taps and composer deliveries. This is memory-only, not a durable
+browser cache. A reload, changed digest or failed fetch requires a new
+request. A cold early tap waits for preload. Requires a secure context
+and CSP allowing Blob module imports; validate the target before cutover.
+No separate frame: the Action attaches to the mounted session. Until
+ownership is known an intercepted toolbar click does not mount anything.
+
+Run `uv run --with-requirements requirements-browser.txt python e2e/preview_loading.py`
+after the UI build. It uses loopback HTTP with gzip and synthetic responses.
+Phone measurements use Chromium 4x CPU throttling and a second rAF after
+visible geometry, an upper-bound estimate rather than physical display time.

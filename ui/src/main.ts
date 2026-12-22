@@ -30,25 +30,62 @@ export function open(identity: Identity) {
       new Session(identity).stop();
     return;
   }
+  if (shell && pending) {
+    const active = window.__openclawStatus;
+    if (active && active.session.loading && active.current()) {
+      Object.assign(active.identity, identity);
+      active.session.message = "";
+      active.session.loading = false;
+      return;
+    }
+  }
+  mountFrame(identity);
+}
+
+export function loading(
+  host: HTMLElement,
+  chatId: string,
+  dismiss: () => void,
+  retry: () => void,
+) {
+  return mountFrame(
+    {
+      chatId,
+      dialogId: "",
+      messageId: "",
+      sessionId: "",
+      owuiModel: "",
+      subagentPollMs: 0,
+      backgroundPollMs: 0,
+    },
+    host,
+    dismiss,
+    retry,
+  );
+}
+
+function mountFrame(
+  identity: Identity,
+  host: HTMLElement = document.createElement("div"),
+  dismiss?: () => void,
+  retry?: () => void,
+) {
   window.__openclawStatus?.closeDialog();
   const opener = document.activeElement;
-  // composer.beginOpen.valid() owns this node until dismissal. Detaching it
-  // during handoff makes the composer's observer dismiss an active dialog.
-  const host = shell ?? document.createElement("div");
-  if (shell) {
-    for (const attr of ["id", "style", "role", "aria-label", "class"])
-      host.removeAttribute(attr);
-  } else document.body.append(host);
+  if (!host.isConnected) document.body.append(host);
   const style = document.createElement("style");
   style.textContent = css;
   host.append(style);
   const session = new Session(identity);
+  session.loading = !!retry;
+  session.retry = retry;
   const current = () =>
     window.__openclawStatus?.identity === identity && host.isConnected;
   function closeDialog() {
     if (!current()) return;
     window.__openclawStatus = undefined;
-    session.stop();
+    if (identity.dialogId) session.stop();
+    dismiss?.();
     void unmount(app).then(() => {
       host.remove();
       if (!window.__openclawStatus && opener instanceof HTMLElement)
@@ -57,5 +94,5 @@ export function open(identity: Identity) {
   }
   const app = mount(App, { target: host, props: { session, closeDialog } });
   window.__openclawStatus = { identity, current, session, closeDialog };
-  if (pending) pending.dismiss = closeDialog;
+  return session;
 }

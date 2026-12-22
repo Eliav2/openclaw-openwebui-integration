@@ -109,6 +109,8 @@ export class Session {
   detail = $state<Detail>();
   selected = $state<Task>();
   message = $state("");
+  loading = $state(false);
+  retry?: () => void;
   busy = $state(false);
   stale = $state("");
   source = $state("");

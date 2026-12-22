@@ -265,3 +265,28 @@
   min-width: 0;
   text-overflow: ellipsis;
 }
+
+.claw-skeleton i {
+  display: block;
+  width: 38%;
+  height: 13px;
+  margin-block: 9px;
+  background: var(--line);
+  border-radius: 8px;
+}
+.claw-skeleton i:nth-child(2) {
+  width: 62%;
+  height: 23px;
+}
+.claw-skeleton i:nth-child(3) {
+  width: 100%;
+  height: 6px;
+}
+@media (min-width: 640px) {
+  .claw-window:not(.claw-detail) {
+    height: min(688px, 84dvh);
+  }
+  .claw-window:not(.claw-detail) .claw-body {
+    flex: 1;
+  }
+}

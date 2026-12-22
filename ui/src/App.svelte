@@ -107,10 +107,21 @@
     Math.max(0, Math.floor((now - date) / second)) + "s";
   onMount(() => {
     const clock = setInterval(() => (now = Date.now()), second);
+    const rootEntry =
+      s.loading && phone.current ? crypto.randomUUID() : undefined;
+    if (rootEntry)
+      history.pushState({ ...history.state, clawRoot: rootEntry }, "");
+    function rootBack() {
+      if (rootEntry && history.state?.clawRoot !== rootEntry) closeDialog();
+    }
+    window.addEventListener("popstate", rootBack);
     window.addEventListener("popstate", onHistory);
     return () => {
       clearInterval(clock);
+      window.removeEventListener("popstate", rootBack);
       window.removeEventListener("popstate", onHistory);
+      if (rootEntry && history.state?.clawRoot === rootEntry && !entry)
+        history.back();
       releaseEntry();
     };
   });
@@ -309,7 +320,7 @@
   <header>
     <strong>Claw</strong><button
       class="compact"
-      disabled={s.busy}
+      disabled={s.busy || s.loading}
       onclick={compact}
     >
       {s.busy ? "Compacting…" : "Compact"}
@@ -319,190 +330,201 @@
   </header>
   <div class="claw-body">
     {#if s.message}<p role="alert">{s.message}</p>{/if}
-    <section id="openclaw-status-section-context">
-      <div class="line">
-        <b>Context</b><small>
-          {context?.provider ?? ""}
-          {context?.model ?? ""}
-        </small>
+    {#if s.loading}
+      {#if s.message}<button onclick={s.retry}>Retry</button>{/if}
+      <div role="status" aria-label="Loading status" class="claw-skeleton">
+        {#each [3, 2, 1, 1, 1, 1] as lines}
+          <section aria-hidden="true">
+            {#each Array(lines) as _}<i></i>{/each}
+          </section>
+        {/each}
       </div>
-      {#if context?.context}
-        <div class="numbers">
-          <strong>{context.context.pct}%</strong>
-          <small>
-            {context.context.usedTokens} / {context.context.totalTokens} tokens
+    {:else}
+      <section id="openclaw-status-section-context">
+        <div class="line">
+          <b>Context</b><small>
+            {context?.provider ?? ""}
+            {context?.model ?? ""}
           </small>
         </div>
-        {@render bar(context.context.pct)}
-      {:else}<p>
-          {context?.error ?? (context ? "No context data" : "Loading…")}
-        </p>{/if}
-      {#if context?.goal}
-        <p>{context.goal.line}</p>
-        {#if context.goal.pct != null}{@render bar(context.goal.pct)}{/if}
-      {/if}
-      {#if context?.notice}<p role="alert">{context.notice}</p>{/if}
-    </section>
-    <section id="openclaw-status-section-limits">
-      <div class="line">
-        <b>Rate limits</b><small>
-          {limits?.entry?.plan ?? limits?.entry?.name ?? ""}
-        </small>
-      </div>
-      {#if limits && !limits.error && (!limits.provider || limits.provider === "?")}
-        <small>This session has no provider yet.</small>
-      {:else}
-        {#each limits?.windows ?? [] as win}
-          <div class="limit">
-            <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
-              {Math.round(win.usedPercent)}%
-            </b><small
-              title={win.resetAtMs
-                ? new Date(win.resetAtMs).toLocaleString()
-                : undefined}
-            >
-              {win.resetIn ? "Resets in " + win.resetIn : ""}
+        {#if context?.context}
+          <div class="numbers">
+            <strong>{context.context.pct}%</strong>
+            <small>
+              {context.context.usedTokens} / {context.context.totalTokens} tokens
             </small>
           </div>
-        {:else}<small>
-            {limits?.error ??
-              limits?.entry?.summary ??
-              (limits?.sessionActive
-                ? "Response in progress"
-                : limits
-                  ? "No rate-limit data"
-                  : "Loading…")}
-          </small>{/each}
-        {#each limits?.entry?.billing ?? [] as item}<p>
-            {item.label} · {item.value}
-          </p>{/each}
-      {/if}
-    </section>
-    {#each sections as { key, source, rows, shown } (key)}
-      <section id={"openclaw-status-section-" + key}>
-        <button
-          class="line fold"
-          aria-expanded={shown}
-          onclick={() => {
-            expanded[key] = !shown;
-          }}
-        >
-          <b>{groups[key]}</b><small>
-            {source?.available === false
-              ? "Unavailable"
-              : source?.error
-                ? "Error"
-                : source
-                  ? source.total && source.total > rows.length
-                    ? rows.length + " of " + source.total
-                    : (source.total ?? rows.length)
-                  : "Loading…"}
-          </small><span>{shown ? "−" : "+"}</span>
-        </button>
-        {#if shown}
-          {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
-              <button onclick={loadRows}>Retry</button>{:else}<small>
-                Loading…
-              </small>{/if}{/if}
-          {#each source?.errors ?? [] as error}<p role="alert">
-              {error}
-            </p>{/each}
-          {#if source?.tasksAvailable === false}<small>
-              Background tasks unavailable
-            </small>{/if}
-          {#if source?.error}<p role="alert">{source.error}</p>{/if}
-          {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
-          {#each source?.pending ? [] : rows as row (row.id)}
-            {#snippet summary()}
-              <div class="line">
-                <b>{row.title}</b><small>
-                  {row.status ??
-                    row.state}{#if row.startedAt && (row.endedAt || active(row))}
-                    {" · "}{duration(row.startedAt, row.endedAt ?? now)}{/if}
-                </small>
-              </div>
-              <small>
-                {row.error ||
-                  row.progressSummary ||
-                  row.terminalSummary ||
-                  row.preview ||
-                  row.message ||
-                  ""}
-              </small>
-              {#if row.cadence}<small>{row.cadence}</small>{/if}
-              {#if row.failedInARow && row.failedInARow > 1}<small>
-                  Failed {row.failedInARow} times in a row
-                </small>{/if}
-              {#if row.nextRunAtMs}<small>
-                  {new Date(row.nextRunAtMs).toLocaleString()} · {duration(
-                    now,
-                    row.nextRunAtMs,
-                  )} · {row.createdBy ?? ""}
-                </small>{/if}
-            {/snippet}
-            {#if row.childSessionKey || row.agent || key === "agents"}<button
-                class="claw-row"
-                onclick={(e) => inspect(row, e.currentTarget)}
+          {@render bar(context.context.pct)}
+        {:else}<p>
+            {context?.error ?? (context ? "No context data" : "Loading…")}
+          </p>{/if}
+        {#if context?.goal}
+          <p>{context.goal.line}</p>
+          {#if context.goal.pct != null}{@render bar(context.goal.pct)}{/if}
+        {/if}
+        {#if context?.notice}<p role="alert">{context.notice}</p>{/if}
+      </section>
+      <section id="openclaw-status-section-limits">
+        <div class="line">
+          <b>Rate limits</b><small>
+            {limits?.entry?.plan ?? limits?.entry?.name ?? ""}
+          </small>
+        </div>
+        {#if limits && !limits.error && (!limits.provider || limits.provider === "?")}
+          <small>This session has no provider yet.</small>
+        {:else}
+          {#each limits?.windows ?? [] as win}
+            <div class="limit">
+              <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
+                {Math.round(win.usedPercent)}%
+              </b><small
+                title={win.resetAtMs
+                  ? new Date(win.resetAtMs).toLocaleString()
+                  : undefined}
               >
-                {@render summary()}
-              </button>
-            {:else if row.command}<details>
-                <summary>{@render summary()}</summary>
-                <pre dir="auto">{row.command}</pre>
-              </details>
-            {:else}<div class="claw-row">{@render summary()}</div>{/if}
-          {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
-                {!source
-                  ? "Loading…"
-                  : key === "agents" && source.recent
-                    ? "No Claude Code Agent calls in this chat's last " +
-                      source.recent +
-                      " messages."
-                    : empty[key]}
-              </small>{/if}{/each}
+                {win.resetIn ? "Resets in " + win.resetIn : ""}
+              </small>
+            </div>
+          {:else}<small>
+              {limits?.error ??
+                limits?.entry?.summary ??
+                (limits?.sessionActive
+                  ? "Response in progress"
+                  : limits
+                    ? "No rate-limit data"
+                    : "Loading…")}
+            </small>{/each}
+          {#each limits?.entry?.billing ?? [] as item}<p>
+              {item.label} · {item.value}
+            </p>{/each}
         {/if}
       </section>
-    {/each}
-    <section id="openclaw-status-section-thinking">
-      <label class="line">
-        Thinking level<select
-          id="openclaw-thinking-default"
-          aria-describedby="claw-thinking-note"
-          disabled={saving || !thinking?.levels}
-          value={thinking?.current}
-          onchange={(e) => save(e.currentTarget)}
-        >
-          {#each thinking?.levels ?? [] as level}
-            <option value={level}>
-              {level === thinking?.unset ? "Model default (inherit)" : level}
-            </option>
-          {/each}
-          {#if retained && !thinking?.levels?.includes(retained)}
-            <option value={retained} disabled>
-              {retained}{known
-                ? " (not offered by " + modelName + ")"
-                : " (saved, not checked)"}
-            </option>
+      {#each sections as { key, source, rows, shown } (key)}
+        <section id={"openclaw-status-section-" + key}>
+          <button
+            class="line fold"
+            aria-expanded={shown}
+            onclick={() => {
+              expanded[key] = !shown;
+            }}
+          >
+            <b>{groups[key]}</b><small>
+              {source?.available === false
+                ? "Unavailable"
+                : source?.error
+                  ? "Error"
+                  : source
+                    ? source.total && source.total > rows.length
+                      ? rows.length + " of " + source.total
+                      : (source.total ?? rows.length)
+                    : "Loading…"}
+            </small><span>{shown ? "−" : "+"}</span>
+          </button>
+          {#if shown}
+            {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
+                <button onclick={loadRows}>Retry</button>{:else}<small>
+                  Loading…
+                </small>{/if}{/if}
+            {#each source?.errors ?? [] as error}<p role="alert">
+                {error}
+              </p>{/each}
+            {#if source?.tasksAvailable === false}<small>
+                Background tasks unavailable
+              </small>{/if}
+            {#if source?.error}<p role="alert">{source.error}</p>{/if}
+            {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
+            {#each source?.pending ? [] : rows as row (row.id)}
+              {#snippet summary()}
+                <div class="line">
+                  <b>{row.title}</b><small>
+                    {row.status ??
+                      row.state}{#if row.startedAt && (row.endedAt || active(row))}
+                      {" · "}{duration(row.startedAt, row.endedAt ?? now)}{/if}
+                  </small>
+                </div>
+                <small>
+                  {row.error ||
+                    row.progressSummary ||
+                    row.terminalSummary ||
+                    row.preview ||
+                    row.message ||
+                    ""}
+                </small>
+                {#if row.cadence}<small>{row.cadence}</small>{/if}
+                {#if row.failedInARow && row.failedInARow > 1}<small>
+                    Failed {row.failedInARow} times in a row
+                  </small>{/if}
+                {#if row.nextRunAtMs}<small>
+                    {new Date(row.nextRunAtMs).toLocaleString()} · {duration(
+                      now,
+                      row.nextRunAtMs,
+                    )} · {row.createdBy ?? ""}
+                  </small>{/if}
+              {/snippet}
+              {#if row.childSessionKey || row.agent || key === "agents"}<button
+                  class="claw-row"
+                  onclick={(e) => inspect(row, e.currentTarget)}
+                >
+                  {@render summary()}
+                </button>
+              {:else if row.command}<details>
+                  <summary>{@render summary()}</summary>
+                  <pre dir="auto">{row.command}</pre>
+                </details>
+              {:else}<div class="claw-row">{@render summary()}</div>{/if}
+            {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
+                  {!source
+                    ? "Loading…"
+                    : key === "agents" && source.recent
+                      ? "No Claude Code Agent calls in this chat's last " +
+                        source.recent +
+                        " messages."
+                      : empty[key]}
+                </small>{/if}{/each}
           {/if}
-        </select>
-      </label>
-      <small id="claw-thinking-note" role="status">
-        {#if thinking?.error}{thinking.error}
-        {:else if saving}Saving...
-        {:else if saved && (savedFor === thinking || (s.savedLevel === thinking?.current && s.savedLevel !== undefined))}{saved}
-        {:else if thinking}Your default for chats that set no level in Advanced
-          Params (Reasoning Effort). Model default sends no level, so the model
-          uses its own. {sourceNote}
-          {#if thinking.unsupported}
-            Your saved level {thinking.current} is kept{known
-              ? ", but " +
-                modelName +
-                " does not offer it, so it uses its own level."
-              : "; the Gateway decides at send time."}
+        </section>
+      {/each}
+      <section id="openclaw-status-section-thinking">
+        <label class="line">
+          Thinking level<select
+            id="openclaw-thinking-default"
+            aria-describedby="claw-thinking-note"
+            disabled={saving || !thinking?.levels}
+            value={thinking?.current}
+            onchange={(e) => save(e.currentTarget)}
+          >
+            {#each thinking?.levels ?? [] as level}
+              <option value={level}>
+                {level === thinking?.unset ? "Model default (inherit)" : level}
+              </option>
+            {/each}
+            {#if retained && !thinking?.levels?.includes(retained)}
+              <option value={retained} disabled>
+                {retained}{known
+                  ? " (not offered by " + modelName + ")"
+                  : " (saved, not checked)"}
+              </option>
+            {/if}
+          </select>
+        </label>
+        <small id="claw-thinking-note" role="status">
+          {#if thinking?.error}{thinking.error}
+          {:else if saving}Saving...
+          {:else if saved && (savedFor === thinking || (s.savedLevel === thinking?.current && s.savedLevel !== undefined))}{saved}
+          {:else if thinking}Your default for chats that set no level in
+            Advanced Params (Reasoning Effort). Model default sends no level, so
+            the model uses its own. {sourceNote}
+            {#if thinking.unsupported}
+              Your saved level {thinking.current} is kept{known
+                ? ", but " +
+                  modelName +
+                  " does not offer it, so it uses its own level."
+                : "; the Gateway decides at send time."}
+            {/if}
           {/if}
-        {/if}
-      </small>
-    </section>
+        </small>
+      </section>
+    {/if}
   </div>
   <footer>
     <small>
@@ -516,7 +538,11 @@
       >
         Open in OpenClaw ↗
       </a>{/if}
-    <button aria-label="Refresh" onclick={() => void request("status")}>
+    <button
+      disabled={s.loading}
+      aria-label="Refresh"
+      onclick={() => void request("status")}
+    >
       ↻
     </button>
   </footer>

@@ -1,0 +1,134 @@
+// Inside the isolated composer closure, after the version guard.
+const digest = "__PREVIEW_DIGEST__";
+function ensureUI() {
+  const cached = window.__clawPreviewBuild;
+  if (cached?.digest === digest) return cached.ready;
+  const slot = { digest };
+  slot.ready = (async () => {
+    const model =
+      state.dispatchModel ||
+      state.models[currentChatId()] ||
+      state.prefixes[0] + "default";
+    const r = await fetch("/api/chat/actions/" + CFG.actionId, {
+      method: "POST",
+      headers: actionHeaders(),
+      body: JSON.stringify({
+        mode: "preview-ui",
+        chat_id: currentChatId(),
+        model,
+        id: "preview-ui",
+        session_id: state.sessionId,
+      }),
+    });
+    if (!r.ok) throw Error("Could not load Status");
+    const { code } = await r.json();
+    const bytes = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(code),
+    );
+    if (
+      Array.from(new Uint8Array(bytes), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("") !== digest
+    )
+      throw Error("Status version changed. Reload the page.");
+    const url = URL.createObjectURL(
+      new Blob([code, "\nexport default ClawPreview;"], {
+        type: "text/javascript",
+      }),
+    );
+    try {
+      return (await import(url)).default;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  })().catch((error) => {
+    if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
+    throw error;
+  });
+  window.__clawPreviewBuild = slot;
+  return slot.ready;
+}
+function preload() {
+  const load = () => {
+    if (!state.dead) ensureUI().catch(() => {});
+  };
+  if (window.requestIdleCallback)
+    window.requestIdleCallback(load, { timeout: 1500 });
+  else setTimeout(load, 0);
+}
+if (document.readyState === "loading")
+  document.addEventListener("DOMContentLoaded", preload, { once: true });
+else preload();
+
+function beginOpen(chatId) {
+  state.opening?.close();
+  const root = document.createElement("div");
+  document.body.append(root);
+  let timer;
+  const opening = { chatId, root, close, valid, accept, accepted: false };
+  function valid() {
+    return (
+      state.opening === opening &&
+      currentChatId() === chatId &&
+      root.isConnected
+    );
+  }
+  function close() {
+    if (state.opening !== opening) return;
+    clearTimeout(timer);
+    state.opening = null;
+    if (opening.dismiss) opening.dismiss();
+    else root.remove();
+  }
+  function accept(identity) {
+    if (
+      !valid() ||
+      opening.accepted ||
+      identity.openId !== opening.id ||
+      identity.chatId !== chatId
+    )
+      return null;
+    clearTimeout(timer);
+    opening.accepted = true;
+    return root;
+  }
+  opening.send = async (body) => {
+    if (!valid()) return;
+    const ui = await ensureUI();
+    if (!valid()) return;
+    function attempt() {
+      if (!valid() || opening.accepted) return;
+      const id = (opening.id = crypto.randomUUID());
+      const session = opening.session;
+      session.message = "";
+      clearTimeout(timer);
+      timer = setTimeout(
+        () =>
+          failedOpen(opening, Error("Status is taking longer than expected.")),
+        8000,
+      );
+      postAction({ ...body, open_id: id }).catch((err) => {
+        if (id === opening.id) failedOpen(opening, err);
+      });
+    }
+    opening.session = ui.loading(root, chatId, close, attempt);
+    opening.dismiss = window.__openclawStatus.closeDialog;
+    attempt();
+  };
+  state.opening = opening;
+  return opening;
+}
+function sendOpen(opening, body) {
+  if (!body) throw Error("This chat has no OpenClaw message yet");
+  return opening.send(body);
+}
+function failedOpen(opening, err) {
+  if (!opening.valid() || opening.accepted) return;
+  if (opening.session)
+    opening.session.message = err.message || "Could not load Status.";
+  else {
+    opening.close();
+    toast(String(err));
+  }
+}
