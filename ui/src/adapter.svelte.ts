@@ -90,7 +90,7 @@ export type Sections = {
 export type Detail = Source & {
   childSessionKey: string;
   task: Task;
-  parent?: null | { title: string; chatId?: string };
+  parent?: null | { title: string; chatId?: string; childKey?: string };
   items?: {
     kind: string;
     name?: string;

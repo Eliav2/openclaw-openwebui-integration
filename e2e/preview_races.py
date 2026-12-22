@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright
 
 
 def check(page):
+    page.route("http://localhost/parent-test", lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+    page.goto("http://localhost/parent-test")
     page.set_content("<!doctype html><body><button id=outside>Outside</button></body>")
     page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "ui/dist/claw.js"))
     page.evaluate("""() => {
@@ -68,6 +70,20 @@ def check(page):
       s.drawerError(childSessionKey,'late','old');
       return {'detail retained': retained, 'late detail': s.detail.task.status === 'done' && !s.detail.error};
     }"""))
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      s.receive({...s.detail, parent:{title:'Parent chat', chatId:'qa-chat'}});
+    }""")
+    checks['chat parent'] = page.locator('a[data-openclaw-parent][href="/c/qa-chat"]').count() == 1
+    page.evaluate("""() => {
+      const s = window.__openclawStatus.session;
+      s.receive({...s.detail, parent:{title:'Parent agent', childKey:'qa-agent'}});
+      s.ask = async (mode, args) => { window.parentRead = [mode, args.taskId]; };
+    }""")
+    parent = page.get_by_role("button", name="Parent agent")
+    if parent.count():
+        parent.click()
+    checks['agent parent'] = page.evaluate("window.parentRead") == ['subagent-detail', 'qa-agent']
     print(checks)
     assert page.locator("#outside").evaluate("el=>!!el.closest('[inert],[aria-hidden=true]')")
     assert all(checks.values())

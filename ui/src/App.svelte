@@ -180,6 +180,15 @@
   }
   function inspect(row: Task, el: HTMLElement) {
     trigger = el;
+    openTask(row);
+  }
+  const parent = $derived(s.detail?.parent);
+  function openParent() {
+    const key = parent?.childKey;
+    if (key) openTask({ id: key, childSessionKey: key, title: parent.title });
+  }
+  function openTask(row: Task) {
+    expandedChild = undefined;
     s.detail = undefined;
     s.selected = row.agent ?? row;
     more = false;
@@ -458,7 +467,31 @@
       </header>
       <div class="claw-body">
         <small>{task.status ?? task.state} {task.model ?? ""}</small>
-        {#if s.detail?.parent}<p>From {s.detail.parent.title}</p>{/if}
+        {#if parent}
+          <p>
+            From
+            {#if parent.chatId}
+              <a
+                data-openclaw-parent="1"
+                class="underline"
+                href={"/c/" + encodeURIComponent(parent.chatId)}
+              >
+                {parent.title}
+              </a>
+            {:else if parent.childKey}
+              <button
+                type="button"
+                data-openclaw-parent="1"
+                class="underline"
+                onclick={openParent}
+              >
+                {parent.title}
+              </button>
+            {:else}
+              {parent.title}
+            {/if}
+          </p>
+        {/if}
         {#if s.selected?.controlUiUrl}<a
             href={s.selected.controlUiUrl}
             target="_blank"
