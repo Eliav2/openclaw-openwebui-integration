@@ -195,7 +195,7 @@ return {before,count,busy,timeout:!!opts?.timeout,frame:!!document.querySelector
         self.assertTrue(result["cleared"])
 
 
-class PlainHttpTests(unittest.TestCase):
+class _BrowserCase(unittest.TestCase):
     def setUp(self):
         import asyncio
         from playwright.sync_api import sync_playwright
@@ -212,6 +212,11 @@ class PlainHttpTests(unittest.TestCase):
         self.page.route("**/*", lambda r: r.fulfill(content_type="text/html", body=(
             '<!doctype html><meta name="viewport" content="width=device-width">'
             '<div id="message-m"><button aria-label="OpenClaw Status">Status</button></div>')))
+
+
+class PlainHttpTests(_BrowserCase):
+    def setUp(self):
+        super().setUp()
         self.page.goto("http://status.test/c/test")
         self.assertEqual(self.page.evaluate("[isSecureContext,!!crypto.subtle,!!crypto.randomUUID]"), [False]*3)
 
@@ -303,3 +308,82 @@ class PlainHttpTests(unittest.TestCase):
         button.tap()
         self.page.locator(".claw-window").wait_for()
         self.assertEqual(self.page.evaluate("loads"), 2)
+
+
+class ReleaseGuardTests(_BrowserCase):
+    def setUp(self):
+        super().setUp()
+        self.page.goto("http://localhost/c/test")
+        self.composer = action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default")
+        self.button = self.page.locator("#message-m button")
+
+    def install(self):
+        self.page.evaluate("""bundle=>{
+          window.opens=[];
+          window.requestIdleCallback=()=>1;
+          window.fetch=async (_,init)=>{
+            const req=JSON.parse(init.body);
+            if(req.mode==='preview-ui')return Response.json(bundle);
+            if(!req.mode)opens.push(req);
+            return Response.json({status:'ok'});
+          };
+        }""", self.bundle)
+        self.page.add_script_tag(content=self.composer)
+
+    def answer(self, index):
+        req = self.page.evaluate("i=>opens[i]", index)
+        self.page.add_script_tag(content=action._render_modal_open_js({
+            **FULL_IDENTITY, "chatId": "test", "dialogId": f"dialog-{index}",
+            "pageId": req["page_id"], "openId": req["open_id"]}))
+
+    def test_secure_context_compares_actual_bundle_bytes(self):
+        self.assertTrue(self.page.evaluate("isSecureContext && !!crypto.subtle"))
+        # Preserve the advertised digest but change the bytes without changing behavior.
+        self.bundle["code"] += "\n/* extra bytes */"
+        self.install()
+        self.button.tap()
+        self.page.get_by_text("Status changed. Reload the page.", exact=True).wait_for()
+        self.assertEqual(self.page.evaluate("opens.length"), 0)
+        self.assertEqual(self.page.locator(".claw-window").count(), 0)
+
+    def test_older_fill_cannot_replace_newer_context(self):
+        self.page.add_script_tag(content=action._render_modal_open_js(FULL_IDENTITY))
+        context = self.page.locator("#openclaw-status-section-context")
+        for at, model, expected in [(10, "first", "first"), (30, "latest", "latest"), (20, "late", "latest")]:
+            self.page.add_script_tag(content=action._render_context_fill_js({
+                "fetchedAt": at, "model": model, "provider": "demo", "context": None}))
+            self.assertEqual(context.locator(".line small").inner_text().split()[-1], expected)
+
+    def test_late_open_does_not_consume_second_tap(self):
+        p = self.page
+        self.install()
+        self.button.tap()
+        p.wait_for_function("opens.length===1 && !!history.state?.clawRoot")
+        p.go_back()
+        p.locator(".claw-window").wait_for(state="detached")
+        self.button.tap()
+        p.wait_for_function("opens.length===2")
+        self.answer(0)
+        self.assertTrue(p.evaluate("window.__openclawStatus.session.loading"))
+        self.answer(1)
+        p.wait_for_function("window.__openclawStatus.identity.dialogId==='dialog-1'")
+        self.assertFalse(p.evaluate("window.__openclawStatus.session.loading"))
+
+    def test_reload_unwinds_both_layers_before_back(self):
+        p = self.page
+        p.evaluate("history.pushState({host:true}, '', '/c/test')")
+        self.install()
+        self.button.tap()
+        p.wait_for_function("opens.length===1 && !!history.state?.clawRoot")
+        self.answer(0)
+        p.add_script_tag(content=action._render_subagents_fill_js({
+            "tasks": [{"id": "child", "childSessionKey": "child", "status": "running", "title": "Research"}],
+            "total": 1}))
+        p.get_by_role("button", name="Research").tap()
+        p.wait_for_function("!!history.state?.clawDetail")
+        p.reload()
+        p.evaluate("history.replaceState({router:true}, '', location.href)")
+        self.install()
+        p.wait_for_function("history.state?.host===true && !history.state?.clawRoot")
+        p.go_back()
+        self.assertFalse(p.evaluate("!!history.state?.host || !!history.state?.clawRoot"))
