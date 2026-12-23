@@ -3522,7 +3522,7 @@ if (!window.__clawCheckedReload) {
   if (layers && performance.getEntriesByType("navigation")[0]?.type === "reload")
     history.go(-layers);
 }
-function ensureUI() {
+function ensureUI(background = false) {
   const cached = window.__clawPreviewBuild;
   if (cached?.digest === digest) return cached.ready;
   const slot = { digest, protocol: 1 };
@@ -3533,6 +3533,7 @@ function ensureUI() {
       state.prefixes[0] + "default";
     const r = await fetch("/api/chat/actions/" + CFG.actionId, {
       method: "POST",
+      priority: background ? "low" : "auto",
       headers: actionHeaders(),
       body: JSON.stringify({
         mode: "preview-ui",
@@ -3591,16 +3592,18 @@ function ensureUI() {
   return slot.ready;
 }
 function preload() {
-  const load = () => {
-    if (!state.dead) ensureUI().catch(() => {});
-  };
-  if (window.requestIdleCallback)
-    window.requestIdleCallback(load, { timeout: 1500 });
-  else setTimeout(load, 0);
+  // No idle deadline: never force this download onto a busy chat startup.
+  // Without idle callbacks the first tap loads the same verified bundle.
+  if (!window.requestIdleCallback || !window.requestAnimationFrame) return;
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    window.requestIdleCallback(() => {
+      if (!state.dead && !document.hidden && !state.opening)
+        ensureUI(true).catch(() => {});
+    });
+  }));
 }
-if (document.readyState === "loading")
-  document.addEventListener("DOMContentLoaded", preload, { once: true });
-else preload();
+if (document.readyState === "complete") preload();
+else window.addEventListener("load", preload, { once: true });
 
 function beginOpen(chatId, button) {
   state.opening?.close();

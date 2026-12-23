@@ -140,3 +140,56 @@ return document.activeElement.id;
 """, {"composer": action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default"),
       "bundle": action._STATUS_BUNDLE})
         self.assertEqual(result, "trigger")
+
+
+class PreloadTests(unittest.TestCase):
+    def probe(self, mode):
+        return render("""
+document.body.innerHTML='<div id="message-m" class="chat-assistant"><button id="trigger" aria-label="OpenClaw Status">Status</button></div>';
+let count=0, release, idle, opts;
+window.requestIdleCallback=(fn,options)=>{idle=fn;opts=options;return 1};
+window.fetch=async (_,init)=>{
+ if(JSON.parse(init.body).mode!=='preview-ui')return Response.json({status:'ok'});
+ count++;
+ if(input.mode==='fail')return Response.json({}, {status:503});
+ if(input.mode==='retry' && count===1)throw TypeError('offline');
+ if(input.mode==='held')await new Promise(r=>release=r);
+ return Response.json({code:input.bundle});
+};
+const until=async fn=>{
+ for(let n=0;n<100&&!fn();n++)await new Promise(r=>later(r,10));
+ if(!fn())throw Error('condition not reached')
+};
+await run(input.composer);
+await until(()=>idle);
+const before=count;
+idle({didTimeout:false,timeRemaining:()=>30});
+await until(()=>count);
+if(input.mode!=='held')await until(()=>!window.__clawPreviewBuild);
+const trigger=el('trigger');
+trigger.click();
+await until(()=>trigger.hasAttribute('aria-busy') || count===2);
+const busy=trigger.getAttribute('aria-busy');
+if(release)release();
+await until(()=>!!document.querySelector('.claw-window,[role=status]'));
+return {before,count,busy,timeout:!!opts?.timeout,frame:!!document.querySelector('.claw-window'),
+  cleared:!trigger.hasAttribute('aria-busy'),message:text(document.querySelector('[role=status]'))};
+""", {"composer": action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default"),
+      "bundle": action._STATUS_BUNDLE, "mode": mode})
+
+    def test_tap_joins_idle_download(self):
+        result = self.probe("held")
+        self.assertEqual((result["before"], result["count"], result["busy"]), (0, 1, "true"))
+        self.assertTrue(result["frame"] and result["cleared"])
+        self.assertFalse(result["timeout"])
+
+    def test_tap_retries_failed_preload(self):
+        result = self.probe("retry")
+        self.assertEqual(result["count"], 2)
+        self.assertTrue(result["frame"] and result["cleared"])
+
+    def test_repeat_failure_reports_plain_message(self):
+        result = self.probe("fail")
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["message"], "Could not load Status. Reload the page.")
+        self.assertTrue(result["cleared"])
