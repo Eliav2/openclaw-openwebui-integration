@@ -85,6 +85,10 @@ UI_TEXT = {
     "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
     "status_less": {"en": "Show less", "he": "הצג פחות"},
     "status_more": {"en": "Show more", "he": "הצג עוד"},
+    "status_gone": {
+        "en": 'Its session was removed when it ended (spawned with cleanup "delete"), so its run is no longer kept.',
+        "he": "השיחה של העוזר נמחקה אוטומטית בסיום העבודה, ולכן אין עוד תיעוד של השלבים.",
+    },
     "status_cli_running": {"en": "Working… tool calls appear when this run ends", "he": "עובד… הפעלות הכלים יופיעו בסיום העבודה"},
     "status_cli_stopped": {"en": "Stopped: its tool calls were not saved. A claude-cli run saves them when it ends.", "he": "נעצר: הפעלות הכלים לא נשמרו. הן נשמרות רק בסיום העבודה."},
     "status_working_step": {"en": "Working… (step {n})", "he": "עובד… (שלב {n})"},

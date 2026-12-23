@@ -883,11 +883,12 @@
                 ),
               )}
             </p>
-          {:else if s.detail?.noteText}<small
+          {/if}
+          {#if s.detail?.noteText}<small
               data-kind="note"
               data-note={s.detail.note}
             >
-              {s.detail.noteText}
+              {s.detail.note === "gone" ? t("gone") : s.detail.noteText}
             </small>{/if}
         </div>
         {#if s.detail?.fetchedAt}<small>

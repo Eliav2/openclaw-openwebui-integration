@@ -267,6 +267,13 @@ return out;
         seen = self._shown([_fill(CHILD, {**labelled, "status": "failed", "error": "provider 529"})], labelled)
         self.assertEqual(seen[0], [["error", "provider 529"]])
 
+    def test_failed_removed_child_keeps_both_error_and_history_explanation(self):
+        labelled, _ = _rows()
+        task = {**labelled, "status": "failed", "error": "provider 529"}
+        note = 'Its session was removed when it ended (spawned with cleanup "delete"), so its run is no longer kept.'
+        seen = self._shown([_fill(CHILD, task, note="gone", noteText=note)], labelled)
+        self.assertEqual(seen[0], [["error", "provider 529"], ["note", "gone", note]])
+
     def test_text_is_never_html(self):
         _, unlabelled = _rows()
         seen = _run_page(r"""
