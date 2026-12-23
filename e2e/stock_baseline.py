@@ -855,6 +855,22 @@ def observe(browser, output, width, theme, rtl):
             if hold_toast:
                 expect(toast).to_be_visible()
                 print("PASS mobile toast through snap cycle and dismissal", flush=True)
+        if label == "390-light-ltr":
+            await_url = page.url
+            page.evaluate("history.pushState({...history.state,qaAnchor:true},'',location.href)")
+            button.tap()
+            expect(context).to_contain_text("200k tokens")
+            child.tap()
+            drawer.wait_for()
+            page.wait_for_function("!!history.state?.clawDetail")
+            page.reload()
+            page.wait_for_function("history.state?.qaAnchor && !history.state?.clawRoot")
+            expect(modal).to_have_count(0)
+            expect(drawer).to_have_count(0)
+            page.go_back()
+            page.wait_for_function("!history.state?.qaAnchor && !history.state?.clawRoot")
+            assert page.url == await_url
+            print("PASS stock reload from detail clears both layer entries", flush=True)
         if label == "1366-light-ltr":
             toolbar = page.locator('button[aria-label="OpenClaw Status"]').last
             page.locator(".chat-assistant").last.hover()

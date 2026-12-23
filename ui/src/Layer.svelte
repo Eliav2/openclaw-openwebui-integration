@@ -115,7 +115,7 @@
           <Drawer.Content
             bind:ref={content}
             data-testid={testId}
-            class={cls} dir={locale === "he" ? "rtl" : "ltr"}
+            class={cls} dir={locale === "he" || document.documentElement.dir === "rtl" ? "rtl" : "ltr"}
             draggable={false}
           >
             <Drawer.Title class="claw-sr">{title}</Drawer.Title>
@@ -146,7 +146,7 @@
       <Portal>
         <Dialog.Backdrop class={shade} />
         <Dialog.Positioner>
-          <Dialog.Content data-testid={testId} class={cls} dir={locale === "he" ? "rtl" : "ltr"}>
+          <Dialog.Content data-testid={testId} class={cls} dir={locale === "he" || document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
             <Dialog.Title class="claw-sr">{title}</Dialog.Title>
             {@render children()}
           </Dialog.Content>

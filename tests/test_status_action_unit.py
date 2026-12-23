@@ -1264,7 +1264,10 @@ await unfold('subagents');
 for(let i=0;i<2;i++){
  await new Promise(resolve=>later(resolve,20));
  seen.push({text:text(group),retry:!!retry()});
- if(i===0 && retry())retry().click();
+ if(i===0 && retry()){
+   retry().click();
+   if(input.delivered)await run(input.delivered);
+ }
 }
 return {fetches:fetches.map(r=>r.body.mode),seen};
 """
@@ -1278,14 +1281,21 @@ class SubagentFoldTapTests(unittest.TestCase):
                           "startedAt": 1, "endedAt": 2}],
                "total": 1, "pending": True, "source": "pipe", "fetchedAt": 1, "error": None}
 
-    def _tap(self, answers):
+    def _tap(self, answers, delivered=False):
         identity = {**FULL_IDENTITY, "dialogId": "d1"}
         payload = {"now": 1, "open": _render_modal_open_js(identity),
                    "fills": [_render_subagents_fill_js(self.PENDING)], "answers": answers}
+        if delivered:
+            payload["delivered"] = _render_subagents_fill_js({**self.PENDING, "pending": False})
         return render(_FOLD_TAP_PAGE_JS, payload)
 
+    def test_ack_without_socket_fill_still_allows_retry(self):
+        out = self._tap([200, 200])
+        self.assertTrue(all(state["retry"] for state in out["seen"]))
+        self.assertEqual(out["fetches"], ["subagent-rows", "subagent-rows"])
+
     def test_a_failed_response_offers_retry_and_retry_asks_again(self):
-        out = self._tap([502, 200])
+        out = self._tap([502, 200], delivered=True)
         self.assertEqual(out["fetches"], ["subagent-rows", "subagent-rows"])
         self.assertIn("Could not load the sub-agents", out["seen"][0]["text"])
         self.assertIn("HTTP 502", out["seen"][0]["text"])

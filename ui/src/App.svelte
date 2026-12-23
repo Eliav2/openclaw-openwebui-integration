@@ -110,7 +110,10 @@
   let requested: typeof s.sections.subagents;
   $effect(() => {
     const source = s.sections.subagents;
-    if (expanded.subagents && source?.pending && requested !== source) {
+    if (!expanded.subagents) {
+      if (rowError) requested = undefined;
+    }
+    else if (source?.pending && requested !== source) {
       requested = source;
       void loadRows();
     }
@@ -513,8 +516,7 @@
           <div class="numbers">
             <strong>{context.context.pct}%</strong>
             <small>
-              {context.context.usedTokens} / {context.context.totalTokens}
-              {t("tokens")}
+              {context.context.usedTokens} / {context.context.totalTokens} {t("tokens")}
             </small>
           </div>
           {@render bar(context.context.pct)}
@@ -592,9 +594,9 @@
           </button>
           {#if shown}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
-                {#if rowError !== t("waiting")}<button onclick={loadRows}>
+                <button onclick={loadRows}>
                     {t("retry")}
-                  </button>{/if}{:else}<small>
+                  </button>{:else}<small>
                   {t("loading")}
                 </small>{/if}{/if}
             {#if key === "agents" && rows.length}

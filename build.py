@@ -76,6 +76,7 @@ PIPE = Artifact(
 # the exact same _build_usage_status_lines/_fmt_tokens logic the status
 # line itself uses -- one source of truth, no risk of the two drifting
 # apart. It writes no turns, so it leaves out "writer" (ELI-149).
+ACTION_FRAGMENT = "action"
 ACTION = Artifact(
     frontmatter=ROOT / "src" / "frontmatter-action.txt",
     out=ROOT / "openclaw_status_action.py",
@@ -124,9 +125,9 @@ def build(artifact: Artifact = PIPE) -> str:
     digest = hashlib.sha256(bundle).hexdigest()
     for mod in artifact.module_order:
         body = _strip_fragment_banner((PKG / f"{mod}.py").read_text())
-        if mod in ("composer", "action"):
+        if mod in ("composer", ACTION_FRAGMENT):
             body = body.replace("__STATUS_SHA256__", digest)
-        if mod == "action":
+        if mod == ACTION_FRAGMENT:
             body = body.replace('"__STATUS_BUNDLE__"', repr(bundle.decode("utf-8")))
         parts.append("\n\n")
         parts.append(f"# --- {mod} " + "-" * (70 - len(mod)) + "\n")

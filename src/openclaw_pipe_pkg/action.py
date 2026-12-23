@@ -1601,6 +1601,8 @@ ICON_URL = (
 
 
 _STATUS_OPEN_MODE = "status"
+_STATUS_BUNDLE_MODE = "preview-ui"
+_STATUS_EXECUTE_EVENT = "execute"
 
 
 class Action:
@@ -1655,7 +1657,7 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
-        if mode == "preview-ui":
+        if mode == _STATUS_BUNDLE_MODE:
             return {"code": _STATUS_BUNDLE}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
@@ -1668,7 +1670,7 @@ class Action:
                 token = None
 
             async def tagged(event):
-                if event.get("type") == "execute":
+                if event.get("type") == _STATUS_EXECUTE_EVENT:
                     data = event["data"]
                     data["code"] = "(()=>{const requestId=" + json.dumps(token) + ";" + data["code"] + "})();"
                 return await __event_emitter__(event)
@@ -1697,7 +1699,7 @@ class Action:
                 async def marker_event(event):
                     # No dialog exists yet for a refused marker. Do not route
                     # its error to an unrelated drawer on the same page.
-                    if event.get("type") == "execute" and event["data"]["code"].startswith(
+                    if event.get("type") == _STATUS_EXECUTE_EVENT and event["data"]["code"].startswith(
                             "window.__openclawStatus?.session?.drawerError("):
                         event = {"type": "notification", "data": {
                             "type": "error", "content": ui_text("status_task_error", ui_lang_of((__user__ or {}).get("id"))),
