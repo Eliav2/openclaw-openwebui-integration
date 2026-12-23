@@ -1716,13 +1716,15 @@ class _TurnWriter:
         if result is None or self.cron_adopted:
             return False
         await self._restore_shown()
-        # A claude-cli run ends with one assistant event holding its whole final text, a hidden cron
-        # run's too (ELI-617): when M's last text is that same result, its text is not added again.
+        # A result may repeat the closing item alone (ELI-617) or the entire
+        # streamed reply split by tool cards (ELI-705). Match whole values only:
+        # a different result, even a suffix of the stream, still belongs here.
         events = list(_history_events([result]))
         said = "".join(str((ev.get("data") or {}).get("delta") or "") for ev in events
                        if ev.get("stream") == _STREAM_ASSISTANT).strip()
         last = next((i for i in reversed(self.renderer.output) if i.get("type") == OUTPUT_MESSAGE_ITEM), None)
-        shown = said and last is not None and last["content"][0]["text"].strip() == said
+        shown = said and (self.renderer.text.strip() == said or
+                          (last is not None and last["content"][0]["text"].strip() == said))
         for ev in events:
             if not (shown and ev.get("stream") == _STREAM_ASSISTANT):
                 self.renderer.feed(ev)

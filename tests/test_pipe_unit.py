@@ -20566,6 +20566,30 @@ class CronResultTurnTests(_RoutingCase):
         texts = [i["content"][0]["text"] for i in m["output"] if i.get("type") == "message"]
         self.assertEqual([t.strip() for t in texts], [reply], m["output"])
 
+    async def test_cron_result_repeats_the_whole_stream_across_a_tool(self):
+        self.cron("started")
+        for n, event in enumerate([
+            {"stream": "assistant", "data": {"delta": "Checking. "}},
+            _tool("start", tcid="toolu_1"),
+            _tool("result", tcid="toolu_1"),
+            {"stream": "assistant", "data": {"delta": "All clear."}},
+        ]):
+            _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 800 + n, **event}))
+        await self.spin()
+        self.hidden_run(self.RUN, self.START)
+        self.history = {"messages": [self.result("Checking. All clear.")]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        messages = self.new_messages()
+        self.assertEqual(len(messages), 1)
+        m = messages[self.message_of()]
+        self.assertTrue(m["done"])
+        self.assertEqual(m["content"], "Checking. All clear.")
+        self.assertEqual([i["type"] for i in m["output"]],
+                         ["message", "function_call", "function_call_output", "message"])
+        self.assertEqual([i["content"][0]["text"] for i in m["output"] if i["type"] == "message"],
+                         ["Checking. ", "All clear."])
+
     async def test_a_result_other_than_the_text_m_ends_with_is_still_shown(self):
         """Review on #476: only a result equal to M's last text is held back; one M's text merely
         contains (`OK` after `Checked BOOK`) is shown."""
