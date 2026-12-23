@@ -1831,6 +1831,11 @@ def _kill_and_restart_gateway(sig: int = 9, while_down=None) -> None:
 
 
 STARTUP_REFUSAL = "has not completed startup inspection"
+# 2026.12.18 gates chat.send itself before readiness. Generic UNAVAILABLE
+# errors or a startup announcement do not prove the Pipe hit that gate.
+CHAT_STARTUP_REFUSAL = re.compile(
+    r"res ✗ chat\.send \d+ms errorCode=UNAVAILABLE errorMessage=chat\.send unavailable during gateway startup(?: |$)"
+)
 
 
 # ELI-275: after an unclean stop the Gateway prepares each agent's database in
@@ -1855,7 +1860,8 @@ def _preparation_window(log_path: str, start: int, since: float) -> dict:
     with open(log_path, errors="replace") as f:
         f.seek(start)
         out = f.read()
-    refused = sorted({m.group(1) for line in out.splitlines() if STARTUP_REFUSAL in line
+    refused = sorted({m.group(1) for line in out.splitlines()
+                      if STARTUP_REFUSAL in line or CHAT_STARTUP_REFUSAL.search(line)
                       for m in [re.search(r"res ✗ (\S+)", line)] if m})
     files = re.findall(r"\[gateway\] log file: (\S+)", out)
     seen = {"refused": refused, "log_file": files[-1] if files else None, "main_ready": None, "first": None}
