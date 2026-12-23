@@ -1065,7 +1065,7 @@ def _reload_claim(messages, chat, prompt):
 
 
 @pytest.mark.usefixtures("saved_queue")
-@pytest.mark.parametrize("mode", ["plain", "cli"])
+@pytest.mark.parametrize("mode", ["cli", "plain"])
 def test_reload_across_queue_commit(page, token, mode):
     """Replay a GET captured before commit into a page that missed the settlement event."""
     if mode == "cli":

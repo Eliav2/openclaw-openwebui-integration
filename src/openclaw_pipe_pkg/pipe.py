@@ -1547,6 +1547,8 @@ class _PipeTurn:
         chat, user, reply = self.queue_listener[1]
         run, conn, sk = self.our_run_id, self.conn, self.session_key
         queued = await get_queued_messages(chat, user, reply)
+        if queued and getattr(self, "diag_history", False):
+            await self._diag_read("before-next")
         if not queued or any(
                 not m.get("id") or m.get("user_id") != user or m.get("files")
                 or m.get("meta") != {"status": "pending"} or not isinstance(m.get("content"), str)
@@ -1823,6 +1825,8 @@ class _PipeTurn:
             return
         from open_webui.models.users import Users
         chat, uid, reply = self.queue_claim_key
+        self.diag_history = True
+        await self._diag_read(idem)
         user = await Users.get_user_by_id(uid)
         if not user or user.id != uid:
             return
@@ -1975,7 +1979,22 @@ class _PipeTurn:
             if not await _owui_upsert_message(chat, reply, fields):
                 raise RuntimeError("OWUI queue reply save failed")
 
+    async def _diag_read(self, label):
+        try:
+            start = time.time()
+            hist = await self.conn.session_history(self.session_key)
+            summary = []
+            for m in hist["messages"]:
+                text = (_history_item(m) or {}).get("text") or ""
+                marks = [x for x in ("START_HOST","END_HOST","START_ASIDE","END_ASIDE","RELOAD_SECOND") if x in text]
+                summary.append((m.get("role"), marks, bool(_history_user_run_id(m)), bool((m.get("__openclaw") or {}).get("steerTargetRunId"))))
+            pipe_log(f"DIAG711 {start} {time.time()} {label} {summary}")
+        except Exception as ex:
+            pipe_log(f"DIAG711 {type(ex).__name__}")
+
     async def _save_queue_output(self):
+        if getattr(self, "diag_history", False):
+            await self._diag_read("at-end")
         if self.queue_output is None or self.turn.handed_over:
             return
         fields = {"content": self.queue_text, "output": self.queue_output, "done": True}
