@@ -96,6 +96,10 @@ def action_classes() -> set:
                 if expression:
                     used.update(re.findall(r"\bclaw-[a-z-]+", expression.group(1)))
             used.update(re.findall(r"class=\{\{\s*(\w+)\s*\}\}", source))
+            # A class handed to a component in an object, and one in a class list:
+            # `trigger={{ class: "fold" }}`, `class={["claw-trigger", trigger.class]}`.
+            for names in re.findall(r'\bclass:\s*"([^"]*)"|\bclass=\{\["([^"]*)"', source):
+                used.update(" ".join(names).split())
     return used
 
 

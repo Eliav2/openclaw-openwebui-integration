@@ -29,7 +29,8 @@ class ActionClassesShipped(unittest.TestCase):
         # The previous template used 80+ Tailwind classes. The window now
         # ships its own CSS; exercise both class sources, not a Tailwind count.
         required = {"claw-window", "claw-detail", "claw-body", "claw-row", "claw-grab",
-                    "claw-scrim", "claw-child-scrim", "claw-skeleton", "close", "more", "fold"}
+                    "claw-scrim", "claw-child-scrim", "claw-skeleton", "close", "more", "fold",
+                    "claw-trigger", "claw-chevron", "claw-collapsible"}
         self.assertEqual(required - used, set())
         self.assertEqual(required - owui_css.bundled_classes(), set())
         self.assertIn("underline", used)
