@@ -146,8 +146,8 @@ class LiveViewUrlTests(unittest.TestCase):
         )
         not_browser_use = (
             ("exec", {"command": "/opt/openclaw/bin/openclaw browser --help 2>&1 | head -50"}),
-            ("exec", {"command": "cd /home/demo/.openclaw/workspace/projects/demo-tools-se && git status"}),
-            ("exec", {"command": "grep -n frame-ancestors /home/demo/.openclaw/workspace/projects/demo-tools-se/src/server.ts"}),
+            ("exec", {"command": "cd /home/demo/.openclaw/workspace/projects/browser-tools && git status"}),
+            ("exec", {"command": "grep -n frame-ancestors /home/demo/.openclaw/workspace/projects/browser-tools/src/server.ts"}),
             # a wrapper script that starts a browser is not known to the default
             ("exec", {"command": "python3 /opt/tools/lease.py own --caller qa -- bun shot.ts"}),
             ("exec", {"command": "systemctl --user restart browser-tools"}),

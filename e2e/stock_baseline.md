@@ -8,13 +8,14 @@ and anonymous OWUI container. No host ports are published. The gateway and
 scripted model use namespace-local 18789 and 18999. The browser and stock
 OWUI use http://localhost:8080 (also WEBUI_URL and socket Origin).
 
+Set `E2E_LOCAL_RUNNER` to the absolute path of your e2e-local `run.sh`.
 Run the following in one bash script. Keep stack.out and stack.env private:
 they contain only disposable credentials but are **not** evidence files.
 
 ```bash
 set -euo pipefail
 umask 077
-runner=/sample/.openclaw/workspace/projects/demo-proj/run.sh
+runner=${E2E_LOCAL_RUNNER:?set this to your e2e-local run.sh}
 export E2E_ROOT="$(mktemp -d /tmp/stock-XXXXXX)"
 export E2E_NET="net-${E2E_ROOT##*/}" E2E_OWUI="owui-${E2E_ROOT##*/}"
 export OPENCLAW_VERSION=2026.12.16
