@@ -15499,7 +15499,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         try:
             user_id = (await _reply_user(chat, stub.get("user_id"), _message_authors(msgs))).id
         except _PendingNotSent as ex:
-            user_id = None
+            user_id = turn = session_key = None  # also what was read before a wait
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: whose reply it is "
                      f"is not certain ({ex.reason})")
         shown_to = user_id or chat.user_id
@@ -15618,19 +15618,27 @@ def _own_model_prefixes() -> list[str]:
 
 
 def _of_own_models(prefixes: list[str]):
-    """The SQL condition for replies of this pipe's models: ids starting with one of `prefixes`, and the
-    workspace models (Admin > Models) that run one of those. A reply names the model it was asked of, so
-    a workspace model's reply has that model's own id."""
-    from sqlalchemy import or_, select
+    """The SQL condition for replies of this pipe's models. A reply names the model it was asked of: a
+    workspace model (Admin > Models) is ours when the model it runs starts with one of `prefixes`, whatever
+    its own id looks like; any other model when its id does."""
+    from sqlalchemy import and_, or_, select
     from open_webui.models.chat_messages import ChatMessage
     from open_webui.models.models import Model
+
     def ours(column):
         return or_(*[column.startswith(p, autoescape=True) for p in prefixes])  # `_` is a LIKE wildcard
-    return or_(ours(ChatMessage.model_id), ChatMessage.model_id.in_(select(Model.id).where(ours(Model.base_model_id))))
+    workspace = select(Model.id).where(Model.base_model_id != "")
+    return or_(ChatMessage.model_id.in_(workspace.where(ours(Model.base_model_id))),
+               and_(ours(ChatMessage.model_id), ChatMessage.model_id.not_in(workspace)))
 
 
 async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
-    """(chat_id, message_id) of this pipe's unfinished assistant messages.
+    """(chat_id, message_id) of this pipe's unfinished assistant messages."""
+    return await _own_reply_ids(prefixes)
+
+
+async def _own_reply_ids(prefixes: list[str], chat_ids: list | None = None) -> list[tuple[str, str]]:
+    """(chat_id, message_id) of this pipe's replies: all in `chat_ids`, or the unfinished ones of every chat.
     `chat_message` ids are `<chat_id>-<message_id>`."""
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db_context
@@ -15639,7 +15647,7 @@ async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
         rows = (await db.execute(
             select(ChatMessage.chat_id, ChatMessage.id)
             .where(ChatMessage.role == "assistant")
-            .where(ChatMessage.done.is_(False))
+            .where(ChatMessage.done.is_(False) if chat_ids is None else ChatMessage.chat_id.in_(chat_ids))
             .where(_of_own_models(prefixes))
         )).all()
     out = []
@@ -16633,8 +16641,9 @@ def _pending_queue_of(chat_meta: dict) -> list:
 
 def _pending_is_own(entry: dict) -> bool:
     """Whether this Pipe function kept the message: another one's is delivered by that one, with its own
-    Gateway and models. An entry from before the function was recorded counts as this one's."""
-    return entry.get(PENDING_FUNCTION) in (None, _composer_own_function_id())
+    Gateway and models. An entry from before the function was recorded is nobody's until
+    `_pending_recover` gives it to the function its reply's model belongs to."""
+    return entry.get(PENDING_FUNCTION) == _composer_own_function_id()
 
 
 def _pending_set_queue(chat_meta: dict, queue: list) -> None:
@@ -17031,16 +17040,37 @@ def _pending_process_token() -> str:
     return token
 
 
+async def _pending_lists() -> dict:
+    """{chat id: its list} of the chats with one. It asks the chats, not the unfinished replies' models: a
+    workspace model can change or go while a message waits. Reads each chat's `meta` (a few bytes) only."""
+    from sqlalchemy import String, cast, select
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.chats import Chat
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(Chat.id, Chat.meta).where(
+            cast(Chat.meta, String).like(f"%{PENDING_META_KEY}%")))).all()
+    return {chat_id: queue for chat_id, meta in rows if (queue := _pending_queue_of(meta or {}))}
+
+
 async def _pending_chats() -> list:
-    """Chats with a message waiting, once each: those with an unfinished reply (the orphan
-    sweep's own query) whose list is not empty. A chat with only a streaming reply is not one."""
-    stubs = await _orphan_stub_ids(_own_model_prefixes())
-    return [c for c in dict.fromkeys(chat_id for chat_id, _message_id in stubs) if await _pending_waiting(c)]
+    """Chats with a message this Pipe function kept."""
+    return [chat_id for chat_id, queue in (await _pending_lists()).items() if any(map(_pending_is_own, queue))]
+
+
+async def _pending_adopt_unnamed(chat_id: str, own_replies: set) -> None:
+    """Record this Pipe function on the chat's entries that name none, when their reply is in `own_replies`."""
+    def edit(_messages, chat_meta):
+        _pending_set_queue(chat_meta, [
+            {**e, PENDING_FUNCTION: _composer_own_function_id()}
+            if not e.get(PENDING_FUNCTION) and e["id"] in own_replies else e
+            for e in _pending_queue_of(chat_meta)])
+        return None, {}
+    await _pending_txn(chat_id, edit)
 
 
 async def _pending_arm_orphans(chat_id: str) -> int:
     """Arm the chat's entries whose request ended before it armed them (Open WebUI went down in
-    between): none of them is discovered otherwise. A request still running in this process
+    between): none of them is delivered otherwise. A request still running in this process
     arms its own."""
     def edit(messages, chat_meta):
         saves = {}
@@ -17057,16 +17087,16 @@ async def _pending_arm_orphans(chat_id: str) -> int:
 
 
 async def _pending_recover() -> int:
-    """At a worker's start: arm what a stopped Open WebUI left unarmed. The one place that
-    looks at every chat's list, once per load (a list is a few bytes of its `meta`)."""
-    from sqlalchemy import String, cast, select
-    from open_webui.internal.db import get_async_db_context
-    from open_webui.models.chats import Chat
-    async with get_async_db_context() as db:
-        chat_ids = (await db.execute(
-            select(Chat.id).where(cast(Chat.meta, String).like(f"%{PENDING_META_KEY}%")))).scalars().all()
+    """At a worker's start, once per load: take the entries kept before the function was recorded, then arm
+    what a stopped Open WebUI left unarmed."""
+    lists = await _pending_lists()
+    if any(not e.get(PENDING_FUNCTION) for queue in lists.values() for e in queue):
+        own_replies = {m for _c, m in await _own_reply_ids(_own_model_prefixes(), list(lists))}
+        for chat_id, queue in lists.items():
+            if any(not e.get(PENDING_FUNCTION) and e["id"] in own_replies for e in queue):
+                await _pending_adopt_unnamed(chat_id, own_replies)
     armed = 0
-    for chat_id in chat_ids:
+    for chat_id in lists:
         armed += await _pending_arm_orphans(chat_id)
     if armed:
         pipe_log(f"[pending] armed {armed} message(s) a stopped Open WebUI left unarmed")

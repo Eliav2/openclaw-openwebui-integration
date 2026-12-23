@@ -4059,7 +4059,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         try:
             user_id = (await _reply_user(chat, stub.get("user_id"), _message_authors(msgs))).id
         except _PendingNotSent as ex:
-            user_id = None
+            user_id = turn = session_key = None  # also what was read before a wait
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: whose reply it is "
                      f"is not certain ({ex.reason})")
         shown_to = user_id or chat.user_id
@@ -4178,19 +4178,27 @@ def _own_model_prefixes() -> list[str]:
 
 
 def _of_own_models(prefixes: list[str]):
-    """The SQL condition for replies of this pipe's models: ids starting with one of `prefixes`, and the
-    workspace models (Admin > Models) that run one of those. A reply names the model it was asked of, so
-    a workspace model's reply has that model's own id."""
-    from sqlalchemy import or_, select
+    """The SQL condition for replies of this pipe's models. A reply names the model it was asked of: a
+    workspace model (Admin > Models) is ours when the model it runs starts with one of `prefixes`, whatever
+    its own id looks like; any other model when its id does."""
+    from sqlalchemy import and_, or_, select
     from open_webui.models.chat_messages import ChatMessage
     from open_webui.models.models import Model
+
     def ours(column):
         return or_(*[column.startswith(p, autoescape=True) for p in prefixes])  # `_` is a LIKE wildcard
-    return or_(ours(ChatMessage.model_id), ChatMessage.model_id.in_(select(Model.id).where(ours(Model.base_model_id))))
+    workspace = select(Model.id).where(Model.base_model_id != "")
+    return or_(ChatMessage.model_id.in_(workspace.where(ours(Model.base_model_id))),
+               and_(ours(ChatMessage.model_id), ChatMessage.model_id.not_in(workspace)))
 
 
 async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
-    """(chat_id, message_id) of this pipe's unfinished assistant messages.
+    """(chat_id, message_id) of this pipe's unfinished assistant messages."""
+    return await _own_reply_ids(prefixes)
+
+
+async def _own_reply_ids(prefixes: list[str], chat_ids: list | None = None) -> list[tuple[str, str]]:
+    """(chat_id, message_id) of this pipe's replies: all in `chat_ids`, or the unfinished ones of every chat.
     `chat_message` ids are `<chat_id>-<message_id>`."""
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db_context
@@ -4199,7 +4207,7 @@ async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
         rows = (await db.execute(
             select(ChatMessage.chat_id, ChatMessage.id)
             .where(ChatMessage.role == "assistant")
-            .where(ChatMessage.done.is_(False))
+            .where(ChatMessage.done.is_(False) if chat_ids is None else ChatMessage.chat_id.in_(chat_ids))
             .where(_of_own_models(prefixes))
         )).all()
     out = []

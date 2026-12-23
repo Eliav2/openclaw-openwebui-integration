@@ -856,6 +856,21 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
                     adopt.assert_not_awaited()
                     self.assertEqual((self.read, self._stub()["content"]), ([], ui_text("orphan_stub")))
 
+    async def test_a_user_who_leaves_while_the_run_goes_on_gets_no_part_of_it(self):
+        self._asked_by(self.OTHER)
+        self.writers.add(self.OTHER)
+        theirs = _owui_session_key("main", self.OTHER, self.CHAT)
+        self.history = {self.sk: {"messages": []}, theirs: _turn_history(closed=False)}
+        with mock.patch.object(openclaw_pipe, "_session_list_active", mock.AsyncMock(return_value=True)):
+            task = asyncio.create_task(_reconcile_stub(self.conn, "main", self.CHAT, self.STUB))
+            await self._spin()
+            self.assertFalse(task.done())
+            self.writers.clear()
+            self.conn._on_sessions_changed({"sessionKey": theirs, "hasActiveRun": False})
+            await self._spin()
+        self.assertTrue(task.done())
+        self.assertEqual(self._stub()["content"], ui_text("orphan_stub"))
+
     async def test_a_user_that_cannot_be_read_now_leaves_the_reply_as_it_is(self):
         self.history, self.active = _turn_history(), False
         users = sys.modules["open_webui.models.users"].Users
