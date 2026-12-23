@@ -15,7 +15,7 @@ if (!window.__clawCheckedReload) {
 function ensureUI() {
   const cached = window.__clawPreviewBuild;
   if (cached?.digest === digest) return cached.ready;
-  const slot = { digest };
+  const slot = { digest, protocol: 1 };
   slot.ready = (async () => {
     const model =
       state.dispatchModel ||
@@ -60,10 +60,23 @@ function ensureUI() {
     } finally {
       if (url) URL.revokeObjectURL(url);
     }
-  })().catch((error) => {
-    if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
-    throw error;
-  });
+  })()
+    .then((ui) => ({
+      ...ui,
+      open(identity, version) {
+        if (version === digest || !identity.openId) return ui.open(identity);
+        // Older Actions call open without a version. Ignore a late reply.
+        const pending = window.__openclawComposerBtn?.opening();
+        if (pending?.valid() && pending.id === identity.openId) {
+          pending.close();
+          toast("Status changed. Reload the page.");
+        }
+      },
+    }))
+    .catch((error) => {
+      if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
+      throw error;
+    });
   window.__clawPreviewBuild = slot;
   return slot.ready;
 }

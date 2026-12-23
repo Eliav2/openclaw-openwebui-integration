@@ -36,8 +36,28 @@ def preview_pipe(source, bundle):
 def preview(source, bundle):
     source = preview_pipe(source, bundle)
     session = "window.__openclawStatus?.session"
+    # A pre-handshake page cannot recognize a new Action by itself.
+    open_js = """(() => {
+      const id = __OPENCLAW_IDENTITY__;
+      if (id.pageId && id.pageId !== window.__openclawPageId) return;
+      const build = window.__clawPreviewBuild;
+      const digest = "__DIGEST__";
+      if (build?.protocol === 1 && build.digest === digest) {
+        build.ready.then(ui => ui.open(id, digest));
+        return;
+      }
+      const pending = window.__openclawComposerBtn?.opening?.();
+      if (id.openId && (!pending?.valid() || pending.id !== id.openId)) return;
+      pending?.close();
+      const note = document.createElement("div");
+      note.setAttribute("role", "alert");
+      note.textContent = "Status changed. Reload the page.";
+      note.style.cssText = "position:fixed;top:1rem;left:1rem;padding:1rem;background:Canvas;color:CanvasText;z-index:2147483647";
+      document.body.append(note);
+      setTimeout(() => note.remove(), 6000);
+    })()""".replace("__DIGEST__", hashlib.sha256(bundle.encode()).hexdigest())
     replacements = {
-        "_MODAL_OPEN_JS_TEMPLATE": "window.__clawPreviewBuild.ready.then(ui => ui.open(__OPENCLAW_IDENTITY__));",
+        "_MODAL_OPEN_JS_TEMPLATE": open_js,
         "_RESET_SECTIONS_JS": session + "?.reset(__OPENCLAW_DIALOG_ID__);",
         "_MODAL_COMPACTING_JS": "if(window.__openclawStatus)window.__openclawStatus.session.busy=true;",
         "_SECTIONS_ERROR_JS_TEMPLATE": session + "?.fail(__OPENCLAW_ERROR_MESSAGE__);",

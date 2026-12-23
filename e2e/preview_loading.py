@@ -101,7 +101,7 @@ def case(browser, width, dark, output):
       window.snapshot=el=>[el.innerText,...Array.from(el.querySelectorAll('button,a,select,option,input'),
         node=>[node.tagName,node.innerText,node.ariaLabel,node.disabled,node.value,node.href])];
       window.answer=i=>{const {body,resolve}=opens[i];
-        ClawPreview.open({...identity,pageId:body.page_id,openId:body.open_id,dialogId:'answer'+i});
+        ClawPreview.open({...identity,pageId:body.page_id,openId:body.open_id,dialogId:'answer'+i},window.__clawPreviewBuild.digest);
         if(window.__openclawStatus?.identity.dialogId==='answer'+i)
           populate();
         resolve(Response.json({}));};

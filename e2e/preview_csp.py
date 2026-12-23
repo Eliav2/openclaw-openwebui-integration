@@ -25,7 +25,7 @@ def check(browser, corrupt):
           if(body.mode==='preview-ui')return Response.json({code});
           if (!body.mode) {
             const ui=await window.__clawPreviewBuild.ready;
-            ui.open({pageId:body.page_id,openId:body.open_id,chatId:'test',dialogId:'verified'});
+            ui.open({pageId:body.page_id,openId:body.open_id,chatId:'test',dialogId:'verified'},window.__clawPreviewBuild.digest);
             window.__openclawStatus.session.fill('context',{model:'Ready'});
           }
           return Response.json({});

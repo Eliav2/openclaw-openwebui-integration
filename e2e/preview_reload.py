@@ -48,7 +48,7 @@ def reload_case(browser, detail):
     p.wait_for_function("!!window.request && !!history.state?.clawRoot")
     if detail:
         p.evaluate("""async()=>{const ui=await window.__clawPreviewBuild.ready;
-          ui.open({pageId:request.page_id,openId:request.open_id,chatId:'test',dialogId:'one'});
+          ui.open({pageId:request.page_id,openId:request.open_id,chatId:'test',dialogId:'one'},window.__clawPreviewBuild.digest);
           window.__openclawStatus.session.fill('subagents',{rows:[{title:'Research',status:'running',id:'task',childSessionKey:'task'}]});
         }""")
         p.get_by_role("button", name="Research").tap()
