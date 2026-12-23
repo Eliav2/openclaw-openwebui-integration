@@ -868,7 +868,7 @@ def _streaming_status(token: str, chat_id: str, reply: str) -> list:
 
 @pytest.mark.skipif(not _gateway_at_least(2026, 11, 5), reason="rows say `queued` while admitting from 2026.11.5")
 def test_a_message_the_gateway_holds_says_waiting_until_its_run_streams(token):
-    """Eliav 2026-11-18 (c9dc45f0, ELI-511): 2026.11.5 reports a send `queued` until it
+    """Eliav 2026-11-18 (2e5d0d8c, ELI-511): 2026.11.5 reports a send `queued` until it
     runs; the Pipe kept saying so while the run streamed. Here the Gateway really holds
     it: the global lane is full (agents.defaults.maxConcurrent 1, another chat's run held
     until the test lets it go), so the row says `queued` before any event of the run.
@@ -903,7 +903,7 @@ def test_a_message_the_gateway_holds_says_waiting_until_its_run_streams(token):
 
 
 def test_a_running_reply_does_not_say_it_is_queued(token):
-    """Eliav 2026-11-18 (c9dc45f0, ELI-511): 2026.11.5 reports every send `queued` while it
+    """Eliav 2026-11-18 (2e5d0d8c, ELI-511): 2026.11.5 reports every send `queued` while it
     admits it. Nothing in the chat is ahead of the message: no Waiting line, and no queued
     line once its reply streams."""
     for n in range(3):
@@ -948,7 +948,7 @@ def _post_turn(token: str, chat_id: str, prompt: str, model: str = DEFAULT_MODEL
 
 
 def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
-    """Eliav 2026-11-04 (c9dc45f0): a message sent while a turn runs its tools
+    """Eliav 2026-11-04 (2e5d0d8c): a message sent while a turn runs its tools
     reaches the agent at the run's next tool boundary, not after the whole
     turn, and its answer shows under it. The held run's tool here is an exec
     that waits for the test (e2e/fake_llm.py E2E_HOLD); the message goes while
@@ -1105,7 +1105,7 @@ def _owui_backend_log() -> str:
 
 
 def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token):
-    """ELI-556 (Eliav's chat c9dc45f0, 11-28: 15 messages lost to "You've hit your session limit ·
+    """ELI-556 (Eliav's chat 2e5d0d8c, 11-28: 15 messages lost to "You've hit your session limit ·
     resets 2:10pm" until he wrote again). A claude-cli turn that fails on the account's usage limit
     shows one line saying it will go on by itself, and once the limit resets the answer comes into
     that same message. A chat where the user sent again before the reset gets one answer only: the
@@ -1143,7 +1143,7 @@ def test_a_reply_cut_by_the_usage_limit_goes_on_by_itself_after_the_reset(token)
 
 
 def test_no_tool_runs_after_the_run_is_aborted(token):
-    """What the user stopped runs nothing more (gate 280c, chat 2ddcf087):
+    """What the user stopped runs nothing more (gate 280c, chat 7c82908c):
     a Claude Code the abort has not killed yet can still call a tool, as the
     real one did 0.8 s after Stop. The Gateway refuses it: the run's MCP grant
     ends with the abort (2026.10.10: `sessions.abort` aborts the run's signal
@@ -1176,7 +1176,7 @@ def test_no_tool_runs_after_the_run_is_aborted(token):
 
 
 def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
-    """Eliav's chat c9dc45f0, test 2: "say tomato" was sent while a claude-cli
+    """Eliav's chat 2e5d0d8c, test 2: "say tomato" was sent while a claude-cli
     turn ran, and Claude Code took it in only at its next tool boundary, after
     writing more text. "say blue" followed, and its Send now cancelled
     tomato's request, so a turn writer had tomato's reply. The first reply
@@ -1231,7 +1231,7 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
     assert "STEERED" not in shown[held], shown
     assert shown[tomato].strip().startswith("E2E_CLI_STEERED:") and f"tomato-{word}" in shown[tomato], shown
     assert "E2E_LATE_PART" not in shown[tomato], shown
-    # The Gateway may steer "say blue" in after the tomato answer (c9dc45f0)
+    # The Gateway may steer "say blue" in after the tomato answer (2e5d0d8c)
     # or run it after the run: an answer of its own, either way, never only
     # a note that it went elsewhere (review on #290).
     assert shown[blue].strip() == "E2E_CLI_REPLY" or (
@@ -1241,7 +1241,7 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
 
 
 def test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once(token):
-    """W5's live QA on 9a5bddd (chat bcab96b2): "add tomatoes" and then "remove
+    """W5's live QA on 9a5bddd (chat 17e187c4): "add tomatoes" and then "remove
     the milk" were sent while a claude-cli turn ran its tool. The second one's
     Send now cancelled the first one's request while it waited to be steered,
     so the run was not split at its commit: the first reply showed the
@@ -3030,7 +3030,7 @@ def test_a_cron_wake_a_second_wake_fired_into_is_completed_whole_on_start(token)
     """Two cron wakes, the second fired while the first's claude-cli run works:
     2026.10.10 runs the second after the first's run, and its prompt carries
     the time it fired; the first's messages, imported with Claude Code's own
-    times, sort around it (live gate two-wakes, chat d51a3a0a).
+    times, sort around it (live gate two-wakes, chat c3528e2b).
     Rebuilt from the transcript (here: the run ends while Open WebUI is
     stopped), the first wake's reply lost every tool card from before the
     second's prompt."""
@@ -3919,7 +3919,7 @@ def test_a_media_line_from_the_agent_is_uploaded_attached_and_linked(token):
 
 def _member_token(token) -> tuple[str, str]:
     """(token, user id) of a second account, an Open WebUI *user* (not an
-    admin, so only a file it owns opens for it), as Ortal's is on the live
+    admin, so only a file it owns opens for it), as Robin's is on the live
     install. It is made an admin for its first turn (model access), then a
     user."""
     email, password = f"member-{uuid.uuid4().hex[:8]}@e2e.invalid", uuid.uuid4().hex

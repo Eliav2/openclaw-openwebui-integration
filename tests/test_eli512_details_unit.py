@@ -1,4 +1,4 @@
-"""ELI-512 live re-check of #416 (chat 792559df).
+"""ELI-512 live re-check of #416 (chat c5eb5e4d).
 
 1. A model's `<details><summary>Sources</summary>` on one line showed as plain text. Open WebUI
    v0.13.3 renders `<details>` only as `<details ...>` ending its line and `<summary>...</summary>`

@@ -22,7 +22,7 @@ EN = {"variables": {"{{USER_LANGUAGE}}": "en-US"}}
 STATUS_KEYS = ("thinking", "queued_behind", "queued_wait", "continuing", "steer_pending", "sending_message",
                "sending_answer", "answer_sent", "stopped", "gateway_wait", "background_agents_one",
                "background_agents")
-# Words Ortal does not use: the Hebrew must say what happens, not how it works.
+# Words Robin does not use: the Hebrew must say what happens, not how it works.
 JARGON = re.compile(r"gateway|agent|run\b|session|token|context|גייטווי|סוכן|ריצה|טוקן|קונטקסט|סשן", re.I)
 HEBREW_LETTER = re.compile(r"[֐-׿]")
 

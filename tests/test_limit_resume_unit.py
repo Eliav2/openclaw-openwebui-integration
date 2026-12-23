@@ -1,6 +1,6 @@
 """ELI-556: a reply that failed on the model account's usage limit goes on by itself after the reset.
 
-Real case: Eliav's chat c9dc45f0, 2026-11-28 13:53-14:04 IL. 15 runs failed with "You've hit your
+Real case: Eliav's chat 2e5d0d8c, 2026-11-28 13:53-14:04 IL. 15 runs failed with "You've hit your
 session limit · resets 2:10pm (Asia/Jerusalem)", the Pipe closed each reply empty, and nothing ran after
 14:10 until he wrote again."""
 import datetime

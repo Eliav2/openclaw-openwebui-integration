@@ -315,7 +315,7 @@ resume after its sub-agents is a new run with its own message. **This is today's
 on main, so it is no regression.** Evidence: three runs of an inline user turn that calls
 `sessions_spawn` + `sessions_yield` and then resumes.
 
-* `runs/deploy-main/yield-main.log`: the 18:51 subagent-wait test, chat `0ee165a9`, on
+* `runs/deploy-main/yield-main.log`: the 18:51 subagent-wait test, chat `05ad2fc8`, on
   main's code.
   * Reply `02eac227` closed `done:true` at the yield ("...and I've yielded. It is still
     running, so I'll reply with SUBAGENT-DONE... when its completion event arrives").
@@ -361,7 +361,7 @@ every interrupted run. Both runs ended `chat state:error` + `sessions.changed ph
 the old boot, before the shutdown, so at boot neither session was `running` and the Gateway
 started no recovery run. Main's pipe resumed the user turn (`resume-0df93712-...`, reply
 `c153f06b` done, 7 cards). The agent turn stayed `status: failed`, `lastRunError: "Claude
-Code process exited with code 143"`, with no continuation (its relay message `988dc34e` has 1
+Code process exited with code 143"`, with no continuation (its relay message `5c8c6b1a` has 1
 card and no text). Case 5 as first written ("the pipe stops sending its own resume") is wrong
 for this path.
 
@@ -667,11 +667,11 @@ the branch:
 * `NoMidRunCloseTest`: `describe.status = "done"` while `hasActiveRun` is true does not
   end an inline reply. On main it does after 30 s idle.
 * `OrphanStubAdoptedWithoutHistoryTest` (the 2026-10-12 23:29Z incident, this manager chat
-  `0abe9bde`, Open WebUI OOM-restarted mid-turn).
+  `a58530f7`, Open WebUI OOM-restarted mid-turn).
   * On main: the startup reconcile marked stub `8acdce95` "its run is still going". When
     the run settled, `_orphan_stub_for_run` failed with `chat.history failed: ` (an
     exception with an empty message, 4 times, at gateway.py:3976-3980) and returned None.
-    The relay then introduced a new message `32e095ae` (5872 chars, 7 cards) under an empty
+    The relay then introduced a new message `fb002d02` (5872 chars, 7 cards) under an empty
     `done:false` stub.
   * Test: a chat holds stub M with `done:false`, run `msg-<chat>-<M>-<t>` arrives on a
     connection with no consumer, and `session_history` raises `TimeoutError()`. Expected:

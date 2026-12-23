@@ -21,7 +21,7 @@
      "id": "call_00_bLXMsmgz1pJc5IL1J0Rx1971",
      "name": "ls",
      "arguments": {
-      "path": "/home/user/.openclaw/agents/reviewer/agent/skills"
+      "path": "/home/demo/.openclaw/agents/reviewer/agent/skills"
      }
     }
    ],
@@ -57,7 +57,7 @@
      "id": "call_00_37V30QUymyUJk8Ok3JEj2150",
      "name": "ls",
      "arguments": {
-      "path": "/home/user/.openclaw/agents/reviewer/agent"
+      "path": "/home/demo/.openclaw/agents/reviewer/agent"
      }
     },
     {
@@ -65,7 +65,7 @@
      "id": "call_01_EiDYjbeKwEbDyGHgqGJ37940",
      "name": "exec",
      "arguments": {
-      "command": "ls -la /home/user/.openclaw/agents/reviewer/agent/skills/ && find /home/user/.openclaw/agents/reviewer/agent/skills/ -type f 2>/dev/null | head -100"
+      "command": "ls -la /home/demo/.openclaw/agents/reviewer/agent/skills/ && find /home/demo/.openclaw/agents/reviewer/agent/skills/ -type f 2>/dev/null | head -100"
      }
     }
    ],
@@ -81,7 +81,7 @@
    "content": [
     {
      "type": "text",
-     "text": "{\n  \"status\": \"error\",\n  \"tool\": \"ls\",\n  \"error\": \"Path escapes sandbox root (~/.openclaw/agents/reviewer/agent/skills): /home/user/.openclaw/agents/reviewer/agent. Use a relative path under `.openclaw/tmp/` inside the workspace for scratch/temp/meta files that file tools need to read or write later.\"\n}"
+     "text": "{\n  \"status\": \"error\",\n  \"tool\": \"ls\",\n  \"error\": \"Path escapes sandbox root (~/.openclaw/agents/reviewer/agent/skills): /home/demo/.openclaw/agents/reviewer/agent. Use a relative path under `.openclaw/tmp/` inside the workspace for scratch/temp/meta files that file tools need to read or write later.\"\n}"
     }
    ],
    "isError": true,
@@ -124,7 +124,7 @@
      "id": "call_01_vrT8jOdvWF2k6L4MQtxe0942",
      "name": "exec",
      "arguments": {
-      "command": "cd /home/user/.openclaw/agents/reviewer/agent/skills && find . -mindepth 1 | head -200; echo \"---count---\"; find . -mindepth 1 | wc -l"
+      "command": "cd /home/demo/.openclaw/agents/reviewer/agent/skills && find . -mindepth 1 | head -200; echo \"---count---\"; find . -mindepth 1 | wc -l"
      }
     }
    ],

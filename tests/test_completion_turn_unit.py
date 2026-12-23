@@ -6,7 +6,7 @@ quickly."), the tool call, then the closing `cli-assistant:` message holding the
 claude-cli did not also import as a message of its own. Rebuilt from that transcript, the reply
 kept the first text only: the closer was dropped because the run "carried text", and the image was
 not found because the mirror message's key is not `<run>:assistant-media`
-(chat 1c04a4d9, message 31257e50, 2026-12-05)."""
+(chat 69575951, message dcaf0b01, 2026-12-05)."""
 import types
 import unittest
 from unittest import mock
@@ -18,7 +18,7 @@ import openclaw_pipe
 from openclaw_pipe import _history_image_blocks_for_run, _history_renderer, _history_run_messages
 
 RUN = "image_generate:tool:image_generate:6c7b4fb5-2fd4-4314-b947-f927de255588:ok"
-PREVIOUS = "msg-1c04a4d9-f663-4fbb-a5d5-ff46346faf9f-bfc020e8-956b-45ce-bad3-227220d8b462-1796472664.6365867"
+PREVIOUS = "msg-69575951-b2ce-529f-b522-62b6e76ddea0-bfc020e8-956b-45ce-bad3-227220d8b462-1796472664.6365867"
 IMAGE = {"type": "image", "artifactId": "artifact_managed_image_ba30e50c",
          "url": "/api/chat/media/outgoing/agent%3Amain%3Aopenwebui-u1-c1/ba30e50c/full",
          "alt": "bride-groom.png", "mimeType": "image/png", "width": 1254, "height": 1254}

@@ -3,7 +3,7 @@ title: OpenClaw Gateway
 author: Eliav
 author_url: https://github.com/Eliav2
 project_url: https://github.com/Eliav2/openclaw-openwebui-integration
-version: 1.1.0
+version: 2.0.0
 license: MIT
 requirements: websockets, cryptography
 required_open_webui_version: 0.12.4
@@ -5893,7 +5893,7 @@ ADMIN_ONLY_SEND_FIELDS = (
 )
 _OWUI_KEY_USER = re.compile(r"^agent:[^:]+:openwebui-([0-9a-fA-F-]{36})-")
 # A user's or a saved chat's id: a UUID, joined in the session key by a dash.
-_UUID_LEN = len("2d206eab-acac-4945-bd2f-7e8b6365de8c")
+_UUID_LEN = len("37af078b-8403-54e3-90ed-d371e21e091b")
 _KEY_PART_SEP = "-"
 # A temporary chat's id in a session key (a side chat's on Open WebUI 0.13.0):
 # `temporary:<socket id>[:<uuid>]`, or the legacy `local:` one, then the
@@ -12388,7 +12388,7 @@ def _stopped_push(current: dict, fields: dict, message_id: str) -> dict:
     """A stopped reply's node for open tabs: what the close changed, and what names it. Not the
     rest of the saved row: Open WebUI merges the node over the tab's copy, and the request's own
     status line can be in the tab before it is in the row (its emitter sends, then writes), so a
-    pushed `statusHistory` would drop it (ELI-512, chat cb7b779f)."""
+    pushed `statusHistory` would drop it (ELI-512, chat e5eb72ec)."""
     # The close runs once the row is done: a tab with no cancel event of its own sees it end.
     return {**{k: current[k] for k in MESSAGE_IDENTITY_KEYS if k in current}, **fields,
             "id": message_id, "done": True}

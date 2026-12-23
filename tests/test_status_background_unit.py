@@ -47,7 +47,7 @@ EXEC_CARD = [
      "output": [{"type": "output_text", "text": "Command still running (session good-lagoon, pid 2816)."}]},
 ]
 # ELI-232: an agent's exec names its purpose in `title`.
-TITLED_COMMAND = ("cd /home/user/.openclaw/workspace/projects/ci && "
+TITLED_COMMAND = ("cd /home/demo/.openclaw/workspace/projects/de && "
                   "python3 ci_wake.py 163 --sha 2ef4275 > /tmp/w.log 2>&1")
 TITLED_CARD = [
     {"type": "function_call", "id": "c2", "call_id": "c2", "name": "exec",
@@ -76,7 +76,7 @@ class ShortCommandTests(unittest.TestCase):
     def test_short_commands(self):
         cases = [
             ("sleep 25; echo done", "sleep 25"),
-            ("cd /home/user/.openclaw/workspace/projects/x && python3 ci_wake.py 136", "python3 ci_wake.py 136"),
+            ("cd /home/demo/.openclaw/workspace/projects/d && python3 ci_wake.py 136", "python3 ci_wake.py 136"),
             ('cd /tmp; python3 -c "\nimport json;d=json.load(open(\'x\'))\nprint(d)"', "python3 -c …"),
             ("export GH_CONFIG_DIR=/home/user/.config/gh; R=Eliav2/x; /usr/local/bin/gh run watch 123 --exit-status",
              "gh run watch 123 --exit-status"),

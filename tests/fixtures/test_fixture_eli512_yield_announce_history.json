@@ -124,7 +124,7 @@
      "content": [
       {
        "type": "text",
-       "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:main:subagent:4e295773-b166-4ac8-9d03-9e85d35066e4\",\n  \"label\": \"qa-w5 capital\",\n  \"runId\": \"8bfdeba4-af5b-4dc6-8ca0-5208bf4295fa\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true,\n  \"context\": \"isolated\",\n  \"note\": \"The final reply returns to the requester as a completion event. Continue any independent work. Wait for completion events for ALL required children before your final answer; never busy-poll. A late completion still requires review and any unfinished work; avoid repeating already delivered updates.\",\n  \"resolvedModel\": \"anthropic/claude-opus-5-5\",\n  \"resolvedProvider\": \"anthropic\",\n  \"modelApplied\": true\n}"
+       "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:main:subagent:4e295773-b166-4ac8-9d03-9e85d35066e4\",\n  \"label\": \"qa-w5 capital\",\n  \"runId\": \"2db4c252-af5b-4dc6-8ca0-5208bf4295fa\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true,\n  \"context\": \"isolated\",\n  \"note\": \"The final reply returns to the requester as a completion event. Continue any independent work. Wait for completion events for ALL required children before your final answer; never busy-poll. A late completion still requires review and any unfinished work; avoid repeating already delivered updates.\",\n  \"resolvedModel\": \"anthropic/claude-opus-5-5\",\n  \"resolvedProvider\": \"anthropic\",\n  \"modelApplied\": true\n}"
       }
      ],
      "name": "mcp__openclaw__sessions_spawn"
@@ -223,9 +223,9 @@
     "importedFrom": "claude-cli",
     "cliSessionId": "2ffe4a6a-bac4-44c8-98f3-e5adde198891",
     "externalId": "6be0be0e-9056-4f8f-a1e5-007fea11e7e1",
-    "runId": "announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:8bfdeba4-af5b-4dc6-8ca0-5208bf4295fa:yield-1",
+    "runId": "announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:2db4c252-af5b-4dc6-8ca0-5208bf4295fa:yield-1",
     "id": "342f34da-ec6d-41b3-a8f4-733ff9be0cc7",
-    "idempotencyKey": "cli-assistant:announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:8bfdeba4-af5b-4dc6-8ca0-5208bf4295fa:yield-1",
+    "idempotencyKey": "cli-assistant:announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:2db4c252-af5b-4dc6-8ca0-5208bf4295fa:yield-1",
     "recordTimestampMs": 1794994842503,
     "transcriptPosition": {
      "source": "YpJLXf3_BFkhiRWS_t6SMo6kBN2yfFTAecGeN5dhY9s",
@@ -237,7 +237,7 @@
    "content": [
     {
      "type": "text",
-     "text": "The sub-agent \"qa-w5 capital\" finished with status `ok` and said: **Tokyo**\n\nIt ran as a one-shot isolated sub-agent (run `8bfdeba4-af5b-4dc6-8ca0-5208bf4295fa`) on `anthropic/claude-opus-5-5`. Its result came back as a completion event after one `sessions_yield`."
+     "text": "The sub-agent \"qa-w5 capital\" finished with status `ok` and said: **Tokyo**\n\nIt ran as a one-shot isolated sub-agent (run `2db4c252-af5b-4dc6-8ca0-5208bf4295fa`) on `anthropic/claude-opus-5-5`. Its result came back as a completion event after one `sessions_yield`."
     }
    ],
    "stopReason": "stop",
@@ -264,7 +264,7 @@
     }
    },
    "timestamp": 1794994842481,
-   "idempotencyKey": "cli-assistant:announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:8bfdeba4-af5b-4dc6-8ca0-5208bf4295fa:yield-1"
+   "idempotencyKey": "cli-assistant:announce:requester-settle:main:agent:main:openwebui-00000000-0000-4000-8000-0000000000aa-00000000-0000-4000-8000-0000000000cc:2db4c252-af5b-4dc6-8ca0-5208bf4295fa:yield-1"
   }
  ]
 }

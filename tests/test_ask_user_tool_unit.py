@@ -47,7 +47,7 @@ class FakeConn:
         self.dispatched.append(msg)
 
 
-OWUI_USER = "2d206eab-acac-4945-bd2f-7e8b6365de8c"
+OWUI_USER = "37af078b-8403-54e3-90ed-d371e21e091b"
 SIDE_SID = "jicrHYe0t7QTfdKOAAAB"
 SIDE = f"temporary:{SIDE_SID}:a25e0788-e7f6-49a0-8373-b26cb2c5f307"
 SIDE_KEY = ocp._owui_session_key("main", OWUI_USER, SIDE)

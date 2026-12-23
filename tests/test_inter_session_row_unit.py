@@ -19,9 +19,9 @@ from openclaw_pipe import (
 # Open WebUI 0.13.5's ChatMessageRow parse (UserMessage.svelte), ported to Python: what the page shows.
 OWUI_ROW_RE = re.compile(
     r'^<message from="([^"]*)" title="([^"]*)">\n([\s\S]*?)\n</message>(?=\n\n<message |$(?![\s\S]))', re.M)
-SOURCE_CHAT = "81e70fa3-8772-40e2-85cf-de3878ce50ac"
+SOURCE_CHAT = "a773a655-7df0-5222-b021-bf2e049fbe26"
 # Session keys carry the user's UUID (`parse_owui_session_key` splits by position).
-OWNER = "2d206eab-acac-4945-bd2f-7e8b6365de8c"
+OWNER = "37af078b-8403-54e3-90ed-d371e21e091b"
 SOURCE_KEY = f"agent:main:openwebui-{OWNER}-{SOURCE_CHAT}"
 
 

@@ -290,7 +290,7 @@ class ColumnHelperTests(unittest.TestCase):
         self.assertEqual(ocp._owui_session_key("main", "u", "c", 2), "agent:main:openwebui-u-c-m2")
 
     def test_a_column_session_key_still_names_its_chat(self):
-        uid, cid = "2d206eab-acac-4945-bd2f-7e8b6365de8c", "66ee29bc-808d-4cbc-b0d0-e6b847b3f778"
+        uid, cid = "37af078b-8403-54e3-90ed-d371e21e091b", "4f00c671-6a6d-56c6-87e2-cc5884fcfe1a"
         conn = _GatewayConnection(lambda: mock.Mock(AGENT_ID="main"))
         key = ocp._owui_session_key("main", uid, cid, 1)
         self.assertEqual(conn.parse_owui_session_key(key), (uid, cid))

@@ -718,7 +718,7 @@ def test_every_users_chat_shows_the_models_thinking_as_a_collapsed_block_until_t
 
 def test_only_an_owner_user_sees_the_context_line(page, token, owner_is_the_admin):
     """ELI-512: the context and rate-limit line under a reply is the owner's. A user not in
-    OWNER_USERS (Ortal, a guest) gets the reply without it, on a phone, live and after a reload."""
+    OWNER_USERS (Robin, a guest) gets the reply without it, on a phone, live and after a reload."""
     capture.new_chat(page)
     capture.send(page, "E2E_ECHO: BROWSER_OWNER_METER")
     _wait(page, _reply_js(0, f"r.done && r.text.includes('BROWSER_OWNER_METER') "

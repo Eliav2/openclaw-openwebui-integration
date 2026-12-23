@@ -18,7 +18,7 @@ install_stubs()
 import openclaw_pipe as ocp  # noqa: E402
 
 SECRET = "the memory file says the vault code is 4711"
-SESSION = "agent:main:openwebui-2d206eab-acac-4945-bd2f-7e8b6365de8c-chat-1"
+SESSION = "agent:main:openwebui-37af078b-8403-54e3-90ed-d371e21e091b-chat-1"
 
 
 def thinking(text, snapshot=True, delta=None):

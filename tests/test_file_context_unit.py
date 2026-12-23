@@ -35,7 +35,7 @@ def wrapped(*chunks, typed=TYPED, name="plan.md"):
     return TEMPLATE.format(tags) + "\n" + typed
 
 
-CHAT_ID = "2fbfd87b-0000-4000-8000-000000000000"
+CHAT_ID = "4ce554df-0000-4000-8000-000000000000"
 CHAT_NAME = "🗾 טופס כניסה ליפן</br>"
 
 

@@ -18,9 +18,9 @@ install_stubs()
 
 import openclaw_pipe as ocp  # noqa: E402
 
-CHAT = "0a4c8821-8252-4141-a3e5-e6beafa16082"
+CHAT = "72705d46-899e-5570-94f5-2e16ec51fa74"
 # The Pipe's own run ids embed the chat id.
-RUN = f"msg-{CHAT}-26d09b7a-6a03-4fa8-b069-5ceb4bca23c6-1793945626.5"
+RUN = f"msg-{CHAT}-ac3075e8-6777-503e-a6da-d05dc35a3717-1793945626.5"
 
 
 def logged(*args):

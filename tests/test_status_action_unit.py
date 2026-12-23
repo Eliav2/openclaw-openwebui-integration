@@ -452,7 +452,7 @@ class ActionOwnConnectionWritesNothingTests(unittest.IsolatedAsyncioTestCase):
     without a Pipe, raises and writes nothing."""
 
     USER = "00000000-0000-4000-8000-0000000000a1"
-    CHAT = "0abe9bde-9b86-4ef3-8a46-a3a98ed9410a"
+    CHAT = "a58530f7-2222-5fe2-be73-850c70304df6"
     READ_ONLY = {"sessions.subscribe", "sessions.messages.subscribe", "sessions.list",
                  "cron.list", "chat.history"}
 
@@ -1519,13 +1519,13 @@ class ControlUiLinkTests(unittest.IsolatedAsyncioTestCase):
     `/chat/<agent>/<hex of the key's trailing UUID>`."""
 
     BASE = "https://claw.example.com/"
-    CHAT = "56b98d09-f3b7-4e4f-b2bb-688ce63bfa53"
+    CHAT = "87e3b5d4-f332-5aed-aedf-a29d67d289d5"
     USER = "00000000-0000-4000-8000-0000000000a1"
 
     def test_the_session_url(self):
         key = _owui_session_key("main", self.USER, self.CHAT)
         self.assertEqual(_control_ui_session_url(self.BASE, key),
-                         "https://claw.example.com/chat/main/56b98d09f3b74e4fb2bb688ce63bfa53")
+                         "https://claw.example.com/chat/main/87e3b5d4f3325aedaedfa29d67d289d5")
         self.assertEqual(
             _control_ui_session_url("https://x.example/openclaw",
                                     "agent:research:subagent:0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"),
@@ -1568,7 +1568,7 @@ return {dialog:links("openclaw-status-modal-root"),drawer:links("openclaw-drawer
         return render(page, {"now": 1, "open": opening, "drawer": drawer})
 
     async def test_the_dialog_and_drawer_link_to_their_sessions(self):
-        url = "https://claw.example.com/chat/main/56b98d09f3b74e4fb2bb688ce63bfa53"
+        url = "https://claw.example.com/chat/main/87e3b5d4f3325aedaedfa29d67d289d5"
         child = "https://claw.example.com/chat/main/0f1e2d3c4b5a69788796a5b4c3d2e1f0"
         seen = self._links(await self._open_code(self.BASE),
                            _render_drawer_open_js({"id": "agent:main:subagent:x", "title": "Child",
