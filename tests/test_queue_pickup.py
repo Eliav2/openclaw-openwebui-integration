@@ -374,6 +374,8 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await self._stream_commit()
 
     async def test_two_early_items_saved_before_settlement(self):
+        import asyncio
+        self.t.steer_task = asyncio.current_task()
         from unittest.mock import AsyncMock
         t = self.t
         self.mod.has_pending_tool_approval = lambda output: False  # normal text, no approval
@@ -435,6 +437,18 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
     async def test_embedded_item_before_commit_belongs_only_to_continuation(self):
         await self._stream_commit(early="embedded")
 
+    async def test_slow_history_cannot_stall_commit(self):
+        await self._stream_commit("slow")
+
+    async def test_stop_interrupts_history(self):
+        await self._stream_commit("stop-read")
+
+    async def test_stop_after_split_repairs_last_middleware_save(self):
+        await self._stream_commit("stop-commit")
+
+    async def test_old_save_failure_still_corrects_stream(self):
+        await self._stream_commit("save-error")
+
     async def _stream_commit(self, early=None):
         import asyncio
         from unittest.mock import AsyncMock, patch
@@ -449,8 +463,32 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.t._close_steering()
         continuation = AsyncMock()
         terminal = AsyncMock()
+        out = []
+        reading, release, saved = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        request = asyncio.get_running_loop().create_future()
+
+        interrupted = asyncio.Event()
+
+        async def block(*args, **kwargs):
+            reading.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                interrupted.set()
+                raise
+
+        async def persist(chat, mid, fields):
+            if mid == "r":
+                saved.set()
+                if early == "stop-commit":
+                    await release.wait()
+                if early == "save-error":
+                    raise RuntimeError("old save failed")
+            return True
+
+        terminal.side_effect = persist
+
         async def read():
-            out = []
             async for item in harness._reply("question", "r", user_settings={"lang": "en"}):
                 out.append(item)
             return out
@@ -461,6 +499,10 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                     return
                 await asyncio.sleep(0)
             self.fail(f"expected state not reached: {harness.sent}, {harness.rpc[-4:]}")
+        if early == "stop-commit":
+            lookup = patch.object(oc, "_owui_request_task", return_value=request)
+            lookup.start()
+            self.addCleanup(lookup.stop)
         with patch.object(oc, "_pending_emitter", AsyncMock(return_value=continuation)), \
                 patch.object(oc, "_owui_upsert_message", terminal), \
                 patch.object(oc, "_settle_steered_replies", AsyncMock()):
@@ -492,8 +534,36 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                         {"role": "user", "__openclaw": {"idempotencyKey": harness.keys[-1]+":user",
                                                          "steerTargetRunId": "run-1"}},
                     ]})
+                    if early in ("slow", "stop-read"):
+                        harness.conn.session_history.side_effect = block
                 harness.conn._on_user_message_committed(harness.SK, {"role": "user", "__openclaw": {
                     "idempotencyKey": harness.keys[-1]+":user", "steerTargetRunId": "run-1"}})
+                if early in ("slow", "stop-read"):
+                    await until(reading.is_set)
+                    if early == "stop-read":
+                        task.cancel()
+                        await until(interrupted.is_set)
+                        await until(lambda: self.row.current_message_id != "r")
+                        self.assertFalse(release.is_set())
+                        return
+                    await asyncio.wait_for(saved.wait(), 0.8)
+                    self.assertEqual(harness.conn.session_history.await_count, 1)
+                    q.put_nowait(frame("still writing", "stream:2"))
+                    await until(lambda: "still writing" in str(continuation.await_args_list))
+                    return
+                if early == "stop-commit":
+                    await until(saved.is_set)
+                    task.cancel()
+                    release.set()
+                    await asyncio.gather(task, return_exceptions=True)
+                    stale = "before\nhost tail\n\nnew opening"
+                    self.rows["r"].update(content=stale, output=[{"type": "message",
+                        "content": [{"type": "output_text", "text": stale}]}])
+                    request.set_result(None)
+                    await until(lambda: self.rows["r"]["content"] == "before\nhost tail")
+                    self.assertEqual(oc._output_reply_text(self.rows["r"]["output"]), "before\nhost tail")
+                    self.assertEqual(self.rows[self.row.current_message_id]["content"], "new opening")
+                    return
                 if early:
                     await until(lambda: self.row.current_message_id != "r")
                     self.assertEqual(self.rows["r"].get("content"), "before\nhost tail")
@@ -518,6 +588,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("after", terminal.await_args.args[2]["content"])
                 self.assertNotIn("before", terminal.await_args.args[2]["content"])
             finally:
+                release.set()
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
