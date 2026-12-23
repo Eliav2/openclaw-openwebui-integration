@@ -1,4 +1,4 @@
-# Native child chats: single-worker preview
+# Native child chats: single-process preview
 
 1. **Recognition and rollback.** A child has a permanent server-issued chat ID
    beginning with `oc-thread-` and the stock server metadata
@@ -30,4 +30,4 @@
    counting completed threads too. No eviction or backfill. Further children
    still run in the Gateway and remain accessible through Status.
 
-These are preview constraints, not crash-recovery or multi-worker guarantees.
+These are preview constraints, not crash-recovery or multi-process guarantees.

@@ -269,7 +269,7 @@ async def _thread_mirror(root, link, reply, conn, queue):
 
     async def publish(done, reason=None):
         data = _thread_output(renderer, done, reason, root.lang)
-        await Chats.upsert_message_to_chat_by_id_and_message_id(link.chat, reply, data)
+        await _owui_upsert_message(link.chat, reply, data)
         if emit:
             await emit({"type": "chat:completion", "data": data})
 
@@ -305,7 +305,8 @@ async def _thread_mirror(root, link, reply, conn, queue):
             break
     except asyncio.CancelledError:
         await verify()
-        result = await conn.send_request("chat.abort", {"sessionKey": link.key, "runId": link.run}, timeout=10)
+        result = await _run_request(conn, RUN_ABORT, {"sessionKey": link.key, "runId": link.run},
+                                    owner=await _sender_is_owner(conn, root.key))
         if result.get("aborted"):
             reason = "thread_stopped"
         raise

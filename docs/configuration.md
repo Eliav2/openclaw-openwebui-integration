@@ -34,7 +34,7 @@ Type: `str`. Default: empty.
 
 Type: `bool`. Default: `False`.
 
-Show new sub-agent runs as native child chats on the reviewed single-worker Open WebUI version. Up to 20 per chat. Other runs remain in Status.
+Show new sub-agent runs as native child chats on the reviewed single-process Open WebUI version. Up to 20 per chat. Other runs remain in Status.
 
 ### STATE_DIR
 

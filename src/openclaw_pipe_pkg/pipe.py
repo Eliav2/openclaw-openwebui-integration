@@ -639,7 +639,7 @@ class Pipe:
         )
         NATIVE_THREADS: bool = Field(
             default=False,
-            description="Show new sub-agent runs as native child chats on the reviewed single-worker "
+            description="Show new sub-agent runs as native child chats on the reviewed single-process "
                         "Open WebUI version. Up to 20 per chat. Other runs remain in Status."
         )
         STATE_DIR: str = Field(
