@@ -3243,6 +3243,9 @@ class _GatewayConnection:
         payload = msg.get("payload", {})
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
+        thread_event = getattr(self, "_thread_event", None)
+        if thread_event:
+            thread_event(self, payload, spawned)
         if spawned:
             # The Status dialog's child index (state.py), off the loop.
             parent, child, task, run = spawned

@@ -2311,6 +2311,11 @@ class _PipeTurn:
                 yield ui_text("thread_unavailable", self.lang)
                 self.ended = True
                 return
+        elif not self.channel_id and getattr(self.pipe.valves, "NATIVE_THREADS", False):
+            try:
+                await _thread_register(self)
+            except Exception as ex:
+                pipe_log(f"Native threads unavailable: {type(ex).__name__}")
         pipe_log(f"Session key: {self.session_key}")
 
         if self.turn is None:

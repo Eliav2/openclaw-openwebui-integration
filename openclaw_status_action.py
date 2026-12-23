@@ -197,6 +197,13 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
+                        "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
+    "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
+    "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
+    "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
                            "he": "השרשור אינו זמין. יש לחזור לשיחה הראשית."},
     "status_state_running": {"en": "Running", "he": "פועל"},
@@ -707,6 +714,15 @@ def _session_chat_ids(session) -> list | None:
             if re.fullmatch(r"[a-zA-Z0-9_-]+", cid):
                 ids[cid] = None
     return list(ids)
+
+# Persistent recognition contract: even a build with the feature disabled must
+# never route these identifiers as new root sessions. Neither marker grants access.
+_THREAD_PREFIX = "oc-thread-"
+_THREAD_MARK = "v1"
+
+
+def _thread_chat(chat):
+    return isinstance(chat, str) and chat.startswith(_THREAD_PREFIX)
 
 
 # --- owui_runs -------------------------------------------------------------
@@ -5243,6 +5259,9 @@ class _GatewayConnection:
         payload = msg.get("payload", {})
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
+        thread_event = getattr(self, "_thread_event", None)
+        if thread_event:
+            thread_event(self, payload, spawned)
         if spawned:
             # The Status dialog's child index (state.py), off the loop.
             parent, child, task, run = spawned
@@ -10204,6 +10223,18 @@ class Action:
             return {"code": _STATUS_BUNDLE, "digest": "b94b074553b369406358bbe18a220f446561be8b8cbca3d0731c58fe97d9efff"}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
+        # Native child tabs are not separate root sessions. The ordinary
+        # Status controls (especially Compact) must not create one here.
+        if _thread_chat(body.get("chat_id")):
+            note = ui_text("thread_controls", ui_lang_of((__user__ or {}).get("id")))
+            if __event_emitter__:
+                if body.get("open_id"):
+                    code = ("(()=>{const p=window.__openclawComposerBtn?.opening?.();"
+                            f"if(p?.valid()&&p.id==={_json_for_js(body['open_id'])})p.close();"
+                            "})();")
+                    await __event_emitter__({"type": "execute", "data": {"code": code}})
+                await __event_emitter__({"type": "notification", "data": {"type": "info", "content": note}})
+            return {"status": "error", "detail": note}
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)

@@ -4,7 +4,11 @@ import unittest
 from dataclasses import replace
 from types import SimpleNamespace
 
-import openclaw_pipe as pipe
+from _test_stubs import install_stubs
+
+install_stubs()
+
+import openclaw_pipe as pipe  # noqa: E402
 
 
 class NativeThreads(unittest.IsolatedAsyncioTestCase):
@@ -81,3 +85,35 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
             return {"session": {"spawnedBy": self.root, "parentSessionKey": "other"}}
         with self.assertRaises(PermissionError):
             await self.store.verify(self.a, "u", "main", self.read, conflicting)
+
+    def test_exact_pair_only(self):
+        import asyncio
+        queue = asyncio.Queue()
+        conn = SimpleNamespace(_thread_parents={self.root: True}, _thread_queues={(self.a.key, self.a.run): queue})
+        for item in (self.b, replace(self.a, run=self.b.run), self.a):
+            pipe._thread_event(conn, {"sessionKey": item.key, "runId": item.run}, None)
+        self.assertEqual(queue.qsize(), 1)
+        self.assertEqual(queue.get_nowait()["runId"], self.a.run)
+
+    def test_terminal_reasons_keep_partial_text(self):
+        for status, reason in [("timeout", "timed out"), ("killed", "stopped"), ("failed", "failed")]:
+            for partial in ("", "First findings"):
+                result = pipe._thread_output(SimpleNamespace(text=partial, output=[]), True,
+                                             pipe._THREAD_REASON[status], "en")
+                self.assertIn(reason, result["error"]["content"])
+                self.assertIn(reason, result["content"])
+                self.assertTrue(result["content"].startswith(partial))
+
+    async def test_child_cannot_run_root_controls(self):
+        from unittest.mock import AsyncMock
+        import openclaw_status_action as status
+        action = status.Action()
+        action._run_status = AsyncMock(return_value={"status": "ok"})
+        action._run_compact = AsyncMock(return_value={"status": "ok"})
+        for mode in ("status", "compact"):
+            with self.subTest(mode=mode):
+                result = await action.action({"chat_id": "oc-thread-a", "mode": mode},
+                                             __user__={"id": "u"}, __event_emitter__=AsyncMock())
+                self.assertEqual(result["status"], "error")
+        action._run_status.assert_not_awaited()
+        action._run_compact.assert_not_awaited()

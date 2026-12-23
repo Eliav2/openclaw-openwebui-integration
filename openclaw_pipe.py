@@ -203,6 +203,13 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
+                        "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
+    "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
+    "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
+    "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
                            "he": "השרשור אינו זמין. יש לחזור לשיחה הראשית."},
     "status_state_running": {"en": "Running", "he": "פועל"},
@@ -713,6 +720,15 @@ def _session_chat_ids(session) -> list | None:
             if re.fullmatch(r"[a-zA-Z0-9_-]+", cid):
                 ids[cid] = None
     return list(ids)
+
+# Persistent recognition contract: even a build with the feature disabled must
+# never route these identifiers as new root sessions. Neither marker grants access.
+_THREAD_PREFIX = "oc-thread-"
+_THREAD_MARK = "v1"
+
+
+def _thread_chat(chat):
+    return isinstance(chat, str) and chat.startswith(_THREAD_PREFIX)
 
 
 # --- owui_runs -------------------------------------------------------------
@@ -9080,6 +9096,9 @@ class _GatewayConnection:
         payload = msg.get("payload", {})
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
+        thread_event = getattr(self, "_thread_event", None)
+        if thread_event:
+            thread_event(self, payload, spawned)
         if spawned:
             # The Status dialog's child index (state.py), off the loop.
             parent, child, task, run = spawned
@@ -20214,6 +20233,11 @@ class _ThreadStore:
             row = db.execute("SELECT * FROM bindings WHERE chat=?", (chat,)).fetchone()
         return _ThreadLink(*row) if row else None
 
+    def by_key(self, key):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM bindings WHERE key=?", (key,)).fetchone()
+        return _ThreadLink(*row) if row else None
+
     def chain(self, link):
         with self.connect() as db:
             if db.execute("SELECT * FROM bindings WHERE chat=?", (link.chat,)).fetchone() != tuple(vars(link).values()):
@@ -20250,6 +20274,7 @@ async def _thread_edge(edge, rpc):
     parents = {row[k] for k in ("spawnedBy", "parentSessionKey") if row.get(k)}
     if row.get("key", edge.key) != edge.key or parents != {edge.parent}:
         raise PermissionError("Session no longer belongs to this chat")
+    return row
 
 
 # The stock image ships compiled JS, not the four frontend sources checked by
@@ -20280,16 +20305,6 @@ def _thread_compatible():
         return False
 
 
-# Persistent recognition contract: even a build with the feature disabled must
-# never route these identifiers as new root sessions. Neither marker grants access.
-_THREAD_PREFIX = "oc-thread-"
-_THREAD_MARK = "v1"
-
-
-def _thread_chat(chat):
-    return isinstance(chat, str) and chat.startswith(_THREAD_PREFIX)
-
-
 async def _thread_target(valves, chat, caller, owner, rpc):
     if not _thread_chat(chat):
         return None
@@ -20302,6 +20317,194 @@ async def _thread_target(valves, chat, caller, owner, rpc):
     if not link:
         raise PermissionError("Missing binding")
     return await store.verify(link, caller, valves.AGENT_ID, Chats.get_chat_by_id, rpc)
+
+
+@dataclass(frozen=True)
+class _ThreadRoot:
+    owner: str
+    chat: str
+    key: str
+    message: str
+    model: str
+    agent: str
+    app: object
+    valves: object
+    store: _ThreadStore
+    lang: str
+
+
+_THREAD_LIFECYCLE = "lifecycle"
+_THREAD_POLL = 2
+_THREAD_EVENTS = 256
+_THREAD_ROOT_LIMIT = 256
+_THREAD_HISTORY = 100
+_THREAD_ENDED = {"done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
+_THREAD_REASON = {"failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
+                  "killed": "thread_stopped", "cancelled": "thread_stopped", "aborted": "thread_stopped"}
+
+
+async def _thread_register(turn):
+    """Keep no request, message contents or bearer tokens in the routing index."""
+    valves = turn.pipe.valves
+    if (not getattr(valves, "NATIVE_THREADS", False) or not turn.__request__ or turn.column
+            or not turn.owui_origin_chat_id or not (turn.__metadata__ or {}).get("message_id")
+            or (turn.__user__ or {}).get("id") != turn.owui_origin_user_id
+            or not await asyncio.to_thread(_thread_compatible)):
+        return
+    from open_webui.models.chats import Chats
+    chat = await Chats.get_chat_by_id(turn.owui_origin_chat_id)
+    if not chat or chat.user_id != turn.owui_origin_user_id or (chat.meta or {}).get("internal"):
+        return
+    root = _ThreadRoot(chat.user_id, chat.id, turn.session_key, (turn.__metadata__ or {}).get("message_id"),
+                       turn.body["model"], valves.AGENT_ID, turn.__request__.app, valves,
+                       _ThreadStore(valves.STATE_DIR), turn.lang)
+    turn.conn._thread_event = _thread_event
+    parents = turn.conn.__dict__.setdefault("_thread_parents", {})
+    parents[root.key] = root
+    while len(parents) > _THREAD_ROOT_LIMIT:
+        parents.pop(next(iter(parents)))
+
+
+def _thread_event(conn, payload, spawned):
+    parents = getattr(conn, "_thread_parents", None)
+    if not parents:
+        return
+    session, run = payload.get("sessionKey"), payload.get("runId")
+    queue = getattr(conn, "_thread_queues", {}).get((session, run))
+    if queue is not None and not queue.full():
+        queue.put_nowait(payload)
+    if spawned and spawned[0] in parents and spawned[3]:
+        root = parents[spawned[0]]
+        if root.valves.NATIVE_THREADS:
+            spawn_background(_thread_create(conn, root, *spawned))
+
+
+async def _thread_create(conn, root, parent, key, task, receipt):
+    from open_webui.models.chats import Chats, ChatForm
+    from open_webui.runs import create_run
+
+    link = _ThreadLink(root.owner, root.chat, _THREAD_PREFIX + uuid.uuid4().hex,
+                       root.key, parent, key, receipt["runId"])
+    queues = conn.__dict__.setdefault("_thread_queues", {})
+    token = (key, link.run)
+    if token in queues:
+        return
+    queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
+    installed = False
+    try:
+        if not await Chats.is_chat_owner(root.chat, root.owner):
+            return
+        if parent != root.key:
+            ancestor = await asyncio.to_thread(root.store.by_key, parent)
+            if not ancestor or ancestor.root != root.chat:
+                return
+            await root.store.verify(ancestor, root.owner, root.agent, Chats.get_chat_by_id, conn.send_request)
+        await _thread_edge(link, conn.send_request)
+        if not await asyncio.to_thread(root.store.reserve, link):
+            return
+        conn._thread_parents[key] = root
+        await conn.ensure_message_subscription(key)
+        user, reply, delegation = (str(uuid.uuid4()) for _ in range(3))
+        stamp = int(time.time())
+        prompt = task or ui_text("thread_task", root.lang)
+        messages = {
+            user: dict(id=user, role="user", parentId=None, childrenIds=[reply], models=[root.model],
+                       timestamp=stamp, content=prompt),
+            reply: dict(id=reply, role="assistant", parentId=user, childrenIds=[], model=root.model,
+                        user_id=root.owner, timestamp=stamp, content="", done=False, meta={"run_id": delegation}),
+        }
+        form = ChatForm(chat=dict(id=link.chat, title=receipt.get("label") or ui_text("thread_task", root.lang),
+                                  models=[root.model], messages=[{"role": "user", "content": prompt}],
+                                  history=dict(currentId=reply, messages=messages)))
+        row = await Chats.insert_new_chat(link.chat, root.owner, form, internal_meta=dict(
+            internal=True, type=_THREAD_TYPE, openclaw_thread=_THREAD_MARK, parent_chat_id=root.chat,
+            parent_message_id=root.message, delegation_id=delegation, mode="background"))
+        if not row:
+            return
+        await create_run(root.app.state.redis, _thread_mirror(root, link, reply, conn, queue),
+                         id=link.chat, run_id=delegation)
+        installed = True
+    except Exception as ex:
+        pipe_log(f"Native thread not created: {type(ex).__name__}")
+    finally:
+        if not installed:
+            queues.pop(token, None)
+
+
+async def _thread_mirror(root, link, reply, conn, queue):
+    from open_webui.models.chats import Chats
+    from open_webui.socket.main import get_event_emitter, sio
+
+    async def verify():
+        return await root.store.verify(link, root.owner, root.agent, Chats.get_chat_by_id, conn.send_request)
+
+    async def notify():
+        await sio.emit("events", {"chat_id": root.chat, "data": {"type": "chat:children"}},
+                       room=f"user:{root.owner}")
+
+    renderer = _TurnRenderer(root.lang)
+    emit = None
+
+    async def publish(done, reason=None):
+        data = _thread_output(renderer, done, reason, root.lang)
+        await Chats.upsert_message_to_chat_by_id_and_message_id(link.chat, reply, data)
+        if emit:
+            await emit({"type": "chat:completion", "data": data})
+
+    reason = "thread_unavailable"
+    try:
+        await verify()
+        emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
+                                       update_db=False)
+        await notify()
+        while True:
+            try:
+                event = await asyncio.wait_for(queue.get(), _THREAD_POLL)
+            except asyncio.TimeoutError:
+                event = None
+            if event:
+                renderer.feed(event)
+                if event.get("stream") != _THREAD_LIFECYCLE:
+                    await publish(False)
+                    continue
+                if (event.get("data") or {}).get("phase") not in ("end", "error"):
+                    continue
+            await verify()
+            row = await _thread_edge(link, conn.send_request)
+            status = row.get("status")
+            if status not in _THREAD_ENDED:
+                continue
+            reason = _THREAD_REASON.get(status)
+            history = await conn.send_request("chat.history", {"sessionKey": link.key, "limit": _THREAD_HISTORY},
+                                              timeout=10)
+            complete = _history_renderer(history["messages"], root.lang)
+            if complete.text or complete.output:
+                renderer = complete
+            break
+    except asyncio.CancelledError:
+        await verify()
+        result = await conn.send_request("chat.abort", {"sessionKey": link.key, "runId": link.run}, timeout=10)
+        if result.get("aborted"):
+            reason = "thread_stopped"
+        raise
+    except Exception as ex:
+        pipe_log(f"Native thread ended: {type(ex).__name__}")
+    finally:
+        conn._thread_queues.pop((link.key, link.run), None)
+        conn._thread_parents.pop(link.key, None)
+        await publish(True, reason)
+        await notify()
+
+
+def _thread_output(renderer, done, reason, lang):
+    data = dict(content=renderer.text, output=list(renderer.output), done=done)
+    if done and not reason and not renderer.text.strip() and not renderer.output:
+        reason = "thread_empty"
+    if reason:
+        text = ui_text(reason, lang)
+        data["content"] = (renderer.text + "\n\n" + text).strip()
+        data["error"] = {"content": text}
+    return data
 
 
 # --- pipe ------------------------------------------------------------------
@@ -22613,6 +22816,11 @@ class _PipeTurn:
                 yield ui_text("thread_unavailable", self.lang)
                 self.ended = True
                 return
+        elif not self.channel_id and getattr(self.pipe.valves, "NATIVE_THREADS", False):
+            try:
+                await _thread_register(self)
+            except Exception as ex:
+                pipe_log(f"Native threads unavailable: {type(ex).__name__}")
         pipe_log(f"Session key: {self.session_key}")
 
         if self.turn is None:

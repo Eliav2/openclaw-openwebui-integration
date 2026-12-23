@@ -196,3 +196,12 @@ def _session_chat_ids(session) -> list | None:
             if re.fullmatch(r"[a-zA-Z0-9_-]+", cid):
                 ids[cid] = None
     return list(ids)
+
+# Persistent recognition contract: even a build with the feature disabled must
+# never route these identifiers as new root sessions. Neither marker grants access.
+_THREAD_PREFIX = "oc-thread-"
+_THREAD_MARK = "v1"
+
+
+def _thread_chat(chat):
+    return isinstance(chat, str) and chat.startswith(_THREAD_PREFIX)

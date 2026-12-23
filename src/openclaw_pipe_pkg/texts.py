@@ -23,6 +23,13 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
+                        "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
+    "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
+    "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
+    "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
                            "he": "השרשור אינו זמין. יש לחזור לשיחה הראשית."},
     "status_state_running": {"en": "Running", "he": "פועל"},
