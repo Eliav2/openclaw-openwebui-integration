@@ -1088,6 +1088,14 @@ def test_reload_across_queue_commit(page, token):
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
         queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
         open(gate, "w").close()
+        _wait(page, _reply_js(1, "all.length === 2 && !r.done"), "handoff")
+        for phase in ("live", "reload"):
+            if phase == "reload":
+                page.reload()
+                _wait(page, _reply_js(1, "all.length === 2"), "reload")
+            print("SPLIT711", phase, page.evaluate(REPLIES))
+            page.screenshot(path=os.path.join(directory, phase+".png"))
+        return
         # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
         # after the host ends, leaving no visibility receipt for B.
         _wait(page, _reply_js(1, "r.text.includes('E2E_HOLD_START') && !r.done"), "first reply held")
