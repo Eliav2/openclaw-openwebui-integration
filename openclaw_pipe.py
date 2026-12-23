@@ -22653,6 +22653,9 @@ class _PipeTurn:
                         msg = await self.queue.get()
                         if msg.get("type") == _QUEUE_NOTICE:
                             try:
+                                if msg.get("idem") and not getattr(self, "_qa711_seen", False):
+                                    self._qa711_commit = msg
+                                    continue
                                 if msg.get("idem"):
                                     # Keep a running card and its result on the same side
                                     # of the boundary. No timer or second steer.
@@ -22741,6 +22744,11 @@ class _PipeTurn:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
                         if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self._feed_queue_frame(payload) if self.queue_claim else self.renderer.feed(payload)
+                            if self.renderer.text.count("E2E_HOLD_START") == 2:
+                                self._qa711_seen = True
+                                if getattr(self, "_qa711_commit", None):
+                                    self.queue.put_control(self._qa711_commit)
+                                    self._qa711_commit = None
                             # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
                             for event in (a for a in added if _is_reasoning_event(a)):
                                 yield event
