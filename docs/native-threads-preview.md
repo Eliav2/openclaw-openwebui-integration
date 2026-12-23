@@ -46,3 +46,39 @@ These are preview constraints, not crash-recovery or multi-process guarantees.
   this preview does not resume the mirror on restart or reconcile unfinished
   rows. If repeated status reads fail, the reply warns that the task may
   still be running. The stock list is not authoritative in that case.
+
+## Yield and Stop in the preview
+
+A task waiting for its children can report both an ended status and no
+active run on Gateway 2026.12.16. Neither proves completion. The mirror
+checks the last accepted yield in history and waits for all direct child
+mirrors. A missing receipt (for instance, beyond the cap) is not evidence
+of completion: an outstanding yield still holds the thread open.
+
+In ten synthetic runs, the interval from the last child's recorded end to
+the first requester-settle event in its parent's Gateway trajectory was
+464, 489, 509, 607, 734, 761, 796, 854, 905 and 1,133 ms. A wake event is handled immediately. After no
+known child remains active, the preview allows 60 seconds (30 normal poll
+intervals, over 50 times the longest observation) for delayed settlement.
+This is a bound on waiting, not a claim that work finished. On expiry the
+reply warns that work may still be running. Stock can group it under Done
+once no mirror remains registered. A later wake is not mirrored.
+
+Stock cancellation removes the task and awaits its exit. When Stop is not
+confirmed and work continues, the mirror registers a successor with a new
+stock run ID. An ended task gets its real reply instead. During a yield,
+stop the other task from the same list, then stop the waiting task again
+if it resumes. The preview does not schedule a later Stop or issue a
+cascade of its own. On stock 0.14.3 with Gateway 2026.12.16, stopping
+the child woke the waiting parent. Without a second Stop the parent finished.
+In the two-step check it woke after 464 ms, and a second Stop targeted the
+resumed run. Both sessions then recorded a killed state. The separate
+post-wake check left the child completed and only the parent stopped.
+Run `e2e/native_threads_yield.py` on a fresh disposable depth-two stack
+to repeat these checks; it changes the test Pipe's valves.
+
+**Stage 2 decision:** should stopping a waiting task also prevent it waking
+again? No supported operation with that guarantee was found on 2026.12.16.
+A session-scoped abort in the gap reported no aborted runs, the child
+continued, and the parent woke. Failed creation can leave a registry entry
+and a reserved slot; reclaiming them belongs with Stage 2 reconciliation.

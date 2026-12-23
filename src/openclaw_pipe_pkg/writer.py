@@ -3980,7 +3980,7 @@ async def _owui_chat_has_live_task(chat_id: str) -> bool:
 
 
 async def _session_list_active(conn: "_GatewayConnection", session_key: str,
-                               *, missing: bool | None = False) -> bool | None:
+                               *, missing: bool | None = False, snapshot=None) -> bool | None:
     """`sessions.list` `hasActiveRun` for one session (unlike
     `sessions.describe`, counts a sub-agent yield gap). Searched by key: an
     unfiltered list holds only the newest 100 rows. `missing` when no such
@@ -3994,6 +3994,10 @@ async def _session_list_active(conn: "_GatewayConnection", session_key: str,
     rows = lst.get("sessions") or []
     row = next((r for r in rows if r.get("key") == session_key), None)
     if row:
+        if snapshot is not None:
+            snapshot.update(row)
+            if not isinstance(row.get("hasActiveRun"), bool):
+                return None
         return bool(row.get("hasActiveRun"))
     total = lst.get("totalCount")
     if len(rows) >= _SESSION_READ_LIMIT or (total is not None and total > len(rows)):

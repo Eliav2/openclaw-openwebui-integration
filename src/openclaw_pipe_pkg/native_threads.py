@@ -60,6 +60,11 @@ class _ThreadStore:
             row = db.execute("SELECT * FROM bindings WHERE key=?", (key,)).fetchone()
         return _ThreadLink(*row) if row else None
 
+    def children(self, link):
+        with self.connect() as db:
+            return db.execute("SELECT key, run FROM bindings WHERE parent=? AND owner=? AND root=? AND root_key=?",
+                              (link.key, link.owner, link.root, link.root_key)).fetchall()
+
     def chain(self, link):
         with self.connect() as db:
             if db.execute("SELECT * FROM bindings WHERE chat=?", (link.chat,)).fetchone() != tuple(vars(link).values()):
@@ -193,6 +198,13 @@ def _thread_event(conn, payload, spawned):
         return
     session, run = payload.get("sessionKey"), payload.get("runId")
     queue = getattr(conn, "_thread_queues", {}).get((session, run))
+    # A subagent wake is a new announce run. Never adopt another chat's
+    # event or an unrelated user turn on this same session.
+    if queue is None and isinstance(run, str) and run.startswith(_THREAD_WAKE_PREFIX):
+        queue = next((q for (key, _), q in getattr(conn, "_thread_queues", {}).items() if key == session), None)
+        if queue is not None:
+            queue.wake_run = run
+            queue.wait_since = None
     if queue is not None and not queue.full():
         queue.put_nowait(payload)
     if spawned and spawned[0] in parents and spawned[3]:
@@ -271,13 +283,33 @@ async def _thread_read(read):
             return await read()
         except PermissionError:
             raise
-        except (GatewayError, OSError, asyncio.TimeoutError) as ex:
+        except (GatewayError, OSError, asyncio.TimeoutError, _ThreadReadUnavailable) as ex:
             if delay is None:
                 raise _ThreadReadUnavailable() from ex
             await asyncio.sleep(delay)
 
 
-async def _thread_mirror(root, link, reply, conn, queue):
+_THREAD_TOOL_RESULT = "toolResult"
+_THREAD_WAITING = "thread_waiting"
+_THREAD_WAKE_GRACE = 60  # No wake observed after the last child: give up, never infer success.
+_THREAD_GAP_STOP = "thread_gap_stop"
+_THREAD_WAKE_PREFIX = "announce:requester-settle:"
+
+
+def _thread_yielded(messages):
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == _THREAD_TOOL_RESULT:
+            return _yield_acknowledgment(message.get("toolName") or "",
+                                          _tool_result_text(message.get("content")),
+                                          bool(message.get("isError"))) is not None
+        if message.get("role") == _ASSISTANT_ROLE:
+            return _ends_with_accepted_yield(message)
+    return False
+
+
+async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
     from open_webui.models.chats import Chats
     from open_webui.socket.main import get_event_emitter, sio
 
@@ -288,7 +320,7 @@ async def _thread_mirror(root, link, reply, conn, queue):
         await sio.emit("events", {"chat_id": root.chat, "data": {"type": "chat:children"}},
                        room=f"user:{root.owner}")
 
-    renderer = _TurnRenderer(root.lang)
+    renderer = renderer or _TurnRenderer(root.lang)
     emit = None
 
     async def publish(done, reason=None):
@@ -299,15 +331,74 @@ async def _thread_mirror(root, link, reply, conn, queue):
 
     async def describe():
         await verify()
-        return await _thread_edge(link, conn.send_request)
+        row = await _thread_edge(link, conn.send_request)
+        snapshot.clear()
+        active = await _session_list_active(conn, link.key, missing=None, snapshot=snapshot)
+        if active is None:
+            raise _ThreadReadUnavailable()
+        return row.get("status"), active
 
     async def read_history():
         await verify()
         return await conn.session_history(link.key, limit=_THREAD_HISTORY)
 
+    async def finish(status):
+        nonlocal renderer
+        reason = _THREAD_REASON.get(status)
+        try:
+            history = await _thread_read(read_history)
+        except _ThreadReadUnavailable:
+            return reason or "thread_unread"
+        messages = history.get("messages") if isinstance(history, dict) else None
+        if not isinstance(messages, list):
+            return reason or "thread_unread"
+        if not reason and await children_running():
+            queue.wait_since = None
+            return _THREAD_WAITING
+        if not reason and _thread_yielded(messages):
+            return _THREAD_WAITING
+        cut = any((m.get("__openclaw") or {}).get("truncated") for m in messages if isinstance(m, dict))
+        complete = _history_renderer(messages, root.lang)
+        if not cut and len(complete.text) >= len(renderer.text) and (complete.text or complete.output):
+            renderer = complete
+        elif cut and not renderer.text and not reason:
+            return "thread_unread"
+        return reason
+
+    async def children_running():
+        # The queue remains registered through a child's own yield or transfer.
+        # No receipt is not evidence of completion: history is checked too.
+        children = await asyncio.to_thread(root.store.children, link)
+        return any(token in conn._thread_queues for token in children)
+
+    async def stop_target():
+        # Resolve only inside the immutable receipt's verified session.
+        status, active = await _thread_read(describe)
+        if not active and status in _THREAD_ENDED:
+            return None
+        if getattr(queue, "wake_run", None):
+            return queue.wake_run
+        ids = snapshot.get("activeRunIds") or []
+        if len(ids) == 1 and isinstance(ids[0], str) and ids[0].startswith(_THREAD_WAKE_PREFIX):
+            return ids[0]
+        return link.run
+
+    async def resume():
+        # Stock removes the cancelled task and awaits its exit. Give the
+        # successor a fresh ID so cleanup of the old run cannot remove it.
+        from open_webui.runs import create_run
+        delegation = str(uuid.uuid4())
+        data = _thread_output(renderer, False, reason, root.lang)
+        data["meta"] = {"run_id": delegation}
+        await _owui_upsert_message(link.chat, reply, data)
+        if emit:
+            await emit({"type": "chat:completion", "data": data})
+        await create_run(root.app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
+                         id=link.chat, run_id=delegation)
+
+    snapshot = {}
     reason = "thread_unavailable"
-    done = False
-    shutdown = False
+    done = shutdown = transferred = False
     try:
         await _thread_read(verify)
         emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
@@ -325,32 +416,57 @@ async def _thread_mirror(root, link, reply, conn, queue):
                     continue
                 if (event.get("data") or {}).get("phase") not in ("end", "error"):
                     continue
-            row = await _thread_read(describe)
-            status = row.get("status")
-            if status not in _THREAD_ENDED:
+            status, active = await _thread_read(describe)
+            if active or status not in _THREAD_ENDED:
+                continue
+            reason = await finish(status)
+            if reason == _THREAD_WAITING:
+                if await children_running():
+                    queue.wait_since = None
+                elif getattr(queue, "wait_since", None) is None:
+                    queue.wait_since = time.monotonic()
+                if queue.wait_since is not None and time.monotonic() - queue.wait_since >= _THREAD_WAKE_GRACE:
+                    reason = "thread_disconnected"
+                    break
                 continue
             done = True
-            reason = _THREAD_REASON.get(status)
-            history = await _thread_read(read_history)
-            messages = history.get("messages") if isinstance(history, dict) else None
-            if not isinstance(messages, list):
-                raise _ThreadReadUnavailable()
-            cut = any((m.get("__openclaw") or {}).get("truncated") for m in messages if isinstance(m, dict))
-            complete = _history_renderer(messages, root.lang)
-            if not cut and len(complete.text) >= len(renderer.text) and (complete.text or complete.output):
-                renderer = complete
-            elif cut and not renderer.text and not reason:
-                reason = "thread_unread"
             break
     except asyncio.CancelledError:
         shutdown = owui_shutting_down()
         if shutdown:
             raise
-        await verify()
-        result = await conn.abort(link.key, link.run, wait=True, owner=await _sender_is_owner(conn, root.key))
-        if result.get("aborted") and link.run in (result.get("runIds") or []):
-            done = True
-            reason = "thread_stopped"
+        # Cancellation can interrupt the final history read, not just the
+        # stream. Discard any provisional end until we know what happened.
+        done, reason = False, "thread_stop_uncertain"
+        try:
+            await _thread_read(verify)
+            try:
+                target = await stop_target()
+                result = None
+                if target:
+                    result = await conn.abort(link.key, target, wait=True, owner=await _sender_is_owner(conn, root.key))
+            except PermissionError:
+                raise
+            except Exception as ex:
+                pipe_log(f"Native thread Stop not confirmed: {type(ex).__name__}")
+                result = None
+            if result and result.get("aborted") and target in (result.get("runIds") or []):
+                done, reason = True, "thread_stopped"
+            else:
+                status, active = await _thread_read(describe)
+                if not active and status in _THREAD_ENDED:
+                    done = True
+                    reason = await finish(status)
+                if reason == _THREAD_WAITING:
+                    done, reason = False, _THREAD_GAP_STOP
+                    active = True
+                if active:
+                    await resume()
+                    transferred = True
+        except PermissionError:
+            done, reason = True, "thread_unavailable"
+        except Exception as ex:
+            pipe_log(f"Could not reconcile native Stop: {type(ex).__name__}")
         raise
     except _ThreadReadUnavailable:
         reason = (reason or "thread_unread") if done else "thread_disconnected"
@@ -360,11 +476,12 @@ async def _thread_mirror(root, link, reply, conn, queue):
     except Exception as ex:
         pipe_log(f"Native thread ended: {type(ex).__name__}")
     finally:
-        conn._thread_queues.pop((link.key, link.run), None)
-        conn._thread_parents.pop(link.key, None)
-        if not shutdown and not owui_shutting_down():
-            await publish(done, reason)
-            await notify()
+        if not transferred:
+            conn._thread_queues.pop((link.key, link.run), None)
+            conn._thread_parents.pop(link.key, None)
+            if not shutdown and not owui_shutting_down():
+                await publish(done, reason)
+                await notify()
 
 
 def _thread_output(renderer, done, reason, lang):
@@ -374,5 +491,6 @@ def _thread_output(renderer, done, reason, lang):
     if reason:
         text = ui_text(reason, lang)
         data["content"] = (renderer.text + "\n\n" + text).strip()
-        data["error"] = {"content": text}
+        if done:
+            data["error"] = {"content": text}
     return data

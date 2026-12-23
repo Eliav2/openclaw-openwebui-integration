@@ -509,6 +509,23 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
     if scripted is not None:
         return scripted
 
+    if "Create a concise title" in user_text and "Plan a train trip" in user_text:
+        return {"text": TITLE, "kind": "title"}
+    if "sourceTool=subagent_settle" in user_text and "Find a train fare" in str(messages):
+        return {"text": "WAKE_STARTED " + "The lower fare includes a checked bag. " * 12 + "WAKE_FINISHED", "delay": 0.18}
+    if "[Internal task completion event]" not in user_text:
+        if "[Subagent Task]" in user_text and "Find a train fare" in user_text:
+            return {"text": "Checking the rail timetable. " * 10 + "FARE_READY", "delay": 0.27}
+        if "[Subagent Task]" in user_text and "Compare rail tickets" in user_text:
+            if not tool_results:
+                return _call_with("sessions_spawn", {"label": "Fares", "task": "Find a train fare."}, offered)
+            if len(tool_results) == 1:
+                return _call_with("sessions_yield", {"acknowledgment": "Waiting for fares."}, offered)
+            return {"text": "Yield was not accepted."}
+        if "Plan a train trip" in user_text:
+            if not tool_results:
+                return _call_with("sessions_spawn", {"label": "Rail", "task": "Compare rail tickets."}, offered)
+            return {"text": "Rail is comparing tickets."}
     if "[Internal task completion event]" not in user_text:
         for kind in ["Failure", "Timeout", "Cancellation", "Long reply"]:
             if "Run the " + kind + " scenario" in user_text:

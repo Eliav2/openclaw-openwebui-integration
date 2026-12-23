@@ -202,6 +202,13 @@ UI_TEXT = {
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_gap_stop": {
+        "en": "Could not stop this task while it waits for another one. It may continue. "
+              "Stop the other task first, then stop this one again when it runs.",
+        "he": "לא ניתן לעצור את המשימה בזמן שהיא מחכה למשימה אחרת. היא עשויה להמשיך. "
+              "יש לעצור קודם את המשימה האחרת, ואז לעצור שוב את זו כשהיא חוזרת לפעול."},
+    "thread_stop_uncertain": {"en": "The task could not be stopped. It may still be running.",
+                              "he": "לא ניתן היה לעצור את המשימה. ייתכן שהיא עדיין פועלת."},
     "thread_unread": {"en": "The task ended, but its result could not be read.",
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",

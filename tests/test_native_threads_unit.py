@@ -176,6 +176,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             if self.describe_count <= self.fail_describe:
                 raise TimeoutError()
             return {"session": {"spawnedBy": "root", "status": "done"}}
+        if method == "sessions.list":
+            active = getattr(self, "active", False)
+            if active is None:
+                raise TimeoutError()
+            return {"sessions": [{"key": self.link.key, "hasActiveRun": active,
+                                  "activeRunIds": ["announce:requester-settle:wake"] if active else []}]}
         self.history_count += 1
         if self.history_count <= self.fail_history:
             raise TimeoutError()
@@ -250,3 +256,154 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.describe_count, 1)
         self.assertLess(self.describe_count, self.fail_describe)
         self.assertFalse(self.write.await_args.args[2]["done"])
+
+    async def cancel_mirror(self, *, reading=False):
+        import asyncio
+        started = asyncio.Event()
+        original = self.conn.session_history
+        async def history(*args, **kwargs):
+            if not started.is_set():
+                started.set()
+                await asyncio.Future()
+            return await original(*args, **kwargs)
+        if reading:
+            self.conn.session_history = history
+            self.queue.put_nowait({"stream": "lifecycle", "data": {"phase": "end"}})
+        else:
+            async def waiting():
+                started.set()
+                await asyncio.Future()
+            self.queue.get = waiting
+        task = asyncio.create_task(pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue))
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        return self.write.await_args.args[2]
+
+    async def test_stop_raced_completion(self):
+        self.conn.abort.return_value = {"aborted": False}
+        final = await self.cancel_mirror()
+        self.assertEqual(final["content"], "Complete.")
+        self.assertTrue(final["done"])
+
+    async def test_stop_during_history_reads_result_again(self):
+        self.conn.abort.return_value = {"aborted": False}
+        final = await self.cancel_mirror(reading=True)
+        self.assertEqual(final["content"], "Complete.")
+
+    async def test_stop_transport_failure_after_completion(self):
+        self.conn.abort.side_effect = pipe.GatewayError("offline")
+        self.assertEqual((await self.cancel_mirror())["content"], "Complete.")
+
+    async def test_stop_unknown_is_not_completion(self):
+        self.active = None
+        self.conn.abort.return_value = None
+        final = await self.cancel_mirror()
+        self.assertIn("may still be running", final["content"])
+        self.assertFalse(final["done"])
+
+    async def test_stop_refused_while_active(self):
+        self.active = True
+        self.conn.abort.return_value = {"aborted": False}
+        final = await self.cancel_mirror()
+        self.assertIn("could not be stopped", final["content"])
+        self.assertFalse(final["done"])
+
+    async def test_yield_gap_waits_for_wake(self):
+        self.active = True
+        self.messages[0]["content"] = "Waiting."
+        self.queue.put_nowait({"stream": "lifecycle", "data": {"phase": "end"}})
+        async def wake():
+            self.assertEqual(self.history_count, 0)
+            self.active = False
+            self.messages[0]["content"] = "After wake."
+            return {"stream": "lifecycle", "data": {"phase": "end"}}
+        original = self.queue.get
+        async def next_event():
+            return await original() if not self.queue.empty() else await wake()
+        self.queue.get = next_event
+        await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
+        self.assertEqual(self.write.await_args.args[2]["content"], "After wake.")
+
+    async def test_refused_stop_reattaches_and_can_stop_again(self):
+        import asyncio
+        import sys
+        tasks = []
+        async def register(redis, coroutine, id=None, run_id=None):
+            self.assertEqual(id, self.link.chat)
+            self.assertTrue(run_id)
+            tasks.append(asyncio.create_task(coroutine))
+        sys.modules["open_webui.runs"].create_run = register
+        object.__setattr__(self.root, "app", SimpleNamespace(state=SimpleNamespace(redis=None)))
+        self.active = True
+        self.conn.abort.return_value = {"aborted": False}
+        await self.cancel_mirror()
+        self.assertEqual(len(tasks), 1)
+        await asyncio.sleep(0)
+        self.conn.abort.return_value = {"aborted": True, "runIds": ["announce:requester-settle:wake"]}
+        tasks[0].cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await tasks[0]
+        self.assertEqual(self.conn.abort.await_args.args, ("child", "announce:requester-settle:wake"))
+        self.assertIn("stopped", self.write.await_args.args[2]["content"])
+
+    async def test_idle_list_but_last_tool_yielded(self):
+        self.messages = [{"role": "toolResult", "toolName": "sessions_yield",
+                          "content": '{"status":"yielded"}'}]
+        self.queue.put_nowait({"stream": "lifecycle", "data": {"phase": "end"}})
+        original = self.queue.get
+        async def next_event():
+            if not self.queue.empty():
+                return await original()
+            self.messages = [{"role": "assistant", "content": "Woke up."}]
+            return {"stream": "lifecycle", "data": {"phase": "end"}}
+        self.queue.get = next_event
+        await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
+        self.assertEqual(self.write.await_args.args[2]["content"], "Woke up.")
+
+    async def test_wait_for_every_direct_child(self):
+        import asyncio
+        first = replace(self.link, parent="child", key="one", chat="c1", run="first")
+        last = replace(self.link, parent="child", key="two", chat="c2", run="last")
+        for edge in (first, last):
+            self.root.store.reserve(edge)
+        self.conn._thread_queues[("two", "last")] = asyncio.Queue()
+        self.messages[0]["content"] = "Too soon"
+        async def next_event():
+            if self.describe_count:
+                self.conn._thread_queues.clear()
+                self.messages[0]["content"] = "All finished"
+            return {"stream": "lifecycle", "data": {"phase": "end"}}
+        self.queue.get = next_event
+        await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
+        self.assertEqual(self.write.await_args.args[2]["content"], "All finished")
+
+    async def test_no_receipt_yield_expiry_never_claims_done(self):
+        from unittest.mock import patch
+        self.messages = [{"role": "toolResult", "toolName": "sessions_yield", "content": '{"status":"yielded"}'}]
+        async def end():
+            if self.history_count > 2:
+                raise RuntimeError("unbounded wait")
+            return {"stream": "lifecycle", "data": {"phase": "end"}}
+        self.queue.get = end
+        with patch.object(pipe, "_THREAD_WAKE_GRACE", 0, create=True):
+            await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
+        final = self.write.await_args.args[2]
+        self.assertFalse(final["done"])
+        self.assertIn("may still be running", final["content"])
+
+    async def test_waiting_stop_explains_both_steps(self):
+        self.messages = [{"role": "toolResult", "toolName": "sessions_yield", "content": '{"status":"yielded"}'}]
+        self.conn.abort.return_value = {"aborted": False}
+        final = await self.cancel_mirror()
+        self.assertIn("Stop the other task first", final["content"])
+        self.assertFalse(final["done"])
+
+    async def test_old_receipt_cannot_confirm_wake_stop(self):
+        self.active = True
+        self.queue.wake_run = "announce:requester-settle:one"
+        self.conn.abort.return_value = {"aborted": True, "runIds": ["run"]}
+        final = await self.cancel_mirror()
+        self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
+        self.assertFalse(final["done"])
