@@ -258,6 +258,10 @@ UI_TEXT = {
     "pending_no_model": {"en": "**Not sent.** This message waited for the connection, and its model is no longer "
                                "available to you. Please choose another model and send it again.",
                          "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, והמודל שלה כבר לא זמין לך. אפשר לבחור מודל אחר ולשלוח שוב."},
+    "held_not_sent": {"en": "**Not sent.** This message waited for the reply before it and could not be sent on: its "
+                            "model may not be available to you. Please choose another model and send it again.",
+                      "he": "**לא נשלחה.** ההודעה חיכתה לתשובה שלפניה ולא נשלחה הלאה: אולי המודל שלה לא זמין לך. "
+                            "אפשר לבחור מודל אחר ולשלוח שוב."},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
     "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",
@@ -1113,15 +1117,16 @@ def _remember_reply_run(chat_id: str | None, reply_id: str | None, metadata: dic
     """Keep the settings of the request writing reply `reply_id` (its model,
     tools, chat context: Controls' system prompt, variables), which Open WebUI
     gives the messages it held under that reply when it sends them
-    (middleware.py: get_pending_run(metadata)). A reply the Pipe ends later
-    sends them with the same (`_answer_held_messages_now`). 0.13.4+ only."""
+    (middleware.py: get_pending_run(metadata)), and whose request it was. A
+    reply the Pipe ends later sends them with the same, when it was made for
+    their author (`_answer_held_messages_now`). 0.13.4+ only."""
     if not chat_id or not reply_id or not metadata:
         return
     try:
         from open_webui.utils.subagents import get_pending_run
     except ImportError:
         return
-    _REPLY_RUNS[(chat_id, reply_id)] = get_pending_run(metadata)
+    _REPLY_RUNS[(chat_id, reply_id)] = (metadata.get("user_id"), get_pending_run(metadata))
     _REPLY_RUNS.move_to_end((chat_id, reply_id))
     while len(_REPLY_RUNS) > _REPLY_RUNS_MAX:
         _REPLY_RUNS.popitem(last=False)
@@ -1132,6 +1137,24 @@ def _answer_held_on_send_now(chat_id: str, reply_id: str) -> None:
     messages are that follow-up. Open WebUI's own Send now only stops the
     reply and answers them once it is done, which a parked run is not."""
     spawn_background(_answer_held_messages_now(chat_id, reply_id, idle=True))
+
+
+async def _close_held_not_sent(chat_id: str, user_id: str, known: set) -> None:
+    """Open WebUI put the held messages into the chat with an empty reply, then refused to run it (their
+    model is not the user's to use, or is gone): the reply says so instead of staying open. `known`: the
+    chat's message ids before."""
+    from open_webui.models.chats import Chats
+    from open_webui.socket.main import sio
+    history = ((await Chats.get_chat_by_id(chat_id)).chat or {}).get("history") or {}
+    reply_id = history.get("currentId")
+    reply = (history.get("messages") or {}).get(reply_id) or {}
+    if (not reply or reply_id in known or reply.get("done") is not False
+            or _owui_request_run_id(reply.get("meta"))):
+        return
+    text = ui_text("held_not_sent", ui_lang_of(user_id))
+    await _owui_upsert_message(chat_id, reply_id, {"done": True, "content": text})
+    await sio.emit("events", {"chat_id": chat_id, "message_id": reply_id, "data": {"type": "chat:reload"}},
+                   room=f"user:{user_id}")
 
 
 async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = False) -> None:
@@ -1171,11 +1194,19 @@ async def _answer_held_messages_now(chat_id: str, reply_id: str, idle: bool = Fa
         request = Request({"type": "http", "app": app, "method": "POST", "path": "/",
                            "headers": [], "query_string": b""})
         # `idle`: once nothing runs in the chat, whether or not the reply is done.
-        # The reply's own request's settings, as Open WebUI sends them; the model alone
-        # when that request was in another process or before a restart.
-        run = _REPLY_RUNS.pop((chat_id, reply_id), None) or get_pending_run({}, reply.get("model"))
-        await process_pending_internal_messages(
-            request, chat_id, chat.user_id, run, reply_id=None if idle else reply_id)
+        # Open WebUI holds only the chat owner's messages. They go with the settings of the reply's
+        # own request, as Open WebUI sends them; the model alone when that request was another
+        # person's, in another process or before a restart.
+        made_for, run = _REPLY_RUNS.pop((chat_id, reply_id), (None, None))
+        if run is None or made_for != chat.user_id:
+            run = get_pending_run({}, reply.get("model"))
+        known = set(((chat.chat or {}).get("history") or {}).get("messages") or {})
+        try:
+            await process_pending_internal_messages(
+                request, chat_id, chat.user_id, run, reply_id=None if idle else reply_id)
+        except Exception:
+            await _close_held_not_sent(chat_id, chat.user_id, known)
+            raise
         pipe_log(f"  messages held under reply {reply_id[:8]}... sent on, now it is done")
     except Exception as ex:
         pipe_log(f"  answering the messages held under reply {reply_id[:8]}... failed: {ex!r}")
