@@ -21182,9 +21182,13 @@ async def _repair_queue_buffer(chat, uid, reply, prompt, new, stale, correction)
                 or (rows.get(new) or {}).get("parentId") != prompt):
             return
         patch = {}
-        if old.get("content") == stale:
+        content = old.get("content") or ""
+        stale_output = _output_reply_text(old.get("output")) == stale.strip()
+        # OWUI serializes an extra newline at a tool boundary. Permit
+        # whitespace differences only with independent stale output proof.
+        if content == stale or (stale_output and _settle_text(content) == _settle_text(stale)):
             patch["content"] = correction["content"]
-        if _output_reply_text(old.get("output")) == stale.strip():
+        if stale_output:
             patch["output"] = correction["output"]
         if patch:
             await ChatMessages.upsert_message(reply, chat, uid, {**old, **patch}, db=db)
@@ -21781,7 +21785,10 @@ class _PipeTurn:
             except asyncio.CancelledError:
                 # Proof already arrived. Keep the normal unsplit handoff, not
                 # a late copy of text still owned by the original stream.
-                await _uncancellable(self._write_queue_boundary(msg))
+                try:
+                    await _uncancellable(self._write_queue_boundary(msg))
+                except Exception as ex:
+                    pipe_log(f"Queue close during Stop failed: {type(ex).__name__}")
                 raise
         await _uncancellable(self._write_queue_boundary(msg, split, late, span, standalone))
 

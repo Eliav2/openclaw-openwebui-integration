@@ -437,6 +437,39 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
     async def test_embedded_item_before_commit_belongs_only_to_continuation(self):
         await self._stream_commit(early="embedded")
 
+    async def test_stop_survives_unsplit_save_failure(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        t = self.t
+        await t._pickup_queue()
+        reading = asyncio.Event()
+
+        async def hold(*args):
+            reading.set()
+            await asyncio.Event().wait()
+
+        t._early_queue_split = hold
+        t._write_queue_boundary = AsyncMock(side_effect=RuntimeError("save failed"))
+        task = asyncio.create_task(t._queue_boundary({"idem": t.queue_claim[0], "into": "run"}))
+        await reading.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        t._write_queue_boundary.assert_awaited_once()
+
+    async def test_post_tool_repair_corrects_extra_newline_only_on_stale_output(self):
+        def item(text):
+            return {"type": "message", "content": [{"type": "output_text", "text": text}]}
+
+        self.rows["p"] = {"parentId": "r"}
+        self.rows["n"] = {"parentId": "p"}
+        self.rows["r"].update(childrenIds=["p"], content="first\n\n\nlast\n\nmoved",
+                              output=[item("first"), {"type": "function_call"}, item("last\n\nmoved")])
+        correction = {"content": "first\n\nlast", "output": [item("first"), {"type": "function_call"}, item("last")]}
+        await oc._repair_queue_buffer("chat", "u", "r", "p", "n", "first\n\nlast\n\nmoved", correction)
+        self.assertEqual(self.rows["r"]["output"], correction["output"])
+        self.assertEqual(self.rows["r"]["content"], correction["content"])
+
     async def test_slow_history_cannot_stall_commit(self):
         await self._stream_commit("slow")
 
