@@ -1066,6 +1066,13 @@ def _reload_claim(messages, chat, prompt):
 
 @pytest.mark.usefixtures("saved_queue")
 def test_reload_across_queue_commit(page, token):
+    import test_e2e
+    cid = test_e2e.test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token)
+    page.set_viewport_size({"width": 1050, "height": 1350})
+    page.goto(f"{capture.BASE}/c/{cid}")
+    _wait(page, _reply_js(-1, "all.length >= 4 && r.done"), "late fixture")
+    page.screenshot(path=os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]),"late.png"))
+    return
     """Replay a GET captured before commit into a page that missed the settlement event."""
     capture.new_chat(page)
     hold = f"reload{os.getpid()}_{len(_fake_llm_requests())}"

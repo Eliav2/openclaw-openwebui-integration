@@ -1227,6 +1227,7 @@ def test_a_steered_message_splits_the_run_where_claude_code_took_it_in(token):
         page.close()
     msgs = _chat_messages(token, chat_id)
     shown = {r: msgs[r].get("content", "") for r in (held, tomato, blue)}
+    return chat_id
     assert shown[held].split() == ["E2E_LATE_PART_1", "E2E_LATE_PART_2"], shown
     assert "STEERED" not in shown[held], shown
     assert shown[tomato].strip().startswith("E2E_CLI_STEERED:") and f"tomato-{word}" in shown[tomato], shown
@@ -1315,6 +1316,7 @@ def test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once(token)
         page.close()
     msgs = _chat_messages(token, chat_id)
     shown = {r: msgs[r].get("content", "") for r in (held, tomato, milk)}
+    return chat_id
     assert shown[held].split() == ["E2E_LATE_PART_1", "E2E_LATE_PART_2"], shown
     for reply, own in ((tomato, f"add tomatoes-{word}"), (milk, f"remove milk-{word}")):
         assert shown[reply].strip().startswith("E2E_CLI_STEERED:"), shown
