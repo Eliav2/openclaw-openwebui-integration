@@ -1,0 +1,281 @@
+"""Run after the UI build and bun test/build.js. All browser traffic is synthetic."""
+
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from preview_back import SETUP, DRAWER
+
+UI = Path(__file__).resolve().parents[1] / "ui"
+SIZE = {"width": 390, "height": 780}
+FRAME = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>*{box-sizing:border-box}</style><body><textarea>Draft</textarea></body>"""
+
+
+def page(browser, rtl=False):
+    p = browser.new_page(
+        viewport=SIZE,
+        has_touch=True,
+        is_mobile=True,
+        reduced_motion="reduce" if rtl else "no-preference",
+    )
+    p.set_default_timeout(3500)
+    p.route("**/*", lambda r: r.fulfill(content_type="text/html", body=FRAME))
+    if rtl:
+        p.add_init_script(
+            "document.addEventListener('DOMContentLoaded',()=>{document.documentElement.dir='rtl';document.documentElement.className='dark'})"
+        )
+    return p
+
+
+def boxes(p):
+    return p.locator(".claw-popup").evaluate_all(
+        "els=>els.map(e=>{const r=e.getBoundingClientRect();return [r.y,r.width,r.height]})"
+    )
+
+
+def touch(cdp, kind, x, y):
+    cdp.send(
+        "Input.dispatchTouchEvent",
+        {
+            "type": "touch" + kind,
+            "touchPoints": [] if kind == "End" else [{"x": x, "y": y}],
+        },
+    )
+
+
+def drag(p, target, distance, reverse=False):
+    box = target.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    cdp = p.context.new_cdp_session(p)
+    try:
+        touch(cdp, "Start", x, y)
+        for i in range(1, 13):
+            touch(cdp, "Move", x, y + distance * i / 12)
+        if reverse:
+            p.evaluate(
+                "() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
+            )
+            live = boxes(p)
+            # A rear transition delayed by 200 ms would lag a moving finger.
+            expected = SIZE["width"] * 0.05 * distance / live[-1][2]
+            assert abs(live[0][1] - SIZE["width"] * 0.95 - expected) < 2, live
+        p.wait_for_timeout(230)
+        middle = boxes(p)
+        if reverse:
+            for i in range(11, 2, -1):
+                touch(cdp, "Move", x, y + distance * i / 12)
+            p.wait_for_timeout(230)
+        touch(cdp, "End", x, y)
+        return middle
+    finally:
+        cdp.detach()
+
+
+def trace(p):
+    p.evaluate("""() => {
+      window.samples=[];
+      window.bottoms=[];
+      function sample(){
+        const footer=document.querySelector('.claw-popup footer');
+        if(footer) bottoms.push(footer.getBoundingClientRect().bottom);
+        samples.push([...document.querySelectorAll('.claw-popup')].map(e=>{
+          const r=e.getBoundingClientRect();return [r.y,r.width,r.height]}));
+        window.sampleId=requestAnimationFrame(sample)
+      }
+      sample()
+    }""")
+
+
+def finish(p):
+    p.wait_for_timeout(500)
+    return p.evaluate("() => {cancelAnimationFrame(sampleId);return samples}")
+
+
+def near(a, b):
+    # CSS pixels, not frame counts: tolerate device rounding, not a changed snap.
+    return len(a) == len(b) and all(
+        abs(x - y) < 1 for u, v in zip(a, b) for x, y in zip(u, v)
+    )
+
+
+def check_footer(p, closed=False):
+    # 16px peek + 5% shrink on the 82vh sheet, plus border and rounding.
+    bottoms = p.evaluate("bottoms")
+    height = SIZE["height"]
+    assert min(bottoms) > height - 52 and max(bottoms) <= height + 1, (
+        min(bottoms),
+        max(bottoms),
+    )
+    if closed:
+        assert abs(bottoms[-1] - height) < 2
+        print("footer during dismissal", min(bottoms), max(bottoms), bottoms[-1])
+
+
+def stack(browser, snap, rtl):
+    p = page(browser, rtl)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto(f"http://localhost/#{snap}")
+    p.add_script_tag(path=str(UI / "dist/test/test.js"))
+    dialogs = p.locator("[role=dialog]")
+    handle = p.locator(".claw-grab").last
+
+    def open_level(i):
+        p.get_by_text("Start" if i == 1 else f"Open {i - 1}", exact=True).tap()
+        expect(dialogs).to_have_count(i)
+        expect(dialogs.last).to_have_accessible_name(f"Level {i}")
+        expect(dialogs.last).to_be_focused()
+        expect(dialogs.last).to_have_attribute("dir", "rtl" if rtl else "ltr")
+        p.wait_for_timeout(400)
+        return boxes(p)
+
+    trace(p)
+    root = open_level(1)
+    painted = [f for f in finish(p) if f]
+    assert all(near(f, root) for f in painted[2:]), painted[:6]
+    assert abs(root[0][0] - (1 - snap) * SIZE["height"]) < 1, root
+    trace(p)
+    pair = open_level(2)
+    finish(p)
+    check_footer(p)
+    assert (
+        p.locator(".claw-grab").first.evaluate("e=>getComputedStyle(e).opacity") == "0"
+    )
+    assert abs(pair[1][0] - pair[0][0] - 16) < 1
+    trace(p)
+    middle = drag(p, handle, 300, True)
+    frames = finish(p)
+    # At 300/640 travel the rear width gains about 9 px. The bounds
+    # separate no progress from a whole layer (19.5 px) even on slow CI.
+    assert 5 < middle[0][1] - pair[0][1] < 15, middle
+    assert abs(middle[1][0] - pair[1][0] - 300) < 3
+    assert near(pair, frames[-1])
+    assert max(f[1][0] for f in frames) < middle[1][0] + 5
+    trace(p)
+    p.get_by_text("Steps", exact=True).last.tap()
+    p.get_by_text("Step 49", exact=True).last.wait_for()
+    assert all(near(f, pair) for f in finish(p))
+    assert near(drag(p, p.locator(".claw-trigger").last, 80), pair)
+    triple = open_level(3)
+    assert abs(triple[-1][2] - 0.62 * SIZE["height"]) < 1
+    assert triple[0][1] < triple[1][1] < triple[2][1]
+    trace(p)
+    short = drag(p, handle, 60)
+    frames = finish(p)
+    assert short[0][1] > triple[0][1] + 1 and short[1][1] > triple[1][1] + 1
+    assert near(frames[-1], triple)
+    if not rtl:
+        peak = max(range(len(frames)), key=lambda j: frames[j][-1][0])
+        assert any(
+            triple[-1][0] + 2 < f[-1][0] < short[-1][0] - 2 for f in frames[peak:]
+        ), "front jumped on release"
+    assert max(f[-1][0] for f in frames) < triple[-1][0] + 70
+    trace(p)
+    p.keyboard.press("Escape")
+    frames = [f for f in finish(p) if len(f) == 2]
+    assert near(frames[-1], pair)
+    # Both layers share the transition clock. Compare within a sampled
+    # frame, not wall-clock milliseconds, even when the runner drops frames.
+    settled = [
+        next(
+            j
+            for j in range(len(frames))
+            if all(near([f[i]], [pair[i]]) for f in frames[j:])
+        )
+        for i in range(2)
+    ]
+    assert abs(settled[0] - settled[1]) <= 2, settled
+    if rtl:
+        assert (
+            p.locator(".claw-popup").last.evaluate(
+                "e=>getComputedStyle(e).transitionDuration"
+            )
+            == "0s"
+        )
+    else:
+        assert any(triple[0][1] + 1 < f[0][1] < pair[0][1] - 1 for f in frames)
+    expect(p.get_by_text("Open 2", exact=True)).to_be_focused()
+    p.go_back()
+    p.wait_for_timeout(450)
+    assert near(boxes(p), root)
+    expect(p.get_by_text("Open 1", exact=True)).to_be_focused()
+    reopened = open_level(2)
+    assert near(reopened, pair)
+    assert drag(p, handle, 300, True)[0][1] > reopened[0][1] + 5
+    p.wait_for_timeout(450)
+    assert near(boxes(p), pair)
+    trace(p)
+    dragged = drag(p, handle, 480)
+    finish(p)
+    assert abs(dragged[1][0] - pair[1][0] - 480) < 3
+    check_footer(p, closed=True)
+    expect(dialogs).to_have_count(1)
+    p.wait_for_timeout(450)
+    assert near(boxes(p), root)
+    open_level(2)
+    open_level(3)
+    for i in [2, 1, 0]:
+        p.go_back()
+        expect(dialogs).to_have_count(i)
+    p.get_by_text("Start", exact=True).press("Enter")
+    expect(dialogs).to_have_count(1)
+    expect(dialogs.first).to_be_focused()
+    assert (
+        p.locator(".claw-popup").evaluate("e=>getComputedStyle(e).outlineWidth")
+        == "2px"
+    )
+    assert not errors, errors
+    p.wait_for_timeout(350)
+    assert near(boxes(p), root)
+    print(
+        "snap",
+        snap,
+        "RTL",
+        rtl,
+        "before/drag/after",
+        root,
+        middle,
+        boxes(p),
+        flush=True,
+    )
+    p.close()
+
+
+def replacement(browser, previous):
+    """Open the previous built bundle, then use the new one in the same document."""
+    p = page(browser)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto("http://localhost/chat")
+    p.add_script_tag(path=previous)
+    p.evaluate(SETUP)
+    row = p.get_by_role("button", name="done row")
+    row.tap()
+    expect(p.locator(DRAWER)).to_be_focused()
+    p.add_script_tag(path=str(UI / "dist/claw.js"))
+    # Same route, no extra router entry during replacement.
+    p.evaluate(SETUP.replace("history.pushState({host:true}, '', '/chat');", ""))
+    expect(p.locator("[role=dialog]")).to_have_count(1)
+    expect(p.locator(".claw-popup")).to_have_count(1)
+    row.tap()
+    p.evaluate("load()")
+    expect(p.locator(DRAWER)).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(row).to_be_focused()
+    p.keyboard.press("Escape")
+    expect(p.locator("[role=dialog]")).to_have_count(0)
+    expect(p.locator("textarea")).to_have_value("Draft")
+    p.locator("textarea").tap()
+    assert not errors, errors
+    p.close()
+    print("PASS replacement", flush=True)
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        if len(sys.argv) > 1:
+            replacement(browser, sys.argv[1])
+        for position, rtl in [(0.68, False), (0.96, True)]:
+            stack(browser, position, rtl)
+        browser.close()

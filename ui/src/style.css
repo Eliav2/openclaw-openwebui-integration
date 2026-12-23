@@ -99,7 +99,8 @@
 .claw-window[data-part="content"]:focus:not(:focus-visible) {
   outline: none;
 }
-.claw-window[data-part="content"]:focus-visible,
+.claw-window:not(.claw-drawer)[data-part="content"]:focus-visible,
+.claw-drawer:focus-visible > .claw-popup,
 .claw-window :focus-visible {
   outline: 2px solid #3491ff;
   outline-offset: -2px;
@@ -274,6 +275,9 @@
     max-height: 100dvh;
   }
   .claw-sheet-region {
+    /* Snap changes reserve space immediately. Only the compensation for
+       lifting the rear sheet transitions with the popup. */
+    transition: margin-bottom 200ms ease-out;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -371,4 +375,58 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Ark's Content owns the swipe transform. Only its inner popup stacks.
+   https://github.com/chakra-ui/zag/issues/3856: a moving host height
+   would feed back into Zag's frontmost measurement. */
+.claw-drawer {
+  --offset: var(--drawer-snap-point-offset-y, 0px);
+  position: fixed;
+  inset: auto 0 0;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+.dark .claw-drawer { background: transparent; }
+.claw-popup {
+  position: absolute;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--offset));
+  border: 1px solid var(--line);
+  border-radius: 20px 20px 0 0;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 14px 50px #0002;
+  transform-origin: top;
+  transition: transform 200ms ease-out, height 200ms ease-out;
+}
+/* Indent supplies progress to rear layers only. No opening animation
+   to restart after a short swipe: https://github.com/chakra-ui/zag/issues/3855 */
+.claw-drawer[data-stack-child] {
+  transition: transform 200ms ease-out;
+}
+.claw-drawer[data-nested-drawer-open]:not([data-nested-drawer-swiping]) > .claw-popup > [data-part="grabber"] {
+  opacity: 0;
+}
+.claw-drawer[data-nested-drawer-open] > .claw-popup {
+  --depth: calc(var(--nested-drawers) - var(--drawer-swipe-progress, 0));
+  height: var(--drawer-frontmost-height);
+  transform: translateY(calc(-16px * var(--depth) - var(--offset))) scale(max(0, 1 - .05 * var(--depth)));
+}
+.claw-drawer[data-nested-drawer-open] > .claw-popup > .claw-sheet-region {
+  margin-bottom: calc(-1 * var(--offset));
+}
+.claw-drawer:is([data-swiping],[data-nested-drawer-swiping]) > .claw-popup > .claw-sheet-region,
+.claw-drawer:is([data-swiping],[data-nested-drawer-swiping]) > .claw-popup {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .claw-drawer[data-stack-child], .claw-popup, .claw-sheet-region { transition: none; }
 }
