@@ -61,6 +61,8 @@ UI_TEXT = {
     "status_close": {"en": "Close", "he": "סגירה"},
     "status_retry": {"en": "Retry", "he": "ניסיון נוסף"},
     "status_loading_status": {"en": "Loading status", "he": "טוען מצב"},
+    "status_week": {"en": "Week", "he": "שבוע"},
+    "status_five_hours": {"en": "5h", "he": "5 שעות"},
     "status_context": {"en": "Context", "he": "הקשר"},
     "status_no_context": {"en": "No context data", "he": "אין נתוני הקשר"},
     "status_loading": {"en": "Loading…", "he": "טוען…"},

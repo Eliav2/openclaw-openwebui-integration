@@ -96,6 +96,10 @@
 .claw-window button:hover {
   background: var(--soft);
 }
+.claw-window[data-part="content"]:focus:not(:focus-visible) {
+  outline: none;
+}
+.claw-window[data-part="content"]:focus-visible,
 .claw-window :focus-visible {
   outline: 2px solid #3491ff;
   outline-offset: -2px;

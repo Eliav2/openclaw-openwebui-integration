@@ -1663,7 +1663,7 @@ class Action:
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
         if mode == _STATUS_BUNDLE_MODE:
-            return {"code": _STATUS_BUNDLE}
+            return {"code": _STATUS_BUNDLE, "digest": "__STATUS_SHA256__"}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))

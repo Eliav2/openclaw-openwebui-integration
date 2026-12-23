@@ -22,6 +22,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { tick, onMount } from "svelte";
   import { t, locale } from "./locale";
+  import { uid } from "./adapter.svelte";
   import Layer from "./Layer.svelte";
   import type { Session, Task } from "./adapter.svelte";
   let {
@@ -190,7 +191,7 @@
     const openedAt = location.href;
     const rootEntry =
       (s.loading || s.identity.initialTask) && phone.current
-        ? crypto.randomUUID()
+        ? uid()
         : undefined;
     if (rootEntry)
       history.pushState(
@@ -284,7 +285,7 @@
     const t = s.selected;
     if (earlier) expandedChild = t;
     if (t?.childSessionKey) {
-      const detailRequest = crypto.randomUUID();
+      const detailRequest = uid();
       s.detailRequest = detailRequest;
       try {
         await s.ask("subagent-detail", {
@@ -333,7 +334,7 @@
   function inspect(row: Task, el?: HTMLElement) {
     if (phone.current && !entry) {
       handedOff = false;
-      entry = crypto.randomUUID();
+      entry = uid();
       history.pushState({ ...history.state, clawDetail: entry }, "");
     }
     trigger = el;
@@ -542,7 +543,7 @@
         {:else}
           {#each limits?.windows ?? [] as win}
             <div class="limit">
-              <span>{win.label}</span>{@render bar(win.usedPercent)}<b>
+              <span>{win.label === "Week" ? t("week") : win.label === "5h" ? t("five_hours") : win.label}</span>{@render bar(win.usedPercent)}<b>
                 {Math.round(win.usedPercent)}% {t("used")}
               </b><small
                 title={win.resetAtMs

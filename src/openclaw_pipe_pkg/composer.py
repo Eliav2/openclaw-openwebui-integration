@@ -360,6 +360,7 @@ if (!window.__clawCheckedReload) {
   if (layers && performance.getEntriesByType("navigation")[0]?.type === "reload")
     history.go(-layers);
 }
+const uid = () => crypto.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
 function ensureUI(background = false) {
   const cached = window.__clawPreviewBuild;
   if (cached?.digest === digest) return cached.ready;
@@ -371,6 +372,7 @@ function ensureUI(background = false) {
       state.prefixes[0] + "default";
     const r = await fetch("/api/chat/actions/" + CFG.actionId, {
       method: "POST",
+      signal: AbortSignal.timeout(20000),
       priority: background ? "low" : "auto",
       headers: actionHeaders(),
       body: JSON.stringify({
@@ -382,13 +384,15 @@ function ensureUI(background = false) {
       }),
     });
     if (!r.ok) throw Error(statusCopy("reload"));
-    const { code } = await r.json();
-    const bytes = await crypto.subtle.digest(
+    const { code, digest: served } = await r.json();
+    // Plain http has no crypto.subtle: the version the Action names decides there.
+    if (!crypto.subtle && served !== digest) throw Error(statusCopy("changed"));
+    const bytes = crypto.subtle && await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(code),
     );
     if (
-      Array.from(new Uint8Array(bytes), (b) =>
+      bytes && Array.from(new Uint8Array(bytes), (b) =>
         b.toString(16).padStart(2, "0"),
       ).join("") !== digest
     )
@@ -502,7 +506,7 @@ function beginOpen(chatId, button) {
     if (!valid()) return;
     function attempt() {
       if (!valid() || opening.accepted) return;
-      const id = (opening.id = crypto.randomUUID());
+      const id = (opening.id = uid());
       const session = opening.session;
       session.message = "";
       clearTimeout(timer);

@@ -193,3 +193,113 @@ return {before,count,busy,timeout:!!opts?.timeout,frame:!!document.querySelector
         self.assertEqual(result["count"], 2)
         self.assertEqual(result["message"], "Could not load Status. Reload the page.")
         self.assertTrue(result["cleared"])
+
+
+class PlainHttpTests(unittest.TestCase):
+    def setUp(self):
+        import asyncio
+        from playwright.sync_api import sync_playwright
+        from _test_helpers import RecordingEmitter
+
+        self.bundle = asyncio.run(action.Action().action(
+            {"mode": "preview-ui"}, __user__={"id": "sample"}, __event_emitter__=RecordingEmitter()))
+        pw = sync_playwright().start()
+        self.addCleanup(pw.stop)
+        browser = pw.chromium.launch()
+        self.addCleanup(browser.close)
+        self.page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        self.page.set_default_timeout(2500)
+        self.page.route("**/*", lambda r: r.fulfill(content_type="text/html", body=(
+            '<!doctype html><meta name="viewport" content="width=device-width">'
+            '<div id="message-m"><button aria-label="OpenClaw Status">Status</button></div>')))
+        self.page.goto("http://status.test/c/test")
+        self.assertEqual(self.page.evaluate("[isSecureContext,!!crypto.subtle,!!crypto.randomUUID]"), [False]*3)
+
+    def start(self, mode):
+        self.page.evaluate("""({bundle,mode,answer})=>{
+          window.loads=0;
+          window.requestIdleCallback=()=>1;
+          window.fetch=async(url,{body,signal})=>{
+            const req=JSON.parse(body);
+            if(req.mode==='preview-ui'){
+              loads++;
+              if(mode==='hang' && loads===1)return new Response(new ReadableStream({
+                start(controller){signal?.addEventListener('abort',()=>controller.error(signal.reason))}
+              }));
+              if(mode==='wrong')bundle.digest='wrong';
+              return Response.json(bundle);
+            }
+            if(!req.mode)new Function(answer.replaceAll('OPEN_TOKEN',req.open_id)
+              .replaceAll('PAGE_TOKEN',req.page_id))();
+            if(req.mode==='subagent-detail')window.detail=req.detailRequest;
+            return Response.json({status:'ok'});
+          };
+        }""", {"mode": mode, "bundle": self.bundle,
+                "answer": action._render_modal_open_js({**FULL_IDENTITY, "chatId": "test",
+                                                        "openId": "OPEN_TOKEN", "pageId": "PAGE_TOKEN"})})
+        self.page.add_script_tag(content=action._render_composer_button_js(
+            chat_id="test", chat_model="openclaw_gateway.default"))
+        self.page.locator("#message-m button").tap()
+
+    def test_hebrew_limits(self):
+        p = self.page
+        p.evaluate("localStorage.setItem('locale','he-IL')")
+        p.add_script_tag(content=action._render_modal_open_js(FULL_IDENTITY))
+        p.add_script_tag(content=action._render_limits_fill_js({"provider": "demo", "windows": [
+            {"label": "Week", "usedPercent": 40}, {"label": "5h", "usedPercent": 20}]}))
+        labels = p.locator(".limit span").all_inner_texts()
+        self.assertEqual(labels, ["שבוע", "5 שעות"])
+
+    def test_open_detail_and_back(self):
+        p = self.page
+        self.start("normal")
+        p.wait_for_function("!!history.state?.clawRoot && !window.__openclawStatus.session.loading")
+        frame = p.locator(".claw-window")
+        p.wait_for_function("document.activeElement===document.querySelector('.claw-window')")
+        self.assertEqual(frame.evaluate("e=>getComputedStyle(e).outlineStyle"), "none")
+        p.keyboard.press("Tab")
+        self.assertTrue(p.evaluate("document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'"))
+        p.evaluate("""window.__openclawStatus.session.fill('subagents',
+            {rows:[{title:'Research',status:'running',id:'task',childSessionKey:'task'}]})""")
+        p.get_by_role("button", name="Research").tap()
+        p.wait_for_function("!!history.state?.clawDetail && !!window.detail")
+        self.assertRegex(p.evaluate("detail"), r"^[0-9a-f-]{36}$")
+        p.go_back()
+        p.locator(".claw-detail").wait_for(state="detached")
+        self.assertTrue(p.locator(".claw-window").is_visible())
+        p.go_back()
+        p.locator(".claw-window").wait_for(state="detached")
+
+        p.locator("#message-m button").tap()
+        p.locator(".claw-window").wait_for()
+        self.assertEqual(p.evaluate("loads"), 1)
+
+    def test_native_action_without_composer_opens_details_on_http(self):
+        p = self.page
+        p.evaluate("""() => {window.fetch=async (_,init)=>{
+          window.detail=JSON.parse(init.body).detailRequest;
+          return Response.json({status:'ok'});
+        };}""")
+        p.add_script_tag(content=action._render_modal_open_js(FULL_IDENTITY))
+        p.add_script_tag(content=action._render_subagents_fill_js({
+            "tasks": [{"id": "child", "childSessionKey": "child", "status": "running", "title": "Research"}],
+            "total": 1}))
+        p.get_by_role("button", name="Research").tap()
+        p.wait_for_function("!!history.state?.clawDetail && !!window.detail")
+        p.go_back()
+        p.locator(".claw-detail").wait_for(state="detached")
+        self.assertTrue(p.locator(".claw-window").is_visible())
+
+    def test_wrong_named_version(self):
+        self.start("wrong")
+        self.page.get_by_text("Status changed. Reload the page.", exact=True).wait_for()
+        self.assertEqual(self.page.locator(".claw-window").count(), 0)
+
+    def test_hanging_body_allows_retry(self):
+        self.start("hang")
+        self.page.get_by_text("Could not load Status. Reload the page.", exact=True).wait_for(timeout=23000)
+        button = self.page.locator("#message-m button")
+        self.assertIsNone(button.get_attribute("aria-busy"))
+        button.tap()
+        self.page.locator(".claw-window").wait_for()
+        self.assertEqual(self.page.evaluate("loads"), 2)
