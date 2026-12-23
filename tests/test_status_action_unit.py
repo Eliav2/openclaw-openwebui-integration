@@ -1038,6 +1038,11 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["detail"], "timeout")
         codes = _emitted_codes(emitted)
         self.assertIn("timed out", codes[-1])
+        seen = render(_SECTIONS_PAGE_JS, {"open": _render_modal_open_js(FULL_IDENTITY),
+                                          "fills": [DialogSectionTests._context(10), *codes]})
+        self.assertIn("timed out", seen["wrap"])
+        self.assertIn("34k", seen["context"] or "")
+        self.assertTrue(seen["compact"])
         self.assertIn("session?.fail(", codes[-1])
 
 

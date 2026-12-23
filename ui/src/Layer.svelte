@@ -131,7 +131,7 @@
             </Drawer.Grabber>
             <div
               class="claw-sheet-region"
-              style:padding-bottom={nested
+              style:margin-bottom={nested
                 ? undefined
                 : "var(--drawer-snap-point-offset-y)"}
             >

@@ -577,7 +577,7 @@ def shipped_css_classes() -> set:
 
 
 def test_every_status_action_class_is_in_the_shipped_css(shipped_css_classes):
-    missing = sorted(owui_css.action_classes() - shipped_css_classes)
+    missing = sorted(owui_css.action_classes() - owui_css.bundled_classes() - shipped_css_classes)
     assert not missing, f"no CSS rule in this Open WebUI for: {missing}"
 
 
@@ -2321,9 +2321,15 @@ def _run_action(token: str, call) -> list:
     return codes
 
 
+def _section_fills(codes: list, element_id: str) -> list:
+    """Decode the production execute-event arguments without evaluating JavaScript."""
+    name = element_id.removeprefix("openclaw-status-section-")
+    marker = "session?.receive(" if name == "openclaw-drawer-stream" else f"session?.fill('{name}',"
+    return [json.JSONDecoder().raw_decode(code.split(marker, 1)[1])[0] for code in codes if marker in code]
+
+
 def _section_data(codes: list, element_id: str, index: int = -1) -> dict:
-    code = [c for c in codes if f"getElementById('{element_id}')" in c][index]
-    return json.loads(re.search(r"const DATA = (.*?);\n", code).group(1))
+    return _section_fills(codes, element_id)[index]
 
 
 def test_a_subagent_result_ends_like_an_inline_reply(token):
@@ -2375,8 +2381,8 @@ def test_the_status_action_lists_a_running_subagent_and_opens_its_drawer(token):
     assert data["tasks"][0]["status"] == "running", data
     # Titled by its task while it runs: at once, or, opened before its spawn
     # message reached its transcript (2026.10), once it has (ELI-253).
-    fills = [c for c in codes if "getElementById('openclaw-status-section-subagents')" in c]
-    running = [t for c in fills for t in json.loads(re.search(r"const DATA = (.*?);\n", c).group(1))["tasks"]
+    fills = _section_fills(codes, "openclaw-status-section-subagents")
+    running = [t for c in fills for t in c["tasks"]
                if t["status"] == "running"]
     row = running[-1]
     assert row["title"] == SPAWN_TASK, [t["title"] for t in running]
@@ -2398,7 +2404,7 @@ def test_the_status_action_lists_a_running_subagent_and_opens_its_drawer(token):
     # the reader's tap (ELI-163); the tap reads them and titles the row.
     assert reopened["pending"] is True, reopened
     assert _section_data(codes, "openclaw-status-section-agents")["agents"] == []
-    dialog_id = json.loads(re.search(r"const IDENTITY = (.*?);\n", codes[0]).group(1))["dialogId"]
+    dialog_id = json.JSONDecoder().raw_decode(codes[0].split("const id=", 1)[1])[0]["dialogId"]
     codes = _run_action(token, lambda a, emit: a.action(
         {"chat_id": chat_id, "mode": "subagent-rows", "dialogId": dialog_id},
         __user__={"id": me["id"]}, __event_emitter__=emit))
@@ -2458,7 +2464,7 @@ def test_a_subagent_spawned_after_the_status_dialog_opened_is_listed_while_it_st
             async def emit_then_release(evt):
                 await emit(evt)
                 code = (evt.get("data") or {}).get("code") or ""
-                if "getElementById('openclaw-status-section-subagents')" in code:
+                if "session?.fill('subagents'," in code:
                     open(hold, "w").close()     # the run spawns its child now
             await action.action({"chat_id": chat_id}, __user__={"id": me["id"]},
                                 __event_emitter__=emit_then_release)
@@ -2471,8 +2477,8 @@ def test_a_subagent_spawned_after_the_status_dialog_opened_is_listed_while_it_st
         turn.join(TURN_TIMEOUT_S)
     assert replies and replies[0].get("content", "").strip().endswith("E2E_SPAWNED"), replies
     assert _section_data(codes, "openclaw-status-section-subagents", 0)["tasks"] == []
-    fills = [c for c in codes if "getElementById('openclaw-status-section-subagents')" in c]
-    statuses = [[t["status"] for t in json.loads(re.search(r"const DATA = (.*?);\n", c).group(1))["tasks"]]
+    fills = _section_fills(codes, "openclaw-status-section-subagents")
+    statuses = [[t["status"] for t in c["tasks"]]
                 for c in fills]
     assert ["running"] in statuses, statuses
     assert statuses[-1] == ["completed"], statuses
@@ -2502,7 +2508,7 @@ def test_a_subagent_done_in_the_open_status_dialog_shows_its_result_and_the_chat
             async def emit_then_release(evt):
                 await emit(evt)
                 code = (evt.get("data") or {}).get("code") or ""
-                if "getElementById('openclaw-status-section-subagents')" in code:
+                if "session?.fill('subagents'," in code:
                     open(hold, "w").close()     # the run spawns its child now
             await action.action({"chat_id": chat_id}, __user__={"id": me["id"]},
                                 __event_emitter__=emit_then_release)
@@ -2515,8 +2521,7 @@ def test_a_subagent_done_in_the_open_status_dialog_shows_its_result_and_the_chat
     assert replies and replies[0].get("content", "").strip().endswith("E2E_SPAWNED"), replies
 
     def fills(element_id):
-        return [json.loads(re.search(r"const DATA = (.*?);\n", c).group(1))
-                for c in codes if f"getElementById('{element_id}')" in c]
+        return _section_fills(codes, element_id)
     row = fills("openclaw-status-section-subagents")[-1]["tasks"][0]
     assert row["status"] == "completed", row
     assert (row["terminalSummary"] or "").startswith("E2E_CHILDTASK slow-1"), row

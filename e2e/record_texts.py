@@ -29,7 +29,7 @@ _TEMPLATE = """(() => {
     const r = document.querySelector('[data-testid=openclaw-drawer-root]');
     const chip = document.getElementById('openclaw-drawer-chip');
     const stream = document.getElementById('openclaw-drawer-stream');
-    add(window.__drawer, r && JSON.stringify({chip: chip ? chip.textContent : null,
+    add(window.__drawer, r && JSON.stringify({chip: chip ? chip.textContent.trim() : null,
                                               stream: stream ? stream.innerText.trim() : ''}));
   };
   new MutationObserver(push).observe(document, {subtree: true, childList: true, characterData: true});

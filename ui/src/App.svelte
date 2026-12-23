@@ -811,7 +811,10 @@
               {#if more || contentHeight > visibleHeight}
                 <button
                   data-openclaw-more="task"
-                  onclick={() => (more = !more)}
+                  onclick={(e) => {
+                    if (more) e.currentTarget.previousElementSibling?.scrollTo(0, 0);
+                    more = !more;
+                  }}
                 >
                   {more ? t("less") : t("more")}
                 </button>
@@ -854,7 +857,7 @@
                           {@render prose(line.replace(/^- /, ""))}
                         </li>{/each}
                     </ul>
-                  {:else}<p>{@render prose(block)}</p>{/if}
+                  {:else}<p dir="auto">{@render prose(block)}</p>{/if}
                 {/each}
               </div>{/if}
           {/each}

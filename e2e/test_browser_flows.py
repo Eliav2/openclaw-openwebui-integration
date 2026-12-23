@@ -1500,10 +1500,10 @@ def test_the_status_dialog_compacts_the_chat(page):
     _open_status(page)
     context = "#openclaw-status-section-context"
     numbers = f"""() => {{ const s = document.querySelector('{context}');
-      return !!s && /\\d+ \\/ 200k tokens/.test(s.innerText) && [...s.querySelectorAll('button')]
-        .some(b => b.textContent === 'Compact'); }}"""
+      return !!s && /\\d+ \\/ 200k tokens/.test(s.innerText) && [...s.closest('.claw-window').querySelectorAll('header button.compact')]
+        .some(b => b.textContent.trim() === 'Compact'); }}"""
     _wait(page, numbers, "the context numbers and the Compact button", 60_000)
-    page.locator(f"{context} button", has_text="Compact").click()
+    page.locator(f"{capture.STATUS_ROOT} button.compact").click()
     _wait(page, f"""() => (window.__dialog || []).some(t => t.includes('Compacting'))
                      && ({numbers})()""", "Compacting…, then the numbers again")
     summaries = [r for r in _fake_llm_requests()
@@ -1527,9 +1527,9 @@ def test_a_compaction_the_gateway_refuses_shows_its_error(page):
     context = "#openclaw-status-section-context"
     numbers = f"""() => {{ const s = document.querySelector('{context}');
       return !!s && /\\d+ \\/ 200k tokens/.test(s.innerText); }}"""
-    _wait(page, f"() => ({numbers})() && !!document.querySelector('{context} button')",
+    _wait(page, f"() => ({numbers})() && !!document.querySelector('{capture.STATUS_ROOT} button.compact')",
           "the context numbers and the Compact button", 60_000)
-    page.locator(f"{context} button", has_text="Compact").click()
+    page.locator(f"{capture.STATUS_ROOT} button.compact").click()
     _wait(page, f"""() => (window.__dialog || []).some(t => t.includes('Compacting'))
                      && !document.body.innerText.includes('Compacting…') && ({numbers})()""",
           "Compacting…, then the dialog back")
@@ -1624,7 +1624,7 @@ def test_the_subagent_drawer_follows_a_running_child_to_its_end(page):
     page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
     _wait(page, f"""() => {{ const c = document.getElementById('openclaw-drawer-chip');
                      const s = document.getElementById('openclaw-drawer-stream');
-                     return !!c && c.textContent === 'Done' && s.innerText.includes({json.dumps(child)}); }}""",
+                     return !!c && c.textContent.trim() === 'Done' && s.innerText.includes({json.dumps(child)}); }}""",
           "the drawer showing the child done, with its whole reply")
     drawer = [json.loads(d) for d in page.evaluate("() => window.__drawer || []")]
     assert drawer[0]["chip"] == "Running", f"the drawer did not open on the running child: {drawer[:3]}"
@@ -1673,7 +1673,7 @@ def test_subagents_whose_sessions_were_deleted_stay_listed_with_their_errors(pag
     page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
     _wait(page, """() => { const c = document.getElementById('openclaw-drawer-chip');
                      const r = document.querySelector('[data-testid=openclaw-drawer-root]');
-                     return !!c && c.textContent === 'Failed' && r.innerText.includes('removed when it ended'); }""",
+                     return !!c && c.textContent.trim() === 'Failed' && r.innerText.includes('removed when it ended'); }""",
           "the deleted child's drawer, failed, saying why its run is gone", 30_000)
     assert "returned a billing error" in page.locator("[data-testid=openclaw-drawer-root]").inner_text()
 
@@ -1926,7 +1926,9 @@ def test_the_open_status_dialog_follows_this_chats_schedule(page):
     shows = f"""(want) => {{ const s = document.querySelector('{section}');
                   return !!s && s.innerText.includes(want); }}"""
     # Folded at the open (nothing runs); a tap opens it and it stays open.
-    page.wait_for_function(shows, arg="(0)", timeout=60_000)
+    from playwright.sync_api import expect
+    count = page.locator(f"{section} button.fold small")
+    expect(count).to_have_text("0", timeout=60_000)
     page.locator('[data-openclaw-fold-head="scheduled"]').click()
     page.wait_for_function(shows, arg="Nothing scheduled for this chat.", timeout=10_000)
     add = {"schedule": {"kind": "every", "everyMs": 2 * 3_600_000}, "agentId": "main",
@@ -1938,7 +1940,7 @@ def test_the_open_status_dialog_follows_this_chats_schedule(page):
         other = _gateway_call("cron.add", {"name": "e2e-sched-other", "sessionTarget": "isolated", **add})
         page.wait_for_function(shows, arg="e2e-sched-mine", timeout=30_000)
         text = page.locator(section).inner_text()
-        assert "(1)" in text, text
+        expect(count).to_have_text("1")
         assert "Every 2 h" in text and "E2E check the build" in text and "second line" not in text, text
         assert re.search(r"in 1h5\dm|in 2h00m|in 1h59m", text), text
         assert "e2e-sched-other" not in text, text

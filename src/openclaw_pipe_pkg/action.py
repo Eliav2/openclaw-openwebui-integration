@@ -106,6 +106,11 @@ def _render_modal_open_js(identity: dict) -> str:
             .replace("__OPENCLAW_IDENTITY__", _json_for_js(identity)))
 
 
+def _render_compact_error_js(message: str) -> str:
+    """Compact is a mutation, not a failed initial read. Keep the current sections."""
+    return "window.__openclawStatus?.session?.fail(" + _json_for_js(message) + ");"
+
+
 def _render_sections_error_js(message: str) -> str:
     return _SECTIONS_ERROR_JS_TEMPLATE.replace("__OPENCLAW_ERROR_MESSAGE__", _json_for_js(message))
 
@@ -2348,7 +2353,7 @@ class Action:
         if not chat_id:
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js("Missing chat_id")},
+                "data": {"code": _render_compact_error_js("Missing chat_id")},
             })
             return {"status": "error", "detail": "missing chat_id"}
 
@@ -2359,14 +2364,14 @@ class Action:
         except Exception as ex:
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Could not connect: {ex}")},
+                "data": {"code": _render_compact_error_js(f"Could not connect: {ex}")},
             })
             return {"status": "error", "detail": str(ex)}
 
         if conn.active_run_id_for_session(session_key):
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js(
+                "data": {"code": _render_compact_error_js(
                     "A response is currently in progress -- wait for it to "
                     "finish before compacting."
                 )},
@@ -2395,7 +2400,7 @@ class Action:
             pipe_log(f"[status-action] compact chat.send failed: {ex}")
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Could not start compact: {ex}")},
+                "data": {"code": _render_compact_error_js(f"Could not start compact: {ex}")},
             })
             return {"status": "error", "detail": str(ex)}
 
@@ -2426,7 +2431,7 @@ class Action:
         if status not in _COMPACT_ENDED_STATUSES:
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js(
+                "data": {"code": _render_compact_error_js(
                     "Compact timed out -- it may still finish in the background."
                 )},
             })
@@ -2435,7 +2440,7 @@ class Action:
         if status != "done":
             await __event_emitter__({
                 "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Compact {status}.")},
+                "data": {"code": _render_compact_error_js(f"Compact {status}.")},
             })
             return {"status": "error", "detail": status}
 
