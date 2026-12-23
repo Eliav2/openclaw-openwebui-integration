@@ -35,13 +35,16 @@
       grabber={{ class: "claw-grab" }}
     >
       {#snippet title()}Level {i}{/snippet}
-      <div class="claw-body">
-        <input aria-label="Field" />
-        <button onclick={next}>Open {i}</button>
-        <Collapsible>
-          {#snippet label()}Steps{/snippet}
-          {#each Array(50) as _, n}<p>Step {n}</p>{/each}
-        </Collapsible>
+      <div class="claw-sheet-region">
+        <div class="claw-body">
+          <input aria-label="Field" />
+          <button onclick={next}>Open {i}</button>
+          <Collapsible>
+            {#snippet label()}Steps{/snippet}
+            {#each Array(50) as _, n}<p>Step {n}</p>{/each}
+          </Collapsible>
+        </div>
+        <footer>Updated</footer>
       </div>
       {@render level(i + 1)}
     </Drawer>

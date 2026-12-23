@@ -74,7 +74,10 @@ def drag(p, target, distance, reverse=False):
 def trace(p):
     p.evaluate("""() => {
       window.samples=[];
+      window.bottoms=[];
       function sample(){
+        const footer=document.querySelector('.claw-popup footer');
+        if(footer) bottoms.push(footer.getBoundingClientRect().bottom);
         samples.push([...document.querySelectorAll('.claw-popup')].map(e=>{
           const r=e.getBoundingClientRect();return [r.y,r.width,r.height]}));
         window.sampleId=requestAnimationFrame(sample)
@@ -93,6 +96,19 @@ def near(a, b):
     return len(a) == len(b) and all(
         abs(x - y) < 1 for u, v in zip(a, b) for x, y in zip(u, v)
     )
+
+
+def check_footer(p, closed=False):
+    # 16px peek + 5% shrink on the 82vh sheet, plus border and rounding.
+    bottoms = p.evaluate("bottoms")
+    height = SIZE["height"]
+    assert min(bottoms) > height - 52 and max(bottoms) <= height + 1, (
+        min(bottoms),
+        max(bottoms),
+    )
+    if closed:
+        assert abs(bottoms[-1] - height) < 2
+        print("footer during dismissal", min(bottoms), max(bottoms), bottoms[-1])
 
 
 def stack(browser, snap, rtl):
@@ -118,7 +134,10 @@ def stack(browser, snap, rtl):
     painted = [f for f in finish(p) if f]
     assert all(near(f, root) for f in painted[2:]), painted[:6]
     assert abs(root[0][0] - (1 - snap) * SIZE["height"]) < 1, root
+    trace(p)
     pair = open_level(2)
+    finish(p)
+    check_footer(p)
     assert (
         p.locator(".claw-grab").first.evaluate("e=>getComputedStyle(e).opacity") == "0"
     )
@@ -185,7 +204,11 @@ def stack(browser, snap, rtl):
     assert drag(p, handle, 300, True)[0][1] > reopened[0][1] + 5
     p.wait_for_timeout(450)
     assert near(boxes(p), pair)
-    drag(p, handle, 415)
+    trace(p)
+    dragged = drag(p, handle, 480)
+    finish(p)
+    assert abs(dragged[1][0] - pair[1][0] - 480) < 3
+    check_footer(p, closed=True)
     expect(dialogs).to_have_count(1)
     p.wait_for_timeout(450)
     assert near(boxes(p), root)
@@ -194,8 +217,13 @@ def stack(browser, snap, rtl):
     for i in [2, 1, 0]:
         p.go_back()
         expect(dialogs).to_have_count(i)
-    p.get_by_text("Start", exact=True).tap()
+    p.get_by_text("Start", exact=True).press("Enter")
     expect(dialogs).to_have_count(1)
+    expect(dialogs.first).to_be_focused()
+    assert (
+        p.locator(".claw-popup").evaluate("e=>getComputedStyle(e).outlineWidth")
+        == "2px"
+    )
     assert not errors, errors
     p.wait_for_timeout(350)
     assert near(boxes(p), root)

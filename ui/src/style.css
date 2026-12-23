@@ -99,7 +99,8 @@
 .claw-window[data-part="content"]:focus:not(:focus-visible) {
   outline: none;
 }
-.claw-window[data-part="content"]:focus-visible,
+.claw-window:not(.claw-drawer)[data-part="content"]:focus-visible,
+.claw-drawer:focus-visible > .claw-popup,
 .claw-window :focus-visible {
   outline: 2px solid #3491ff;
   outline-offset: -2px;
@@ -274,7 +275,9 @@
     max-height: 100dvh;
   }
   .claw-sheet-region {
-    margin-bottom: var(--drawer-snap-point-offset-y, 0px);
+    /* Snap changes reserve space immediately. Only the compensation for
+       lifting the rear sheet transitions with the popup. */
+    transition: margin-bottom 200ms ease-out;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -395,7 +398,7 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--offset));
   border: 1px solid var(--line);
   border-radius: 20px 20px 0 0;
   overflow: hidden;
@@ -417,9 +420,13 @@
   height: var(--drawer-frontmost-height);
   transform: translateY(calc(-16px * var(--depth) - var(--offset))) scale(max(0, 1 - .05 * var(--depth)));
 }
+.claw-drawer[data-nested-drawer-open] > .claw-popup > .claw-sheet-region {
+  margin-bottom: calc(-1 * var(--offset));
+}
+.claw-drawer:is([data-swiping],[data-nested-drawer-swiping]) > .claw-popup > .claw-sheet-region,
 .claw-drawer:is([data-swiping],[data-nested-drawer-swiping]) > .claw-popup {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .claw-drawer[data-stack-child], .claw-popup { transition: none; }
+  .claw-drawer[data-stack-child], .claw-popup, .claw-sheet-region { transition: none; }
 }
