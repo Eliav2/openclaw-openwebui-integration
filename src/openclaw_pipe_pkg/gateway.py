@@ -3470,7 +3470,7 @@ class _GatewayConnection:
     async def session_history(self, session_key: str,
                               limit: int = RECOVERY_HISTORY_LIMIT,
                               max_chars: int = RECOVERY_HISTORY_MAX_CHARS,
-                              timeout: float = 10) -> dict:
+                              timeout: float = 10, *, retry: bool = True) -> dict:
         """Recent messages, normalized by `_transcript_roles` and
         `_transcript_commit_order`."""
         # 2026-12-15 11:39Z and 12:10Z: right after a turn the Gateway can answer UNAVAILABLE "session history is rebuilding; retry shortly"
@@ -3487,7 +3487,7 @@ class _GatewayConnection:
                 break
             except GatewayError as ex:
                 retry_ms = _retryable_refusal_retry_ms(ex)
-                if retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
+                if not retry or retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
                     raise
                 await asyncio.sleep(retry_ms / 1000)
         if isinstance(hist, dict) and isinstance(hist.get("messages"), list):

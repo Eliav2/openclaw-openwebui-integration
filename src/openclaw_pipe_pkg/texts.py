@@ -170,6 +170,10 @@ UI_TEXT = {
     "pending_no_model": {"en": "**Not sent.** This message waited for the connection, and its model is no longer "
                                "available to you. Please choose another model and send it again.",
                          "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, והמודל שלה כבר לא זמין לך. אפשר לבחור מודל אחר ולשלוח שוב."},
+    "held_not_sent": {"en": "**Not sent.** This message waited for the reply before it and could not be sent on: its "
+                            "model may not be available to you. Please choose another model and send it again.",
+                      "he": "**לא נשלחה.** ההודעה חיכתה לתשובה שלפניה ולא נשלחה הלאה: אולי המודל שלה לא זמין לך. "
+                            "אפשר לבחור מודל אחר ולשלוח שוב."},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
     "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",
