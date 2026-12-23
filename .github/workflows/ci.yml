@@ -40,7 +40,7 @@ jobs:
       - name: No new magic numbers or strings (JS and TS, baseline in scripts/lint-js)
         run: scripts/lint-js/run.sh
 
-      - name: Check isolated Status UI and its Action rendering contract
+      - name: Check release Status bundle against source
         working-directory: ui
         run: |
           bun install --frozen-lockfile

@@ -27,6 +27,7 @@ so an edit to a shared fragment cannot leave the other artifact silently stale.
 """
 from __future__ import annotations
 import sys
+import hashlib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -119,8 +120,14 @@ def build(artifact: Artifact = PIPE) -> str:
     if not frontmatter.endswith("\n"):
         frontmatter += "\n"
     parts = [frontmatter, "\n", BANNER]
+    bundle = (ROOT / "ui/claw.js").read_bytes()
+    digest = hashlib.sha256(bundle).hexdigest()
     for mod in artifact.module_order:
         body = _strip_fragment_banner((PKG / f"{mod}.py").read_text())
+        if mod in ("composer", "action"):
+            body = body.replace("__STATUS_SHA256__", digest)
+        if mod == "action":
+            body = body.replace('"__STATUS_BUNDLE__"', repr(bundle.decode("utf-8")))
         parts.append("\n\n")
         parts.append(f"# --- {mod} " + "-" * (70 - len(mod)) + "\n")
         parts.append(body.rstrip("\n") + "\n")

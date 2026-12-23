@@ -4,7 +4,7 @@ import ast
 import json
 import subprocess
 from playwright.sync_api import sync_playwright
-from preview_loading import bundle, repo, stock_ui
+from preview_loading import bundle, repo
 from preview_reload import script, cfg, root
 
 
@@ -53,7 +53,7 @@ def check(b, old_page):
 
 if __name__ == "__main__":
     current = constant(
-        stock_ui.preview((repo / "openclaw_status_action.py").read_text(), bundle),
+        (repo / "openclaw_status_action.py").read_text(),
         "_MODAL_OPEN_JS_TEMPLATE",
     )
     legacy = (
@@ -66,7 +66,7 @@ if __name__ == "__main__":
         glue = subprocess.check_output(
             ["git", "show", "f6d9602:e2e/preview_composer.js"], cwd=repo, text=True
         )
-        start = template.index("// Inside the isolated composer")
+        start = template.index("// Inside the composer")
         end = template.index("  function openStatus(", start)
         import hashlib
 
