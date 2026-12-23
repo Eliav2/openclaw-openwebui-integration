@@ -208,6 +208,10 @@ UI_TEXT = {
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_unread": {"en": "The task ended, but its result could not be read.",
+                      "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
+    "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
+                            "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
     "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
@@ -20331,7 +20335,7 @@ class _ThreadRoot:
     model: str
     agent: str
     app: object
-    valves: object
+    pipe: object
     store: _ThreadStore
     lang: str
 
@@ -20359,7 +20363,7 @@ async def _thread_register(turn):
     if not chat or chat.user_id != turn.owui_origin_user_id or (chat.meta or {}).get("internal"):
         return
     root = _ThreadRoot(chat.user_id, chat.id, turn.session_key, (turn.__metadata__ or {}).get("message_id"),
-                       turn.body["model"], valves.AGENT_ID, turn.__request__.app, valves,
+                       turn.body["model"], valves.AGENT_ID, turn.__request__.app, turn.pipe,
                        _ThreadStore(valves.STATE_DIR), turn.lang)
     turn.conn._thread_event = _thread_event
     parents = turn.conn.__dict__.setdefault("_thread_parents", {})
@@ -20378,11 +20382,13 @@ def _thread_event(conn, payload, spawned):
         queue.put_nowait(payload)
     if spawned and spawned[0] in parents and spawned[3]:
         root = parents[spawned[0]]
-        if root.valves.NATIVE_THREADS:
+        if root.pipe.valves.NATIVE_THREADS:
             spawn_background(_thread_create(conn, root, *spawned))
 
 
 async def _thread_create(conn, root, parent, key, task, receipt):
+    if not root.pipe.valves.NATIVE_THREADS:
+        return
     from open_webui.models.chats import Chats, ChatForm
     from open_webui.runs import create_run
 
@@ -20419,6 +20425,8 @@ async def _thread_create(conn, root, parent, key, task, receipt):
         form = ChatForm(chat=dict(id=link.chat, title=receipt.get("label") or ui_text("thread_task", root.lang),
                                   models=[root.model], messages=[{"role": "user", "content": prompt}],
                                   history=dict(currentId=reply, messages=messages)))
+        if not root.pipe.valves.NATIVE_THREADS:
+            return
         row = await Chats.insert_new_chat(link.chat, root.owner, form, internal_meta=dict(
             internal=True, type=_THREAD_TYPE, openclaw_thread=_THREAD_MARK, parent_chat_id=root.chat,
             parent_message_id=root.message, delegation_id=delegation, mode="background"))
@@ -20432,6 +20440,26 @@ async def _thread_create(conn, root, parent, key, task, receipt):
     finally:
         if not installed:
             queues.pop(token, None)
+
+
+_THREAD_RETRY_DELAYS = (0.25, 0.75, 2.0)
+
+
+class _ThreadReadUnavailable(Exception):
+    pass
+
+
+async def _thread_read(read):
+    """Only retry reads. An ownership/ancestry refusal is never a reconnect."""
+    for delay in (*_THREAD_RETRY_DELAYS, None):
+        try:
+            return await read()
+        except PermissionError:
+            raise
+        except (GatewayError, OSError, asyncio.TimeoutError) as ex:
+            if delay is None:
+                raise _ThreadReadUnavailable() from ex
+            await asyncio.sleep(delay)
 
 
 async def _thread_mirror(root, link, reply, conn, queue):
@@ -20454,9 +20482,19 @@ async def _thread_mirror(root, link, reply, conn, queue):
         if emit:
             await emit({"type": "chat:completion", "data": data})
 
-    reason = "thread_unavailable"
-    try:
+    async def describe():
         await verify()
+        return await _thread_edge(link, conn.send_request)
+
+    async def read_history():
+        await verify()
+        return await conn.session_history(link.key, limit=_THREAD_HISTORY)
+
+    reason = "thread_unavailable"
+    done = False
+    shutdown = False
+    try:
+        await _thread_read(verify)
         emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
                                        update_db=False)
         await notify()
@@ -20472,31 +20510,46 @@ async def _thread_mirror(root, link, reply, conn, queue):
                     continue
                 if (event.get("data") or {}).get("phase") not in ("end", "error"):
                     continue
-            await verify()
-            row = await _thread_edge(link, conn.send_request)
+            row = await _thread_read(describe)
             status = row.get("status")
             if status not in _THREAD_ENDED:
                 continue
+            done = True
             reason = _THREAD_REASON.get(status)
-            history = await conn.send_request("chat.history", {"sessionKey": link.key, "limit": _THREAD_HISTORY},
-                                              timeout=10)
-            complete = _history_renderer(history["messages"], root.lang)
-            if complete.text or complete.output:
+            history = await _thread_read(read_history)
+            messages = history.get("messages") if isinstance(history, dict) else None
+            if not isinstance(messages, list):
+                raise _ThreadReadUnavailable()
+            cut = any((m.get("__openclaw") or {}).get("truncated") for m in messages if isinstance(m, dict))
+            complete = _history_renderer(messages, root.lang)
+            if not cut and len(complete.text) >= len(renderer.text) and (complete.text or complete.output):
                 renderer = complete
+            elif cut and not renderer.text and not reason:
+                reason = "thread_unread"
             break
     except asyncio.CancelledError:
+        shutdown = owui_shutting_down()
+        if shutdown:
+            raise
         await verify()
         result = await conn.abort(link.key, link.run, wait=True, owner=await _sender_is_owner(conn, root.key))
         if result.get("aborted") and link.run in (result.get("runIds") or []):
+            done = True
             reason = "thread_stopped"
         raise
+    except _ThreadReadUnavailable:
+        reason = (reason or "thread_unread") if done else "thread_disconnected"
+    except PermissionError:
+        done = True
+        reason = "thread_unavailable"
     except Exception as ex:
         pipe_log(f"Native thread ended: {type(ex).__name__}")
     finally:
         conn._thread_queues.pop((link.key, link.run), None)
         conn._thread_parents.pop(link.key, None)
-        await publish(True, reason)
-        await notify()
+        if not shutdown and not owui_shutting_down():
+            await publish(done, reason)
+            await notify()
 
 
 def _thread_output(renderer, done, reason, lang):

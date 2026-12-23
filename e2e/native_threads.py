@@ -144,7 +144,7 @@ with sync_playwright() as pw:
 
     print("stopped", messages(target)[-1].get("error"))
     desktop = c.signed_in_page(b, token, c.DESKTOP)
-    for kind in ["Failure", "Timeout"]:
+    for kind in ["Failure", "Timeout", "Long reply"]:
         c.new_chat(desktop, c.MODEL)
         rid = c.send(desktop, "Run the " + kind + " scenario")
         for n in range(80):
@@ -160,6 +160,18 @@ with sync_playwright() as pw:
             kind, [(x["status"], messages(x["id"])[-1].get("error")) for x in children2]
         )
         assert children2 and children2[0]["status"] == "done"
+        if kind == "Long reply":
+            long_chat = children2[0]["id"]
+            expected = "x" * 11984 + " Final sentence."
+            assert messages(long_chat)[-1]["content"] == expected
+            desktop.goto(c.BASE + "/c/" + long_chat)
+            for attempt in range(2):
+                if attempt:
+                    desktop.reload()
+                desktop.locator(".chat-assistant").filter(has_text="Final sentence.").last.wait_for(timeout=12000)
+                assert messages(long_chat)[-1]["content"] == expected
+            print("PASS: 12000 characters; final sentence before and after reload")
+            continue
         assert ("failed" if kind == "Failure" else "timed out") in messages(
             children2[0]["id"]
         )[-1]["error"]["content"]

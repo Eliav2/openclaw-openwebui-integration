@@ -31,3 +31,18 @@
    still run in the Gateway and remain accessible through Status.
 
 These are preview constraints, not crash-recovery or multi-process guarantees.
+
+## What the preview does not mirror
+
+- A second run in the same Gateway child session does not create another
+  thread. The first saved reply stays in the list as Done. A later task sent
+  by the agent does not refresh that row or stream into its old reply. A new
+  message typed in the child chat is a separate turn in that same session.
+- Each live mirror buffers up to 256 events. If it falls behind, new events
+  can be dropped. Text and tool updates may lag or have gaps until final
+  history is read. A failed or truncated history read cannot guarantee that
+  missing content is recovered. The mirror keeps the longer streamed text.
+- Stopping the server is not a user Stop. The Gateway can continue working;
+  this preview does not resume the mirror on restart or reconcile unfinished
+  rows. If repeated status reads fail, the reply warns that the task may
+  still be running. The stock list is not authoritative in that case.

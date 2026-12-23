@@ -510,7 +510,7 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
         return scripted
 
     if "[Internal task completion event]" not in user_text:
-        for kind in ["Failure", "Timeout", "Cancellation"]:
+        for kind in ["Failure", "Timeout", "Cancellation", "Long reply"]:
             if "Run the " + kind + " scenario" in user_text:
                 if not tool_results:
                     return _call_with(
@@ -524,6 +524,8 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
                     )
                 return {"text": "I delegated this task."}
             if "Handle " + kind + " scenario" in user_text:
+                if kind == "Long reply":
+                    return {"text": "x" * 11984 + " Final sentence.", "delay": 0.05}
                 if kind == "Failure":
                     return {
                         "http_error": 400,
