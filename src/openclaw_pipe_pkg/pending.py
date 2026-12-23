@@ -258,8 +258,8 @@ def _pending_claim_stale(held: dict, proc: str, now: float) -> bool:
     return int(m.group("pid")) == os.getpid() or _proc_start(int(m.group("pid"))) != m.group("start")
 
 
-async def _pending_claim_head(chat_id: str, proc: str, now: float) -> dict | None:
-    """The chat's first waiting message of this Pipe function, claimed for `proc`: {chat_id, message_id, payload, sent_at,
+async def _pending_claim_head(chat_id: str, proc: str, now: float, mine=_pending_is_own) -> dict | None:
+    """The chat's first waiting message of this Pipe function (or whose entry is `mine`), claimed for `proc`: {chat_id, message_id, payload, sent_at,
     user_id, model, asked, authors}, the last four as the chat has them now, or None (nothing waits,
     it is not armed yet, or somebody else holds it).
     Entries whose reply is gone or was ended meanwhile are dropped on the way."""
@@ -267,7 +267,7 @@ async def _pending_claim_head(chat_id: str, proc: str, now: float) -> dict | Non
         queue = _pending_queue_of(chat_meta)
         saves: dict = {}
         claim = None
-        for entry in [e for e in queue if _pending_is_own(e)]:
+        for entry in [e for e in queue if mine(e)]:
             head = entry["id"]
             message = messages.get(head)
             meta = (message or {}).get("meta") or {}
@@ -350,6 +350,21 @@ async def _pending_waiting(chat_id: str) -> bool:
     except Exception as ex:
         pipe_log(f"  pending: reading the chat's list failed: {ex!r}")
         return False
+
+
+async def _pending_let_go(chat_id: str, message_id: str) -> bool:
+    """End the waiting of a reply its chat's list no longer has: no worker will ever find it. Decided under
+    the chat's lock, where the list and the mark are always written together. False: it is listed, or
+    does not wait."""
+    def edit(messages, chat_meta):
+        meta = (messages.get(message_id) or {}).get("meta") or {}
+        if (meta.get(PENDING_DELIVERY) not in PENDING_LIVE_STATES
+                or any(e["id"] == message_id for e in _pending_queue_of(chat_meta))):
+            return False, {}
+        return True, {message_id: {"meta": {
+            **_pending_meta_without(meta, PENDING_PAYLOAD, PENDING_CLAIM, PENDING_ARMED),
+            PENDING_DELIVERY: PENDING_STATE_FAILED}}}
+    return bool(await _pending_txn(chat_id, edit))
 
 
 # ── The turn runs again ──
@@ -609,18 +624,65 @@ async def _pending_chats() -> list:
     return [chat_id for chat_id, queue in (await _pending_lists()).items() if any(map(_pending_is_own, queue))]
 
 
-async def _pending_adopt_unnamed(chat_id: str, own_replies: set) -> None:
-    """Record this Pipe function on the chat's entries that name none, when their reply is in `own_replies`."""
+async def _pending_adopt_unnamed(chat_id: str, message_ids: set) -> None:
+    """Record this Pipe function on the chat's entries in `message_ids` that name none."""
     def edit(_messages, chat_meta):
         _pending_set_queue(chat_meta, [
             {**e, PENDING_FUNCTION: _composer_own_function_id()}
-            if not e.get(PENDING_FUNCTION) and e["id"] in own_replies else e
+            if not e.get(PENDING_FUNCTION) and e["id"] in message_ids else e
             for e in _pending_queue_of(chat_meta)])
         return None, {}
     await _pending_txn(chat_id, edit)
 
 
-async def _pending_arm_orphans(chat_id: str) -> int:
+async def _pending_functions(chat_id: str, message_ids: list) -> tuple[dict, set]:
+    """({message id: the function its reply's model belongs to now, "" when it has none}, the ids of all
+    functions Open WebUI has, switched off or not). A failed read raises: nothing is decided on it."""
+    from sqlalchemy import select
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.chat_messages import ChatMessage
+    from open_webui.models.functions import Function
+    from open_webui.models.models import Model
+    rows_of = {f"{chat_id}-{m}": m for m in message_ids}
+    async with get_async_db_context() as db:
+        rows = (await db.execute(
+            select(ChatMessage.id, ChatMessage.model_id, Model.base_model_id)
+            .outerjoin(Model, Model.id == ChatMessage.model_id).where(ChatMessage.id.in_(rows_of)))).all()
+        functions = set((await db.execute(select(Function.id))).scalars().all())
+    named = {rows_of[row_id]: (base or model or "").partition(MODEL_ID_SEPARATOR)[0] for row_id, model, base in rows}
+    return {m: named.get(m, "") for m in message_ids}, functions
+
+
+async def _pending_end_nobodys(chat_id: str, queue: list) -> None:
+    """The chat's entries that are not this Pipe function's: one that names no function is taken when its
+    reply's model is ours; one whose function is deleted, or that names none and has no function's model
+    any more, will be delivered by nobody, and its reply says so. A function that is only switched off
+    keeps its messages."""
+    others = [e for e in queue if not _pending_is_own(e)]
+    if not others:
+        return
+    models, functions = await _pending_functions(chat_id, [e["id"] for e in others])
+    function_of = {e["id"]: e.get(PENDING_FUNCTION) or models[e["id"]] for e in others}
+    ours = {e["id"] for e in others
+            if not e.get(PENDING_FUNCTION) and function_of[e["id"]] == _composer_own_function_id()}
+    if ours:
+        await _pending_adopt_unnamed(chat_id, ours)
+    nobodys = {m for m, function in function_of.items() if m not in ours and function not in functions}
+    if not nobodys:
+        return
+    from open_webui.models.chats import Chats
+    chat = await Chats.get_chat_by_id(chat_id)
+    if chat is None:
+        return
+
+    def mine(entry) -> bool:
+        return entry["id"] in nobodys
+    await _pending_arm_orphans(chat_id, mine)
+    while (claim := await _pending_claim_head(chat_id, _pending_process_token(), time.time(), mine)) is not None:
+        await _pending_refuse(chat, claim, PENDING_NO_MODEL)
+
+
+async def _pending_arm_orphans(chat_id: str, mine=_pending_is_own) -> int:
     """Arm the chat's entries whose request ended before it armed them (Open WebUI went down in
     between): none of them is delivered otherwise. A request still running in this process
     arms its own."""
@@ -628,7 +690,7 @@ async def _pending_arm_orphans(chat_id: str) -> int:
         saves = {}
         for entry in _pending_queue_of(chat_meta):
             meta = (messages.get(entry["id"]) or {}).get("meta") or {}
-            if (not _pending_is_own(entry) or meta.get(PENDING_DELIVERY) != PENDING_STATE_PENDING
+            if (not mine(entry) or meta.get(PENDING_DELIVERY) != PENDING_STATE_PENDING
                     or meta.get(PENDING_ARMED)):
                 continue
             request = _owui_request_task(meta.get(PENDING_REQUEST))
@@ -639,16 +701,14 @@ async def _pending_arm_orphans(chat_id: str) -> int:
 
 
 async def _pending_recover() -> int:
-    """At a worker's start, once per load: take the entries kept before the function was recorded, then arm
+    """At a worker's start, once per load: settle the entries that are not this Pipe function's, then arm
     what a stopped Open WebUI left unarmed."""
-    lists = await _pending_lists()
-    if any(not e.get(PENDING_FUNCTION) for queue in lists.values() for e in queue):
-        own_replies = {m for _c, m in await _own_reply_ids(_own_model_prefixes(), list(lists))}
-        for chat_id, queue in lists.items():
-            if any(not e.get(PENDING_FUNCTION) and e["id"] in own_replies for e in queue):
-                await _pending_adopt_unnamed(chat_id, own_replies)
     armed = 0
-    for chat_id in lists:
+    for chat_id, queue in (await _pending_lists()).items():
+        try:
+            await _pending_end_nobodys(chat_id, queue)
+        except Exception as ex:
+            pipe_log(f"[pending] chat {chat_id[:8]}...: whose messages wait could not be settled: {ex!r}")
         armed += await _pending_arm_orphans(chat_id)
     if armed:
         pipe_log(f"[pending] armed {armed} message(s) a stopped Open WebUI left unarmed")

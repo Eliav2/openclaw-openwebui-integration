@@ -871,6 +871,19 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.done())
         self.assertEqual(self._stub()["content"], ui_text("orphan_stub"))
 
+    async def test_a_reply_marked_waiting_is_recovered_only_when_its_list_lost_it(self):
+        async def let_go(_chat_id, message_id):
+            if listed:
+                return False
+            self.chat["history"]["messages"][message_id]["meta"].update(delivery="failed")
+            return True
+        for listed, text in ((True, ""), (False, ui_text("orphan_stub"))):
+            with self.subTest(listed=listed), mock.patch.object(openclaw_pipe, "_pending_let_go", let_go):
+                self._stub()["meta"] = {"task_id": "task-dead", "delivery": "pending"}
+                self.history, self.active = {"messages": []}, False
+                got = await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                self.assertEqual((got, self._stub()["content"]), ("skip" if listed else "done", text))
+
     async def test_a_user_that_cannot_be_read_now_leaves_the_reply_as_it_is(self):
         self.history, self.active = _turn_history(), False
         users = sys.modules["open_webui.models.users"].Users

@@ -4044,7 +4044,11 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if stub.get("role") != "assistant" or stub.get("done") is not False:
             return "skip"  # gone or finished meanwhile
         if _pending_owns(stub):
-            return "skip"  # kept for a Gateway that is down: the pending worker delivers it (ELI-504)
+            if not await _pending_let_go(chat_id, stub_id):
+                return "skip"  # kept for a Gateway that is down: the pending worker delivers it (ELI-504)
+            pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: marked as waiting but not "
+                     "in the chat's list, recovered like any other")
+            continue
         if _ended_by_stop(stub):
             # Stopped by the user: closed as it is, never rebuilt.
             async with conn._chat_write_lock(chat_id):
@@ -4193,12 +4197,7 @@ def _of_own_models(prefixes: list[str]):
 
 
 async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
-    """(chat_id, message_id) of this pipe's unfinished assistant messages."""
-    return await _own_reply_ids(prefixes)
-
-
-async def _own_reply_ids(prefixes: list[str], chat_ids: list | None = None) -> list[tuple[str, str]]:
-    """(chat_id, message_id) of this pipe's replies: all in `chat_ids`, or the unfinished ones of every chat.
+    """(chat_id, message_id) of this pipe's unfinished assistant messages.
     `chat_message` ids are `<chat_id>-<message_id>`."""
     from sqlalchemy import select
     from open_webui.internal.db import get_async_db_context
@@ -4207,7 +4206,7 @@ async def _own_reply_ids(prefixes: list[str], chat_ids: list | None = None) -> l
         rows = (await db.execute(
             select(ChatMessage.chat_id, ChatMessage.id)
             .where(ChatMessage.role == "assistant")
-            .where(ChatMessage.done.is_(False) if chat_ids is None else ChatMessage.chat_id.in_(chat_ids))
+            .where(ChatMessage.done.is_(False))
             .where(_of_own_models(prefixes))
         )).all()
     out = []

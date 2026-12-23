@@ -385,22 +385,88 @@ class TwoPipesTests(_Db):
                 mock.patch.object(openclaw_pipe, "_owui_request_task", lambda _id: None):
             self.assertEqual(await openclaw_pipe._pending_arm_orphans(CHAT), 0)
 
-    async def test_a_message_kept_before_the_pipe_was_recorded_goes_to_the_pipe_of_its_model(self):
+    async def recover(self, function_id, models, functions):
+        """A worker's start as Pipe `function_id`: `models` are the functions of the replies' models."""
+        async def lists():
+            return {CHAT: copy.deepcopy(self.chat.meta[openclaw_pipe.PENDING_META_KEY])}
+
+        self.told = []
+
+        async def emitter(_chat_id, message_id, user_id):
+            async def emit(_event):
+                self.told.append((message_id, user_id))
+            return emit
+        with self.as_pipe(function_id), mock.patch.object(openclaw_pipe, "_pending_lists", lists), \
+                mock.patch.object(openclaw_pipe, "_pending_emitter", emitter), \
+                mock.patch.object(openclaw_pipe, "_owui_request_task", lambda _id: None), \
+                mock.patch.object(openclaw_pipe, "_pending_functions",
+                                  mock.AsyncMock(side_effect=lambda _c, ids: ({i: models for i in ids}, functions))):
+            await openclaw_pipe._pending_recover()
+
+    def forget_function(self):
         self.chat.meta[openclaw_pipe.PENDING_META_KEY] = [{"id": M1, "at": 100.0}]
 
-        async def lists():
-            return {CHAT: self.chat.meta[openclaw_pipe.PENDING_META_KEY]}
+    def assert_ended(self):
+        self.assertEqual((self.msg(M1)["content"], self.msg(M1)["done"]),
+                         (openclaw_pipe.ui_text("pending_no_model"), True))
+        self.assertEqual(self.msg(M1)["meta"][openclaw_pipe.PENDING_DELIVERY], openclaw_pipe.PENDING_STATE_FAILED)
+        self.assertNotIn(openclaw_pipe.PENDING_PAYLOAD, self.msg(M1)["meta"])
+        self.assertEqual((self.queue(), set(self.told)), ([], {(M1, USER)}))
 
-        async def own_replies(prefixes, chat_ids):
-            self.assertEqual(chat_ids, [CHAT])
-            return [(CHAT, M1)] if prefixes == ["other_pipe."] else []
-
-        with mock.patch.object(openclaw_pipe, "_pending_lists", lists), \
-                mock.patch.object(openclaw_pipe, "_own_reply_ids", own_replies):
-            for function_id, claimed in (("openclaw_gateway", None), ("other_pipe", M1)):
-                with self.subTest(function_id=function_id), self.as_pipe(function_id):
-                    await openclaw_pipe._pending_recover()
+    async def test_a_message_kept_before_the_pipe_was_recorded_goes_to_the_pipe_of_its_model(self):
+        self.forget_function()
+        both = {"openclaw_gateway", "other_pipe"}
+        for function_id, claimed in (("openclaw_gateway", None), ("other_pipe", M1)):
+            with self.subTest(function_id=function_id):
+                await self.recover(function_id, "other_pipe", both)
+                with self.as_pipe(function_id):
                     self.assertEqual((await self.claim() or {}).get("message_id"), claimed)
+
+    async def test_a_message_of_a_deleted_pipe_ends_and_says_so(self):
+        for armed in (True, False):
+            with self.subTest(armed=armed):
+                with self.as_pipe("other_pipe"):
+                    self.chat.meta.clear()
+                    await self.defer(M1, armed=armed)
+                await self.recover("openclaw_gateway", "openclaw_gateway", {"openclaw_gateway"})
+                self.assert_ended()
+
+    async def test_a_message_of_no_pipe_whose_model_is_gone_ends_and_says_so(self):
+        for models in ("", "team-helper", "deleted_pipe"):
+            with self.subTest(models=models):
+                self.chat.meta.clear()
+                await self.defer(M1)
+                self.forget_function()
+                await self.recover("openclaw_gateway", models, {"openclaw_gateway", "other_pipe"})
+                self.assert_ended()
+
+    async def test_a_message_of_a_pipe_that_exists_or_still_sends_it_keeps_waiting(self):
+        """Switched off is not deleted; and a deleted function's running worker may be sending."""
+        await self.recover("openclaw_gateway", "", {"openclaw_gateway", "other_pipe"})
+        self.assertEqual((self.chat.meta, self.msg(M1)), self.kept)
+        with self.as_pipe("other_pipe"):
+            await self.claim(proc="elsewhere", now=time.time())
+        sending = copy.deepcopy((self.chat.meta, self.msg(M1)))
+        await self.recover("openclaw_gateway", "", {"openclaw_gateway"})
+        self.assertEqual((self.chat.meta, self.msg(M1)), sending)
+
+    async def test_nothing_ends_when_the_functions_cannot_be_read(self):
+        with mock.patch.object(openclaw_pipe, "_pending_functions", mock.AsyncMock(side_effect=OSError())), \
+                mock.patch.object(openclaw_pipe, "_pending_lists",
+                                  mock.AsyncMock(return_value=copy.deepcopy(
+                                      {CHAT: self.chat.meta[openclaw_pipe.PENDING_META_KEY]}))), \
+                self.as_pipe("openclaw_gateway"):
+            await openclaw_pipe._pending_recover()
+        self.assertEqual((self.chat.meta, self.msg(M1)), self.kept)
+
+    async def test_a_waiting_reply_its_list_lost_is_let_go_and_a_listed_one_is_not(self):
+        self.assertFalse(await openclaw_pipe._pending_let_go(CHAT, M1))
+        self.assertEqual((self.chat.meta, self.msg(M1)), self.kept)
+        self.chat.meta[openclaw_pipe.PENDING_META_KEY] = []
+        self.assertTrue(await openclaw_pipe._pending_let_go(CHAT, M1))
+        self.assertEqual(self.msg(M1)["meta"][openclaw_pipe.PENDING_DELIVERY], openclaw_pipe.PENDING_STATE_FAILED)
+        self.assertNotIn(openclaw_pipe.PENDING_PAYLOAD, self.msg(M1)["meta"])
+        self.assertFalse(await openclaw_pipe._pending_let_go(CHAT, M1))
 
     async def test_each_pipe_looks_for_replies_of_its_own_models_only(self):
         for function_id, prefix in (("other_pipe", "other_pipe."), ("openclaw_gateway", "openclaw_gateway."),
