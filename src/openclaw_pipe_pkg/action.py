@@ -2350,11 +2350,9 @@ class Action:
         chat_id = body.get("chat_id")
         user_id = (__user__ or {}).get("id") or "unknown"
 
+        emit = _dialog_emitter(__event_emitter__, body.get("dialogId"))
         if not chat_id:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js("Missing chat_id")},
-            })
+            await emit(_render_compact_error_js("Missing chat_id"))
             return {"status": "error", "detail": "missing chat_id"}
 
         session_key = _owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
@@ -2362,26 +2360,19 @@ class Action:
         try:
             conn, source = await _get_action_connection(lambda: self.valves)
         except Exception as ex:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js(f"Could not connect: {ex}")},
-            })
+            await emit(_render_compact_error_js(f"Could not connect: {ex}"))
             return {"status": "error", "detail": str(ex)}
 
         if conn.active_run_id_for_session(session_key):
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js(
-                    "A response is currently in progress -- wait for it to "
-                    "finish before compacting."
-                )},
-            })
+            await emit(_render_compact_error_js(
+                "A response is currently in progress -- wait for it to "
+                "finish before compacting."
+            ))
             return {"status": "error", "detail": "session busy"}
 
         # Only the page showing the dialog Compact was pressed in: another
         # page's dialog of the same chat is not reset, so it must not be cleared.
-        await __event_emitter__({"type": "execute", "data": {
-            "code": _for_dialog(_MODAL_COMPACTING_JS, body.get("dialogId"))}})
+        await emit(_MODAL_COMPACTING_JS)
 
         idempotency_key = f"{ACTION_RUN_PREFIX}compact-{chat_id}-{time.time()}"
         try:
@@ -2398,10 +2389,7 @@ class Action:
             send_resp = await _run_request(conn, RUN_SEND, compact_params, timeout=30)
         except Exception as ex:
             pipe_log(f"[status-action] compact chat.send failed: {ex}")
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js(f"Could not start compact: {ex}")},
-            })
+            await emit(_render_compact_error_js(f"Could not start compact: {ex}"))
             return {"status": "error", "detail": str(ex)}
 
         pipe_log(f"[status-action] compact started, runId={send_resp.get('runId')}")
@@ -2429,19 +2417,13 @@ class Action:
                     break
 
         if status not in _COMPACT_ENDED_STATUSES:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js(
-                    "Compact timed out -- it may still finish in the background."
-                )},
-            })
+            await emit(_render_compact_error_js(
+                "Compact timed out -- it may still finish in the background."
+            ))
             return {"status": "error", "detail": "timeout"}
 
         if status != "done":
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_compact_error_js(f"Compact {status}.")},
-            })
+            await emit(_render_compact_error_js(f"Compact {status}."))
             return {"status": "error", "detail": status}
 
         # The run is done either way; its reply says whether it compacted (ELI-209).

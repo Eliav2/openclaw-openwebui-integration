@@ -222,6 +222,11 @@ UI_TEXT = {
     "status_failure_count": {"en": "Failed {n} times in a row", "he": "נכשל {n} פעמים ברצף"},
     "status_scheduled": {"en": "Scheduled", "he": "משימות מתוזמנות"},
     "status_subagents": {"en": "Subagents", "he": "עוזרים"},
+    "status_state_cancelled": {"en": "Cancelled", "he": "בוטל"},
+    "status_state_timed_out": {"en": "Timed out", "he": "תם הזמן"},
+    "status_state_ended": {"en": "Ended", "he": "הסתיים"},
+    "status_state_skipped": {"en": "Skipped", "he": "דולג"},
+    "status_state_cut_off": {"en": "Cut off", "he": "נקטע"},
     "status_state_done": {"en": "Done", "he": "הושלם"},
     "status_state_returned": {"en": "Returned", "he": "החזיר תשובה"},
     "status_state_launched": {"en": "Background", "he": "ברקע"},
@@ -3200,7 +3205,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-53e24c67dfe059ea23f1a63a3297604a81ad39d715278064ff237d9833c33115';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3484,7 +3489,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "53e24c67dfe059ea23f1a63a3297604a81ad39d715278064ff237d9833c33115";
+const digest = "b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
@@ -3947,7 +3952,6 @@ function failedOpen(opening, err) {
     if (state.inserts.length > LOOP_LIMIT) {
       warnOnce('the composer keeps removing the button; giving up until reload', null);
       teardown();
-      state.dead = true;
       return;
     }
     if (!btn) btn = makeButton();
@@ -3973,6 +3977,7 @@ function failedOpen(opening, err) {
   }
 
   function teardown() {
+    state.dead = true;
     if (state.opening) state.opening.close();
     if (state.observer) state.observer.disconnect();
     state.observer = null;

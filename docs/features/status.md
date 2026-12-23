@@ -13,13 +13,13 @@ _Separate function: install the Status Action first, see [Status button](../inst
 
 _The rate limits in this screenshot are sample data._
 
-The Status Action adds a button to the message toolbar. It opens a dialog, titled **Claw**, with seven sections: Context, Rate limits, [Background](#background), [Scheduled](#scheduled), [Subagents](#sub-agents) In-process agents and Thinking level.
+The Status Action adds a button to the message toolbar. It opens a dialog, titled **Claw**, with seven sections: Context, Rate limits, [Background](#background), [Scheduled](#scheduled), [Subagents](#sub-agents), In-process agents and Thinking level.
 
 <img src="../img/toolbar-button-light.png" alt="The Status Action's crab-claw button at the end of a reply's toolbar" width="300">
 
 On phones, Claw opens as a bottom sheet. Drag the handle up to expand it, down to collapse it, or down again to dismiss it. On desktop it opens as a centered dialog. While the Action loads, placeholders appear in the same frame. Each section then reads its own source and fills the moment that source answers, with its own loading, empty and error state, so a slow or failing source shows in its own section only:
 
-<img src="../img/status-dialog-loading-light.png" alt="The Status dialog while its rate limits are still loading: Context, Background, Subagents and In-process agents already filled" width="320">
+<img src="../img/status-dialog-loading-light.png" alt="Claw on a phone: Context and running Background tasks are visible while Rate limits is still loading" width="320">
 
 _Here the rate limits were held back on purpose, to show it._
 

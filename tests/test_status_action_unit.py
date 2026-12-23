@@ -1038,7 +1038,15 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["detail"], "timeout")
         codes = _emitted_codes(emitted)
         self.assertIn("timed out", codes[-1])
-        seen = render(_SECTIONS_PAGE_JS, {"open": _render_modal_open_js(FULL_IDENTITY),
+        identity = {**FULL_IDENTITY, "dialogId": self.COMPACT_BODY["dialogId"]}
+        other = render("""
+const session=window.__openclawStatus.session;
+session.busy=true;
+for(const code of input.events)await run(code);
+return session.busy;
+""", {"open": _render_modal_open_js({**identity, "dialogId": "other"}), "events": codes})
+        self.assertTrue(other, "another tab must keep compacting")
+        seen = render(_SECTIONS_PAGE_JS, {"open": _render_modal_open_js(identity),
                                           "fills": [DialogSectionTests._context(10), *codes]})
         self.assertIn("timed out", seen["wrap"])
         self.assertIn("34k", seen["context"] or "")

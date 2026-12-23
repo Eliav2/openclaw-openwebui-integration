@@ -783,7 +783,6 @@ function failedOpen(opening, err) {
     if (state.inserts.length > LOOP_LIMIT) {
       warnOnce('the composer keeps removing the button; giving up until reload', null);
       teardown();
-      state.dead = true;
       return;
     }
     if (!btn) btn = makeButton();
@@ -809,6 +808,7 @@ function failedOpen(opening, err) {
   }
 
   function teardown() {
+    state.dead = true;
     if (state.opening) state.opening.close();
     if (state.observer) state.observer.disconnect();
     state.observer = null;

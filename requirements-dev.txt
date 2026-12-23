@@ -1,5 +1,7 @@
 # Test and tooling dependencies. One list for CI and local runs:
+#   uv run --with-requirements requirements-dev.txt python -m playwright install chromium
 #   uv run --with-requirements requirements-dev.txt pytest -q
+-r requirements-browser.txt
 #
 # pydantic, cryptography and websockets are the versions Open WebUI locks
 # (uv.lock at the tag in e2e/versions.env): the artifacts run inside Open

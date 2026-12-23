@@ -57,8 +57,13 @@
       "launched",
       "returned",
       "done",
+      "cancelled",
+      "timed_out",
+      "ended",
+      "skipped",
+      "cut off",
     ].includes(value)
-      ? t("state_" + value)
+      ? t("state_" + value.replace(" ", "_"))
       : value;
   }
   function bgLine(row: Task) {
@@ -897,7 +902,7 @@
         </div>
         {#if s.detail?.fetchedAt}<small>
             {t("updated")}{clockTime(s.detail.fetchedAt)}{s.detail.source
-              ? t("via") + s.detail.source
+              ? " " + t("via") + s.detail.source
               : ""}
           </small>{/if}
       </div>

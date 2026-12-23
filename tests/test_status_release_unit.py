@@ -37,6 +37,35 @@ return [document.querySelector('.claw-window').dir,text(section('context')),text
         self.assertIn("sample", result[2])
         self.assertNotIn("The Gateway", result[2])
 
+    def test_localized_task_states(self):
+        for locale, labels in [
+            ("en", ["Cancelled", "Timed out", "Ended", "Skipped", "Cut off"]),
+            ("he", ["בוטל", "תם הזמן", "הסתיים", "דולג", "נקטע"]),
+        ]:
+            with self.subTest(locale=locale):
+                states = ["cancelled", "timed_out", "ended", "skipped", "cut off", "future_state"]
+                result = render("""
+localStorage.setItem('locale',input.locale);
+await run(input.start);
+const labels=[];
+for(const js of input.drawers){
+  await run(js);
+  labels.push(text(document.querySelector('[data-task-state]')).split('·')[0].trim());
+}
+return labels;
+""", {"locale": locale, "start": action._render_modal_open_js(FULL_IDENTITY),
+      "drawers": [action._render_drawer_open_js({"status": state, "title": "Sample"}) for state in states]})
+                self.assertEqual(result, [*labels, "future_state"])
+
+    def test_detail_timestamp_separates_source(self):
+        result = render("""
+await run(input.drawer);
+await run('const requestId=null;'+input.fill);
+return text(document.body);
+""", {"open": action._render_modal_open_js(FULL_IDENTITY),
+      "drawer": action._render_drawer_open_js(_rows()[0]), "fill": _fill(CHILD, _rows()[0])})
+        self.assertRegex(result, r"Updated [0-9:]+ via pipe")
+
     def test_safe_prose_and_tool_results(self):
         result = render("""
 await run(input.drawer);
@@ -176,6 +205,26 @@ return {before,count,busy,timeout:!!opts?.timeout,frame:!!document.querySelector
   cleared:!trigger.hasAttribute('aria-busy'),message:text(document.querySelector('[role=status]'))};
 """, {"composer": action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default"),
       "bundle": action._STATUS_BUNDLE, "mode": mode})
+
+    def test_replaced_composer_cannot_preload(self):
+        counts = render("""
+const queue=[];
+window.requestIdleCallback=fn=>queue.push(fn);
+for(const version of ['previous','current']){
+  await run(input.composer);
+  window.__openclawComposerBtn.version=version;
+  for(let n=0;n<100&&!queue.length;n++)await new Promise(r=>later(r,10));
+  if(version==='previous')window.oldIdle=queue.shift();
+}
+const reads=()=>fetches.filter(f=>f.body.mode==='preview-ui').length;
+oldIdle();
+await new Promise(r=>later(r,20));
+const before=reads();
+queue.shift()();
+await new Promise(r=>later(r,20));
+return [before,reads()];
+""", {"composer": action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default")})
+        self.assertEqual(counts, [0, 1])
 
     def test_tap_joins_idle_download(self):
         result = self.probe("held")

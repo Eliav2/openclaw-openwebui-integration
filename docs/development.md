@@ -45,11 +45,18 @@ User-facing problems are in [Troubleshooting](./troubleshooting.md).
 
 ### Running the tests
 
+Use a full Git clone: the upgrade and rollback tests load the previous Action
+from Git history. The Status unit tests require Chromium. Install it once
+and again after changing the Playwright pin in `requirements-browser.txt`.
+On a minimal Linux system, add `--with-deps` before `chromium` to install
+system libraries as well.
+
 ```bash
+uv run --with-requirements requirements-dev.txt python -m playwright install chromium
 uv run --with-requirements requirements-dev.txt pytest -q
 ```
 
-This is green on a fresh clone with no setup. `requirements-dev.txt` pins
+`requirements-dev.txt` pins
 pydantic, cryptography and websockets to the versions Open WebUI itself locks,
 because the artifacts run inside Open WebUI's interpreter.
 
