@@ -999,6 +999,11 @@ class Scenes:
                         page.locator("li:visible").filter(has_text=label).get_by_text("Stop", exact=True).wait_for()
                 else:
                     assert not api("GET", f"/api/v1/chats/{chat}/children", token=self.token)
+                # Stock shows a copyable UUID. Omit just that row in both
+                # public shots; the normal full-page privacy check still runs.
+                id_row = page.get_by_text("Chat ID", exact=True).locator("..")
+                id_row.get_by_role("button", name=chat, exact=True).wait_for()
+                id_row.evaluate("row => row.style.display = 'none'")
                 self.s.shot(page, name)
                 page.keyboard.press("Escape")
         finally:
