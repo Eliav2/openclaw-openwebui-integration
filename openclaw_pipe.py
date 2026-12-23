@@ -1325,7 +1325,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                 msgs[row["id"]] = {
                     "id": row["id"], "parentId": parent, "childrenIds": [], "role": "user",
                     "content": row["content"], "timestamp": int(time.time()),
-                    "models": [model] if model else [], "meta": dict(row["meta"]),
+                    "models": [model] if model else [], "meta": dict(row["meta"]), "user_id": user_id,
                 }
                 if parent:
                     msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), row["id"]]}
@@ -1336,7 +1336,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                 "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
                 "content": "", "output": [], "done": False, "model": model,
                 "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id},
+                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
             }
             changed[message_id] = msgs[message_id]
             if parent:

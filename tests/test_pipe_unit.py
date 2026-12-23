@@ -8319,11 +8319,17 @@ class ClaimTurnMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((m["role"], m["done"], m["content"], m["output"]), ("assistant", False, "", []))
         self.assertEqual(m["meta"], {"openclaw_run": "run-1", "openclaw_writer": "w1"})
         self.assertEqual(m["model"], "openclaw_gateway.m")
+        self.assertEqual(m["user_id"], self.USER)
         self.assertEqual(self.msgs()["a1"]["childrenIds"], ["m1"])
         self.assertEqual(self.chat.chat["history"]["currentId"], "m1")
         self.assertEqual(self.chat.current_message_id, "m1")
         self.assertEqual(set(self.rows), {"m1", "a1"}, "chat_message rows mirrored")
         self.assertEqual(set(r["messages"]), {"m1", "a1"})
+
+    async def test_a_message_written_above_the_reply_names_its_user_too(self):
+        await _claim_turn_message(self.CHAT, self.USER, "m1", "run-1", "w1",
+                                  row={"id": "row", "content": "x", "meta": {}})
+        self.assertEqual([self.msgs()[m]["user_id"] for m in ("row", "m1")], [self.USER] * 2)
 
     async def test_the_tail_is_the_deepest_leaf_not_a_stale_current_id(self):
         self.chat.chat["history"]["currentId"] = "q1"
