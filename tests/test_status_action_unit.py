@@ -1525,7 +1525,7 @@ class ControlUiLinkTests(unittest.IsolatedAsyncioTestCase):
     def test_the_session_url(self):
         key = _owui_session_key("main", self.USER, self.CHAT)
         self.assertEqual(_control_ui_session_url(self.BASE, key),
-                         "https://claw.example.com/chat/main/87e3b5d4f3b74e4fb2bb688ce63bfa53")
+                         "https://claw.example.com/chat/main/87e3b5d4f3325aedaedfa29d67d289d5")
         self.assertEqual(
             _control_ui_session_url("https://x.example/openclaw",
                                     "agent:research:subagent:0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"),
@@ -1568,7 +1568,7 @@ return {dialog:links("openclaw-status-modal-root"),drawer:links("openclaw-drawer
         return render(page, {"now": 1, "open": opening, "drawer": drawer})
 
     async def test_the_dialog_and_drawer_link_to_their_sessions(self):
-        url = "https://claw.example.com/chat/main/87e3b5d4f3b74e4fb2bb688ce63bfa53"
+        url = "https://claw.example.com/chat/main/87e3b5d4f3325aedaedfa29d67d289d5"
         child = "https://claw.example.com/chat/main/0f1e2d3c4b5a69788796a5b4c3d2e1f0"
         seen = self._links(await self._open_code(self.BASE),
                            _render_drawer_open_js({"id": "agent:main:subagent:x", "title": "Child",
