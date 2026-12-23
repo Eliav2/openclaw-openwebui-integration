@@ -1089,12 +1089,19 @@ def test_reload_across_queue_commit(page, token):
         queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
         open(gate, "w").close()
         _wait(page, _reply_js(1, "all.length === 2 && !r.done"), "handoff")
+        import json
+        proof = {}
         for phase in ("live", "reload"):
             if phase == "reload":
                 page.reload()
                 _wait(page, _reply_js(1, "all.length === 2"), "reload")
-            print("SPLIT711", phase, page.evaluate(REPLIES))
+            proof[phase] = page.evaluate(REPLIES)
+            proof[phase+"db"] = [(m["role"],m["content"]) for m in capture.api("GET", path, token=token)["chat"]["history"]["messages"].values()]
+            with open(os.path.join(directory,"proof.json"),"w") as fh:
+                json.dump(proof,fh)
             page.screenshot(path=os.path.join(directory, phase+".png"))
+        for phase in ("live","reload"):
+            assert [r["text"].count("E2E_HOLD_START") for r in proof[phase]] == [1,1]
         return
         # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
         # after the host ends, leaving no visibility receipt for B.

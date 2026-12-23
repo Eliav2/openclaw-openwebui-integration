@@ -1296,6 +1296,7 @@ class _PipeTurn:
 
     # The user turn's type when Open WebUI marks it internal, "" with no type, None if typed (ELI-593).
     internal_type: str | None = None
+    _original_correction = None
     queue_output = pickup_job = queue_proof = None
     pickup_again = False
 
@@ -1353,7 +1354,10 @@ class _PipeTurn:
                 for phase in (self.prepare, self.admit, self.consume, self.finish):
                     async with contextlib.aclosing(phase()) as items:
                         async for item in items:
-                            if self.queue_output is None:
+                            if item is self._original_correction and item is not None:
+                                self._original_correction = None
+                                yield item
+                            elif self.queue_output is None:
                                 yield item
                             else:
                                 await self._relay_queue_output(item)
@@ -1788,7 +1792,7 @@ class _PipeTurn:
         if not block["text"].endswith(moved):
             return None
         block["text"] = block["text"][:-len(moved)]
-        if not block["text"]:
+        if not block["text"] and self.queue_output is not None:
             output.pop()
         for item in output:
             if item.get("status") == _QUEUE_IN_PROGRESS:
@@ -1962,6 +1966,12 @@ class _PipeTurn:
         fields = {"done": True}
         if split:
             fields.update(correction)
+            # The original middleware owns its own output buffer. Its next
+            # snapshot must not put the moved suffix back on the old reply.
+            if prior_output is None:
+                output = correction["output"]
+                self._original_correction = {"type": "response.output_item.done",
+                                             "output_index": len(output) - 1, "item": output[-1]}
         elif prior_output is not None:
             fields.update(output=prior_output, content=prior_text)
         await self._persist_queue_reply(chat, reply, fields)
@@ -2918,6 +2928,8 @@ class _PipeTurn:
                                         self.queued_boundary = msg
                                     else:
                                         await _uncancellable(self._queue_boundary(msg))
+                                        if self._original_correction is not None:
+                                            yield self._original_correction
                                 elif msg.get("reply") == self.owui_message_id and self.queue_listener:
                                     self.queue_dirty = False
                                     self._schedule_pickup()
@@ -3055,6 +3067,8 @@ class _PipeTurn:
                                     boundary, self.queued_boundary = self.queued_boundary, None
                                     try:
                                         await _uncancellable(self._queue_boundary(boundary))
+                                        if self._original_correction is not None:
+                                            yield self._original_correction
                                     except Exception as ex:
                                         pipe_log(f"OWUI queue boundary failed: {type(ex).__name__}")
                                 if _is_background_agent_launch(name, _tool_result_text(data.get("result", {})),
