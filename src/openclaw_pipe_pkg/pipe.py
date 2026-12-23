@@ -77,6 +77,7 @@ _SEND_NOW_HOLD_S = 120.0
 # Internal handover only, never inferred from browser input.
 CANCEL_SEND_NOW = "send_now"
 _STEER_ASSISTANT = "assistant"
+_QUEUE_IN_PROGRESS = "in_progress"
 _STEER_PROBE_SECONDS = 8
 _QUEUE_PROOF_WINDOW_S = 120  # retain the exact commit waiter after the stream closes
 
@@ -1622,6 +1623,7 @@ class _PipeTurn:
                     self.queue_deferred = False
                     self._schedule_pickup()
                 return False
+            self._queue_edges = {}
             self.queue_claim = idem, run, queued
             self.queue_claim_key = key
             self.queue_watch = watch
@@ -1736,7 +1738,64 @@ class _PipeTurn:
                     event.cancel()
                 await asyncio.gather(*events, return_exceptions=True)
 
-    async def _commit_queue_pair(self, user, queued, idem, meta, fields):
+    def _feed_queue_frame(self, payload):
+        """Show immediately. Remember only offsets, not a copy of each snapshot."""
+        live = self.renderer
+        old_item, offset = live._assistant_item_id, len(live.text)
+        added = live.feed(payload)
+        if (payload.get("stream") == _STEER_ASSISTANT and old_item
+                and old_item != live._assistant_item_id and not live._cli_cursor_id
+                and getattr(self, "session_runtime", None) != CLAUDE_CLI_RUNTIME
+                and payload.get("runId") == self.our_run_id):
+            fragment = payload["data"].get("delta")
+            if (isinstance(fragment, str) and fragment and live.text[offset:].endswith(fragment)
+                    and not live.text[offset:-len(fragment)].strip()):
+                self._queue_edges[offset] = len(live.text) - len(fragment)
+        return added
+
+    async def _early_queue_split(self, run, idem):
+        """A different item can still belong to the old reply. Only a keyed
+        transcript span ending at an observed item edge proves ownership."""
+        edges = getattr(self, "_queue_edges", None)
+        live = self.renderer
+        if not edges or live.text != self.visible_message_text:
+            return None
+        try:
+            rows = (await self.conn.session_history(self.session_key))["messages"]
+            keys = [_history_user_run_id(row) for row in rows]
+            prior = getattr(self, "steered_span_run", None) or run
+            if keys.count(prior) != 1 or keys.count(idem) != 1:
+                return None
+            left, right = keys.index(prior), keys.index(idem)
+            span = rows[left + 1:right]
+            boundary = _history_renderer(span, self.lang).text
+            end = len(boundary)
+            if (end not in edges or (rows[right].get("__openclaw") or {}).get("steerTargetRunId") != run
+                    or any(row.get("role") == _USER_ROLE for row in span)
+                    or boundary != live.text[:end]):
+                return None
+        except Exception as ex:
+            pipe_log(f"Queue boundary history unavailable: {type(ex).__name__}")
+            return None
+        tail = live.text[edges[end]:]
+        if not tail or not end or not live.output:
+            return None
+        output = copy.deepcopy(self.queue_output if self.queue_output is not None else live.output)
+        if not output or output[-1].get("type") != OUTPUT_MESSAGE_ITEM:
+            return None
+        block = output[-1]["content"][0]
+        moved = live.text[end:]
+        if not block["text"].endswith(moved):
+            return None
+        block["text"] = block["text"][:-len(moved)]
+        if not block["text"]:
+            output.pop()
+        for item in output:
+            if item.get("status") == _QUEUE_IN_PROGRESS:
+                item["status"] = "completed"
+        return {"content": live.text[:end], "output": output}, tail
+
+    async def _commit_queue_pair(self, user, queued, idem, meta, fields, *, correction=None):
         """Stock insert_queued_turn semantics with compare-and-set of the head.
         Render first. No RPC or second transaction inside OWUI's parent lock."""
         from open_webui.models.chat_messages import ChatMessages
@@ -1789,7 +1848,7 @@ class _PipeTurn:
                         "id": answer, "role": _STEER_ASSISTANT, "parentId": prompt, "childrenIds": [],
                         "timestamp": now, "meta": meta, "content": "", "done": False, **fields,
                     }
-                    parent = {**parent, "childrenIds": [k for k in children if k not in mids] + [prompt]}
+                    parent = {**parent, **(correction or {}), "childrenIds": [k for k in children if k not in mids] + [prompt]}
                     if not await ChatMessages.delete_message_ids_by_chat_id(chat, mids, db=db):
                         raise RuntimeError("Queue claim removal failed")
                     for mid, data in ((reply, parent), (prompt, message), (answer, response)):
@@ -1830,7 +1889,13 @@ class _PipeTurn:
             if span:
                 part = _history_renderer(span, self.lang)
                 fields.update(content=part.text.strip(), output=part.finished_output())
-        pair = await self._commit_queue_pair(user, queued, idem, meta, fields)
+        split = None if late else await self._early_queue_split(run, idem)
+        if split:
+            correction, tail = split
+            fields.update(content=tail, output=[])
+            _pending_fold(fields["output"], tail)
+        pair = await self._commit_queue_pair(user, queued, idem, meta, fields,
+                                             correction=correction if split else None)
         if not pair:
             return
         prompt, new = pair
@@ -1875,6 +1940,13 @@ class _PipeTurn:
         self.visible_message_text = self.last_snapshot_text = ""
         self.text_yielded = False
         self.fence_item_start = len(self.assistant_stream_text)
+        if split:
+            self.queue_text = self.visible_message_text = tail
+            self.queue_output = copy.deepcopy(fields["output"])
+            self.renderer.restore(self.queue_output, tail)
+            self.renderer._assistant_item_id = previous._assistant_item_id
+            self.text_yielded = True
+            self.fence_item_start -= len(tail)
         self.steered_span_run = idem
         self.text = "\n\n".join(m["content"] for m in queued)
         self.conn.register_run_target(self.session_key, run, chat, new, thinking=self.resolved_thinking,
@@ -1888,12 +1960,16 @@ class _PipeTurn:
             pipe_log(f"OWUI queue: sibling migration failed: {type(ex).__name__}; re-reading")
             await self._move_pending(chat, uid, reply, new)
         fields = {"done": True}
-        if prior_output is not None:
+        if split:
+            fields.update(correction)
+        elif prior_output is not None:
             fields.update(output=prior_output, content=prior_text)
         await self._persist_queue_reply(chat, reply, fields)
         # The continuation owns the new emitter. Finish the previous
         # bubble’s transient Thinking status even on a tool-only reply.
         try:
+            if split:
+                await _emit_completion(prior_emitter, fields)
             await _emit_status(prior_emitter, "", done=True)
         except Exception as ex:
             pipe_log(f"OWUI queue: prior status unavailable: {type(ex).__name__}")
@@ -2919,7 +2995,7 @@ class _PipeTurn:
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
                         if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
-                            added = self.renderer.feed(payload)
+                            added = self._feed_queue_frame(payload) if self.queue_claim else self.renderer.feed(payload)
                             # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
                             for event in (a for a in added if _is_reasoning_event(a)):
                                 yield event
