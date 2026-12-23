@@ -67,15 +67,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        - name: Fetch the pinned pre-cutover Action for mixed-version tests
-        run: git fetch --no-tags --depth=1 origin 0db26f2a32a8b1309d7c509f3d63839a397d11aa
-
-      # 3.10 is the floor install.py declares; 3.11 is what Open WebUI ships
+        # 3.10 is the floor install.py declares; 3.11 is what Open WebUI ships
         # (and the version coverage is reported on); 3.13 is what a user
         # running install.py on a current distro will most likely have.
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
+      - name: Fetch the pinned pre-cutover Action for mixed-version tests
+        run: git fetch --no-tags --depth=1 origin 0db26f2a32a8b1309d7c509f3d63839a397d11aa
 
       # 3.10 is not in the runner image: from the Actions cache, not a download per run.
       - uses: ./.github/actions/python
