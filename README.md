@@ -73,7 +73,7 @@ Each sub-agent gets its own card with its task, and its result comes back to the
 
 ### The Status dialog
 
-With the Status Action installed, one click shows context used, rate limits and every sub-agent with its progress.
+Open **Claw** to check context use, rate limits and sub-agent progress. On a phone, drag the sheet up to see more. Choose a task to inspect it and **Back** to return.
 
 [Docs →](https://eliav2.github.io/openclaw-openwebui-integration/features/status#the-status-dialog)
 

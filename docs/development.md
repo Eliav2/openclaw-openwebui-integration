@@ -268,3 +268,12 @@ curl -s -X POST http://localhost:8080/api/chat/completions \
 
 This triggers the full pipeline (pipe function, Gateway, agent, response)
 and the conversation is saved to OWUI chat history automatically.
+
+### Manual media review for the Status window
+
+The automatic captures use the scripted model. The following four pre-existing manual assets were reviewed, not re-recorded or marked fresh. They show the browser feature, not the Status dialog. The media check will continue to flag them as notes until a manual recording is made.
+
+- `live-view-light.png`: the live browser view appears in the reply above the composer; the Status sheet is closed.
+- `demos/live-browser.gif`: the animation shows the prompt and the browser preview loading, without opening Status.
+- `demos/live-browser.mp4`: the desktop recording shows the browser results and the reply; the composer remains visible.
+- `demos/live-browser.webm`: the browser preview and selected result appear in the chat, not a Status overlay.
