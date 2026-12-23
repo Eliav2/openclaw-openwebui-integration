@@ -421,7 +421,11 @@ STATUS_ROOT = "[data-testid=openclaw-status-modal-root]"
 # Each Status dialog section: still loading (its skeleton) or filled.
 SECTION_STATES = """() => Object.fromEntries(['context', 'thinking', 'limits', 'background', 'scheduled', 'subagents', 'agents'].map(n => {
   const s = document.getElementById('openclaw-status-section-' + n);
-  return [n, !s ? 'missing' : s.querySelector(':scope > [data-openclaw-loading]') ? 'loading' : 'filled'];
+  if (!s) return [n, 'missing'];
+  // A lazy fold has its count before the rows are requested on expansion.
+  const folded = s.querySelector('button.fold[aria-expanded=false] small');
+  const counted = folded && /^\\d+$/.test(folded.innerText.trim());
+  return [n, !counted && s.querySelector(':scope > [data-openclaw-loading]') ? 'loading' : 'filled'];
 }))"""
 # The dialog's scroll box and where its title bar and footer sit.
 DIALOG_LAYOUT = """() => {
@@ -592,8 +596,8 @@ LAST_REPLY_CLIP = f"""() => {{
 # The Send now arrow of a message Open WebUI queued above the composer.
 SEND_NOW_ICON = "M4.5 10.5 12 3m0 0 7.5 7.5M12 3v18"
 # The Status dialog's sub-agent elapsed cells (the only 10 px spans in it).
-ELAPSED_CELLS = """() => [...document.querySelectorAll('#openclaw-status-section-subagents span')]
-  .filter(s => s.style.fontSize === '10px').map(s => s.textContent)"""
+ELAPSED_CELLS = """() => [...document.querySelectorAll('#openclaw-status-section-subagents .claw-row .line')]
+  .map(row => row.querySelectorAll('small')[1]?.textContent.trim()).filter(Boolean)"""
 FIRST_ASSISTANT = "document.querySelector('.chat-assistant')"
 REBUILD_SAYS = "Rebuilding the cache from the forecast API."
 REBUILD_DONE = "The cache is rebuilt"
@@ -994,7 +998,7 @@ class Scenes:
         wait_js(page, f"""() => {{
           const r = document.querySelector('{root}'); if (!r) return false;
           const t = r.innerText;  // section headers are uppercased by CSS
-          return /subagents \\(2\\)/i.test(t) && t.includes('Fly.io') && t.includes('Render')
+          return /subagents\\s*2\\b/i.test(t) && t.includes('Fly.io') && t.includes('Render')
             && /5h/.test(t) && /week/i.test(t);
         }}""", "the status dialog with two sub-agents and rate limits", 60_000)
         self.s.shot(page, "status-dialog", text_selector=root)
@@ -1050,7 +1054,7 @@ class Scenes:
         root = STATUS_ROOT
         # Nothing runs, so every section opens folded (ELI-163).
         wait_js(page, f"""() => {{ const st = ({SECTION_STATES})(); const r = document.querySelector('{root}');
-          return Object.values(st).every(v => v === 'filled') && /subagents \\(2\\)/i.test(r.innerText)
+          return Object.values(st).every(v => v === 'filled') && /subagents\\s*2\\b/i.test(r.innerText)
             && !r.querySelector('[data-openclaw-fold][data-open=true]'); }}""",
                 "the status dialog, every section folded", 60_000)
         self.s.shot(page, "status-dialog-folded", text_selector=root)
@@ -1113,7 +1117,7 @@ class Scenes:
                       "Forecaster benchmark against the pre-registered baseline, all stations")
             page.locator('button[aria-label="OpenClaw status"]').click()
             root = STATUS_ROOT
-            wait_js(page, f"""() => /subagents \\(2\\)/i.test((document.querySelector('{root}') || {{}}).innerText || '')""",
+            wait_js(page, f"""() => /subagents\\s*2\\b/i.test((document.querySelector('{root}') || {{}}).innerText || '')""",
                     "the status dialog", 60_000)
             open_fold(page, "subagents")
             rows = f"{root} #openclaw-status-section-subagents [data-openclaw-row]"
@@ -1175,7 +1179,7 @@ class Scenes:
             open_fold(page, "subagents")
             open_fold(page, "agents")
             wait_js(page, f"""() => {{ const t = document.querySelector('{root}').innerText;
-              return /background \\(5\\)/i.test(t) && /scheduled \\(2\\)/i.test(t) && /Morning forecast chart/.test(t) && /by another chat of yours/.test(t)
+              return /background\\s*5\\b/i.test(t) && /scheduled\\s*2\\b/i.test(t) && /Morning forecast chart/.test(t) && /by another chat of yours/.test(t)
                 && /no sub-agents/i.test(t) && /no such region/.test(t); }}""",
                     "Background with the imports, Scheduled with both automations, every section open", 30_000)
             print("  background: " + json.dumps(page.locator("#openclaw-status-section-background").inner_text()[:600]),
