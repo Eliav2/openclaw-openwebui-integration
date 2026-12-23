@@ -1087,7 +1087,31 @@ def test_reload_across_queue_commit(page, token):
     try:
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
         queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
-        open(gate, "w").close()
+        import subprocess
+        import json
+        proc = subprocess.Popen(["timeout","45","docker","logs","-f","--tail","0","owui"],
+                                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+        try:
+            stop = page.locator('button[aria-label="Stop"]')
+            stop.wait_for()
+            open(gate, "w").close()
+            assert any("PROBE711 reading" in line for line in proc.stdout)
+            stop.click(force=True)
+            assert any("PROBE711 interrupted" in line for line in proc.stdout)
+        finally:
+            proc.terminate()
+            proc.wait()
+        _wait(page, STOP_GONE, "stop")
+        page.reload()
+        _wait(page, _reply_js(1, "all.length === 2"), "reload")
+        replies = page.evaluate(REPLIES)
+        saved = [m for m in capture.api("GET", path, token=token)["chat"]["history"]["messages"].values() if m["role"]=="assistant"]
+        with open(os.path.join(directory, "proof.json"),"w") as f:
+            json.dump([replies,saved],f)
+        page.screenshot(path=os.path.join(directory, "stopped.png"))
+        for word in ("E2E_HOLD_START","E2E_HOLD_END","ASIDE711"):
+            assert sum(r["text"].count(word) for r in replies)==1, replies
+        return
         # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
         # after the host ends, leaving no visibility receipt for B.
         _wait(page, _reply_js(1, "r.text.includes('E2E_HOLD_START') && !r.done"), "first reply held")

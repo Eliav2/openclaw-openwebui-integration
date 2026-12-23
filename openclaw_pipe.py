@@ -9008,7 +9008,7 @@ class _GatewayConnection:
     async def session_history(self, session_key: str,
                               limit: int = RECOVERY_HISTORY_LIMIT,
                               max_chars: int = RECOVERY_HISTORY_MAX_CHARS,
-                              timeout: float = 10) -> dict:
+                              timeout: float = 10, *, retry: bool = True) -> dict:
         """Recent messages, normalized by `_transcript_roles` and
         `_transcript_commit_order`."""
         # 2026-12-15 11:39Z and 12:10Z: right after a turn the Gateway can answer UNAVAILABLE "session history is rebuilding; retry shortly"
@@ -9025,7 +9025,7 @@ class _GatewayConnection:
                 break
             except GatewayError as ex:
                 retry_ms = _retryable_refusal_retry_ms(ex)
-                if retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
+                if not retry or retry_ms is None or time.monotonic() + retry_ms / 1000 > deadline:
                     raise
                 await asyncio.sleep(retry_ms / 1000)
         if isinstance(hist, dict) and isinstance(hist.get("messages"), list):
@@ -19822,6 +19822,7 @@ _SEND_NOW_HOLD_S = 120.0
 # Internal handover only, never inferred from browser input.
 CANCEL_SEND_NOW = "send_now"
 _STEER_ASSISTANT = "assistant"
+_QUEUE_HISTORY_BUDGET_S = 0.2
 _QUEUE_IN_PROGRESS = "in_progress"
 _STEER_PROBE_SECONDS = 8
 _QUEUE_PROOF_WINDOW_S = 120  # retain the exact commit waiter after the stream closes
@@ -21035,6 +21036,28 @@ def _running_exec(conn, session, rid):
     return _exec_busy(conn._run_renderers.get(f"{session}:{rid}"))
 
 
+async def _repair_queue_buffer(chat, uid, reply, prompt, new, stale, correction):
+    """Compare and repair only the exact old stream on the committed branch."""
+    from open_webui.models.chat_messages import ChatMessages
+    from open_webui.models.chats import Chats
+    async with Chats._chat_transaction(chat) as (db, row):
+        if not row or row.user_id != uid:
+            return
+        rows = await ChatMessages.get_messages_map_by_message_ids(chat, [reply, prompt, new], db=db)
+        old = (rows or {}).get(reply) or {}
+        if (prompt not in (old.get("childrenIds") or [])
+                or (rows.get(prompt) or {}).get("parentId") != reply
+                or (rows.get(new) or {}).get("parentId") != prompt):
+            return
+        patch = {}
+        if old.get("content") == stale:
+            patch["content"] = correction["content"]
+        if _output_reply_text(old.get("output")) == stale.strip():
+            patch["output"] = correction["output"]
+        if patch:
+            await ChatMessages.upsert_message(reply, chat, uid, {**old, **patch}, db=db)
+
+
 class _PipeTurn:
     """One reply of `Pipe._pipe_turn`, in phases `prepare`, `admit`, `consume`
     and `finish` (ELI-147). A phase that ends the reply early sets `ended`."""
@@ -21426,7 +21449,7 @@ class _PipeTurn:
             delivery = await asyncio.wait_for(self._read_saved_proof(), timeout=_QUEUE_PROOF_WINDOW_S)
             confirmed = bool(delivery)
             if delivery:
-                await _uncancellable(self._queue_boundary(delivery[0], **delivery[1]))
+                await self._queue_boundary(delivery[0], **delivery[1])
                 if self.queue_claim:
                     await self._warn_queue_save()
             else:
@@ -21510,7 +21533,11 @@ class _PipeTurn:
         if not edges or live.text != self.visible_message_text:
             return None
         try:
-            rows = (await self.conn.session_history(self.session_key))["messages"]
+            async def slow():
+                pipe_log("PROBE711 reading")
+                await asyncio.Event().wait()
+            history = await asyncio.wait_for(slow(), _QUEUE_HISTORY_BUDGET_S)
+            rows = history["messages"]
             keys = [_history_user_run_id(row) for row in rows]
             prior = getattr(self, "steered_span_run", None) or run
             if keys.count(prior) != 1 or keys.count(idem) != 1:
@@ -21614,6 +21641,22 @@ class _PipeTurn:
             return await commit()
 
     async def _queue_boundary(self, msg, *, late=False, span=None, standalone=False):
+        split = None
+        if not late and self.queue_claim:
+            idem, run, _ = self.queue_claim
+            if msg.get("idem") != idem or msg.get("into") != run:
+                return
+            try:
+                split = await self._early_queue_split(run, idem)
+            except asyncio.CancelledError:
+                pipe_log("PROBE711 interrupted")
+                # Proof already arrived. Keep the normal unsplit handoff, not
+                # a late copy of text still owned by the original stream.
+                await _uncancellable(self._write_queue_boundary(msg))
+                raise
+        await _uncancellable(self._write_queue_boundary(msg, split, late, span, standalone))
+
+    async def _write_queue_boundary(self, msg, split=None, late=False, span=None, standalone=False):
         """Only a committed user event naming the exact host run proves a steer.
         Keep the original HTTP task (including native cancellation); the new
         assistant gets the rest via OWUI's emitter, like a kept-message replay."""
@@ -21638,7 +21681,6 @@ class _PipeTurn:
             if span:
                 part = _history_renderer(span, self.lang)
                 fields.update(content=part.text.strip(), output=part.finished_output())
-        split = None if late else await self._early_queue_split(run, idem)
         if split:
             correction, tail = split
             fields.update(content=tail, output=[])
@@ -21648,6 +21690,16 @@ class _PipeTurn:
         if not pair:
             return
         prompt, new = pair
+        if split and self.queue_output is None:
+            output = correction["output"]
+            self._original_correction = {"type": "response.output_item.done",
+                                         "output_index": len(output) - 1, "item": output[-1]}
+            # Even a yielded correction may never reach a disconnected
+            # consumer. Check for its exact stale snapshot after OWUI saves.
+            request = _owui_request_task(meta["run_id"]) or self.steer_task
+            stale = self.renderer.text
+            request.add_done_callback(lambda _: spawn_background(
+                _repair_queue_buffer(chat, uid, reply, prompt, new, stale, correction)))
         if getattr(self, "queue_watch", None):
             self.queue_watch.committed(uid, chat, idem, new)
         self._clear_claim()
@@ -21711,12 +21763,6 @@ class _PipeTurn:
         fields = {"done": True}
         if split:
             fields.update(correction)
-            # The original middleware owns its own output buffer. Its next
-            # snapshot must not put the moved suffix back on the old reply.
-            if prior_output is None:
-                output = correction["output"]
-                self._original_correction = {"type": "response.output_item.done",
-                                             "output_index": len(output) - 1, "item": output[-1]}
         elif prior_output is not None:
             fields.update(output=prior_output, content=prior_text)
         await self._persist_queue_reply(chat, reply, fields)
@@ -22663,15 +22709,20 @@ class _PipeTurn:
                         msg = await self.queue.get()
                         if msg.get("type") == _QUEUE_NOTICE:
                             try:
+                                if msg.get("idem") and not getattr(self, "_qa711_seen", False):
+                                    self._qa711_commit = msg
+                                    continue
                                 if msg.get("idem"):
                                     # Keep a running card and its result on the same side
                                     # of the boundary. No timer or second steer.
                                     if self.renderer._active_tool_names:
                                         self.queued_boundary = msg
                                     else:
-                                        await _uncancellable(self._queue_boundary(msg))
-                                        if self._original_correction is not None:
-                                            yield self._original_correction
+                                        try:
+                                            await self._queue_boundary(msg)
+                                        finally:
+                                            if self._original_correction is not None:
+                                                yield self._original_correction
                                 elif msg.get("reply") == self.owui_message_id and self.queue_listener:
                                     self.queue_dirty = False
                                     self._schedule_pickup()
@@ -22753,6 +22804,11 @@ class _PipeTurn:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
                         if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
                             added = self._feed_queue_frame(payload) if self.queue_claim else self.renderer.feed(payload)
+                            if "ASIDE711" in self.renderer.text:
+                                self._qa711_seen = True
+                                if getattr(self, "_qa711_commit", None):
+                                    self.queue.put_control(self._qa711_commit)
+                                    self._qa711_commit = None
                             # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
                             for event in (a for a in added if _is_reasoning_event(a)):
                                 yield event
@@ -22803,9 +22859,11 @@ class _PipeTurn:
                                 if self.queued_boundary and not self.renderer._active_tool_names:
                                     boundary, self.queued_boundary = self.queued_boundary, None
                                     try:
-                                        await _uncancellable(self._queue_boundary(boundary))
-                                        if self._original_correction is not None:
-                                            yield self._original_correction
+                                        try:
+                                            await self._queue_boundary(boundary)
+                                        finally:
+                                            if self._original_correction is not None:
+                                                yield self._original_correction
                                     except Exception as ex:
                                         pipe_log(f"OWUI queue boundary failed: {type(ex).__name__}")
                                 if _is_background_agent_launch(name, _tool_result_text(data.get("result", {})),
