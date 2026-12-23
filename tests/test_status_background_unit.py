@@ -477,11 +477,15 @@ const fold=n=>section(n)?.querySelector("button.fold");
 for (const step of input.steps||[]){
  if(step.tap)fold(step.tap).click();
  if(step.refill)await run(input.fills[step.refill]);
- if(step.tapRow!=null)section("background").querySelectorAll("summary")[step.tapRow].click();
+ if(step.tapRow!=null)section("background").querySelectorAll("button.claw-row")[step.tapRow].click();
  if(step.close)document.querySelector("button.close").click();
  if(step.wait){const due=[...pending.values()];pending.clear();for(const fn of due)fn()}
  await new Promise(resolve=>later(resolve,0));
 }
+// What a tap closes stays in the page until its animation is over.
+await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+await Promise.allSettled(document.getAnimations().map(a=>a.finished));
+await new Promise(resolve=>later(resolve,0));
 const out={timeouts:pending.size,fetches:fetches.map(r=>r.body)};
 for(const n of input.read){
  const button=fold(n);
@@ -528,7 +532,7 @@ class BackgroundPageTests(unittest.TestCase):
         cmd = {**self.CMD, "title": "ci_wake for PR 163", "preview": "python3 ci_wake.py 163",
                "command": TITLED_COMMAND}
         shown = self.page([_bg([cmd, self.JOB])], ["background"], [{"tapRow": 0}])
-        self.assertEqual(shown["hovers"], [["SUMMARY", TITLED_COMMAND], ["DIV", None]])
+        self.assertEqual(shown["hovers"], [["BUTTON", TITLED_COMMAND], ["DIV", None]])
         self.assertEqual(shown["background"]["texts"][2:7],
                          ["ci_wake for PR 163", "Running", "1m", "Command · python3 ci_wake.py 163", TITLED_COMMAND])
         hidden = self.page([_bg([cmd])], ["background"], [{"tapRow": 0}, {"tapRow": 0}])

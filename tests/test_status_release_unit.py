@@ -72,6 +72,8 @@ await run(input.drawer);
 await run('const requestId=null;'+input.fill);
 await new Promise(r=>later(r,40));
 const node=document.querySelector('[data-run]');
+node.querySelector('[data-openclaw-card-button]').click();
+await new Promise(r=>later(r,40));
 return [text(node.querySelector('strong')),text(node.querySelector('code')),node.querySelectorAll('li').length,
 Array.from(node.querySelectorAll('a'),a=>a.href),node.querySelectorAll('img,script').length,
 Array.from(node.querySelectorAll('pre'),p=>p.textContent.trim())];

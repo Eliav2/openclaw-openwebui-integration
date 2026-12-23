@@ -30,6 +30,11 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
   native scrolling stays with the body. Restore the external composer
   trigger explicitly because it is not a child of the Svelte component.
   Avoid parallel global Escape listeners or an independent focus trap.
+* `src/Collapsible.svelte` is the one way to expand something: sections, background
+  commands and tool cards. It wraps [Ark Collapsible](https://ark-ui.com/docs/components/collapsible):
+  Ark owns the state, the part IDs and the wait for the closing animation, and
+  measures the content into `--height`, which style.css animates. Closed content
+  is unmounted. "Show more" in the task is a text clamp, not a collapsible.
 * [Vite library mode](https://vite.dev/guide/build#library-mode) builds one
   self-contained bundle. A separate hosted app would bypass OWUI event
   routing, keyboard handlers and stacking, so it cannot prove integration.

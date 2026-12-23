@@ -23,6 +23,7 @@
   import { tick, onMount } from "svelte";
   import { t, locale } from "./locale";
   import { uid } from "./adapter.svelte";
+  import Collapsible from "./Collapsible.svelte";
   import Layer from "./Layer.svelte";
   import type { Session, Task } from "./adapter.svelte";
   let {
@@ -582,13 +583,11 @@
       {#each sections as { key, source, rows, shown } (key)}
         <section id={"openclaw-status-section-" + key}>
           {#if !source || source.pending}<span hidden data-openclaw-loading></span>{/if}
-          <button
-            class="line fold" data-openclaw-fold={key} data-open={String(shown)}
-            aria-expanded={shown}
-            onclick={() => {
-              expanded[key] = !shown;
-            }}
+          <Collapsible
+            bind:open={() => shown, (open) => (expanded[key] = open)}
+            trigger={{ class: "fold", "data-openclaw-fold": key, "data-open": String(shown) }}
           >
+            {#snippet label()}<span class="line">
             <b data-openclaw-fold-head={key}>{groups[key]}</b><small>
               {source?.available === false
                 ? t("unavailable")
@@ -599,9 +598,7 @@
                       ? rows.length + " of " + source.total
                       : (source.total ?? rows.length)
                     : t("loading")}
-            </small><span>{shown ? "−" : "+"}</span>
-          </button>
-          {#if shown}
+            </small></span>{/snippet}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
                 <button onclick={loadRows}>
                     {t("retry")}
@@ -628,7 +625,7 @@
             {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
             {#each source?.pending ? [] : rows as row (row.id)}
               {#snippet summary()}
-                <div class="line">
+                <span class="line">
                   <b>{row.title}</b><small>
                     {statusLabel(row.status ?? row.state)}
                   </small>
@@ -636,7 +633,7 @@
                     <small>
                       {duration(row.startedAt, row.endedAt ?? now)}
                     </small>{/if}
-                </div>
+                </span>
                 {#if key === "scheduled"}
                   {#if row.message}<small>{row.message}</small>{/if}
                   {@render scheduleTime(row)}
@@ -670,12 +667,13 @@
                 >
                   {@render summary()}
                 </button>
-              {:else if row.command}<details data-openclaw-bg-row={row.id}>
-                  <summary class="claw-row" title={row.command}>
-                    {@render summary()}
-                  </summary>
+              {:else if row.command}<Collapsible
+                  data-openclaw-bg-row={row.id}
+                  label={summary}
+                  trigger={{ class: "claw-row", title: row.command }}
+                >
                   <pre data-openclaw-command dir="auto">{row.command}</pre>
-                </details>
+                </Collapsible>
               {:else}<div class="claw-row" data-openclaw-bg-row={key === "background" ? row.id : undefined}>{@render summary()}</div>{/if}
             {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
                   {!source
@@ -687,7 +685,7 @@
                         )
                       : empty[key]}
                 </small>{/if}{/each}
-          {/if}
+          </Collapsible>
         </section>
       {/each}
       <section id="openclaw-status-section-thinking">
@@ -844,12 +842,16 @@
               </button>
             </div>{/if}
           {#each s.detail?.items ?? [] as item, index (item.id ? "call:" + item.id : "step:" + index)}
-            {#if item.kind === "tool"}<details data-kind="tool" data-openclaw-card>
-                <summary data-openclaw-card-button>{item.name}</summary>
+            {#if item.kind === "tool"}<Collapsible
+                data-kind="tool"
+                data-openclaw-card
+                trigger={{ "data-openclaw-card-button": "" }}
+              >
+                {#snippet label()}{item.name}{/snippet}
                 <pre dir="auto">{item.args}</pre>
                 {#if item.result == null}<small>{t("result")}</small>
                 {:else}<b>{t("output")}</b><pre dir="auto">{item.result}</pre>{/if}
-              </details>
+              </Collapsible>
             {:else if item.kind === "user"}<blockquote
                 data-kind="user"
                 dir="auto"
