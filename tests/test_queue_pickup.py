@@ -371,6 +371,71 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.rows["a"]["meta"]["status"], "pending")
 
     async def test_actual_pipe_consumes_commit_and_continues_without_a_second_request(self):
+        await self._stream_commit()
+
+    async def test_two_early_items_saved_before_settlement(self):
+        from unittest.mock import AsyncMock
+        t = self.t
+        self.mod.has_pending_tool_approval = lambda output: False  # normal text, no approval
+        second = self.rows.pop("b")
+        t._persist_queue_reply = AsyncMock()
+        history = [{"role": "user", "__openclaw": {"idempotencyKey": "run:user"}}]
+        t.conn.session_history = AsyncMock(return_value={"messages": history})
+        t.visible_message_text = ""
+
+        def write(item, text):
+            for chunk in t._feed_queue_frame({"runId": "run", "stream": "assistant",
+                                             "data": {"itemId": item, "delta": text}}):
+                t.record_visible_chunk(chunk)
+                if t.queue_output is not None:
+                    t.queue_text += chunk
+                    oc._pending_fold(t.queue_output, chunk)
+
+        write("one", "Host")
+        for index, (old, item, fresh) in enumerate([("Host", "two", "A"), ("A", "three", "B")]):
+            await t._pickup_queue()
+            idem = t.queue_claim[0]
+            previous = t.owui_message_id
+            write(item, fresh)
+            self.assertIn(fresh, t.visible_message_text)
+            history.extend([{"role": "assistant", "content": old},
+                            {"role": "user", "__openclaw": {"idempotencyKey": idem + ":user",
+                                                             "steerTargetRunId": "run"}}])
+            if not index:
+                self.rows["b"] = second
+            await t._queue_boundary({"idem": idem, "into": "run"})
+            saved = copy.deepcopy(self.rows)
+            self.assertEqual(saved[previous]["content"], old)
+            self.assertEqual(saved[t.owui_message_id]["content"], fresh)
+            self.assertEqual(t.renderer.text, fresh)
+            self.assertEqual(t.queue_text, fresh)
+            self.assertEqual(saved[t.owui_message_id]["output"][0]["content"][0]["text"], fresh)
+
+    async def test_post_tool_item_stays_live_without_proven_boundary(self):
+        from unittest.mock import AsyncMock
+        t = self.t
+        await t._pickup_queue()
+        idem = t.queue_claim[0]
+        for stream, data in [
+                ("assistant", {"itemId": "one", "delta": "First"}),
+                ("tool", {"phase": "start", "name": "read", "toolCallId": "x", "args": {}}),
+                ("tool", {"phase": "result", "name": "read", "toolCallId": "x", "result": "ok"}),
+                ("assistant", {"itemId": "two", "delta": "Still host"})]:
+            visible = t._feed_queue_frame({"runId": "run", "stream": stream, "data": data})
+        self.assertIn("Still host", str(visible))
+        t.visible_message_text = t.renderer.text
+        t.conn.session_history = AsyncMock(return_value={"messages": [
+            {"role": "user", "__openclaw": {"idempotencyKey": "run:user"}},
+            {"role": "assistant", "content": "Other"},
+            {"role": "user", "__openclaw": {"idempotencyKey": idem + ":user", "steerTargetRunId": "run"}}]})
+        self.assertIsNone(await t._early_queue_split("run", idem))
+        self.assertIn("Still host", t.renderer.text)
+        self.consume.assert_not_awaited()
+
+    async def test_embedded_item_before_commit_belongs_only_to_continuation(self):
+        await self._stream_commit(early="embedded")
+
+    async def _stream_commit(self, early=None):
         import asyncio
         from unittest.mock import AsyncMock, patch
         import test_pipe_unit as support
@@ -408,13 +473,31 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 c = harness.conn._consumers[f"{harness.SK}:run-1"]
                 c.started = True
                 q = harness._queue("run-1")
-                q.put_nowait(harness._delta("run-1", "before\n"))
+                def frame(text, item):
+                    event = harness._delta("run-1", text)
+                    event["payload"]["data"]["itemId"] = item
+                    return event
+                q.put_nowait(frame("before\n", "stream:1"))
                 await until(lambda: len(harness.sent) == 2 or task.done())
                 if task.done():
                     task.result()
                 self.consume.assert_not_awaited()
+                if early:
+                    q.put_nowait(frame("host tail", "stream:1"))
+                    q.put_nowait(frame("new opening", "stream:2"))
+                    await until(q.empty)
+                    harness.conn.session_history = AsyncMock(return_value={"messages": [
+                        {"role": "user", "__openclaw": {"idempotencyKey": "run-1:user"}},
+                        {"role": "assistant", "content": "before\nhost tail"},
+                        {"role": "user", "__openclaw": {"idempotencyKey": harness.keys[-1]+":user",
+                                                         "steerTargetRunId": "run-1"}},
+                    ]})
                 harness.conn._on_user_message_committed(harness.SK, {"role": "user", "__openclaw": {
                     "idempotencyKey": harness.keys[-1]+":user", "steerTargetRunId": "run-1"}})
+                if early:
+                    await until(lambda: self.row.current_message_id != "r")
+                    self.assertEqual(self.rows["r"].get("content"), "before\nhost tail")
+                    self.assertEqual(self.rows[self.row.current_message_id]["content"], "new opening")
                 q.put_nowait(harness._delta("run-1", "after\n"))
                 q.put_nowait(harness._final("run-1"))
                 harness.active = False
@@ -422,6 +505,11 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 self.consume.assert_awaited_once()
                 self.assertIn("before", str(chunks))
                 self.assertNotIn("after", str(chunks))
+                if early:
+                    self.assertIn("host tail", str(chunks))
+                    self.assertIn("new opening", str(chunks))
+                    self.assertEqual(terminal.await_args.args[2]["content"].count("new opening"), 1)
+                    self.assertNotIn("host tail", terminal.await_args.args[2]["content"])
                 self.assertEqual(len(harness.sent), 2)
                 self.assertNotIn("abort", harness.rpc)
                 self.assertEqual(terminal.await_args.args[:2], ("chat-1", self.row.current_message_id))
