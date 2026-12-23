@@ -67,7 +67,7 @@ PIPE = Artifact(
     out=ROOT / "openclaw_pipe.py",
     module_order=("_prelude", "texts", "identity", "state", "owui_runs", "turns", "thinking", "media", "images", "emit",
                   "composer", "composer_watch", "askuser", "approvals", "gateway", "mapspec", "mapembed", "errors", "writer",
-                  "limit_resume", "pending", "models", "history", "filecontext", "slash_prompts", "channels", "pipe"),
+                  "limit_resume", "pending", "models", "history", "filecontext", "slash_prompts", "channels", "native_threads", "pipe"),
 )
 
 # The status Action reuses the Pipe's connection/identity/formatting

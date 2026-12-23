@@ -1,0 +1,83 @@
+"""Synthetic stock child chats. Only the server-side receipt chooses a target."""
+import tempfile
+import unittest
+from dataclasses import replace
+from types import SimpleNamespace
+
+import openclaw_pipe as pipe
+
+
+class NativeThreads(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = pipe._ThreadStore(tmp.name)
+        self.root = pipe._owui_session_key("main", "u", "chat")
+        self.a = pipe._ThreadLink("u", "chat", "a", self.root, self.root, "agent:main:subagent:a", "run-a")
+        self.b = replace(self.a, chat="b", parent=self.a.key, key="agent:main:subagent:b", run="run-b")
+        self.parents = {self.a.key: self.root, self.b.key: self.a.key}
+        self.chats = {"chat": SimpleNamespace(user_id="u", meta={})}
+        for link in (self.a, self.b):
+            self.chats[link.chat] = SimpleNamespace(
+                user_id="u", meta=dict(internal=True, openclaw_thread="v1", type="subagent", parent_chat_id="chat"))
+            self.assertTrue(self.store.reserve(link))
+
+    async def read(self, chat):
+        return self.chats.get(chat)
+
+    async def describe(self, method, params, timeout):
+        self.assertEqual(method, "sessions.describe")
+        key = params["key"]
+        return {"session": {"key": key, "spawnedBy": self.parents.get(key)}}
+
+    async def check(self, link, user="u"):
+        return await self.store.verify(link, user, "main", self.read, self.describe)
+
+    def test_default_off(self):
+        self.assertFalse(pipe.Pipe.Valves().NATIVE_THREADS)
+
+    def test_durable_unique_and_bounded(self):
+        self.assertEqual(pipe._ThreadStore(self.store.directory).find("b"), self.b)
+        self.assertFalse(self.store.reserve(replace(self.a, chat="dup")))
+        for i in range(2, pipe._THREAD_LIMIT + 1):
+            item = replace(self.a, chat=str(i), key="key"+str(i), run="run"+str(i))
+            self.assertEqual(self.store.reserve(item), i < pipe._THREAD_LIMIT)
+
+    async def test_flat_display_does_not_shorten_real_chain(self):
+        self.assertEqual(await self.check(self.b), self.b.key)
+        self.parents[self.a.key] = "other"
+        with self.assertRaises(PermissionError):
+            await self.check(self.b)
+
+    async def test_wrong_caller_missing_ancestor_and_wrong_run(self):
+        for link, user in [(self.b, "v"), (replace(self.b, run="run-a"), "u"),
+                           (replace(self.b, key=self.a.key), "u"), (replace(self.b, chat="clone"), "u")]:
+            with self.assertRaises(PermissionError):
+                await self.check(link, user)
+        self.chats["chat"].user_id = "v"
+        with self.assertRaises(PermissionError):
+            await self.check(self.b)
+        self.chats.pop("chat")
+        with self.assertRaises(PermissionError):
+            await self.check(self.b)
+
+    async def test_missing_or_reparented_session(self):
+        for parent in (None, self.root, self.b.key):
+            self.parents[self.b.key] = parent
+            with self.assertRaises(PermissionError):
+                await self.check(self.b)
+
+    async def test_disabled_or_unbound_child_is_never_a_root(self):
+        valves = pipe.Pipe.Valves()
+        with self.assertRaises(PermissionError):
+            await pipe._thread_target(valves, "oc-thread-a", "u", "u", self.describe)
+        self.assertIsNone(await pipe._thread_target(valves, "ordinary", "u", "u", self.describe))
+        self.chats["a"].meta.pop("openclaw_thread")
+        with self.assertRaises(PermissionError):
+            await self.check(self.a)
+
+    async def test_conflicting_parents(self):
+        async def conflicting(method, params, timeout):
+            return {"session": {"spawnedBy": self.root, "parentSessionKey": "other"}}
+        with self.assertRaises(PermissionError):
+            await self.store.verify(self.a, "u", "main", self.read, conflicting)

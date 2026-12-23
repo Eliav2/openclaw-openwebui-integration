@@ -197,6 +197,8 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
+                           "he": "השרשור אינו זמין. יש לחזור לשיחה הראשית."},
     "status_state_running": {"en": "Running", "he": "פועל"},
     "status_state_queued": {"en": "Queued", "he": "בתור"},
     "status_state_completed": {"en": "Done", "he": "הושלם"},

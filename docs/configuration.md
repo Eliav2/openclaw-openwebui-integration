@@ -30,6 +30,12 @@ Type: `str`. Default: empty.
 
 (Advanced -- normally leave empty.) Ed25519 device identity JSON. The pipe generates one on first connect and persists it in STATE_DIR. Set this only to import an already-approved identity, or to make the companion Status Action reuse this exact device instead of raising a second pairing request.
 
+### NATIVE_THREADS
+
+Type: `bool`. Default: `False`.
+
+Show new sub-agent runs as native child chats on the reviewed single-worker Open WebUI version. Up to 20 per chat. Other runs remain in Status.
+
 ### STATE_DIR
 
 Type: `str`. Default: `/data/openclaw-bridge`.

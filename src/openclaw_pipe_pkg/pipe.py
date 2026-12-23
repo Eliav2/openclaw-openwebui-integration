@@ -637,6 +637,11 @@ class Pipe:
                 "Action reuse this exact device instead of raising a second "
                 "pairing request."
         )
+        NATIVE_THREADS: bool = Field(
+            default=False,
+            description="Show new sub-agent runs as native child chats on the reviewed single-worker "
+                        "Open WebUI version. Up to 20 per chat. Other runs remain in Status."
+        )
         STATE_DIR: str = Field(
             default="/data/openclaw-bridge",
             description="Directory inside the Open WebUI container where the "
@@ -2295,6 +2300,17 @@ class _PipeTurn:
                                         self.__metadata__ or {})
             self.session_key = _owui_session_key(self.pipe.valves.AGENT_ID, user_id, self.chat_id,
                                                  self.column)
+        if _thread_chat(self.chat_id):
+            try:
+                self.session_key = await _thread_target(
+                    self.pipe.valves, self.chat_id, (self.__user__ or {}).get("id"), user_id,
+                    self.conn.send_request)
+            except Exception as ex:
+                pipe_log(f"Thread unavailable: {type(ex).__name__}")
+                await _emit_status(self.__event_emitter__, "", done=True)
+                yield ui_text("thread_unavailable", self.lang)
+                self.ended = True
+                return
         pipe_log(f"Session key: {self.session_key}")
 
         if self.turn is None:
@@ -2572,7 +2588,7 @@ class _PipeTurn:
         """A message of a saved chat, not a channel mention or an Open WebUI background task."""
         meta = self.__metadata__ or {}
         chat_id = meta.get("chat_id")
-        return bool(chat_id and meta.get("message_id") and not _channel_id_of(chat_id)
+        return bool(chat_id and not _thread_chat(chat_id) and meta.get("message_id") and not _channel_id_of(chat_id)
                     and not self.__task__)
 
     async def defer_for_gateway(self, error, *, sending: bool = False) -> bool:
