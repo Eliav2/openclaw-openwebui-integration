@@ -2568,7 +2568,9 @@ class _GatewayConnection:
         self._note_run_message(key, payload)
         self._wake_message_waiter(key)
         if key and isinstance(payload.get("message"), dict):
-            self._on_user_message_committed(key, payload["message"])
+            m = payload["message"]
+            pipe_log(f"DIAG659 record {time.time()} {key[-8:]} {m.get('role')} {_history_user_run_id(m)} {bool((m.get('__openclaw') or {}).get('steerTargetRunId'))}")
+            self._on_user_message_committed(key, m)
             self._note_cron_result(payload["message"])
         if _TURNS and key:
             _TURNS.session_message(self, key)
@@ -3241,6 +3243,8 @@ class _GatewayConnection:
 
     async def _dispatch_run_event(self, msg: dict) -> None:
         payload = msg.get("payload", {})
+        d = payload.get("data") or {}
+        pipe_log(f"DIAG659 wire {time.time()} {str(payload.get('sessionKey'))[-8:]} {payload.get('stream')} {d.get('phase')} {list(d)}")
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
         if spawned:

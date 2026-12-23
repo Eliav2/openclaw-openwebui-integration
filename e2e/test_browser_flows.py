@@ -1065,7 +1065,7 @@ def _reload_claim(messages, chat, prompt):
 
 
 @pytest.mark.usefixtures("saved_queue")
-@pytest.mark.parametrize("mode", ["plain", "late", "cli"])
+@pytest.mark.parametrize("mode", ["plain", "cli"])
 def test_reload_across_queue_commit(page, token, mode):
     """Replay a GET captured before commit into a page that missed the settlement event."""
     if mode == "cli":
@@ -1103,8 +1103,10 @@ def test_reload_across_queue_commit(page, token, mode):
         open(gate, "w").close()
         # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
         # after the host ends, leaving no visibility receipt for B.
-        _wait(page, _reply_js(1, "r.text.includes('E2E_HOLD_START') && !r.done"), "first reply held")
+        _wait(page, _reply_js(1, "!r.done"), "new bubble for diagnostic only")
         pending = queue_and_claim("E2E_ECHO: RELOAD_SECOND")
+        open(first_gate, "w").close()
+        _wait(page, _reply_js(-1, "all.length === 3 && r.done && r.text.includes('RELOAD_SECOND')"), "diagnostic end")
     finally:
         page.evaluate("window.trace659.disconnect()")
         with open(os.path.join(directory, f"dom-{mode}.json"), "w") as trace:

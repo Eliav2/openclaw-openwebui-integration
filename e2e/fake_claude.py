@@ -374,10 +374,14 @@ while True:
     first = False
     take_in(msg)
     if "E2E_HOLD_WRITE reloadcli" in text_of(msg):
+        gate = os.path.join(DIR, "hold-" + re.search(r"reloadcli[0-9_]+", text_of(msg)).group())
         say("E2E_HOLD_START_HOST")
         for expected, answer in (("first", "E2E_HOLD_START_ASIDE"), ("RELOAD_SECOND", "RELOAD_SECOND")):
             follow = inputs.get(timeout=120)
             assert expected in text_of(follow)
+            while not os.path.exists(gate):
+                time.sleep(0.1)
+            gate += "first"
             take_in(follow)
             say(answer)
             lifecycle("completed", follow.get("uuid"))
