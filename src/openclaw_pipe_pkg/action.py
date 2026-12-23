@@ -96,6 +96,12 @@ def _json_for_js(data) -> str:
 
 
 def _render_modal_open_js(identity: dict) -> str:
+    if not identity.get("openId"):
+        # The native message action can be the first interaction on a page.
+        # Mount synchronously before the first section execute event arrives.
+        return ("(()=>{const id=" + _json_for_js(identity) + ";"
+                "if(id.pageId&&id.pageId!==window.__openclawPageId)return;\n"
+                + _STATUS_BUNDLE + "\nClawPreview.open(id);})();")
     return _MODAL_OPEN_JS_TEMPLATE.replace("__OPENCLAW_IDENTITY__", _json_for_js(identity))
 
 
@@ -1687,8 +1693,18 @@ class Action:
         if mode is None:
             marker = _SUBAGENT_TASK_ID_MARKER_RE.search(body.get("content") or "")
             if marker:
+                async def marker_event(event):
+                    # No dialog exists yet for a refused marker. Do not route
+                    # its error to an unrelated drawer on the same page.
+                    if event.get("type") == "execute" and event["data"]["code"].startswith(
+                            "window.__openclawStatus?.session?.drawerError("):
+                        event = {"type": "notification", "data": {
+                            "type": "error", "content": ui_text("status_task_error", ui_lang_of((__user__ or {}).get("id"))),
+                        }}
+                    return await __event_emitter__(event)
+
                 return await self._run_subagent_detail(
-                    {**body, "taskId": marker.group(1)}, __user__, __event_emitter__,
+                    {**body, "taskId": marker.group(1)}, __user__, marker_event,
                 )
         try:
             return await self._run_status(body, __user__, __event_emitter__)
@@ -1788,7 +1804,7 @@ class Action:
             pipe_log(f"[status-action] thinking level failed: {ex}")
             await emit(_render_section_error_js("thinking", f"Could not read your thinking level: {ex}"))
 
-    async def _run_status(self, body: dict, __user__, __event_emitter__, *, show_loading=True, notice=None):
+    async def _run_status(self, body: dict, __user__, __event_emitter__, *, show_loading=True, notice=None, initial_task=None):
         """Open the dialog with every section's title, then fill each section
         when its own data is in (ELI-163). All sources are requested at once;
         sub-agent transcripts wait for the section to open."""
@@ -1828,6 +1844,11 @@ class Action:
                 "subagentPollMs": int(_SUBAGENT_POLL_INTERVAL_S * 1000),
                 "backgroundPollMs": int(_BACKGROUND_POLL_INTERVAL_S * 1000),
             }
+            if initial_task:
+                identity["initialTask"] = {
+                    "id": initial_task, "childSessionKey": initial_task,
+                    "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, initial_task),
+                }
             await emit_raw(_render_modal_open_js(identity))
         else:
             # Post-compact refresh: put the sections back first (named by the
@@ -2445,7 +2466,7 @@ class Action:
             }})
             return {"status": "error", "detail": "missing taskId"}
 
-        if not body.get("opened"):
+        if body.get("mode") and not body.get("opened"):
             await __event_emitter__({"type": "execute", "data": {"code": _render_drawer_open_js({
                 "id": task_id, "childSessionKey": task_id, "title": body.get("taskTitle"),
                 "status": body.get("taskStatus"),
@@ -2472,6 +2493,11 @@ class Action:
         session_row = await _own_session_row(conn, task_id, user_id)
         if session_row is None:
             return await self._subagent_not_found(task_id, __event_emitter__)
+        if body.get("mode") is None:
+            # A message marker has no host dialog. Its mounted detail layer
+            # issues the same request-scoped read as a tap on a child row.
+            return await self._run_status(body, __user__, __event_emitter__, initial_task=task_id)
+
         return await self._fill_subagent_detail(
             conn, source, task_id, session_row, __event_emitter__,
             # The header's "from" link is read once, with the drawer's first fill.

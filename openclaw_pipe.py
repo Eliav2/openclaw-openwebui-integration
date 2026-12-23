@@ -203,6 +203,57 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "status_background": {"en": "Background", "he": "ברקע"},
+    "status_scheduled": {"en": "Scheduled", "he": "משימות מתוזמנות"},
+    "status_subagents": {"en": "Subagents", "he": "עוזרים"},
+    "status_agents": {"en": "In-process agents", "he": "עוזרים פנימיים"},
+    "status_bg_empty": {"en": "Nothing in the background for this chat.", "he": "אין משימות ברקע בשיחה הזו."},
+    "status_scheduled_empty": {"en": "Nothing scheduled for this chat.", "he": "אין משימות מתוזמנות בשיחה הזו."},
+    "status_children_empty": {"en": "No sub-agents in this chat.", "he": "אין עוזרים בשיחה הזו."},
+    "status_agents_empty": {"en": "No Claude Code Agent calls in this chat.", "he": "אין פעולות של עוזרי Claude Code בשיחה הזו."},
+    "status_waiting": {"en": "Still waiting for subagents.", "he": "עדיין מחכה לעוזרים."},
+    "status_children_error": {"en": "Could not load subagents.", "he": "לא הצלחתי לטעון את העוזרים."},
+    "status_compact": {"en": "Compact", "he": "צמצום ההקשר"},
+    "status_compacting": {"en": "Compacting…", "he": "מצמצם…"},
+    "status_close": {"en": "Close", "he": "סגירה"},
+    "status_retry": {"en": "Retry", "he": "ניסיון נוסף"},
+    "status_loading_status": {"en": "Loading status", "he": "טוען מצב"},
+    "status_context": {"en": "Context", "he": "הקשר"},
+    "status_no_context": {"en": "No context data", "he": "אין נתוני הקשר"},
+    "status_loading": {"en": "Loading…", "he": "טוען…"},
+    "status_limits": {"en": "Rate limits", "he": "מגבלות שימוש"},
+    "status_provider": {"en": "This session has no provider yet.", "he": "עדיין אין ספק לשיחה הזו."},
+    "status_reset": {"en": "Resets in ", "he": "איפוס בעוד "},
+    "status_response": {"en": "Response in progress", "he": "כותב תשובה"},
+    "status_no_limits": {"en": "No rate-limit data", "he": "אין נתוני מגבלות שימוש"},
+    "status_unavailable": {"en": "Unavailable", "he": "לא זמין"},
+    "status_error": {"en": "Error", "he": "שגיאה"},
+    "status_tasks_error": {"en": "Background tasks unavailable", "he": "משימות הרקע לא זמינות"},
+    "status_thinking": {"en": "Thinking level", "he": "רמת חשיבה"},
+    "status_default": {"en": "Model default (inherit)", "he": "ברירת המחדל של המודל"},
+    "status_saving": {"en": "Saving...", "he": "שומר…"},
+    "status_open": {"en": "Open in OpenClaw ↗", "he": "פתיחה ב־OpenClaw ↗"},
+    "status_refresh": {"en": "Refresh", "he": "רענון"},
+    "status_details": {"en": "Agent details", "he": "פרטי העוזר"},
+    "status_back": {"en": "Back", "he": "חזרה"},
+    "status_from": {"en": "From", "he": "מתוך"},
+    "status_task": {"en": "Task", "he": "משימה"},
+    "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
+    "status_less": {"en": "Show less", "he": "הצג פחות"},
+    "status_more": {"en": "Show more", "he": "הצג עוד"},
+    "status_earlier": {"en": "Show earlier steps", "he": "הצג שלבים קודמים"},
+    "status_result": {"en": "No result.", "he": "אין תוצאה."},
+    "status_messages": {"en": "No messages.", "he": "אין הודעות."},
+    "status_tokens": {"en": "tokens", "he": "טוקנים"},
+    "status_updated": {"en": "Updated ", "he": "עודכן לפני "},
+    "status_ago": {"en": " ago", "he": " "},
+    "status_via": {"en": "via ", "he": "דרך "},
+    "status_user": {"en": "You", "he": "אתם"},
+    "status_saved": {"en": "Saved: ", "he": "נשמר: "},
+    "status_model": {"en": "Model default", "he": "ברירת המחדל של המודל"},
+    "status_save_error": {"en": "Could not save: ", "he": "לא הצלחתי לשמור: "},
+    "status_changed": {"en": "Status changed. Reload the page.", "he": "חלון המצב השתנה. יש לרענן את הדף."},
+    "status_reload": {"en": "Could not load Status. Reload the page.", "he": "לא הצלחתי לטעון את חלון המצב. יש לרענן את הדף."},
     # Status lines.
     "thinking": {"en": "Thinking...", "he": "חושב…"},
     "queued_behind": {"en": "Waiting -- your message is queued behind an active response...",
@@ -3070,7 +3121,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-0ecf538deb4512043c2fd405f73fae287f6b08cb100e8db33710b0fd8327b7f1';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-77312343d58fde42f53ce9a2345cd6d9d68b399bed5861efe1e578afba0d7994';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3354,7 +3405,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "0ecf538deb4512043c2fd405f73fae287f6b08cb100e8db33710b0fd8327b7f1";
+const digest = "77312343d58fde42f53ce9a2345cd6d9d68b399bed5861efe1e578afba0d7994";
 // Reload discarded the mounted layers, not their same-document entries.
 // Never traverse an entry copied to a different chat by the host router.
 if (!window.__clawCheckedReload) {

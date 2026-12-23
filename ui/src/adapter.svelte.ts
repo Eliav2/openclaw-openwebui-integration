@@ -1,4 +1,5 @@
 export type Identity = {
+  initialTask?: Task;
   chatId: string;
   messageId: string;
   sessionId: string;
@@ -126,6 +127,8 @@ export class Session {
     this.identity = $state(identity);
   }
   fill<K extends keyof Sections>(key: K, data: Sections[K]) {
+    const previousAt = this.sections[key]?.fetchedAt;
+    if (previousAt && data.fetchedAt && previousAt > data.fetchedAt) return;
     if (key === "background") {
       const next = data as Group;
       const previous = this.sections.background;
@@ -141,8 +144,10 @@ export class Session {
       next.retained = this.sections.thinking?.retained;
     }
     this.sections[key] = data;
-    if (data.source) this.source = data.source;
-    if (data.fetchedAt) this.fetched = data.fetchedAt;
+    if (data.fetchedAt && data.fetchedAt >= this.fetched) {
+      this.source = data.source ?? "";
+      this.fetched = data.fetchedAt;
+    }
     if (key === "scheduled") this.stale = "";
   }
   show(task: Task) {
@@ -207,6 +212,8 @@ export class Session {
     this.identity.dialogId = dialogId;
     this.savedLevel = undefined;
     this.sections = {};
+    this.fetched = 0;
+    this.source = this.stale = "";
     this.busy = false;
     this.message = "";
   }

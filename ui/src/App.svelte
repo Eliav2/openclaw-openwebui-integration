@@ -21,6 +21,7 @@
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
   import { tick, onMount } from "svelte";
+  import { t } from "./locale";
   import Layer from "./Layer.svelte";
   import type { Session, Task } from "./adapter.svelte";
   let {
@@ -29,17 +30,17 @@
   }: { session: Session; closeDialog: () => void } = $props();
   const phone = new MediaQuery("(max-width: 639px)");
   const groups = {
-    background: "Background",
-    scheduled: "Scheduled",
-    subagents: "Subagents",
-    agents: "In-process agents",
+    background: t("background"),
+    scheduled: t("scheduled"),
+    subagents: t("subagents"),
+    agents: t("agents"),
   };
   type Group = keyof typeof groups;
   const empty = {
-    background: "Nothing in the background for this chat.",
-    scheduled: "Nothing scheduled for this chat.",
-    subagents: "No sub-agents in this chat.",
-    agents: "No Claude Code Agent calls in this chat.",
+    background: t("bg_empty"),
+    scheduled: t("scheduled_empty"),
+    subagents: t("children_empty"),
+    agents: t("agents_empty"),
   };
   const keys = Object.keys(groups) as Group[];
   const active = (row: Task) =>
@@ -88,10 +89,10 @@
     try {
       await s.ask("subagent-rows");
       if (source?.pending && source === s.sections.subagents)
-        rowError = "Still waiting for subagents.";
+        rowError = t("waiting");
     } catch {
       if (source === s.sections.subagents)
-        rowError = "Could not load subagents.";
+        rowError = t("children_error");
     }
   }
   const minute = 60;
@@ -129,12 +130,13 @@
     const clock = setInterval(() => (now = Date.now()), second);
     const openedAt = location.href;
     const rootEntry =
-      s.loading && phone.current ? crypto.randomUUID() : undefined;
+      (s.loading || s.identity.initialTask) && phone.current ? crypto.randomUUID() : undefined;
     if (rootEntry)
       history.pushState(
         { ...history.state, clawRoot: rootEntry, clawUrl: openedAt },
         "",
       );
+    if (s.identity.initialTask) inspect(s.identity.initialTask);
     function rootBack() {
       if (rootEntry && history.state?.clawRoot !== rootEntry) closeDialog();
     }
@@ -199,7 +201,7 @@
       // preference write also wins if the new catalog has not arrived yet.
       s.savedLevel = level;
       saved =
-        "Saved: " + (level === original?.unset ? "Model default" : level) + ".";
+        t("saved") + (level === original?.unset ? t("model") : level) + ".";
       if (thinking) {
         savedFor = thinking;
         if (thinking.unsupported) thinking.retained = thinking.current;
@@ -209,7 +211,7 @@
       }
     } catch (e) {
       savedFor = thinking;
-      saved = "Could not save: " + (e instanceof Error ? e.message : String(e));
+      saved = t("save_error") + (e instanceof Error ? e.message : String(e));
       el.value = thinking?.current ?? "";
     } finally {
       saving = false;
@@ -267,7 +269,7 @@
       if (s.selected) void back();
     }
   }
-  function inspect(row: Task, el: HTMLElement) {
+  function inspect(row: Task, el?: HTMLElement) {
     if (phone.current && !entry) {
       handedOff = false;
       entry = crypto.randomUUID();
@@ -357,17 +359,17 @@
       disabled={s.busy || s.loading}
       onclick={compact}
     >
-      {s.busy ? "Compacting…" : "Compact"}
-    </button><button class="close" aria-label="Close" onclick={closeDialog}>
+      {s.busy ? t("compacting") : t("compact")}
+    </button><button class="close" aria-label={t("close")} onclick={closeDialog}>
       ×
     </button>
   </header>
   <div class="claw-body">
     {#if s.message}<p role="alert">{s.message}</p>{/if}
     {#if s.loading}
-      {#if s.message}<button onclick={s.retry}>Retry</button>{/if}
+      {#if s.message}<button onclick={s.retry}>{t("retry")}</button>{/if}
       <div role="status" class="claw-skeleton">
-        <span class="claw-sr">Loading status</span>
+        <span class="claw-sr">{t("loading_status")}</span>
         {#each [3, 2, 1, 1, 1, 1] as lines}
           <section aria-hidden="true">
             {#each Array(lines) as _}<i></i>{/each}
@@ -377,7 +379,7 @@
     {:else}
       <section id="openclaw-status-section-context">
         <div class="line">
-          <b>Context</b><small>
+          <b>{t("context")}</b><small>
             {context?.provider ?? ""}
             {context?.model ?? ""}
           </small>
@@ -386,12 +388,12 @@
           <div class="numbers">
             <strong>{context.context.pct}%</strong>
             <small>
-              {context.context.usedTokens} / {context.context.totalTokens} tokens
+              {context.context.usedTokens} / {context.context.totalTokens} {t("tokens")}
             </small>
           </div>
           {@render bar(context.context.pct)}
         {:else}<p>
-            {context?.error ?? (context ? "No context data" : "Loading…")}
+            {context?.error ?? (context ? t("no_context") : t("loading"))}
           </p>{/if}
         {#if context?.goal}
           <p>{context.goal.line}</p>
@@ -401,12 +403,12 @@
       </section>
       <section id="openclaw-status-section-limits">
         <div class="line">
-          <b>Rate limits</b><small>
+          <b>{t("limits")}</b><small>
             {limits?.entry?.plan ?? limits?.entry?.name ?? ""}
           </small>
         </div>
         {#if limits && !limits.error && (!limits.provider || limits.provider === "?")}
-          <small>This session has no provider yet.</small>
+          <small>{t("provider")}</small>
         {:else}
           {#each limits?.windows ?? [] as win}
             <div class="limit">
@@ -417,17 +419,17 @@
                   ? new Date(win.resetAtMs).toLocaleString()
                   : undefined}
               >
-                {win.resetIn ? "Resets in " + win.resetIn : ""}
+                {win.resetIn ? t("reset") + win.resetIn : ""}
               </small>
             </div>
           {:else}<small>
               {limits?.error ??
                 limits?.entry?.summary ??
                 (limits?.sessionActive
-                  ? "Response in progress"
+                  ? t("response")
                   : limits
-                    ? "No rate-limit data"
-                    : "Loading…")}
+                    ? t("no_limits")
+                    : t("loading"))}
             </small>{/each}
           {#each limits?.entry?.billing ?? [] as item}<p>
               {item.label} · {item.value}
@@ -445,26 +447,26 @@
           >
             <b>{groups[key]}</b><small>
               {source?.available === false
-                ? "Unavailable"
+                ? t("unavailable")
                 : source?.error
-                  ? "Error"
+                  ? t("error")
                   : source
                     ? source.total && source.total > rows.length
                       ? rows.length + " of " + source.total
                       : (source.total ?? rows.length)
-                    : "Loading…"}
+                    : t("loading")}
             </small><span>{shown ? "−" : "+"}</span>
           </button>
           {#if shown}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
-                <button onclick={loadRows}>Retry</button>{:else}<small>
-                  Loading…
+                <button onclick={loadRows}>{t("retry")}</button>{:else}<small>
+                  {t("loading")}
                 </small>{/if}{/if}
             {#each source?.errors ?? [] as error}<p role="alert">
                 {error}
               </p>{/each}
             {#if source?.tasksAvailable === false}<small>
-                Background tasks unavailable
+                {t("tasks_error")}
               </small>{/if}
             {#if source?.error}<p role="alert">{source.error}</p>{/if}
             {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
@@ -509,7 +511,7 @@
               {:else}<div class="claw-row">{@render summary()}</div>{/if}
             {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
                   {!source
-                    ? "Loading…"
+                    ? t("loading")
                     : key === "agents" && source.recent
                       ? "No Claude Code Agent calls in this chat's last " +
                         source.recent +
@@ -521,7 +523,7 @@
       {/each}
       <section id="openclaw-status-section-thinking">
         <label class="line">
-          Thinking level<select
+          {t("thinking")}<select
             id="openclaw-thinking-default"
             aria-describedby="claw-thinking-note"
             disabled={saving || !thinking?.levels}
@@ -530,7 +532,7 @@
           >
             {#each thinking?.levels ?? [] as level}
               <option value={level}>
-                {level === thinking?.unset ? "Model default (inherit)" : level}
+                {level === thinking?.unset ? t("default") : level}
               </option>
             {/each}
             {#if retained && !thinking?.levels?.includes(retained)}
@@ -544,7 +546,7 @@
         </label>
         <small id="claw-thinking-note" role="status">
           {#if thinking?.error}{thinking.error}
-          {:else if saving}Saving...
+          {:else if saving}{t("saving")}
           {:else if saved && (savedFor === thinking || (s.savedLevel === thinking?.current && s.savedLevel !== undefined))}{saved}
           {:else if thinking}Your default for chats that set no level in
             Advanced Params (Reasoning Effort). Model default sends no level, so
@@ -563,34 +565,34 @@
   </div>
   <footer>
     <small>
-      {s.fetched ? "Updated " + ago(s.fetched) + " ago" : "Loading…"}
-      {s.source ? "via " + s.source : ""}
+      {s.fetched ? t("updated") + ago(s.fetched) + t("ago") : t("loading")}
+      {s.source ? t("via") + s.source : ""}
     </small>
     {#if s.identity.controlUiUrl}<a
         href={s.identity.controlUiUrl}
         target="_blank"
         rel="noreferrer"
       >
-        Open in OpenClaw ↗
+        {t("open")}
       </a>{/if}
     <button
       disabled={s.loading}
-      aria-label="Refresh"
+      aria-label={t("refresh")}
       onclick={() => void request("status")}
     >
       ↻
     </button>
   </footer>
   {#if task}
-    <Layer mobile={phone.current} nested close={back} title="Agent details">
+    <Layer mobile={phone.current} nested close={back} title={t("details")}>
       <header>
-        <button onclick={back}>Back</button><strong>{task?.title}</strong>
+        <button onclick={back}>{t("back")}</button><strong>{task?.title ?? t("details")}</strong>
       </header>
       <div class="claw-body">
         <small>{task?.status ?? task?.state} {task?.model ?? ""}</small>
         {#if parent}
           <p>
-            From
+            {t("from")}
             {#if parent.chatId}
               <a
                 data-openclaw-parent="1"
@@ -619,13 +621,13 @@
             target="_blank"
             rel="noreferrer"
           >
-            Open in OpenClaw ↗
+            {t("open")}
           </a>{/if}
         <section id="openclaw-drawer-task">
-          <b>Task</b>
+          <b>{t("task")}</b>
           {#if initialFailure && !s.detail}
-            <p role="alert">Could not load task details.</p>
-            <button onclick={() => void read()}>Retry</button>
+            <p role="alert">{t("task_error")}</p>
+            <button onclick={() => void read()}>{t("retry")}</button>
           {/if}
           {#if task?.task || !initialFailure || s.detail}
             <div
@@ -634,12 +636,12 @@
               bind:clientHeight={visibleHeight}
             >
               <div bind:offsetHeight={contentHeight}>
-                {@render prose(task?.task ?? "Loading…")}
+                {@render prose(task?.task ?? t("loading"))}
               </div>
             </div>
             {#if more || contentHeight > visibleHeight}
               <button data-openclaw-more="task" onclick={() => (more = !more)}>
-                {more ? "Show less" : "Show more"}
+                {more ? t("less") : t("more")}
               </button>
             {/if}
           {/if}
@@ -651,19 +653,20 @@
             {@render prose(task?.result ?? "")}
           </p>{/if}
         {#if s.detail?.earlier}<button onclick={() => read(true)}>
-            Show earlier steps
+            {t("earlier")}
           </button>{/if}
         {#each s.detail?.items ?? [] as item}
           {#if item.kind === "tool"}<details>
               <summary>{item.name}</summary>
               <pre dir="auto">{item.args}</pre>
-              {#if item.result == null}<small>No result.</small>
+              {#if item.result == null}<small>{t("result")}</small>
               {:else}<pre dir="auto">{item.result}</pre>{/if}
             </details>
+          {:else if item.kind === "user"}<blockquote dir="auto"><b>{t("user")}</b> {@render prose(item.text ?? "")}</blockquote>
           {:else}<p dir="auto">{@render prose(item.text ?? "")}</p>{/if}
         {/each}
         {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
-          <small>No messages.</small>
+          <small>{t("messages")}</small>
         {/if}
         {#if s.detail?.noteText}<small>{s.detail.noteText}</small>{/if}
       </div>
