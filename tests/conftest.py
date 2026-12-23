@@ -35,3 +35,10 @@ def _fresh_ui_languages():
         languages = getattr(sys.modules.get(name), "_UI_LANG_BY_USER", None)
         if languages is not None:
             languages.clear()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _close_status_browser():
+    yield
+    if "_status_browser" in sys.modules:
+        sys.modules["_status_browser"].shutdown()

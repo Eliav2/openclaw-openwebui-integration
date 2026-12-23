@@ -14,62 +14,54 @@ import json
 import unittest
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import run_page
-from test_status_action_unit import _FAKE_DOM_JS, _render_modal_open_js
+from _status_browser import render
+from test_status_action_unit import _render_modal_open_js
 
 import openclaw_status_action as action
 
 NOW = 1_000_000
 ROUNDS = 6
 ASK_MAX = 30                      # the dialog's ask cap per 10 s (action.py ASK_MAX)
-IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x", "dialogId": "d1"}
+IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x", "dialogId": "d1", "subagentPollMs": 12345}
 
-_ROOM_JS = r"""
-const vm = require('vm');
-const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-let asksThisRound = 0;
-let parked = [];
-let hot = [];
-const perPage = {};
-const pages = input.pages.map((spec) => {
-  const sb = { require: () => ({ readFileSync: () => JSON.stringify({ now: input.now }) }), console };
-  sb.global = sb;
-  vm.createContext(sb);
-  vm.runInContext(input.fakeDom, sb);
-  sb.localStorage = { getItem: () => 'tok' };
-  if (spec.pageId) sb.__openclawPageId = spec.pageId;
-  perPage[spec.name] = 0;
-  sb.fetch = (url, opts) => {
-    const body = JSON.parse(opts.body);
-    if (body.mode === 'scheduled-rows') {
-      asksThisRound++;
-      perPage[spec.name]++;
-      if (input.hot) hot.push(body.dialogId);
-      else {
-        // One follow per dialog (the Action's rule), when the server has it.
-        if (input.oneFollow) parked = parked.filter((p) => p !== body.dialogId);
-        parked.push(body.dialogId);
-      }
-    }
-    return Promise.resolve({});
-  };
-  return (js) => { try { vm.runInContext('run(' + JSON.stringify(js) + ')', sb); } catch (e) { /* a page without it */ } };
-});
-const broadcast = (code) => pages.forEach((p) => p(code));   // the user's room
-broadcast(input.open);                                        // the Action's open
-broadcast(input.fill);                                        // its first Scheduled fill
-const perRound = [];
-for (let r = 0; r < input.rounds; r++) {
-  asksThisRound = 0;
-  if (input.hot) {
-    for (let guard = 0; hot.length && guard < 5000; guard++) { hot.shift(); broadcast(input.fill); }
-  } else {
-    const due = parked; parked = [];
-    due.forEach(() => broadcast(input.fill));              // a cron event: one fill per parked ask
+_ROOM_JS = """
+const perPage={},perRound=[];
+let asks=0,parked=[];
+const pages=input.pages.map(spec=>{
+ const frame=document.createElement('iframe');
+ document.body.append(frame);
+ const w=frame.contentWindow;
+ w.__openclawPageId=spec.pageId;
+ w.Date.now=()=>input.now;
+ perPage[spec.name]=0;
+ w.fetch=async(_,init)=>{
+  const body=JSON.parse(init.body);
+  if(body.mode==='scheduled-rows'){
+   asks++;perPage[spec.name]++;
+   if(input.oneFollow)parked=parked.filter(id=>id!==body.dialogId);
+   parked.push(body.dialogId);
   }
-  perRound.push(asksThisRound);
+  return Response.json({});
+ };
+ return code=>w.Function(code)();
+});
+async function broadcast(code){
+ for(const page of pages)page(code);
+ await Promise.resolve();await Promise.resolve();
 }
-console.log(JSON.stringify({ perRound, perPage }));
+await broadcast(input.opening);
+await broadcast(input.fill);
+for(let i=0;i<input.rounds;i++){
+ asks=0;
+ if(input.hot){
+  for(let guard=0;parked.length && guard<5000;guard++){parked.shift();await broadcast(input.fill)}
+ } else {
+  const due=parked;parked=[];
+  for(const id of due)await broadcast(input.fill);
+ }
+ perRound.push(asks);
+}
+return {perRound,perPage};
 """
 
 
@@ -79,11 +71,10 @@ def _room(*, page_ids, one_follow=False, hot=False, rounds=ROUNDS):
         "rows": [], "total": 0, "revision": "r1", "source": "pipe", "fetchedAt": NOW, "error": None})
     guard = getattr(action, "_for_dialog", lambda code, _dialog_id: code)
     identity = {**IDENTITY, **({"pageId": page_ids[0]} if page_ids[0] else {})}
-    return run_page(_ROOM_JS, {
-        "fakeDom": _FAKE_DOM_JS,
+    return render(_ROOM_JS, {
         "now": NOW, "rounds": rounds, "hot": hot, "oneFollow": one_follow,
         "pages": [{"name": "A", "pageId": page_ids[0]}, {"name": "B", "pageId": page_ids[1]}],
-        "open": _render_modal_open_js(identity),
+        "opening": _render_modal_open_js(identity),
         "fill": guard(fill, IDENTITY["dialogId"]),
     })
 
@@ -111,32 +102,26 @@ class StatusStormTests(unittest.TestCase):
 
     def test_the_ask_cap_counts_per_dialog_and_never_blocks_the_close(self):
         page = r"""
-        global.localStorage = { getItem: () => 'tok' };
-        const sent = [];
-        global.fetch = (url, opts) => { sent.push(JSON.parse(opts.body).mode); return Promise.resolve({}); };
-        run(input.open);
-        const S = window.__openclawStatus;
-        const results = [];
-        for (let i = 0; i < 40; i++) S.askAction({ mode: 'x' }).then(() => results.push('ok'), () => results.push('halted'));
-        S.askAction({ mode: 'status-closed' });
-        Promise.resolve().then(() => Promise.resolve()).then(() => console.log(JSON.stringify({
-          sent: sent.filter((m) => m === 'x').length, closed: sent.filter((m) => m === 'status-closed').length,
-          halted: results.filter((r) => r === 'halted').length })));
+const s=window.__openclawStatus.session;
+const results=await Promise.allSettled(Array.from({length:40},()=>s.ask('x')));
+await s.ask('status-closed');
+return {sent:fetches.filter(r=>r.body.mode==='x').length,
+ closed:fetches.filter(r=>r.body.mode==='status-closed').length,
+ halted:results.filter(r=>r.status==='rejected').length};
         """
-        seen = run_page(_FAKE_DOM_JS + page, {"now": NOW, "open": _render_modal_open_js(IDENTITY)})
+        seen = render(page, {"now": NOW, "open": _render_modal_open_js(IDENTITY)})
         self.assertEqual(seen, {"sent": ASK_MAX, "closed": 1, "halted": 40 - ASK_MAX})
 
     def test_a_dialog_opens_only_on_the_page_that_asked(self):
         page = r"""
-        const asked = window.__openclawPageId;
-        run(input.open);
-        console.log(JSON.stringify({ asked, open: !!document.getElementById('openclaw-status-modal-root') }));
+await run(input.opening);
+return {open:!!document.querySelector('[data-testid=openclaw-status-modal-root]')};
         """
         for page_id, want in (("pa", True), ("pb", False)):
             with self.subTest(page=page_id):
-                js = f"global.__openclawPageId = {json.dumps(page_id)};\n"
-                seen = run_page(_FAKE_DOM_JS + js + page, {
-                    "now": NOW, "open": _render_modal_open_js({**IDENTITY, "pageId": "pa"})})
+                js = f"window.__openclawPageId = {json.dumps(page_id)};\n"
+                seen = render(js + page, {
+                    "now": NOW, "opening": _render_modal_open_js({**IDENTITY, "pageId": "pa"})})
                 self.assertIs(seen["open"], want)
 
     def test_every_status_request_is_logged_with_its_mode(self):
@@ -167,55 +152,43 @@ class StatusStormTests(unittest.TestCase):
 
     def test_rejected_open_closes_only_its_own_server_dialog(self):
         page = r"""
-        const sent = [];
-        global.fetch = (_, opts) => {
-          const b = JSON.parse(opts.body);
-          sent.push([b.mode, b.dialogId]);
-          return Promise.resolve({});
-        };
-        window.__openclawPageId = 'here';
-        run(input.dismissed);
-        run(input.current);
-        run(input.replaced);
-        run(input.duplicate);
-        run(input.other);
-        console.log(JSON.stringify([sent, window.__openclawStatus.identity.dialogId]));
+window.__openclawPageId='here';
+await run(input.current.replace("ClawPreview.open(id);","window.savedUI=ClawPreview;ClawPreview.open(id);"));
+const active=window.__openclawStatus;
+window.__clawPreviewBuild={protocol:1,digest:input.digest,ready:Promise.resolve(window.savedUI)};
+for (const js of [input.dismissed,input.replaced,input.duplicate,input.other]) await run(js);
+return [fetches.map(r=>[r.body.mode,r.body.dialogId]),window.__openclawStatus.identity.dialogId];
         """
         def modal(dialog, opening=None, owner="here"):
             return _render_modal_open_js({**IDENTITY, "dialogId": dialog, "openId": opening, "pageId": owner})
 
-        seen = run_page(_FAKE_DOM_JS + page, {
-            "now": NOW, "dismissed": modal("first", "one"), "current": modal("latest"),
+        seen = render(page, {
+            "now": NOW, "digest": __import__("hashlib").sha256(action._STATUS_BUNDLE.encode()).hexdigest(), "dismissed": modal("first", "one"), "current": modal("latest"),
             "replaced": modal("second", "two"), "duplicate": modal("latest", "three"),
             "other": modal("foreign", "four", "elsewhere")})
         self.assertEqual(seen, [[["status-closed", "first"], ["status-closed", "second"]], "latest"])
 
     def test_closing_status_tears_down_its_running_drawer_first(self):
         page = r"""
-        global.fetch = () => Promise.resolve({});
-        run(input.open);
-        const s = window.__openclawStatus;
-        s.openDrawer({kind:'child', childSessionKey:'child', status:'running', title:'Work', server:true});
-        const drawer = document.getElementById('openclaw-drawer-root');
-        const close = drawer.__close;
-        let before = false;
-        drawer.__close = () => { before = window.__openclawStatus === s; close(); };
-        s.closeDialog();
-        console.log(JSON.stringify([before, drawer.isConnected, drawer.__poll, !!window.__openclawStatus]));
+const s=window.__openclawStatus;
+s.session.show({kind:'child',childSessionKey:'child',status:'running',title:'Work'});
+await new Promise(resolve=>later(resolve,30));
+const drawer=document.querySelector('[data-testid=openclaw-drawer-root]');
+const before=drawer.isConnected && pending.size===1;
+s.closeDialog();
+await new Promise(resolve=>later(resolve,30));
+return [before,drawer.isConnected,pending.size,!!window.__openclawStatus];
         """
-        seen = run_page(_FAKE_DOM_JS + page, {"now": NOW, "open": _render_modal_open_js(IDENTITY)})
-        self.assertEqual(seen, [True, False, None, False])
+        seen = render(page, {"now": NOW, "open": _render_modal_open_js(IDENTITY)})
+        self.assertEqual(seen, [True, False, 0, False])
 
     def test_a_dialog_that_replaces_another_tells_the_action_the_old_one_closed(self):
         page = r"""
-        global.localStorage = { getItem: () => 'tok' };
-        const sent = [];
-        global.fetch = (url, opts) => { const b = JSON.parse(opts.body); sent.push([b.mode, b.dialogId]); return Promise.resolve({}); };
-        run(input.first);
-        run(input.second);
-        console.log(JSON.stringify({ sent, open: document.body.walk().filter((e) => e.id === 'openclaw-status-modal-root').length }));
+await run(input.first);await run(input.second);
+await new Promise(resolve=>later(resolve,50));
+return {sent:fetches.map(r=>[r.body.mode,r.body.dialogId]),open:document.querySelectorAll('[data-testid=openclaw-status-modal-root]').length};
         """
-        seen = run_page(_FAKE_DOM_JS + page, {
+        seen = render(page, {
             "now": NOW, "first": _render_modal_open_js({**IDENTITY, "dialogId": "d-old"}),
             "second": _render_modal_open_js({**IDENTITY, "dialogId": "d-new"})})
         self.assertEqual(seen, {"sent": [["status-closed", "d-old"]], "open": 1})

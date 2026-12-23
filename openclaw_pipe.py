@@ -203,16 +203,39 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "status_state_running": {"en": "Running", "he": "פועל"},
+    "status_state_queued": {"en": "Queued", "he": "בתור"},
+    "status_state_completed": {"en": "Done", "he": "הושלם"},
+    "status_state_failed": {"en": "Failed", "he": "נכשל"},
+    "status_state_scheduled": {"en": "Scheduled", "he": "מתוזמן"},
+    "status_state_stopped": {"en": "Stopped", "he": "נעצר"},
+    "status_automation": {"en": "Automation", "he": "אוטומציה"},
+    "status_command": {"en": "Command", "he": "פקודה"},
     "status_background": {"en": "Background", "he": "ברקע"},
+    "status_stale": {"en": "This section is out of date: open the dialog again to update it.", "he": "הנתונים אינם עדכניים. יש לפתוח את החלון מחדש."},
+    "status_schedule_unavailable": {"en": "Scheduled automations are unavailable on this Gateway.", "he": "משימות מתוזמנות לא זמינות בשער הזה."},
+    "status_next": {"en": "Next ", "he": "הפעלה הבאה: "},
+    "status_by": {"en": "by ", "he": "על ידי "},
+    "status_now": {"en": "now", "he": "עכשיו"},
+    "status_in": {"en": "in ", "he": "בעוד "},
+    "status_last_failed": {"en": "Last run failed", "he": "ההרצה האחרונה נכשלה"},
+    "status_failure_count": {"en": "Failed {n} times in a row", "he": "נכשל {n} פעמים ברצף"},
     "status_scheduled": {"en": "Scheduled", "he": "משימות מתוזמנות"},
     "status_subagents": {"en": "Subagents", "he": "עוזרים"},
+    "status_state_done": {"en": "Done", "he": "הושלם"},
+    "status_state_returned": {"en": "Returned", "he": "החזיר תשובה"},
+    "status_state_launched": {"en": "Background", "he": "ברקע"},
+    "status_agents_recent": {"en": "Claude Code Agent calls in this chat's last {n} messages, as their tool cards show them.", "he": "קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות, לפי כרטיסי הכלים."},
+    "status_agents_none_recent": {"en": "No Claude Code Agent calls in this chat's last {n} messages.", "he": "לא נמצאו קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות."},
+    "status_agents_note": {"en": "Claude Code Agent calls in this chat, as their tool cards show them.", "he": "קריאות לעוזרי Claude Code בשיחה זו, לפי כרטיסי הכלים."},
     "status_agents": {"en": "In-process agents", "he": "עוזרים פנימיים"},
     "status_bg_empty": {"en": "Nothing in the background for this chat.", "he": "אין משימות ברקע בשיחה הזו."},
     "status_scheduled_empty": {"en": "Nothing scheduled for this chat.", "he": "אין משימות מתוזמנות בשיחה הזו."},
     "status_children_empty": {"en": "No sub-agents in this chat.", "he": "אין עוזרים בשיחה הזו."},
     "status_agents_empty": {"en": "No Claude Code Agent calls in this chat.", "he": "אין פעולות של עוזרי Claude Code בשיחה הזו."},
     "status_waiting": {"en": "Still waiting for subagents.", "he": "עדיין מחכה לעוזרים."},
-    "status_children_error": {"en": "Could not load subagents.", "he": "לא הצלחתי לטעון את העוזרים."},
+    "status_fetch_failed": {"en": "Failed to fetch", "he": "הבקשה נכשלה"},
+    "status_children_error": {"en": "Could not load the sub-agents.", "he": "לא הצלחתי לטעון את העוזרים."},
     "status_compact": {"en": "Compact", "he": "צמצום ההקשר"},
     "status_compacting": {"en": "Compacting…", "he": "מצמצם…"},
     "status_close": {"en": "Close", "he": "סגירה"},
@@ -223,12 +246,13 @@ UI_TEXT = {
     "status_loading": {"en": "Loading…", "he": "טוען…"},
     "status_limits": {"en": "Rate limits", "he": "מגבלות שימוש"},
     "status_provider": {"en": "This session has no provider yet.", "he": "עדיין אין ספק לשיחה הזו."},
-    "status_reset": {"en": "Resets in ", "he": "איפוס בעוד "},
-    "status_response": {"en": "Response in progress", "he": "כותב תשובה"},
-    "status_no_limits": {"en": "No rate-limit data", "he": "אין נתוני מגבלות שימוש"},
+    "status_used": {"en": "used", "he": "בשימוש"},
+    "status_reset": {"en": "resets in ", "he": "איפוס בעוד "},
+    "status_response": {"en": "No rate-limit data available right now (a response is in progress).", "he": "אין כרגע נתוני מגבלות שימוש (תשובה נכתבת)."},
+    "status_no_limits": {"en": "No rate-limit data available right now.", "he": "אין כרגע נתוני מגבלות שימוש."},
     "status_unavailable": {"en": "Unavailable", "he": "לא זמין"},
     "status_error": {"en": "Error", "he": "שגיאה"},
-    "status_tasks_error": {"en": "Background tasks unavailable", "he": "משימות הרקע לא זמינות"},
+    "status_tasks_error": {"en": "Background commands and media jobs are not available on this Gateway.", "he": "משימות הרקע לא זמינות"},
     "status_thinking": {"en": "Thinking level", "he": "רמת חשיבה"},
     "status_default": {"en": "Model default (inherit)", "he": "ברירת המחדל של המודל"},
     "status_saving": {"en": "Saving...", "he": "שומר…"},
@@ -236,16 +260,20 @@ UI_TEXT = {
     "status_refresh": {"en": "Refresh", "he": "רענון"},
     "status_details": {"en": "Agent details", "he": "פרטי העוזר"},
     "status_back": {"en": "Back", "he": "חזרה"},
-    "status_from": {"en": "From", "he": "מתוך"},
+    "status_from": {"en": "from", "he": "מתוך"},
     "status_task": {"en": "Task", "he": "משימה"},
     "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
     "status_less": {"en": "Show less", "he": "הצג פחות"},
     "status_more": {"en": "Show more", "he": "הצג עוד"},
+    "status_cli_running": {"en": "Working… tool calls appear when this run ends", "he": "עובד… הפעלות הכלים יופיעו בסיום הריצה"},
+    "status_cli_stopped": {"en": "Stopped: its tool calls were not saved. A claude-cli run saves them when it ends.", "he": "נעצר: הפעלות הכלים לא נשמרו. הן נשמרות רק בסיום הריצה."},
+    "status_working_step": {"en": "Working… (step {n})", "he": "עובד… (שלב {n})"},
+    "status_excluded": {"en": "{n} earlier steps not shown", "he": "{n} שלבים קודמים לא מוצגים"},
     "status_earlier": {"en": "Show earlier steps", "he": "הצג שלבים קודמים"},
     "status_result": {"en": "No result.", "he": "אין תוצאה."},
     "status_messages": {"en": "No messages.", "he": "אין הודעות."},
     "status_tokens": {"en": "tokens", "he": "טוקנים"},
-    "status_updated": {"en": "Updated ", "he": "עודכן לפני "},
+    "status_updated": {"en": "Updated ", "he": "עודכן בשעה "},
     "status_ago": {"en": " ago", "he": " "},
     "status_via": {"en": "via ", "he": "דרך "},
     "status_user": {"en": "You", "he": "אתם"},
@@ -3121,7 +3149,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-77312343d58fde42f53ce9a2345cd6d9d68b399bed5861efe1e578afba0d7994';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-504d6e97118b9c8371c12e4474863a0c820f6d0485f33ea7bab872ae7e4922fe';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3405,7 +3433,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "77312343d58fde42f53ce9a2345cd6d9d68b399bed5861efe1e578afba0d7994";
+const digest = "504d6e97118b9c8371c12e4474863a0c820f6d0485f33ea7bab872ae7e4922fe";
 // Reload discarded the mounted layers, not their same-document entries.
 // Never traverse an entry copied to a different chat by the host router.
 if (!window.__clawCheckedReload) {

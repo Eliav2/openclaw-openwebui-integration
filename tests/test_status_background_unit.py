@@ -11,8 +11,9 @@ import unittest
 from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import action_gateway, RecordingEmitter, run_page
-from test_status_action_unit import _FAKE_DOM_JS, _emitted_codes, _open_dialog, _render_modal_open_js
+from _test_helpers import action_gateway, RecordingEmitter
+from _status_browser import render
+from test_status_action_unit import _emitted_codes, _open_dialog, _render_modal_open_js
 
 import openclaw_status_action as action
 from openclaw_status_action import Action
@@ -259,14 +260,15 @@ def _fills(emitted):
     """{section: data of its last fill}, in first-fill order."""
     out = {}
     for code in _emitted_codes(emitted):
-        marker = "if (S && S.sectionError) S.sectionError("
+        marker = 'session?.fill("'
         if marker in code:
-            name, message = json.loads("[" + code.split(marker, 1)[1].split(");\n", 1)[0] + "]")
+            name, rest = code.split(marker, 1)[1].split('",{error:', 1)
+            message = json.JSONDecoder().raw_decode(rest)[0]
             out[name] = {"error": message}
             continue
         for name in ("context", "limits", "background", "scheduled", "subagents", "agents"):
-            if f"getElementById('openclaw-status-section-{name}')" in code and "const DATA = " in code:
-                out[name] = json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0])
+            if f"session?.fill('{name}'," in code:
+                out[name] = json.JSONDecoder().raw_decode(code.split(f"session?.fill('{name}',", 1)[1])[0]
     return out
 
 
@@ -403,7 +405,7 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({c["sessionKey"] for c in calls if isinstance(c, dict)},
                                  {f"agent:main:openwebui-{user}-{CHAT}"})
                 self.assertNotIn("gw-", json.dumps(_emitted_codes(emitted)))
-                seen = run_page(_BG_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY),
+                seen = render(_BG_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY),
                                               "fills": [action._render_scheduled_fill_js(sched)],
                                               "read": ["scheduled", "other-automations"], "steps": []})
                 self.assertIn("mine", seen["scheduled"]["texts"])
@@ -456,8 +458,8 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
             opening = asyncio.ensure_future(Action().action(
                 {"chat_id": CHAT}, __user__={"id": USER}, __event_emitter__=RecordingEmitter(emitted)))
             await asyncio.wait_for(followed.wait(), 5)
-            code = next(c for c in _emitted_codes(emitted) if "const IDENTITY = " in c)
-            dialog_id = json.loads(code.split("const IDENTITY = ", 1)[1].split(";\n", 1)[0])["dialogId"]
+            code = next(c for c in _emitted_codes(emitted) if "const id=" in c)
+            dialog_id = json.JSONDecoder().raw_decode(code.split("const id=", 1)[1])[0]["dialogId"]
             # Someone else's close is ignored.
             await Action().action({"chat_id": CHAT, "mode": "status-closed", "dialogId": dialog_id},
                                   __user__={"id": INTRUDER}, __event_emitter__=RecordingEmitter([]))
@@ -470,42 +472,29 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), seen)
 
 
-_BG_PAGE_JS = _FAKE_DOM_JS + r"""
-const fetches = [];
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = (url, opts) => { fetches.push(JSON.parse(opts.body)); return Promise.resolve({}); };
-// Timeouts the steps fire by hand ({"wait": true} fires every pending one).
-const timeouts = new Map();
-global.setTimeout = (fn) => { const id = nextTimer++; timeouts.set(id, fn); return id; };
-global.clearTimeout = (id) => { timeouts.delete(id); };
-run(input.open);
-input.fills.forEach(run);
-const section = (n) => document.getElementById('openclaw-status-section-' + n);
-const texts = (n) => section(n) ? section(n).walk().filter((e) => e.children.length === 0 && e.text).map((e) => e.text) : null;
-// A fold by name.
-const fold = (n) => document.body.walk().find((e) => e.dataset.openclawFold === n);
-const out = {};
-for (const step of input.steps || []) {
-  if (step.tap) fold(step.tap).children[0].onclick();
-  if (step.refill) run(input.fills[step.refill]);
-  if (step.tapRow != null) section('background').walk().filter((e) => e.dataset.openclawBgRow)[step.tapRow].onclick();
-  if (step.close) document.getElementById('openclaw-status-modal-root').walk()
-    .find((e) => e.tagName === 'BUTTON' && e.textContent === '×').onclick();
-  if (step.wait) {
-    const due = [...timeouts.values()];
-    timeouts.clear();
-    due.forEach((fn) => fn());
-  }
+_BG_PAGE_JS = """
+const fold=n=>section(n)?.querySelector("button.fold");
+for (const step of input.steps||[]){
+ if(step.tap)fold(step.tap).click();
+ if(step.refill)await run(input.fills[step.refill]);
+ if(step.tapRow!=null)section("background").querySelectorAll("summary")[step.tapRow].click();
+ if(step.close)document.querySelector("button.close").click();
+ if(step.wait){const due=[...pending.values()];pending.clear();for(const fn of due)fn()}
+ await new Promise(resolve=>later(resolve,0));
 }
-out.timeouts = timeouts.size;
-for (const n of input.read) out[n] = { open: fold(n) ? fold(n).dataset.open : null, texts: texts(n) };
-if (section('background')) out.hovers = section('background').walk().filter((e) => e.dataset.openclawBgRow)
-  .map((e) => [e.tagName, e.title || null]);
-out.fetches = fetches;
-console.log(JSON.stringify(out));
+const out={timeouts:pending.size,fetches:fetches.map(r=>r.body)};
+for(const n of input.read){
+ const button=fold(n);
+ const open=button?.getAttribute("aria-expanded")??null;
+ if(button && n!=="subagents")await unfold(n);
+ const values=button?[...section(n).querySelectorAll("b,small,pre,[role=alert]")].filter(e=>e.getClientRects().length).map(text):[];
+ out[n]={open,texts:values};
+}
+out.hovers=[...document.querySelectorAll("#openclaw-status-section-background .claw-row")].map(e=>[e.tagName,e.title||null]);
+return out;
 """
 
-IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x", "dialogId": "d1"}
+IDENTITY = {"chatId":"c","messageId":"m","sessionId":"s","owuiModel":"x","dialogId":"d1","backgroundPollMs":12345}
 
 
 def _bg(rows, **kw):
@@ -518,8 +507,8 @@ def _bg(rows, **kw):
 class BackgroundPageTests(unittest.TestCase):
 
     def page(self, fills, read, steps=()):
-        return run_page(_BG_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": fills,
-                                      "read": read, "steps": list(steps)})
+        return render(_BG_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": fills,
+                                      "read": read, "steps": list(steps), "hold": True})
 
     CMD = {"id": "t1", "kind": "Command", "title": "sleep 25; echo done", "status": "running",
            "startedAt": NOW - 65_000, "endedAt": None, "preview": "Command running"}
@@ -530,17 +519,17 @@ class BackgroundPageTests(unittest.TestCase):
     def test_open_while_something_runs_with_the_count_in_its_title(self):
         seen = self.page([_bg([self.CMD, self.JOB])], ["background"])["background"]
         self.assertEqual(seen["open"], "true")
-        self.assertEqual(seen["texts"][:5], ["Background (2)", "sleep 25; echo done", "Running", "1m",
+        self.assertEqual(seen["texts"][:6], ["Background", "2", "sleep 25; echo done", "Running", "1m",
                                              "Command · Command running"])
-        self.assertEqual(seen["texts"][5:8], ["nightly", "Failed", "Automation · failed 3 times in a row: model 529"])
+        self.assertEqual(seen["texts"][6:9], ["nightly", "Failed", "Automation · failed 3 times in a row: model 529"])
 
     def test_a_tap_on_a_command_shows_the_whole_command(self):
         """ELI-232: the title says what it is for; a tap shows the command."""
         cmd = {**self.CMD, "title": "ci_wake for PR 163", "preview": "python3 ci_wake.py 163",
                "command": TITLED_COMMAND}
         shown = self.page([_bg([cmd, self.JOB])], ["background"], [{"tapRow": 0}])
-        self.assertEqual(shown["hovers"], [["BUTTON", TITLED_COMMAND], ["DIV", None]])
-        self.assertEqual(shown["background"]["texts"][1:6],
+        self.assertEqual(shown["hovers"], [["SUMMARY", TITLED_COMMAND], ["DIV", None]])
+        self.assertEqual(shown["background"]["texts"][2:7],
                          ["ci_wake for PR 163", "Running", "1m", "Command · python3 ci_wake.py 163", TITLED_COMMAND])
         hidden = self.page([_bg([cmd])], ["background"], [{"tapRow": 0}, {"tapRow": 0}])
         self.assertNotIn(TITLED_COMMAND, hidden["background"]["texts"])
@@ -576,7 +565,7 @@ class BackgroundPageTests(unittest.TestCase):
         done = _bg([{**self.CMD, "status": "completed", "endedAt": NOW}], refill=True)
         kept = self.page([_bg([self.CMD]), failed], ["background"], [{"refill": 1}, {"wait": True}])
         self.assertEqual(modes(kept), ["background-rows"])
-        self.assertEqual(kept["background"]["texts"][1:3], ["sleep 25; echo done", "Running"])
+        self.assertEqual(kept["background"]["texts"][2:4], ["sleep 25; echo done", "Running"])
         self.assertNotIn(self.GONE, kept["background"]["texts"])
         ended = self.page([_bg([self.CMD]), failed, done], ["background"],
                           [{"refill": 1}, {"wait": True}, {"refill": 2}, {"wait": True}])
@@ -597,7 +586,7 @@ class BackgroundPageTests(unittest.TestCase):
 
     def test_nothing_and_not_available_are_said(self):
         seen = self.page([_bg([], tasksAvailable=False)], ["background"])["background"]
-        self.assertEqual(seen["texts"], ["Background (0)",
+        self.assertEqual(seen["texts"], ["Background", "0",
                                          "Background commands and media jobs are not available on this Gateway.",
                                          "Nothing in the background for this chat."])
 
@@ -610,7 +599,7 @@ class BackgroundPageTests(unittest.TestCase):
                                                     {"tap": "subagents"}])
         self.assertEqual([f["mode"] for f in seen["fetches"]], ["subagent-rows"])
         self.assertEqual(seen["fetches"][0]["dialogId"], "d1")
-        self.assertEqual(seen["subagents"]["texts"][0], "Subagents (1)")
+        self.assertEqual(seen["subagents"]["texts"][:2], ["Subagents", "1"])
 
     def test_drawn_again_still_waiting_while_open_it_asks_again(self):
         """ELI-268: after a lost tap ask, a folded redraw asks nothing."""
@@ -629,13 +618,13 @@ class BackgroundPageTests(unittest.TestCase):
     def test_one_failing_section_shows_its_error_under_its_title(self):
         seen = self.page([_bg([self.CMD]), action._render_section_error_js("limits", "usage.status broke")],
                          ["background"])
-        self.assertEqual(seen["background"]["texts"][0], "Background (1)")
-        out = run_page(_FAKE_DOM_JS + r"""
-run(input.open); run(input.fill);
-console.log(JSON.stringify(document.getElementById('openclaw-status-section-limits').textContent));
+        self.assertEqual(seen["background"]["texts"][:2], ["Background", "1"])
+        out = render(r"""
+await run(input.fill);
+return text(section("limits"));
 """, {"now": NOW, "open": _render_modal_open_js(IDENTITY),
       "fill": action._render_section_error_js("limits", "usage.status broke")})
-        self.assertEqual(out, "Rate limitsusage.status broke")
+        self.assertEqual(out, "Rate limits usage.status broke")
 
 
 if __name__ == "__main__":

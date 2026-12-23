@@ -17,11 +17,12 @@ export type Task = {
   status?: string;
   state?: string;
   kind?: string;
+  job?: boolean;
   command?: string;
   failedInARow?: number;
   task?: string;
-  startedAt?: number;
-  endedAt?: number;
+  startedAt?: number | string;
+  endedAt?: number | string;
   model?: string;
   error?: string;
   childSessionKey?: string;
@@ -40,6 +41,7 @@ type Source = { error?: string; source?: string; fetchedAt?: number };
 type Group = Source & {
   recent?: number;
   refill?: boolean;
+  retryRead?: boolean;
   errors?: string[];
   tasksAvailable?: boolean;
   tasks?: Task[];
@@ -93,12 +95,15 @@ export type Detail = Source & {
   task: Task;
   parent?: null | { title: string; chatId?: string; childKey?: string };
   items?: {
+    id?: string;
     kind: string;
     name?: string;
     text?: string;
     args?: string;
     result?: string | null;
   }[];
+  note?: string;
+  latest?: string;
   noteText?: string;
   earlier?: { count: number; more: boolean };
 };
@@ -111,6 +116,7 @@ export class Session {
   selected = $state<Task>();
   message = $state("");
   loading = $state(false);
+  fatal = $state(false);
   retry?: () => void;
   busy = $state(false);
   stale = $state("");
@@ -133,7 +139,7 @@ export class Session {
       const next = data as Group;
       const previous = this.sections.background;
       if (next.refill && next.errors?.length && previous?.rows) {
-        this.sections.background = { ...previous, errors: next.errors };
+        this.sections.background = { ...previous, retryRead: true };
         return;
       }
     }
@@ -209,6 +215,7 @@ export class Session {
     this.message = String(error);
   }
   reset(dialogId: string) {
+    this.fatal = false;
     this.identity.dialogId = dialogId;
     this.savedLevel = undefined;
     this.sections = {};

@@ -13,6 +13,7 @@ from unittest import mock
 
 import conftest  # noqa: F401  (imports real pydantic before the stubs can shadow it)
 
+from _status_browser import render
 from _test_helpers import action_gateway, RecordingEmitter, run_page  # noqa: E402
 from _test_stubs import install_stubs  # noqa: E402
 
@@ -51,7 +52,7 @@ class RenderJsTests(unittest.TestCase):
         js = _render_modal_open_js({"chatId": "c1", "messageId": "m1", "sessionId": "s1", "owuiModel": "x.y"})
         self.assertNotIn("__OPENCLAW_IDENTITY__", js)
         self.assertIn('"chatId": "c1"', js)
-        self.assertTrue(js.strip().startswith("(function()"))
+        self.assertTrue(js.strip().startswith("(()=>{const id="))
         self.assertTrue(js.strip().endswith("})();"))
 
     def test_adversarial_strings_stay_inside_the_json_blob(self):
@@ -61,9 +62,7 @@ class RenderJsTests(unittest.TestCase):
             "provider": nasty, "model": "", "context": None, "goal": None,
             "source": "pipe", "fetchedAt": "12:00:00", "error": None,
         })
-        line = next(l for l in js.splitlines() if l.strip().startswith("const DATA ="))
-        raw_json = line.strip()[len("const DATA = "):].rstrip(";")
-        parsed = json.loads(raw_json)
+        parsed = json.JSONDecoder().raw_decode(js.split("session?.fill('context',", 1)[1])[0]
         self.assertEqual(parsed["provider"], nasty)
         self.assertNotIn("</script>", js.replace("<\\/script>", ""))
 
@@ -122,73 +121,49 @@ global.document = {
 const run = (js) => new Function(js)();
 """
 
-_DIALOG_PAGE_JS = _FAKE_DOM_JS + r"""
-const elapsedCells = () => {
-  const section = document.getElementById('openclaw-status-section-subagents');
-  return section ? section.walk().filter((e) => e.tagName === 'SPAN' && e.style.fontSize === '10px')
-    .map((e) => e.textContent) : [];
-};
-const seen = [];
-run(input.open);
-input.fills.forEach(run);
-for (const step of input.steps) {
-  if (step.advance) {
-    for (let s = 0; s < step.advance; s++) { now += 1000; [...timers.values()].forEach((f) => f()); }
-  }
-  if (step.close) document.getElementById('openclaw-status-modal-root').remove();
-  if (step.reopen) { run(input.open); input.fills.forEach(run); }
-  seen.push({ cells: elapsedCells(), timers: timers.size });
+_DIALOG_PAGE_JS = """
+const seen=[];
+for(const step of input.steps){
+ if(step.advance)await tick(step.advance);
+ if(step.close)window.__openclawStatus.closeDialog();
+ if(step.reopen){await run(input.open);for(const js of input.fills)await run(js)}
+ await new Promise(resolve=>later(resolve,0));
+ const cells=Array.from(document.querySelectorAll('#openclaw-status-section-subagents .claw-row .line'),e=>text(e.lastElementChild));
+ seen.push({cells,timers:[...intervals.values()].filter(n=>n===1000).length});
 }
-console.log(JSON.stringify(seen));
+return seen;
 """
 
 
-_DRAWER_CARDS_PAGE_JS = _FAKE_DOM_JS + r"""
-run(input.open);
-run(input.drawer);
-const cards = () => document.getElementById('openclaw-drawer-stream').walk()
-  .filter((e) => 'openclawCard' in e.dataset);
-const nameOf = (card) => card.walk().find((e) => 'openclawCardName' in e.dataset).textContent;
-const seen = [];
-for (const step of input.steps) {
-  if (step.fill) run(step.fill);
-  if (step.toggle) {
-    // What a tap on a card's row does.
-    cards().find((c) => nameOf(c) === step.toggle).walk().find((e) => 'openclawCardButton' in e.dataset).onclick();
-  }
-  seen.push(cards().map((c) => [nameOf(c), c.dataset.open === 'true']));
+_DRAWER_CARDS_PAGE_JS = """
+await run(input.drawer);
+const cards=()=>[...document.querySelectorAll('[data-testid=openclaw-drawer-root] details')];
+const name=c=>text(c.querySelector('summary'));
+const seen=[];
+for(const step of input.steps){
+ if(step.fill)await run('const requestId=null;'+step.fill);
+ await new Promise(resolve=>later(resolve,20));
+ if(step.toggle)cards().find(c=>name(c)===step.toggle).querySelector('summary').click();
+ seen.push(cards().map(c=>[name(c),c.open]));
 }
-console.log(JSON.stringify(seen));
+return seen;
 """
 
 
-_SECTIONS_PAGE_JS = _FAKE_DOM_JS + r"""
-const fetches = [];
-global.localStorage = { getItem: (k) => (k === 'token' ? 'tok-1' : null) };
-global.fetch = (url, opts) => {
-  fetches.push({ url, auth: opts.headers.Authorization, body: JSON.parse(opts.body) });
-  return Promise.resolve({});
+_SECTIONS_PAGE_JS = r"""
+const ctx=section('context'), compact=document.querySelector('button.compact');
+if(input.click) compact.click();
+if(input.poll) await window.__openclawStatus.session.ask('scheduled-rows');
+const names=['context','limits','background','subagents','agents'];
+return {
+  sections:names.map(n=>!!section(n)),
+  titles:names.map(n=>text(section(n)?.querySelector('b'))),
+  context:text(ctx), limits:text(section('limits')), wrap:text(document.querySelector('.claw-body')),
+  bars:Array.from(ctx?.querySelectorAll('i[style]')||[],i=>getComputedStyle(i).backgroundColor),
+  compact:!!compact && !compact.disabled,fetches
 };
-run(input.open);
-input.fills.forEach(run);
-const el = (id) => document.getElementById(id);
-const text = (id) => (el(id) ? el(id).textContent : null);
-const ctx = el('openclaw-status-section-context');
-const compact = ctx ? ctx.walk().find((e) => e.tagName === 'BUTTON' && e.textContent === 'Compact') : null;
-if (input.click && compact) compact.onclick();
-if (input.poll) window.__openclawStatus.askAction({mode:'scheduled-rows'});
-console.log(JSON.stringify({
-  sections: ['context', 'limits', 'background', 'subagents', 'agents'].map((n) => !!el('openclaw-status-section-' + n)),
-  titles: ['context', 'limits', 'background', 'subagents', 'agents'].map((n) => el('openclaw-status-section-' + n))
-    .map((e) => (e ? e.children[0].textContent : null)),
-  context: text('openclaw-status-section-context'),
-  limits: text('openclaw-status-section-limits'),
-  wrap: text('openclaw-status-sections'),
-  bars: ctx ? ctx.walk().filter((e) => e.style.width).map((e) => e.style.backgroundColor) : [],
-  compact: !!compact,
-  fetches,
-}));
 """
+
 
 FULL_IDENTITY = {"chatId": "c1", "messageId": "m1", "sessionId": "s1", "owuiModel": "x.y"}
 
@@ -198,7 +173,7 @@ class DialogSectionTests(unittest.TestCase):
 
     def _page(self, fills, identity=FULL_IDENTITY, click=False, tz="UTC"):
         payload = {"now": 1, "open": _render_modal_open_js(identity), "fills": fills, "click": click}
-        return run_page(_SECTIONS_PAGE_JS, payload, tz=tz)
+        return render(_SECTIONS_PAGE_JS, payload, tz=tz)
 
     @staticmethod
     def _context(pct):
@@ -219,7 +194,7 @@ class DialogSectionTests(unittest.TestCase):
         self.assertEqual(seen["titles"], ["Context", "Rate limits", "Background", "Subagents", "In-process agents"])
 
     def test_the_context_bar_colour_follows_usage(self):
-        for pct, colour in ((95, "#f43f5e"), (70, "#f59e0b"), (10, "#10b981")):
+        for pct, colour in ((95, "rgb(244, 63, 94)"), (70, "rgb(245, 158, 11)"), (10, "rgb(16, 185, 129)")):
             with self.subTest(pct=pct):
                 seen = self._page([self._context(pct)])
                 self.assertEqual(seen["bars"], [colour])
@@ -232,7 +207,7 @@ class DialogSectionTests(unittest.TestCase):
             "goal": None, "notice": "Compaction failed: 400 refused",
             "source": "pipe", "fetchedAt": 1, "error": None})
         seen = self._page([fill])
-        self.assertIn("34k / 1.0m tokens · 3%Compaction failed: 400 refused", seen["context"])
+        self.assertIn("3% 34k / 1.0m tokens Compaction failed: 400 refused", seen["context"])
         self.assertTrue(seen["compact"])
         self.assertNotIn("Compaction failed", self._page([self._context(3)])["context"])
 
@@ -252,7 +227,7 @@ class DialogSectionTests(unittest.TestCase):
                  "billing": [{"label": "Prepaid balance", "value": "$0.00"}]}
         seen = self._page([self._limits_entry(entry)])
         self.assertIn("SuperGrok · Included usage omitted", seen["limits"])
-        self.assertIn("Prepaid balance$0.00", seen["limits"])
+        self.assertIn("Prepaid balance · $0.00", seen["limits"])
         self.assertNotIn("No rate-limit data", seen["limits"])
 
     def test_a_provider_entry_without_a_summary_shows_name_and_plan(self):
@@ -265,7 +240,7 @@ class DialogSectionTests(unittest.TestCase):
                  "billing": [{"label": "Credits", "value": "12 credits"}]}
         window = {"label": "5h", "usedPercent": 50, "resetIn": None, "resetAtMs": None}
         seen = self._page([self._limits_entry(entry, [window])])
-        self.assertIn("5h50% used", seen["limits"])
+        self.assertIn("5h 50% used", seen["limits"])
         self.assertNotIn("Included usage omitted", seen["limits"])
         self.assertNotIn("Credits", seen["limits"])
 
@@ -276,7 +251,7 @@ class DialogSectionTests(unittest.TestCase):
     def test_windows_show_without_the_note(self):
         seen = self._page([self._limits([{"label": "5h", "usedPercent": 50, "resetIn": None,
                                            "resetAtMs": None}])])
-        self.assertIn("5h50% used", seen["limits"])
+        self.assertIn("5h 50% used", seen["limits"])
         self.assertNotIn("No rate-limit data", seen["limits"])
 
     def test_a_reset_shows_relative_and_the_readers_clock(self):
@@ -293,8 +268,7 @@ class DialogSectionTests(unittest.TestCase):
                 self.assertFalse(self._page([self._context(10)], {**FULL_IDENTITY, missing: None})["compact"])
 
     def test_cookie_status_followups_omit_authorization(self):
-        script = _SECTIONS_PAGE_JS.replace("'tok-1'", "null")
-        seen = run_page(script, {"now": 1, "open": _render_modal_open_js(FULL_IDENTITY),
+        seen = render(_SECTIONS_PAGE_JS, {"cookie": True, "now": 1, "open": _render_modal_open_js(FULL_IDENTITY),
                                  "fills": [self._context(10)], "click": True, "poll": True})
         self.assertEqual([r["body"]["mode"] for r in seen["fetches"]], ["compact", "scheduled-rows"])
         for request in seen["fetches"]:
@@ -332,7 +306,7 @@ class DrawerToolCardsStayOpenTests(unittest.TestCase):
         identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
         payload = {"now": 1, "open": _render_modal_open_js(identity),
                    "drawer": _render_drawer_open_js(self.TASK), "steps": steps}
-        return run_page(_DRAWER_CARDS_PAGE_JS, payload)
+        return render(_DRAWER_CARDS_PAGE_JS, payload)
 
     def test_an_opened_card_stays_open_across_a_refill(self):
         a, b, c = self._call("call-a", "read"), self._call("call-b", "exec"), self._call("call-c", "write")
@@ -394,7 +368,7 @@ class ElapsedTickTests(unittest.TestCase):
         identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
         fill = _render_subagents_fill_js({"tasks": tasks, "source": "pipe", "fetchedAt": "12:00:00", "error": None})
         payload = {"now": self.NOW, "open": _render_modal_open_js(identity), "fills": [fill], "steps": steps}
-        return run_page(_DIALOG_PAGE_JS, payload)
+        return render(_DIALOG_PAGE_JS, payload)
 
     def _task(self, tid, status, started, ended=None):
         return {"id": tid, "title": tid, "status": status, "progressSummary": None, "terminalSummary": None,
@@ -417,7 +391,7 @@ class ElapsedTickTests(unittest.TestCase):
     def test_the_ticker_stops_with_the_dialog_and_a_reopen_keeps_one(self):
         tasks = [self._task("running", "running", self.NOW - 1000)]
         seen = self._page([{"reopen": True}, {"reopen": True}, {"close": True}, {"advance": 1}], tasks)
-        self.assertEqual([s["timers"] for s in seen], [1, 1, 1, 0])
+        self.assertEqual([s["timers"] for s in seen], [1, 1, 0, 0])
 
 
 class GetActionConnectionTests(unittest.IsolatedAsyncioTestCase):
@@ -699,9 +673,9 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
             # The open was emitted before the connection was fetched.
             self.assertEqual(len(emitted), 1)
             self.assertEqual(emitted[0]["type"], "execute")
-            self.assertIn("'openclaw-status-section-' + s[0]", emitted[0]["data"]["code"])
-            self.assertIn('["context", "Context"]', emitted[0]["data"]["code"])
-            self.assertIn("animate-pulse", emitted[0]["data"]["code"])
+            self.assertIn("ClawPreview.open(id)", emitted[0]["data"]["code"])
+            self.assertIn("openclaw-status-section-context", emitted[0]["data"]["code"])
+            self.assertIn("claw-skeleton", emitted[0]["data"]["code"])
             return fake_conn, "pipe"
 
         with mock.patch("openclaw_status_action._get_action_connection", new=fake_get_connection):
@@ -715,18 +689,18 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
         # open + 7 fills (the Thinking level among them, ELI-442); the follow's re-read
         # (ELI-127) found the same rows, so it is not sent (ELI-268)
         self.assertEqual(len(codes), 8)
-        thinking_code = next(c for c in codes if "getElementById('openclaw-status-section-thinking')" in c)
+        thinking_code = next(c for c in codes if "session?.fill('thinking'," in c)
         self.assertIn('"current": "default"', thinking_code)
 
-        context_code = next(c for c in codes if "getElementById('openclaw-status-section-context')" in c)
+        context_code = next(c for c in codes if "session?.fill('context'," in c)
         self.assertIn("anthropic", context_code)
         self.assertIn("Pursuing goal", context_code)
 
-        limits_code = next(c for c in codes if "getElementById('openclaw-status-section-limits')" in c)
+        limits_code = next(c for c in codes if "session?.fill('limits'," in c)
         self.assertIn("5h", limits_code)
         self.assertIn("1783790000000", limits_code)
 
-        subagents_code = next(c for c in codes if "getElementById('openclaw-status-section-subagents')" in c)
+        subagents_code = next(c for c in codes if "session?.fill('subagents'," in c)
         # Every child of this chat, ended included; not another chat's.
         self.assertEqual(subagents_code.count('"status": "running"') + subagents_code.count('"status": "queued"'), 2)
         self.assertIn('"status": "completed"', subagents_code)
@@ -761,7 +735,7 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
                 __user__={"id": "user-1"}, __event_emitter__=RecordingEmitter(emitted),
             ), fake_conn)
         return next(c for c in _emitted_codes(emitted)
-                    if "getElementById('openclaw-status-section-context')" in c)
+                    if "session?.fill('context'," in c)
 
     async def test_a_row_with_no_totals_yet_shows_the_last_runs_usage(self):
         """ELI-223: 2026.10.10 writes no totals to a session row after its
@@ -797,11 +771,11 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "error")
         codes = _emitted_codes(emitted)
-        marker = "if (S && S.sectionError) S.sectionError("
+        marker = 'session?.fill("'
         errors = [c for c in codes if marker in c and "gateway unreachable" in c]
-        self.assertEqual(sorted(json.loads(c.split(marker, 1)[1].split(",", 1)[0]) for c in errors),
+        self.assertEqual(sorted(c.split(marker, 1)[1].split('"', 1)[0] for c in errors),
                          ["background", "context", "limits", "scheduled", "subagents"])
-        self.assertTrue(any("getElementById('openclaw-status-section-agents')" in c for c in codes))
+        self.assertTrue(any("session?.fill('agents'," in c for c in codes))
 
     async def test_per_section_rpc_failure_only_errors_that_section(self):
         """One section's failure must not stop the others from rendering."""
@@ -830,9 +804,9 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "ok")
         codes = _emitted_codes(emitted)
-        context_code = next(c for c in codes if "getElementById('openclaw-status-section-context')" in c)
+        context_code = next(c for c in codes if "session?.fill('context'," in c)
         self.assertIn('"error": null', context_code)
-        subagents_code = next(c for c in codes if "getElementById('openclaw-status-section-subagents')" in c)
+        subagents_code = next(c for c in codes if "session?.fill('subagents'," in c)
         self.assertIn("children unavailable", subagents_code)
 
 
@@ -863,7 +837,7 @@ class ClaudeCliUsageFallbackTests(unittest.IsolatedAsyncioTestCase):
             await Action().action({"chat_id": "chat-1"}, __user__={"id": "user-1"}, __event_emitter__=emitter)
         methods = [c.args[0] for c in fake_conn.send_request.call_args_list]
         limits_code = next(c for c in _emitted_codes(emitted)
-                           if "getElementById('openclaw-status-section-limits')" in c)
+                           if "session?.fill('limits'," in c)
         return methods, limits_code
 
     async def test_missing_anthropic_entry_uses_claude_cli_usage(self):
@@ -1007,22 +981,22 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "ok")
         context_code = next(c for c in _emitted_codes(emitted)
-                            if "getElementById('openclaw-status-section-context')" in c)
+                            if "session?.fill('context'," in c)
         self.assertIn('"notice": null', context_code)
         self.assertNotIn("compact reply read failed", "".join(str(c) for c in log.call_args_list))
         self.assertGreaterEqual(describe_calls["n"], 2)
         codes = _emitted_codes(emitted)
-        self.assertIn("Compacting", codes[0])
-        self.assertIn("openclaw-status-sections", codes[1])  # skeleton reset, not full re-open
+        self.assertIn("session.busy=true", codes[0])
+        self.assertIn("session?.reset(", codes[1])  # skeleton reset, not full re-open
         # ELI-600: both name the dialog Compact was pressed in; another page's dialog is left alone.
         dialog_id = self.COMPACT_BODY.get("dialogId")
         self.assertTrue(dialog_id)
         for code in codes[:2]:
             self.assertIn(f"S.identity.dialogId!=={json.dumps(dialog_id)}", code)
-        self.assertTrue(any("getElementById('openclaw-status-section-context')" in c for c in codes))
-        self.assertTrue(any("getElementById('openclaw-status-section-limits')" in c for c in codes))
-        self.assertTrue(any("getElementById('openclaw-status-section-subagents')" in c for c in codes))
-        context_code = next(c for c in codes if "getElementById('openclaw-status-section-context')" in c)
+        self.assertTrue(any("session?.fill('context'," in c for c in codes))
+        self.assertTrue(any("session?.fill('limits'," in c for c in codes))
+        self.assertTrue(any("session?.fill('subagents'," in c for c in codes))
+        context_code = next(c for c in codes if "session?.fill('context'," in c)
         self.assertIn("anthropic", context_code)
 
     sent_keys: list
@@ -1070,7 +1044,7 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         reason = "Compaction failed: Turn prefix summarization failed: 400 refused"
         self.assertEqual(result, {"status": "error", "detail": reason})
         context_code = next(c for c in _emitted_codes(emitted)
-                            if "getElementById('openclaw-status-section-context')" in c)
+                            if "session?.fill('context'," in c)
         self.assertIn(json.dumps(reason), context_code)
 
     async def test_timeout_shows_clear_message_not_infinite_spin(self):
@@ -1107,7 +1081,7 @@ class CompactTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["detail"], "timeout")
         codes = _emitted_codes(emitted)
         self.assertIn("timed out", codes[-1])
-        self.assertIn("openclaw-status-sections", codes[-1])
+        self.assertIn("session?.fail(", codes[-1])
 
 
 class CompactReplyTests(unittest.TestCase):
@@ -1325,29 +1299,17 @@ def _drawer_conn(send_request):
     return conn
 
 
-_FOLD_TAP_PAGE_JS = _FAKE_DOM_JS + r"""
-const fetches = [];
-global.localStorage = { getItem: () => 'tok' };
-let answers = input.answers.slice();
-global.fetch = (url, opts) => {
-  fetches.push(JSON.parse(opts.body).mode);
-  const a = answers.shift();
-  return a === 'reject' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve({ ok: a === 200, status: a });
-};
-const settle = () => new Promise((r) => setTimeout(r, 0));
-run(input.open);
-input.fills.forEach(run);
-const section = () => document.getElementById('openclaw-status-section-subagents');
-const button = (label) => section().walk().find((e) => e.tagName === 'BUTTON' && e.textContent === label);
-(async () => {
-  const seen = [];
-  section().walk().find((e) => 'openclawFoldHead' in e.dataset).onclick();
-  await settle(); await settle();
-  seen.push({ text: section().textContent, retry: !!button('Retry') });
-  if (button('Retry')) { button('Retry').onclick(); await settle(); await settle(); }
-  seen.push({ text: section().textContent, retry: !!button('Retry') });
-  console.log(JSON.stringify({ fetches, seen }));
-})();
+_FOLD_TAP_PAGE_JS = """
+const seen=[];
+const group=section('subagents');
+const retry=()=>[...group.querySelectorAll("button")].find(b=>text(b)==="Retry");
+await unfold('subagents');
+for(let i=0;i<2;i++){
+ await new Promise(resolve=>later(resolve,20));
+ seen.push({text:text(group),retry:!!retry()});
+ if(i===0 && retry())retry().click();
+}
+return {fetches:fetches.map(r=>r.body.mode),seen};
 """
 
 
@@ -1363,7 +1325,7 @@ class SubagentFoldTapTests(unittest.TestCase):
         identity = {**FULL_IDENTITY, "dialogId": "d1"}
         payload = {"now": 1, "open": _render_modal_open_js(identity),
                    "fills": [_render_subagents_fill_js(self.PENDING)], "answers": answers}
-        return run_page(_FOLD_TAP_PAGE_JS, payload)
+        return render(_FOLD_TAP_PAGE_JS, payload)
 
     def test_a_failed_response_offers_retry_and_retry_asks_again(self):
         out = self._tap([502, 200])
@@ -1433,8 +1395,8 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "ok")
         self.assertEqual(get_calls["n"], 1)
         codes = _emitted_codes(emitted)
-        self.assertIn("openDrawer", codes[0])
-        fills = [c for c in codes if "S.fillDrawer(DATA)" in c]
+        self.assertIn("session?.show(", codes[0])
+        fills = [c for c in codes if "session?.receive(" in c]
         self.assertEqual(len(fills), 1)
         self.assertIn('"model": "claude-sonnet-5"', fills[0])
         self.assertIn('{"kind": "text", "text": "working on it"}', fills[0])
@@ -1442,7 +1404,7 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
         emitted.clear()
         with action_gateway(fake_conn):
             await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": DRAWER_USER}, emitter)
-        self.assertFalse(any("openDrawer" in c for c in _emitted_codes(emitted)))   # a page refresh
+        self.assertFalse(any("session?.show(" in c for c in _emitted_codes(emitted)))   # a page refresh
 
 
     async def test_the_header_task_on_a_history_that_shows_it_bare(self):
@@ -1473,8 +1435,8 @@ class SubagentDetailTests(unittest.IsolatedAsyncioTestCase):
         with action_gateway(_drawer_conn(fake_send_request)):
             await action._run_subagent_detail({**self.DETAIL_BODY, "opened": True}, {"id": DRAWER_USER},
                                               RecordingEmitter(emitted))
-        fill = next(c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c)
-        data = json.loads(fill[fill.index("const DATA = ") + 13:fill.index(";\n", fill.index("const DATA = "))])
+        fill = next(c for c in _emitted_codes(emitted) if "session?.receive(" in c)
+        data = json.JSONDecoder().raw_decode(fill.split("session?.receive(", 1)[1])[0]
         self.assertEqual(data["task"]["task"], task)
         self.assertEqual(data["items"], [{"kind": "text", "text": "done it"}])
 
@@ -1562,17 +1524,12 @@ class UpdatedTimeIsTheBrowsersClockTests(unittest.IsolatedAsyncioTestCase):
                 __user__={"id": "user-1"}, __event_emitter__=emitter,
             ), fake_conn)
         codes = _emitted_codes(emitted)
-        return codes[0], next(c for c in codes if "openclaw-status-section-context" in c and c != codes[0])
+        return codes[0], next(c for c in codes if "session?.fill('context'," in c and c != codes[0])
 
     async def test_updated_is_on_the_readers_clock(self):
         opening, fill = await self._context_fill()
-        page = _FAKE_DOM_JS + r"""
-run(input.open);
-run(input.fill);
-const f = document.getElementById('openclaw-status-footer');
-process.stdout.write(JSON.stringify(f ? f.textContent : null));
-"""
-        footer = run_page(page, {"now": 1, "open": opening, "fill": fill}, tz="Asia/Jerusalem")
+        footer = render("return text(document.querySelector('footer small'));",
+                        {"now": 1, "open": opening, "fills": [fill]}, tz="Asia/Jerusalem")
         self.assertTrue(footer.startswith("Updated 12:00:00"), footer)
 
 
@@ -1619,18 +1576,14 @@ class ControlUiLinkTests(unittest.IsolatedAsyncioTestCase):
         return _emitted_codes(emitted)[0]
 
     def _links(self, opening, drawer=None):
-        page = _FAKE_DOM_JS + r"""
-run(input.open);
-if (input.drawer) run(input.drawer);
-const links = (id) => {
-  const root = document.getElementById(id);
-  return root ? root.walk().filter((e) => e.tagName === 'A')
-    .map((a) => [a.textContent, a.href, a.target, a.rel]) : null;
-};
-process.stdout.write(JSON.stringify({dialog: links('openclaw-status-modal-root'),
-                                     drawer: links('openclaw-drawer-root')}));
+        page = """
+if(input.drawer)await run(input.drawer);
+await new Promise(resolve=>later(resolve,30));
+const links=id=>[...document.querySelectorAll('[data-testid='+id+'] a')]
+ .map(a=>[text(a),a.href,a.target,a.rel]);
+return {dialog:links("openclaw-status-modal-root"),drawer:links("openclaw-drawer-root")};
 """
-        return run_page(page, {"now": 1, "open": opening, "drawer": drawer})
+        return render(page, {"now": 1, "open": opening, "drawer": drawer})
 
     async def test_the_dialog_and_drawer_link_to_their_sessions(self):
         url = "https://claw.example.com/chat/main/56b98d09f3b74e4fb2bb688ce63bfa53"

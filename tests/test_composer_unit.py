@@ -50,8 +50,7 @@ def _is_composer_event(event):
 def _config_of(code):
     """Pull the embedded config JSON back out of a rendered snippet."""
     start = code.index("const CFG = ") + len("const CFG = ")
-    end = code.index(";\n", start)
-    return json.loads(code[start:end])
+    return json.JSONDecoder().raw_decode(code[start:])[0]
 
 
 def _history(*rows, current=None):
@@ -186,7 +185,7 @@ class ClawNameTests(unittest.TestCase):
         self.assertIn(f"d='{claw.group(1)}'", urllib.parse.unquote(icon))
         self.assertNotIn(self.PAW_TOE, urllib.parse.unquote(icon), "the toolbar button still shows the paw")
         source = inspect.getsource(openclaw_status_action)
-        self.assertIn("title.textContent = 'Claw';", source)
+        self.assertIn("Claw", openclaw_status_action._STATUS_BUNDLE)
         self.assertIn("title: OpenClaw Status\n", source)
 
 
@@ -685,6 +684,16 @@ let observers = 0;
 const warnings = [];
 console.warn = function () { warnings.push(Array.prototype.join.call(arguments, ' ')); };
 globalThis.window = globalThis;
+globalThis.history = {state:null};
+globalThis.requestIdleCallback = () => 1;
+// Routing unit: the actual preloader and mount run in the browser suite.
+window.__clawPreviewBuild = {
+  digest: code.match(/const digest = "([a-f0-9]+)"/)[1],
+  ready: Promise.resolve({ loading() {
+    window.__openclawStatus = { closeDialog() {} };
+    return {};
+  } }),
+};
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
 globalThis.location = { pathname: '/c/chat-1' };
@@ -695,7 +704,7 @@ globalThis.MutationObserver = class {
   disconnect() {}
 };
 globalThis.document = {
-  body: { appendChild: function () {} },
+  body: { append(el) { el.isConnected = true; }, appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: function () { return null; },
   querySelectorAll: function () { return []; },
@@ -739,6 +748,16 @@ _NODE_SLOT_HARNESS = r"""
 const code = require('fs').readFileSync(process.argv[2], 'utf8');
 const oldVersion = process.argv[3];
 globalThis.window = globalThis;
+globalThis.history = {state:null};
+globalThis.requestIdleCallback = () => 1;
+// Routing unit: the actual preloader and mount run in the browser suite.
+window.__clawPreviewBuild = {
+  digest: code.match(/const digest = "([a-f0-9]+)"/)[1],
+  ready: Promise.resolve({ loading() {
+    window.__openclawStatus = { closeDialog() {} };
+    return {};
+  } }),
+};
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
 globalThis.location = { pathname: '/c/chat-1' };
@@ -748,6 +767,7 @@ class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parent = null;
                      this.dataset = {}; this.attrs = {}; this.id = ''; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   getAttribute(k) { return this.attrs[k]; }
   addEventListener() {}
   appendChild(c) { if (c.parent) c.remove(); c.parent = this; this.children.push(c); return c; }
@@ -766,7 +786,7 @@ old.id = 'openclaw-composer-status-button';
 old.dataset.openclawVersion = oldVersion;
 group.appendChild(old);
 globalThis.document = {
-  body: { appendChild: function () {} },
+  body: { append(el) { el.isConnected = true; }, appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: function (id) { return id === 'input-menu-button' ? integ : null; },
   querySelectorAll: function (sel) { return group.children.filter(function (e) { return '#' + e.id === sel; }); },
@@ -792,6 +812,16 @@ globalThis.fetch = function () { return Promise.reject(new Error('no fetch expec
 _NODE_FIT_HARNESS = r"""
 const code = require('fs').readFileSync(process.argv[2], 'utf8');
 globalThis.window = globalThis;
+globalThis.history = {state:null};
+globalThis.requestIdleCallback = () => 1;
+// Routing unit: the actual preloader and mount run in the browser suite.
+window.__clawPreviewBuild = {
+  digest: code.match(/const digest = "([a-f0-9]+)"/)[1],
+  ready: Promise.resolve({ loading() {
+    window.__openclawStatus = { closeDialog() {} };
+    return {};
+  } }),
+};
 window.innerWidth = 375;
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
@@ -811,6 +841,7 @@ class El {
                            this.dataset = {}; this.attrs = {}; this.id = ''; this.rect = rect; }
   get parentElement() { return this.parent; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   getAttribute(k) { return this.attrs[k]; }
   addEventListener() {}
   appendChild(c) { if (c.parent) c.remove(); c.parent = this; this.children.push(c); return c; }
@@ -836,7 +867,7 @@ function button() {
   return null;
 }
 globalThis.document = {
-  body: { appendChild: function () {} },
+  body: { append(el) { el.isConnected = true; }, appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: function (id) { return id === 'input-menu-button' ? integ : id === BTN ? button() : null; },
   querySelectorAll: function (sel) { const b = button(); return b && sel === '#' + BTN ? [b] : []; },
@@ -869,6 +900,16 @@ _NODE_ANCHOR_HARNESS = r"""
 const code = require('fs').readFileSync(process.argv[2], 'utf8');
 const layout = process.argv[3];
 globalThis.window = globalThis;
+globalThis.history = {state:null};
+globalThis.requestIdleCallback = () => 1;
+// Routing unit: the actual preloader and mount run in the browser suite.
+window.__clawPreviewBuild = {
+  digest: code.match(/const digest = "([a-f0-9]+)"/)[1],
+  ready: Promise.resolve({ loading() {
+    window.__openclawStatus = { closeDialog() {} };
+    return {};
+  } }),
+};
 window.innerWidth = 1280;
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
@@ -906,6 +947,7 @@ class El {
     return out;
   }
   setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   getAttribute(k) { return this.attrs[k]; }
   addEventListener() {}
   appendChild(c) { if (c.parent) c.remove(); c.parent = this; this.children.push(c); return c; }
@@ -978,7 +1020,7 @@ const all = (id) => {
 };
 const BTN = 'openclaw-composer-status-button';
 globalThis.document = {
-  body: { appendChild: function () {} },
+  body: { append(el) { el.isConnected = true; }, appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: byId,
   querySelectorAll: function (sel) {
@@ -1029,6 +1071,13 @@ const waitMs = (ms) => new Promise(function (r) { setTimeout(r, ms); });
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class SnippetUnderNodeTests(unittest.TestCase):
+    @property
+    def version(self):
+        import hashlib
+        import openclaw_status_action
+        digest = hashlib.sha256(openclaw_status_action._STATUS_BUNDLE.encode()).hexdigest()
+        return f"{_COMPOSER_BUTTON_VERSION}-{digest}"
+
     def _write(self, text, suffix):
         fd, path = tempfile.mkstemp(suffix=suffix)
         with os.fdopen(fd, "w") as fh:
@@ -1059,7 +1108,7 @@ class SnippetUnderNodeTests(unittest.TestCase):
 
     def test_a_button_of_an_older_version_is_replaced(self):
         # An older button (the clipped label of ELI-123) is replaced, once.
-        self.assertEqual(self._slot("2"), {"oldKept": False, "versions": [_COMPOSER_BUTTON_VERSION]})
+        self.assertEqual(self._slot("2"), {"oldKept": False, "versions": [self.version]})
 
     def test_a_chip_row_that_narrows_without_a_dom_change_moves_the_button_left(self):
         snippet = self._write(_render_composer_button_js(chat_id="chat-1"), ".js")
@@ -1130,12 +1179,12 @@ class SnippetUnderNodeTests(unittest.TestCase):
         self.assertEqual(self._placed("channel"), "none")
 
     def test_a_button_of_this_version_is_kept(self):
-        self.assertEqual(self._slot(_COMPOSER_BUTTON_VERSION),
-                         {"oldKept": True, "versions": [_COMPOSER_BUTTON_VERSION]})
+        self.assertEqual(self._slot(self.version),
+                         {"oldKept": True, "versions": [self.version]})
 
     def test_installs_once_and_is_fail_safe_without_a_composer(self):
         result = self._run(_render_composer_button_js(), ["openclaw_gateway.default"])
-        self.assertEqual(result["version"], _COMPOSER_BUTTON_VERSION)
+        self.assertEqual(result["version"], self.version)
         self.assertTrue(result["same"])
         self.assertEqual(result["observers"], 1)
         self.assertEqual(result["fetches"], 1)  # chat model classified once (the Action's lookup), then cached
@@ -1193,6 +1242,16 @@ const code = require('fs').readFileSync(process.argv[2], 'utf8');
 const which = process.argv[3];
 const authHeaders = [];
 globalThis.window = globalThis;
+globalThis.history = {state:null};
+globalThis.requestIdleCallback = () => 1;
+// Routing unit: the actual preloader and mount run in the browser suite.
+window.__clawPreviewBuild = {
+  digest: code.match(/const digest = "([a-f0-9]+)"/)[1],
+  ready: Promise.resolve({ loading() {
+    window.__openclawStatus = { closeDialog() {} };
+    return {};
+  } }),
+};
 window.addEventListener = function () {};
 window.removeEventListener = function () {};
 globalThis.location = { pathname: '/c/chat-1', origin: 'http://owui' };
@@ -1207,6 +1266,7 @@ class El {
   }
   getAttribute(k) { return this.attrs[k]; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
   remove() { this.isConnected = false; }
   click() { return click(this); }
   addEventListener(t, f) { this.onclick = f; }
@@ -1246,7 +1306,7 @@ const side = process.argv[5] === 'side' ? new El('div', { id: 'side-chat-input-x
 if (side) new El('div', { class: 'chat-user' }, new El('div', { id: 'message-s1' }, side));
 let owuiHandled = 0;
 globalThis.document = {
-  body: { appendChild: function () {} },
+  body: { append(el) { el.isConnected = true; }, appendChild: function () {} },
   documentElement: { classList: { contains: function () { return false; } } },
   getElementById: function (id) { return id === 'messages-container' ? root : null; },
   querySelectorAll: function (sel) { return root.querySelectorAll(sel).concat(side ? side.querySelectorAll(sel) : []); },
@@ -1276,7 +1336,7 @@ function click(target) {
   await new Function('return (async () => { ' + code + ' })()')();
   let prevented = false;
   if (which === 'toolbar') prevented = click(icon);
-  else window.__openclawComposerBtn.openStatus({ style: {} });
+  else window.__openclawComposerBtn.openStatus(new El('button'));
   await new Promise(function (r) { setTimeout(r, 50); });
   console.log(JSON.stringify({ authHeaders, requests: requests, owuiHandled: owuiHandled, prevented: prevented }));
   process.exit(0);

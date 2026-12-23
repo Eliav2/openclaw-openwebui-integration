@@ -86,7 +86,9 @@ jobs:
           bun: "true"
 
       - name: Install dependencies
-        run: uv pip install --system -r requirements-dev.txt
+        run: |
+          uv pip install --system -r requirements-dev.txt -r requirements-browser.txt
+          python -m playwright install chromium
 
       - name: Drift guard (every distributed artifact)
         # The artifacts are committed because Open WebUI installs a single

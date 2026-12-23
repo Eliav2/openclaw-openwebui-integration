@@ -75,7 +75,7 @@ _STATUS_BUNDLE = "__STATUS_BUNDLE__"
 _MODAL_OPEN_JS_TEMPLATE = '(() => {\n      const id = __OPENCLAW_IDENTITY__;\n      if (id.pageId && id.pageId !== window.__openclawPageId) return;\n      const build = window.__clawPreviewBuild;\n      const digest = "__STATUS_SHA256__";\n      if (build?.protocol === 1 && build.digest === digest) {\n        build.ready.then(ui => ui.open(id, digest));\n        return;\n      }\n      const pending = window.__openclawComposerBtn?.opening?.();\n      if (id.openId && (!pending?.valid() || pending.id !== id.openId)) return;\n      pending?.close();\n      const note = document.createElement("div");\n      note.setAttribute("role", "alert");\n      note.textContent = "Status changed. Reload the page.";\n      note.style.cssText = "position:fixed;top:1rem;left:1rem;padding:1rem;background:Canvas;color:CanvasText;z-index:2147483647";\n      document.body.append(note);\n      setTimeout(() => note.remove(), 6000);\n    })()'
 _RESET_SECTIONS_JS = 'window.__openclawStatus?.session?.reset(__OPENCLAW_DIALOG_ID__);'
 _MODAL_COMPACTING_JS = 'if(window.__openclawStatus)window.__openclawStatus.session.busy=true;'
-_SECTIONS_ERROR_JS_TEMPLATE = 'window.__openclawStatus?.session?.fail(__OPENCLAW_ERROR_MESSAGE__);'
+_SECTIONS_ERROR_JS_TEMPLATE = 'if(window.__openclawStatus){window.__openclawStatus.session.fatal=true;}window.__openclawStatus?.session?.fail(__OPENCLAW_ERROR_MESSAGE__);'
 _CONTEXT_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('context',__OPENCLAW_STATUS_DATA__);"
 _LIMITS_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('limits',__OPENCLAW_STATUS_DATA__);"
 _SUBAGENTS_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('subagents',__OPENCLAW_STATUS_DATA__);"
