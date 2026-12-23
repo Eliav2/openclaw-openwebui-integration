@@ -5,16 +5,16 @@ Held frames are cut to WAIT_HELD_MAX, a `show_ms` wait plays faster to fit."""
 import sys
 import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 # record.py imports Playwright and the screenshot helpers at the top; durations() needs neither.
 _api = types.ModuleType("playwright.async_api")
 _api.Page, _api.async_playwright = object, None
-for name, mod in {"playwright": types.ModuleType("playwright"), "playwright.async_api": _api,
-                  "capture": types.ModuleType("capture")}.items():
-    sys.modules.setdefault(name, mod)
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "demos"))
-import record  # noqa: E402
+with mock.patch.dict(sys.modules, {"playwright": types.ModuleType("playwright"), "playwright.async_api": _api,
+                                  "capture": types.ModuleType("capture")}), mock.patch.object(
+        sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts" / "demos"), *sys.path]):
+    import record
 
 
 class _Cdp:

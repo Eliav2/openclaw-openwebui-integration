@@ -28,7 +28,7 @@ import capture as cap  # noqa: E402  (api, signin, signed_in_page, dismiss_popup
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
 
 SECTIONS = ("context", "limits", "background", "subagents", "agents")
-ROOT = "#openclaw-status-modal-root"
+ROOT = "[data-testid=openclaw-status-modal-root]"
 
 # Installed once per page: when the dialog's shell and each section appear.
 OBSERVER_JS = r"""() => {

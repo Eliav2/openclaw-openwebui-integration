@@ -492,7 +492,7 @@
       ×
     </button>
   </header>
-  <div class="claw-body">
+  <div class="claw-body" id="openclaw-status-sections">
     {#if s.message}<p role="alert">{s.message}</p>{/if}
     {#if s.loading}
       {#if s.message}<button onclick={s.retry}>{t("retry")}</button>{/if}
@@ -506,6 +506,7 @@
       </div>
     {:else if !s.fatal}
       <section id="openclaw-status-section-context">
+        {#if !context}<span hidden data-openclaw-loading></span>{/if}
         <div class="line">
           <b>{t("context")}</b><small>
             {context?.provider ?? ""}
@@ -530,6 +531,7 @@
         {#if context?.notice}<p role="alert">{context.notice}</p>{/if}
       </section>
       <section id="openclaw-status-section-limits">
+        {#if !limits}<span hidden data-openclaw-loading></span>{/if}
         <div class="line">
           <b>{t("limits")}</b><small>
             {billingTitle}
@@ -573,14 +575,15 @@
       </section>
       {#each sections as { key, source, rows, shown } (key)}
         <section id={"openclaw-status-section-" + key}>
+          {#if !source || source.pending}<span hidden data-openclaw-loading></span>{/if}
           <button
-            class="line fold"
+            class="line fold" data-openclaw-fold={key} data-open={String(shown)}
             aria-expanded={shown}
             onclick={() => {
               expanded[key] = !shown;
             }}
           >
-            <b>{groups[key]}</b><small>
+            <b data-openclaw-fold-head={key}>{groups[key]}</b><small>
               {source?.available === false
                 ? t("unavailable")
                 : source?.error
@@ -656,18 +659,18 @@
                 {/if}
               {/snippet}
               {#if row.childSessionKey || row.agent || key === "agents"}<button
-                  class="claw-row"
+                  class="claw-row" data-openclaw-row={row.id} data-openclaw-bg-row={key === "background" ? row.id : undefined}
                   onclick={(e) => inspect(row, e.currentTarget)}
                 >
                   {@render summary()}
                 </button>
-              {:else if row.command}<details>
+              {:else if row.command}<details data-openclaw-bg-row={row.id}>
                   <summary class="claw-row" title={row.command}>
                     {@render summary()}
                   </summary>
-                  <pre dir="auto">{row.command}</pre>
+                  <pre data-openclaw-command dir="auto">{row.command}</pre>
                 </details>
-              {:else}<div class="claw-row">{@render summary()}</div>{/if}
+              {:else}<div class="claw-row" data-openclaw-bg-row={key === "background" ? row.id : undefined}>{@render summary()}</div>{/if}
             {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
                   {!source
                     ? t("loading")
@@ -682,6 +685,7 @@
         </section>
       {/each}
       <section id="openclaw-status-section-thinking">
+        {#if !thinking}<span hidden data-openclaw-loading></span>{/if}
         <label class="line">
           {t("thinking")}<select
             id="openclaw-thinking-default"
@@ -748,7 +752,7 @@
         </strong>
       </header>
       <div class="claw-body" bind:this={scroller}>
-        <small data-task-state>
+        <small id="openclaw-drawer-chip" data-task-state>
           {statusLabel(task?.status ?? task?.state)}
         </small>
         <div id="openclaw-drawer-meta">
@@ -815,7 +819,7 @@
             {/if}
           </section>
         {/if}
-        <div data-run>
+        <div data-run id="openclaw-drawer-stream">
           {#if localAgent && task.task}<blockquote data-kind="user" dir="auto">
               <b>{t("task")}</b> <span>{@render prose(task.task)}</span>
             </blockquote>{/if}
@@ -831,11 +835,11 @@
               </button>
             </div>{/if}
           {#each s.detail?.items ?? [] as item, index (item.id ? "call:" + item.id : "step:" + index)}
-            {#if item.kind === "tool"}<details data-kind="tool">
-                <summary>{item.name}</summary>
+            {#if item.kind === "tool"}<details data-kind="tool" data-openclaw-card>
+                <summary data-openclaw-card-button>{item.name}</summary>
                 <pre dir="auto">{item.args}</pre>
                 {#if item.result == null}<small>{t("result")}</small>
-                {:else}<pre dir="auto">{item.result}</pre>{/if}
+                {:else}<b>{t("output")}</b><pre dir="auto">{item.result}</pre>{/if}
               </details>
             {:else if item.kind === "user"}<blockquote
                 data-kind="user"
@@ -861,7 +865,7 @@
               {task?.error || s.detail?.error}
             </p>
           {:else if s.detail?.note === "cli-running"}
-            <p data-kind="note" data-note="working">
+            <p data-kind="note" data-note="working" data-openclaw-note="working">
               {t("cli_running")}{#if s.detail.latest}<small>
                   {s.detail.latest}
                 </small>{/if}
@@ -869,7 +873,7 @@
           {:else if s.detail?.note === "cli-stopped"}
             <p data-kind="note" data-note="stopped">{t("cli_stopped")}</p>
           {:else if s.detail && task && active(task)}
-            <p data-kind="note" data-note="working">
+            <p data-kind="note" data-note="working" data-openclaw-note="working">
               {t("working_step").replace(
                 "{n}",
                 String(

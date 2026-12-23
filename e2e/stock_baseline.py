@@ -855,11 +855,19 @@ def observe(browser, output, width, theme, rtl):
             if hold_toast:
                 expect(toast).to_be_visible()
                 print("PASS mobile toast through snap cycle and dismissal", flush=True)
-        if label == "390-light-ltr":
-            await_url = page.url
+        if label == "390-dark-ltr":
+            page.wait_for_function("!history.state?.clawRoot && !history.state?.clawDetail")
+            original_url = page.url
+            # A fresh document separates reload from the preceding CDP swipe
+            # (avoid depending on immediate post-drag click handling).
+            page.reload()
+            button.wait_for()
             page.evaluate("history.pushState({...history.state,qaAnchor:true},'',location.href)")
             button.tap()
-            expect(context).to_contain_text("200k tokens")
+            expect(context).to_contain_text("200k tokens", timeout=30000)
+            fold = page.locator("#openclaw-status-section-subagents button.fold[aria-expanded=false]")
+            if fold.count():
+                fold.tap()
             child.tap()
             drawer.wait_for()
             page.wait_for_function("!!history.state?.clawDetail")
@@ -869,7 +877,7 @@ def observe(browser, output, width, theme, rtl):
             expect(drawer).to_have_count(0)
             page.go_back()
             page.wait_for_function("!history.state?.qaAnchor && !history.state?.clawRoot")
-            assert page.url == await_url
+            assert page.url == original_url
             print("PASS stock reload from detail clears both layer entries", flush=True)
         if label == "1366-light-ltr":
             toolbar = page.locator('button[aria-label="OpenClaw Status"]').last

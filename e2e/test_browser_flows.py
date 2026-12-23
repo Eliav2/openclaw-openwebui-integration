@@ -335,8 +335,8 @@ def test_status_opened_in_another_tab_leaves_the_secret_dialog_its_answer(page):
         # The scripted model echoes what reached it.
         assert "E2E_ANSWERED e2e-secret-value" in reply, reply[-200:]
         # The event reached this tab and was ignored: the dialog is the other tab's (ELI-600).
-        assert not page.query_selector("#openclaw-status-modal-root"), "Status opened in the tab that did not ask"
-        assert other.query_selector("#openclaw-status-modal-root"), "Status closed in the tab that asked"
+        assert not page.query_selector("[data-testid=openclaw-status-modal-root]"), "Status opened in the tab that did not ask"
+        assert other.query_selector("[data-testid=openclaw-status-modal-root]"), "Status closed in the tab that asked"
     finally:
         other.close()
 def test_a_choice_that_mentions_a_password_keeps_its_options(page):
@@ -1464,7 +1464,7 @@ def test_tool_cards_show_running_failed_and_done(page):
 
 def _open_status(page) -> None:
     page.locator('button[aria-label="OpenClaw status"]').click()
-    page.wait_for_selector("#openclaw-status-modal-root", timeout=30_000)
+    page.wait_for_selector("[data-testid=openclaw-status-modal-root]", timeout=30_000)
 
 
 # The Pipe's channel judge (`sessions.companion.ask`) asks this. From OpenClaw 2026.12.6 a stack with no
@@ -1621,14 +1621,14 @@ def test_the_subagent_drawer_follows_a_running_child_to_its_end(page):
                      return !!s && s.innerText.includes('E2E_CHILDTASK') && s.innerText.includes('Running'); }}""",
           "the running sub-agent in the Status dialog", 60_000)
     page.locator(f"{section} button", has_text="E2E_CHILDTASK").first.click()
-    page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
+    page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
     _wait(page, f"""() => {{ const c = document.getElementById('openclaw-drawer-chip');
                      const s = document.getElementById('openclaw-drawer-stream');
                      return !!c && c.textContent === 'Done' && s.innerText.includes({json.dumps(child)}); }}""",
           "the drawer showing the child done, with its whole reply")
     drawer = [json.loads(d) for d in page.evaluate("() => window.__drawer || []")]
     assert drawer[0]["chip"] == "Running", f"the drawer did not open on the running child: {drawer[:3]}"
-    assert "E2E_CHILDTASK" in page.locator("#openclaw-drawer-root").inner_text()
+    assert "E2E_CHILDTASK" in page.locator("[data-testid=openclaw-drawer-root]").inner_text()
 
 
 def test_subagents_whose_sessions_were_deleted_stay_listed_with_their_errors(page, token):
@@ -1658,7 +1658,7 @@ def test_subagents_whose_sessions_were_deleted_stay_listed_with_their_errors(pag
     _open_status(page)
     # Nothing runs, so the section opens folded, its count in its title.
     _wait(page, f"""() => {{ const f = document.querySelector('{capture.STATUS_ROOT} [data-openclaw-fold=subagents]');
-                     return !!f && /subagents \\(2\\)/i.test(f.innerText); }}""",
+                     return !!f && /subagents\\s*2\\b/i.test(f.innerText); }}""",
           "both deleted sub-agents counted in the Status dialog", 60_000)
     capture.open_fold(page, "subagents")
     section = "#openclaw-status-section-subagents"
@@ -1670,12 +1670,12 @@ def test_subagents_whose_sessions_were_deleted_stay_listed_with_their_errors(pag
     # the canned summary it picked for the row.
     assert "returned a billing error" in shown and "| 402 (Gateway: " in shown, shown
     page.locator(f"{section} button", has_text="clean fail").first.click()
-    page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
+    page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
     _wait(page, """() => { const c = document.getElementById('openclaw-drawer-chip');
-                     const r = document.getElementById('openclaw-drawer-root');
+                     const r = document.querySelector('[data-testid=openclaw-drawer-root]');
                      return !!c && c.textContent === 'Failed' && r.innerText.includes('removed when it ended'); }""",
           "the deleted child's drawer, failed, saying why its run is gone", 30_000)
-    assert "returned a billing error" in page.locator("#openclaw-drawer-root").inner_text()
+    assert "returned a billing error" in page.locator("[data-testid=openclaw-drawer-root]").inner_text()
 
 
 BG_AGENT_TITLE = "E2E background agent"   # e2e/fake_llm.py BG_AGENT_TITLE
@@ -1697,9 +1697,9 @@ def test_the_status_dialog_lists_a_background_agent_while_its_reply_runs(page):
         _open_status(page)
         # Background lists it running; In-process agents counts it (its fold
         # opens by itself only for an agent the reply runs in the foreground).
-        for section, shown in (("background", BG_AGENT_TITLE), ("agents", "In-process agents (1)")):
+        for section, shown in (("background", BG_AGENT_TITLE), ("agents", "In-process agents 1")):
             _wait(page, f"""() => {{ const s = document.querySelector('#openclaw-status-section-{section}');
-                             return !!s && s.textContent.includes({json.dumps(shown)}); }}""",
+                             return !!s && s.innerText.replace(/\\s+/g,' ').includes({json.dumps(shown)}); }}""",
                   f"the background agent in the Status dialog's {section} section", 60_000)
         # The reply cannot end before the gate exists: this was mid-reply.
         assert not _replies(page)[0]["done"], "the reply ended before the dialog listed its agent"
@@ -1729,12 +1729,12 @@ def test_a_background_command_reads_by_its_title_and_a_tap_shows_the_command(pag
           "the command in the Background section, by its title", 60_000)
     row = page.locator(f"{section} [data-openclaw-bg-row]", has_text=BG_EXEC_TITLE).first
     assert "Command · sleep 25" in row.inner_text(), row.inner_text()
-    assert row.get_attribute("title") == BG_EXEC_COMMAND
-    assert row.locator("[data-openclaw-command]").count() == 0
-    row.click()
+    assert row.locator("summary").get_attribute("title") == BG_EXEC_COMMAND
+    assert row.locator("[data-openclaw-command]:visible").count() == 0
+    row.locator("summary").click()
     assert row.locator("[data-openclaw-command]").inner_text() == BG_EXEC_COMMAND
-    row.click()
-    assert row.locator("[data-openclaw-command]").count() == 0
+    row.locator("summary").click()
+    assert row.locator("[data-openclaw-command]:visible").count() == 0
     page.keyboard.press("Escape")
 
 
@@ -1754,7 +1754,7 @@ def test_a_background_command_that_ends_shows_done_in_the_open_dialog(page):
     page.wait_for_function(has, arg="Running", timeout=60_000)
     # sleep 25: the same dialog, never closed, shows it done.
     page.wait_for_function(has, arg="Done", timeout=90_000)
-    assert page.locator("#openclaw-status-modal-root").count() == 1
+    assert page.locator("[data-testid=openclaw-status-modal-root]").count() == 1
     page.keyboard.press("Escape")
 
 
@@ -1943,12 +1943,12 @@ def test_the_open_status_dialog_follows_this_chats_schedule(page):
         assert re.search(r"in 1h5\dm|in 2h00m|in 1h59m", text), text
         assert "e2e-sched-other" not in text, text
         if os.environ.get("E2E_SHOTS"):
-            page.locator("#openclaw-status-modal-root").screenshot(
+            page.locator("[data-testid=openclaw-status-modal-root]").screenshot(
                 path=os.path.join(os.environ["E2E_SHOTS"], "scheduled.png"))
         _gateway_call("cron.remove", {"id": mine["id"]})
         mine = None
         page.wait_for_function(shows, arg="Nothing scheduled for this chat.", timeout=30_000)
-        assert page.locator("#openclaw-status-modal-root").count() == 1
+        assert page.locator("[data-testid=openclaw-status-modal-root]").count() == 1
     finally:
         for job in (mine, other):
             if job:
@@ -1956,12 +1956,12 @@ def test_the_open_status_dialog_follows_this_chats_schedule(page):
     page.keyboard.press("Escape")
 
 
-# The drawer's close control (× on a wide screen, ‹ Back on a phone) is on
+# The drawer's close control (Back on both layouts) is on
 # screen and is what a tap at its centre reaches; and the task shown whole
 # scrolls inside its own box, which ends on screen.
 DRAWER_CLOSABLE = """() => {
-  const root = document.getElementById('openclaw-drawer-root');
-  const close = root && [...root.querySelectorAll('button')].find(b => /^(×|‹ Back)$/.test(b.textContent.trim()));
+  const root = document.querySelector('[data-testid=openclaw-drawer-root]');
+  const close = root && [...root.querySelectorAll('button')].find(b => /^Back$/.test(b.textContent.trim()));
   const body = root && root.querySelector('#openclaw-drawer-task [data-openclaw-block-text]');
   if (!close || !body) return 'no close control or task text';
   const r = close.getBoundingClientRect();
@@ -1993,17 +1993,17 @@ def test_a_long_task_shown_whole_keeps_the_drawer_closable(page, token, screen):
                          return !!s && s.innerText.includes('E2E_CHILDTASK'); }}""",
               "the sub-agent in the Status dialog", 60_000)
         view.locator(f"{section} button", has_text="E2E_CHILDTASK").first.click()
-        view.wait_for_selector('#openclaw-drawer-root [data-openclaw-more="task"]', timeout=30_000)
-        view.locator('#openclaw-drawer-root [data-openclaw-more="task"]').click()
-        _wait(view, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent === 'Show less'""",
+        view.wait_for_selector('[data-testid=openclaw-drawer-root] [data-openclaw-more="task"]', timeout=30_000)
+        view.locator('[data-testid=openclaw-drawer-root] [data-openclaw-more="task"]').click()
+        _wait(view, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent.trim() === 'Show less'""",
               "the task shown whole", 10_000)
         # The box first holds the spawn card's preview (300 characters), which does not scroll; the task replaces it.
         _wait(view, drawer_waits.task_whole_js(fake_llm.LONG_SPAWN_TASK.splitlines()[-1]),
               "the whole task in the drawer's box", 30_000)
         verdict = view.evaluate(DRAWER_CLOSABLE)
         assert verdict == "ok", verdict
-        view.locator("#openclaw-drawer-root button", has_text=re.compile(r"^(×|‹ Back)$")).click()
-        _wait(view, "() => !document.getElementById('openclaw-drawer-root')", "the drawer closed", 10_000)
+        view.locator("[data-testid=openclaw-drawer-root] button", has_text=re.compile(r"^Back$")).click()
+        _wait(view, "() => !document.querySelector('[data-testid=openclaw-drawer-root]')", "the drawer closed", 10_000)
     finally:
         if view is not page:
             view.close()
@@ -2040,10 +2040,10 @@ def test_show_less_puts_a_long_task_back_at_its_first_lines(page, token):
                      return !!s && s.innerText.includes('E2E_CHILDTASK'); }}""",
           "the sub-agent in the Status dialog", 60_000)
     page.locator(f"{section} button", has_text="E2E_CHILDTASK").first.click()
-    more = page.locator('#openclaw-drawer-root [data-openclaw-more="task"]')
+    more = page.locator('[data-testid=openclaw-drawer-root] [data-openclaw-more="task"]')
     more.wait_for(timeout=30_000)
     more.click()
-    _wait(page, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent === 'Show less'""",
+    _wait(page, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent.trim() === 'Show less'""",
           "the task shown whole", 10_000)
     # "Show less" can show before the box has grown to the whole task: scroll it once it
     # overflows, or the scroll is a no-op and the test proves nothing.
@@ -2053,7 +2053,7 @@ def test_show_less_puts_a_long_task_back_at_its_first_lines(page, token):
       body.scrollTop = body.scrollHeight;
       return body.scrollTop > 0; }""", "the whole task's box, scrolled down", 10_000)
     more.click()
-    _wait(page, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent === 'Show all'""",
+    _wait(page, """() => (document.querySelector('[data-openclaw-more="task"]') || {}).textContent.trim() === 'Show more'""",
           "the task clamped again", 10_000)
     verdict = page.evaluate(TASK_SHOWS_FIRST_LINE)
     assert verdict == "ok", verdict
@@ -2378,12 +2378,12 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
         fits = phone.evaluate(FITS_SETTLED, button)
         assert fits == "ok", f"the Status button: {fits}"
         phone.locator(button).tap()
-        phone.wait_for_selector("#openclaw-status-modal-root", timeout=30_000)
-        capture.wait_js(phone, "() => /via pipe/.test(document.getElementById('openclaw-status-modal-root').innerText)",
+        phone.wait_for_selector("[data-testid=openclaw-status-modal-root]", timeout=30_000)
+        capture.wait_js(phone, "() => /via pipe/.test(document.querySelector('[data-testid=openclaw-status-modal-root]').innerText)",
                         "the dialog filled", 30_000)
-        for what, sel in (("the dialog", "#openclaw-status-modal-root > div"),
-                          ("its close button", "#openclaw-status-modal-root button"),
-                          ("its footer", "#openclaw-status-modal-root > div > div:last-child")):
+        for what, sel in (("the dialog", "[data-testid=openclaw-status-modal-root] .claw-sheet-region"),
+                          ("its close button", "[data-testid=openclaw-status-modal-root] button.close"),
+                          ("its footer", "[data-testid=openclaw-status-modal-root] footer")):
             fits = phone.evaluate(FITS_SETTLED, sel)
             assert fits == "ok", f"{what}: {fits}"
     finally:
@@ -2455,7 +2455,7 @@ def test_a_long_chat_is_not_read_again_for_the_script_when_it_opens_or_its_statu
         assert len(reads) <= OWUI_OWN_CHAT_READS, f"the script read the chat as well: {reads}"
         phone.evaluate("() => { window.ocE2eNet.log.length = 0; }")
         phone.locator(STATUS_BUTTON).tap()
-        phone.wait_for_selector("#openclaw-status-modal-root", timeout=60_000)
+        phone.wait_for_selector("[data-testid=openclaw-status-modal-root]", timeout=60_000)
         # The dialog's initial Status request (no `mode`) is answered. Its Scheduled long-poll stays pending, so "nothing
         # pending" never comes, and another section's answer (a `mode`) is not it.
         phone.wait_for_function("""() => window.ocE2eNet.log.some(

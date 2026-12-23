@@ -24,9 +24,9 @@ _TEMPLATE = """(() => {
         {rows, running: a.querySelectorAll('[role=button] .shimmer').length,
          failed: a.querySelectorAll('[role=button] ' + __FAILED_MARK__).length, text: t}));
     }
-    const d = document.getElementById('openclaw-status-modal-root');
+    const d = document.querySelector('[data-testid=openclaw-status-modal-root]');
     add(window.__dialog, d && d.innerText.trim());
-    const r = document.getElementById('openclaw-drawer-root');
+    const r = document.querySelector('[data-testid=openclaw-drawer-root]');
     const chip = document.getElementById('openclaw-drawer-chip');
     const stream = document.getElementById('openclaw-drawer-stream');
     add(window.__drawer, r && JSON.stringify({chip: chip ? chip.textContent : null,

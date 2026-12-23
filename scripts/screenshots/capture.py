@@ -417,7 +417,7 @@ def add_chat_automation(session_key: str, *, name: str = "Morning forecast chart
 # The sample plugin's claudeCliUsage.status waits this file's milliseconds
 # (sample-usage/index.js): the one source a scene holds back.
 USAGE_DELAY_FILE = "/tmp/openclaw-screenshot-usage-delay-ms"
-STATUS_ROOT = "#openclaw-status-modal-root"
+STATUS_ROOT = "[data-testid=openclaw-status-modal-root]"
 # Each Status dialog section: still loading (its skeleton) or filled.
 SECTION_STATES = """() => Object.fromEntries(['context', 'thinking', 'limits', 'background', 'scheduled', 'subagents', 'agents'].map(n => {
   const s = document.getElementById('openclaw-status-section-' + n);
@@ -426,7 +426,7 @@ SECTION_STATES = """() => Object.fromEntries(['context', 'thinking', 'limits', '
 # The dialog's scroll box and where its title bar and footer sit.
 DIALOG_LAYOUT = """() => {
   const body = document.getElementById('openclaw-status-sections');
-  const panel = body.parentElement, [head, , foot] = panel.children;
+  const panel = body.parentElement, head = panel.querySelector('header'), foot = panel.querySelector('footer');
   const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; };
   return {viewport: [innerWidth, innerHeight], panel: r(panel), head: r(head), foot: r(foot),
           scrollHeight: body.scrollHeight, clientHeight: body.clientHeight, scrollTop: Math.round(body.scrollTop)};
@@ -701,10 +701,10 @@ def visible_text(page: Page, selector: str | None = None) -> str:
 
 # Where the sub-agent drawer's parts sit against the viewport (ELI-155).
 DRAWER_LAYOUT = """() => {
-  const root = document.getElementById('openclaw-drawer-root'), panel = root && root.children[1];
+  const root = document.querySelector('[data-testid=openclaw-drawer-root]'), panel = root && (root.querySelector('.claw-sheet-region') || root);
   const f = el => { if (!el) return null; const r = el.getBoundingClientRect();
     return {top: Math.round(r.top), height: Math.round(r.height)}; };
-  const parts = panel ? [...panel.children] : [];
+  const parts = panel ? [...panel.querySelectorAll(':scope > header,:scope > .claw-body,:scope > footer')] : [];
   const scroller = parts.find(el => /auto|scroll/.test(getComputedStyle(el).overflowY));
   return {viewport: [innerWidth, innerHeight], panel: f(panel), header: f(parts[0]),
           headerLines: parts[0] ? parts[0].innerText.split('\\n').length : null,
@@ -715,8 +715,8 @@ DRAWER_LAYOUT = """() => {
 
 def back_to_dialog(page: Page) -> None:
     """Close the sub-agent drawer: its back button on a phone."""
-    page.locator("#openclaw-drawer-root button", has_text="Back").first.click()
-    page.wait_for_selector("#openclaw-drawer-root", state="detached", timeout=10_000)
+    page.locator("[data-testid=openclaw-drawer-root] button", has_text="Back").first.click()
+    page.wait_for_selector("[data-testid=openclaw-drawer-root]", state="detached", timeout=10_000)
 
 
 # The in-chat map (scenes.json "two days in Lisbon on foot"; scripts/screenshots/sample-usage/lisbon-map.json).
@@ -990,7 +990,7 @@ class Scenes:
         me = api("GET", "/api/v1/auths/", token=self.token)
         dump_children(f"agent:main:openwebui-{me['id']}-{chat}")
         page.locator('button[aria-label="OpenClaw status"]').click()
-        root = "#openclaw-status-modal-root"
+        root = "[data-testid=openclaw-status-modal-root]"
         wait_js(page, f"""() => {{
           const r = document.querySelector('{root}'); if (!r) return false;
           const t = r.innerText;  // section headers are uppercased by CSS
@@ -1001,16 +1001,16 @@ class Scenes:
         opened_elapsed = page.evaluate(ELAPSED_CELLS)
         opened_at = time.monotonic()
         page.locator(f"{root} button", has_text="Fly.io").first.click()
-        page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
-        wait_js(page, """() => { const d = document.querySelector('#openclaw-drawer-root');
+        page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
+        wait_js(page, """() => { const d = document.querySelector('[data-testid=openclaw-drawer-root]');
                  return d && d.innerText.includes('Fly.io') && /running/i.test(d.innerText); }""",
                 "the drawer's header", 30_000)
         # As it opens, before anything else is clicked: where the drawer sits
         # relative to the Status dialog is what this shot is for.
         self.s.shot(page, "subagent-drawer-open")
         z = page.evaluate("""() => ({
-          drawer: getComputedStyle(document.querySelector('#openclaw-drawer-root')).zIndex,
-          dialog: getComputedStyle(document.querySelector('#openclaw-status-modal-root')).zIndex})""")
+          drawer: getComputedStyle(document.querySelector('[data-testid=openclaw-drawer-root]')).zIndex,
+          dialog: getComputedStyle(document.querySelector('[data-testid=openclaw-status-modal-root]')).zIndex})""")
         print(f"  computed z-index: {z}", flush=True)
         if z["drawer"] == "auto" or (z["dialog"] != "auto" and int(z["drawer"]) <= int(z["dialog"])):
             raise AssertionError(f"the sub-agent drawer opens behind the status dialog (computed z-index {z})")
@@ -1026,7 +1026,7 @@ class Scenes:
                 "the opened card's output", 10_000)
         print("  drawer layout: " + json.dumps(page.evaluate(DRAWER_LAYOUT)), flush=True)
         print("  drawer run: " + json.dumps(page.locator("#openclaw-drawer-stream").inner_text()[:600]), flush=True)
-        self.s.shot(page, "subagent-drawer", text_selector="#openclaw-drawer-root")
+        self.s.shot(page, "subagent-drawer", text_selector="[data-testid=openclaw-drawer-root]")
         # Back to the dialog, a while after it opened: a running row's elapsed
         # time has moved on from what the dialog first showed (ELI-120).
         back_to_dialog(page)
@@ -1082,20 +1082,20 @@ class Scenes:
           .map(b => ({{h: Math.round(b.getBoundingClientRect().height), chars: b.innerText.length}}))""")), flush=True)
         self.s.shot(page, "subagents-long-dialog", text_selector=root)
         page.locator(rows).filter(has_text=re.compile("Forecaster benchmark|pre-registered baseline")).first.click()
-        page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
-        wait_js(page, "() => /PR #12/.test((document.getElementById('openclaw-drawer-root') || {}).innerText || '')",
+        page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
+        wait_js(page, "() => /PR #12/.test((document.querySelector('[data-testid=openclaw-drawer-root]') || {}).innerText || '')",
                 "the drawer filled", 60_000)
         print("  drawer layout: " + json.dumps(page.evaluate(DRAWER_LAYOUT)), flush=True)
-        self.s.shot(page, "subagents-long-drawer", text_selector="#openclaw-drawer-root")
-        page.locator("#openclaw-drawer-root [data-openclaw-more=task]").click()
-        self.s.shot(page, "subagents-long-task", text_selector="#openclaw-drawer-root")
+        self.s.shot(page, "subagents-long-drawer", text_selector="[data-testid=openclaw-drawer-root]")
+        page.locator("[data-testid=openclaw-drawer-root] [data-openclaw-more=task]").click()
+        self.s.shot(page, "subagents-long-task", text_selector="[data-testid=openclaw-drawer-root]")
         back_to_dialog(page)
         page.locator(rows).filter(has_text="noise table").first.click()
-        page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
-        wait_js(page, "() => /station 4/.test((document.getElementById('openclaw-drawer-root') || {}).innerText || '')",
+        page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
+        wait_js(page, "() => /station 4/.test((document.querySelector('[data-testid=openclaw-drawer-root]') || {}).innerText || '')",
                 "the unlabelled sub-agent's drawer", 60_000)
         print("  drawer layout: " + json.dumps(page.evaluate(DRAWER_LAYOUT)), flush=True)
-        self.s.shot(page, "subagents-unlabelled-drawer", text_selector="#openclaw-drawer-root")
+        self.s.shot(page, "subagents-unlabelled-drawer", text_selector="[data-testid=openclaw-drawer-root]")
         back_to_dialog(page)
         page.keyboard.press("Escape")
 
@@ -1120,7 +1120,7 @@ class Scenes:
             wait_js(page, f"""() => [...document.querySelectorAll('{rows}')].some(r => /noise table/i.test(r.innerText))""",
                     "the unfolded sub-agents", 60_000)
             page.locator(rows).filter(has_text="Forecaster benchmark").first.click()
-            page.wait_for_selector("#openclaw-drawer-root", timeout=30_000)
+            page.wait_for_selector("[data-testid=openclaw-drawer-root]", timeout=30_000)
             wait_js(page, """() => { const m = document.getElementById('openclaw-drawer-meta');
                      return !!m && /all stations/.test(m.innerText) && !!m.querySelector('a[target=_blank]'); }""",
                     "the drawer's meta line with the parent and the link", 60_000)
@@ -1128,7 +1128,7 @@ class Scenes:
               const m = document.getElementById('openclaw-drawer-meta'), a = m.querySelector('a[target=_blank]');
               const r = el => { const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
               return {row: r(m), link: r(a), viewport: innerWidth}; }""")), flush=True)
-            self.s.shot(page, "drawer-long-parent", text_selector="#openclaw-drawer-root")
+            self.s.shot(page, "drawer-long-parent", text_selector="[data-testid=openclaw-drawer-root]")
             back_to_dialog(page)
             page.keyboard.press("Escape")
         finally:

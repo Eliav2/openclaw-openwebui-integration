@@ -13,7 +13,7 @@ import owui_css  # noqa: E402
 class ActionClassesShipped(unittest.TestCase):
     def test_every_action_class_is_in_open_webuis_css(self):
         _, shipped = owui_css.read_fixture()
-        missing = sorted(owui_css.action_classes() - shipped)
+        missing = sorted(owui_css.action_classes() - owui_css.bundled_classes() - shipped)
         self.assertEqual(missing, [], "classes Open WebUI's CSS does not define; use a class "
                          "from test_fixture_owui_css_classes.txt or an inline style")
 
@@ -26,9 +26,13 @@ class ActionClassesShipped(unittest.TestCase):
     def test_the_action_uses_a_plausible_number_of_classes(self):
         # Guards the extractor: an empty set would pass the check above.
         used = owui_css.action_classes()
-        self.assertGreater(len(used), 80)
-        self.assertIn("fixed", used)
-        self.assertIn("dark:bg-gray-900", used)
+        # The previous template used 80+ Tailwind classes. The window now
+        # ships its own CSS; exercise both class sources, not a Tailwind count.
+        required = {"claw-window", "claw-detail", "claw-body", "claw-row", "claw-grab",
+                    "claw-scrim", "claw-child-scrim", "claw-skeleton", "close", "more", "fold"}
+        self.assertEqual(required - used, set())
+        self.assertEqual(required - owui_css.bundled_classes(), set())
+        self.assertIn("underline", used)
 
 
 class Extractor(unittest.TestCase):
