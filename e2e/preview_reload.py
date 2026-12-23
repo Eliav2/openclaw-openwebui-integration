@@ -29,7 +29,7 @@ def setup(p):
     p.add_script_tag(content=script)
 
 
-def reload_case(browser, detail):
+def reload_case(browser, detail, replace=False, moved=False, blocked=False):
     p = browser.new_page(
         viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
     )
@@ -41,6 +41,8 @@ def reload_case(browser, detail):
             body='<!doctype html><meta name="viewport" content="width=device-width"><div id="message-m"><button aria-label="OpenClaw Status">Status</button></div>',
         ),
     )
+    if blocked:
+        p.add_init_script("Object.defineProperty(window, 'sessionStorage', {get(){throw new Error('disabled')}})")
     p.goto("http://localhost/c/test")
     p.evaluate("history.replaceState({host:1},'',location.href)")
     setup(p)
@@ -54,7 +56,18 @@ def reload_case(browser, detail):
         p.get_by_role("button", name="Research").tap()
         p.wait_for_function("!!history.state.clawDetail")
     p.reload()
+    if replace:
+        # Stock routing drops the layer markers before the composer starts.
+        p.evaluate("history.replaceState({router:true}, '', location.href)")
+    if moved:
+        p.evaluate("history.pushState({different:true}, '', location.href)")
     setup(p)
+    if moved:
+        p.wait_for_function("!!window.__clawCheckedReload")
+        p.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        assert p.evaluate("history.state?.different")
+        p.close()
+        return
     p.wait_for_function("history.state?.host===1 && !history.state.clawRoot")
     assert not p.locator(root).count()
     p.close()
@@ -65,4 +78,7 @@ if __name__ == "__main__":
         b = pw.chromium.launch()
         for detail in (True, False):
             reload_case(b, detail)
+            reload_case(b, detail, blocked=True)
+            reload_case(b, detail, replace=True)
+            reload_case(b, detail, replace=True, moved=True)
         b.close()

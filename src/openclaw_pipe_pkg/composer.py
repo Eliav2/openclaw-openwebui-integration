@@ -330,13 +330,35 @@ function statusCopy(key) {
 // Never traverse an entry copied to a different chat by the host router.
 if (!window.__clawCheckedReload) {
   window.__clawCheckedReload = true;
-  const saved = history.state;
-  if (
-    performance.getEntriesByType("navigation")[0]?.type === "reload" &&
-    saved?.clawRoot &&
-    saved.clawUrl === location.href
-  )
-    history.go(saved.clawDetail ? -2 : -1);
+  // Stock OWUI replaces history.state during startup. Navigation entry
+  // keys survive reload and replaceState but not a new same-URL push.
+  const slot = "openclaw.status.reload";
+  const depth = () => {
+    const saved = history.state;
+    return saved?.clawRoot && saved.clawUrl === location.href ? (saved.clawDetail ? 2 : 1) : 0;
+  };
+  window.addEventListener("pagehide", () => {
+    try {
+      sessionStorage.removeItem(slot);
+      const key = window.navigation?.currentEntry?.key;
+      if (key && depth()) sessionStorage.setItem(slot, JSON.stringify([key, depth()]));
+    } catch { /* storage disabled: rely on the host preserving state */ }
+  });
+  let layers = depth();
+  try {
+    const raw = sessionStorage.getItem(slot);
+    sessionStorage.removeItem(slot);
+    if (raw && !layers) {
+      const [key, count] = JSON.parse(raw);
+      const nav = window.navigation;
+      const current = nav?.currentEntry;
+      if (key && current?.key === key && (count === 1 || count === 2) &&
+          nav.entries()[current.index - count]?.url === location.href)
+        layers = count;
+    }
+  } catch { /* invalid or unavailable storage */ }
+  if (layers && performance.getEntriesByType("navigation")[0]?.type === "reload")
+    history.go(-layers);
 }
 function ensureUI() {
   const cached = window.__clawPreviewBuild;
