@@ -111,3 +111,32 @@ return [document.querySelector('textarea').value,text(document.body),!!document.
 
     async def test_plain_error_when_execution_is_blocked(self):
         await self.check_pair(action, action, blocked=True)
+
+
+class TriggerFocusTests(unittest.TestCase):
+    def test_focus_returns_to_replaced_trigger_not_editor_active_at_mount(self):
+        result = render("""
+document.body.innerHTML='<div id="message-m"><button id="trigger" aria-label="OpenClaw Status">Status</button></div><textarea id="editor"></textarea>';
+let release;
+const held=new Promise(resolve=>{release=resolve});
+window.fetch=async (_,init)=>{
+ const body=JSON.parse(init.body);
+ if(body.mode==='preview-ui'){await held;return Response.json({code:input.bundle})}
+ return Response.json({status:'ok'});
+};
+await run(input.composer);
+const trigger=el('trigger');
+trigger.focus();
+trigger.click();
+el('editor').focus();
+release();
+for(let n=0;n<100&&!document.querySelector('.claw-window');n++)await new Promise(r=>later(r,10));
+if(!document.querySelector('.claw-window'))throw Error('missing frame');
+await new Promise(r=>later(r,80));
+trigger.replaceWith(trigger.cloneNode(true));
+document.querySelector('.claw-window button.close').click();
+await new Promise(r=>later(r,180));
+return document.activeElement.id;
+""", {"composer": action._render_composer_button_js(chat_id="test", chat_model="openclaw_gateway.default"),
+      "bundle": action._STATUS_BUNDLE})
+        self.assertEqual(result, "trigger")

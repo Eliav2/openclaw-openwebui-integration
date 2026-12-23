@@ -3198,7 +3198,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-667f93ef8c9ac077a80313381ef95abfe3888cecbb0f410cb1efdd3e71c3522a';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-3244b156a1c6878f03b74b7242f6b6769f159cc9e0b0ea768db084110d02adee';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3482,7 +3482,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "667f93ef8c9ac077a80313381ef95abfe3888cecbb0f410cb1efdd3e71c3522a";
+const digest = "3244b156a1c6878f03b74b7242f6b6769f159cc9e0b0ea768db084110d02adee";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
@@ -3604,6 +3604,14 @@ else preload();
 
 function beginOpen(chatId, button) {
   state.opening?.close();
+  const messageHost = button?.closest?.('[id^="message-"]')?.id;
+  function trigger() {
+    if (currentChatId() !== chatId) return null;
+    if (button?.isConnected) return button;
+    if (messageHost)
+      return document.getElementById(messageHost)?.querySelector('button[aria-label="OpenClaw Status"]');
+    return document.getElementById(BTN_ID);
+  }
   const opacity = button?.style.opacity;
   function markBusy() {
     if (!button) return;
@@ -3667,7 +3675,7 @@ function beginOpen(chatId, button) {
       });
     }
     clearBusy();
-    opening.session = ui.loading(root, chatId, close, attempt);
+    opening.session = ui.loading(root, chatId, close, attempt, trigger);
     opening.dismiss = window.__openclawStatus.closeDialog;
     attempt();
   };

@@ -442,6 +442,14 @@ else preload();
 
 function beginOpen(chatId, button) {
   state.opening?.close();
+  const messageHost = button?.closest?.('[id^="message-"]')?.id;
+  function trigger() {
+    if (currentChatId() !== chatId) return null;
+    if (button?.isConnected) return button;
+    if (messageHost)
+      return document.getElementById(messageHost)?.querySelector('button[aria-label="OpenClaw Status"]');
+    return document.getElementById(BTN_ID);
+  }
   const opacity = button?.style.opacity;
   function markBusy() {
     if (!button) return;
@@ -505,7 +513,7 @@ function beginOpen(chatId, button) {
       });
     }
     clearBusy();
-    opening.session = ui.loading(root, chatId, close, attempt);
+    opening.session = ui.loading(root, chatId, close, attempt, trigger);
     opening.dismiss = window.__openclawStatus.closeDialog;
     attempt();
   };
