@@ -44,15 +44,21 @@ function ensureUI() {
       ).join("") !== digest
     )
       throw Error("Status version changed. Reload the page.");
-    const url = URL.createObjectURL(
-      new Blob([code, "\nexport default ClawPreview;"], {
-        type: "text/javascript",
-      }),
-    );
+    let url;
     try {
+      url = URL.createObjectURL(
+        new Blob([code, "\nexport default ClawPreview;"], {
+          type: "text/javascript",
+        }),
+      );
       return (await import(url)).default;
+    } catch (error) {
+      // Same execution policy as stock Chat.svelte's execute event. Never
+      // compile unverified bytes or retry a module initialization error.
+      if (!(error instanceof TypeError)) throw error;
+      return new Function(code + "\nreturn ClawPreview;")();
     } finally {
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
     }
   })().catch((error) => {
     if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
