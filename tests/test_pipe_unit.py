@@ -19962,6 +19962,38 @@ class MidRunSteeringTests(_TurnCase):
                                     {"content": "E2E_SLOW_DONE\n\nANSWER", "done": True})
         self.assertEqual(shown["content"], "E2E_SLOW_DONE")
 
+    async def test_target_committed_after_host_end_replaces_only_the_standalone_notice(self):
+        first, second = self._refs()[:2]
+        conn, sk = self.conn, self.SK
+        conn.gateway_version = "2026.12.18"
+        conn.register_consumer(sk, self.R1)
+        conn.register_consumer(sk, self.R2)
+        marker = self._commit(self.R2, "say tomato", into=self.R1)["payload"]
+        conn.unregister_consumer(sk, self.R1)
+        settlements = []
+
+        async def capture(_conn, key, refs):
+            settlements.append(refs)
+        with mock.patch.object(openclaw_pipe._TurnHooks, "settle_steered_replies",
+                               staticmethod(capture), create=True):
+            conn._on_session_message(marker)
+            await self._spin()
+        self.assertEqual(settlements, [[first, second]])
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        history = {"messages": [user(self.R1, "start"), said("Orchard", stop="end_turn"),
+                                user(self.R2, "say tomato"), said("Tomato", stop="end_turn"),
+                                said("Orchard\n\nTomato", run=self.R1, key=f"cli-assistant:{self.R1}")]}
+        for note in openclaw_pipe.ui_texts("steered_into_running"):
+            saved = {first["message_id"]: self._msg("Orchard\n\nTomato"),
+                     second["message_id"]: self._msg(note)}
+            changed, logs = await self._settle(settlements[0], saved, history)
+            self.assertEqual([m["content"] for m in changed.values()], ["Orchard", "Tomato"], logs)
+            saved[second["message_id"]] = self._msg("PrivateMarker " + note)
+            changed, logs = await self._settle(settlements[0], saved, history)
+            self.assertFalse(changed)
+            self.assertTrue(any("reply=2" in line and "saved_len=" in line and "offset=" in line for line in logs))
+            self.assertNotIn("PrivateMarker", str(logs))
+
     async def test_a_late_steers_settle_waits_for_the_transcript_and_takes_the_whole_chain(self):
         """The late steer's settle (`_on_user_message_committed`) starts from [first, tomato]:
         it reads the replies once tomato's writer, still open, is done, which is when the
@@ -20565,6 +20597,30 @@ class CronResultTurnTests(_RoutingCase):
         self.assertEqual((m["content"].count(reply), m["done"]), (1, True), m["content"])
         texts = [i["content"][0]["text"] for i in m["output"] if i.get("type") == "message"]
         self.assertEqual([t.strip() for t in texts], [reply], m["output"])
+
+    async def test_cron_result_repeats_the_whole_stream_across_a_tool(self):
+        self.cron("started")
+        for n, event in enumerate([
+            {"stream": "assistant", "data": {"delta": "Checking. "}},
+            _tool("start", tcid="toolu_1"),
+            _tool("result", tcid="toolu_1"),
+            {"stream": "assistant", "data": {"delta": "All clear."}},
+        ]):
+            _turn_route_now(self.conn, self.ev(self.RUN, {"ts": self.START + 800 + n, **event}))
+        await self.spin()
+        self.hidden_run(self.RUN, self.START)
+        self.history = {"messages": [self.result("Checking. All clear.")]}
+        self.cron("finished", durationMs=1011)
+        await self.spin()
+        messages = self.new_messages()
+        self.assertEqual(len(messages), 1)
+        m = messages[self.message_of()]
+        self.assertTrue(m["done"])
+        self.assertEqual(m["content"], "Checking. All clear.")
+        self.assertEqual([i["type"] for i in m["output"]],
+                         ["message", "function_call", "function_call_output", "message"])
+        self.assertEqual([i["content"][0]["text"] for i in m["output"] if i["type"] == "message"],
+                         ["Checking. ", "All clear."])
 
     async def test_a_result_other_than_the_text_m_ends_with_is_still_shown(self):
         """Review on #476: only a result equal to M's last text is held back; one M's text merely

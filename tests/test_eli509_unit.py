@@ -44,6 +44,7 @@ class _Owui:
 
     def __init__(self, test, version="0.13.4", reply_model="openclaw_gateway.default", held=True):
         self.calls, self.held, self.chat_tasks = [], held, {}
+        self.history = {"currentId": REPLY, "messages": {REPLY: {"id": REPLY, "role": "assistant", "done": True}}}
         owui = self
 
         async def queue_user_message(request, chat_id, user, user_message, parent_id):
@@ -66,7 +67,7 @@ class _Owui:
 
             @staticmethod
             async def get_chat_by_id(chat_id):
-                return types.SimpleNamespace(id=chat_id, user_id="user-1")
+                return types.SimpleNamespace(id=chat_id, user_id="user-1", chat={"history": owui.history})
 
             @staticmethod
             async def upsert_message_to_chat_by_id_and_message_id(chat_id, message_id, fields):
@@ -567,11 +568,60 @@ class ReviewFixTests(unittest.IsolatedAsyncioTestCase):
         owui.subagents.process_pending_internal_messages = process
         owui.subagents.get_pending_run = lambda metadata, model_id=None: {
             "model_id": metadata.get("model_id") or model_id, "chat_context": metadata.get("chat_context")}
-        ocp._remember_reply_run(CHAT, REPLY, {"model_id": "openclaw_gateway.default",
+        ocp._remember_reply_run(CHAT, REPLY, {"model_id": "openclaw_gateway.default", "user_id": "user-1",
                                               "chat_context": {"messages": [{"role": "system", "content": "Be brief"}]}})
         await ocp._owui_upsert_message(CHAT, REPLY, {"done": True})
         await _drain()
         self.assertEqual(runs[0]["chat_context"], {"messages": [{"role": "system", "content": "Be brief"}]})
+
+    async def test_a_held_message_takes_no_settings_of_another_persons_request(self):
+        owui = _Owui(self)
+        runs = []
+
+        async def process(source_request, parent_chat_id, user_id, run, reply_id=None):
+            runs.append((user_id, run))
+        owui.subagents.process_pending_internal_messages = process
+        keys = ("model_id", "chat_context", "variables", "tool_ids", "session_id")
+        owui.subagents.get_pending_run = lambda metadata, model_id=None: {
+            **{k: metadata.get(k) for k in keys}, "model_id": metadata.get("model_id") or model_id}
+        ocp._remember_reply_run(CHAT, REPLY, {
+            "model_id": "openclaw_gateway.default", "user_id": "user-2", "session_id": "s2", "tool_ids": ["t2"],
+            "variables": {"{{USER_NAME}}": "two"}, "chat_context": {"messages": [{"role": "system", "content": "x"}]}})
+        await ocp._owui_upsert_message(CHAT, REPLY, {"done": True})
+        await _drain()
+        self.assertEqual(runs, [("user-1", {**dict.fromkeys(keys), "model_id": "openclaw_gateway.default"})])
+
+    async def test_a_held_message_open_webui_will_not_run_says_so(self):
+        """Open WebUI moved it into the chat with an empty reply, then refused its model."""
+        for meta, closed in (({}, True), ({"run_id": "running", "task_id": "running"}, False)):
+            with self.subTest(meta=meta):
+                owui = _Owui(self)
+                saved = {}
+
+                async def process(*_a, **_k):
+                    owui.history["messages"]["new"] = {"id": "new", "role": "assistant", "done": False, "meta": meta}
+                    owui.history["currentId"] = "new"
+                    raise RuntimeError("Model not found")
+                owui.subagents.process_pending_internal_messages = process
+
+                async def upsert(chat_id, message_id, fields):
+                    saved[message_id] = fields
+                    return True
+                tell = mock.AsyncMock()
+                modules = {"open_webui.socket": _mod("open_webui.socket"),
+                           "open_webui.socket.main": _mod("open_webui.socket.main", sio=types.SimpleNamespace(emit=tell))}
+                with mock.patch.object(ocp, "_owui_upsert_message", upsert), mock.patch.dict(sys.modules, modules):
+                    await ocp._answer_held_messages_now(CHAT, REPLY)
+                self.assertEqual(saved, {"new": {"done": True, "content": ocp.ui_text("held_not_sent")}} if closed else {})
+                self.assertEqual(tell.await_count, int(closed))
+
+    async def test_a_failure_before_anything_was_written_leaves_the_chat_alone(self):
+        owui = _Owui(self)
+        owui.history["messages"][REPLY]["done"] = False
+        owui.subagents.process_pending_internal_messages = mock.AsyncMock(side_effect=OSError())
+        with mock.patch.object(ocp, "_owui_upsert_message", mock.AsyncMock()) as upsert:
+            await ocp._answer_held_messages_now(CHAT, REPLY)
+        upsert.assert_not_awaited()
 
     async def test_a_reply_with_no_known_request_falls_back_to_its_model(self):
         owui = _Owui(self)
