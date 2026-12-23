@@ -28,7 +28,8 @@ from unittest import mock
 import conftest  # noqa: F401  (imports real pydantic before the stubs can shadow it)
 
 from _test_helpers import (  # noqa: E402
-    FakeSio, RecordingEmitter, fake_owui, owui_014_page_shows, owui_modules, run_on_virtual_clock,
+    FakeSio, RecordingEmitter, accessible_chat, fake_owui, owui_014_page_shows, owui_modules, owui_people,
+    run_on_virtual_clock,
 )
 from _paged_sessions import PagedSessions, crowd  # noqa: E402
 from _test_stubs import install_stubs  # noqa: E402
@@ -619,7 +620,7 @@ class StubTurnTests(unittest.TestCase):
     """ELI-90: an orphaned reply stub is matched to its run in the transcript."""
 
     def test_found_by_the_reply_id_inside_the_run_id(self):
-        turn = _stub_turn(_turn_history(), "stub-1", "some other text")
+        turn = _stub_turn(_turn_history(), "stub-1")
         self.assertEqual(turn["run_id"], "msg-c-stub-1-1.0")
         self.assertTrue(turn["closed"])
         self.assertEqual(turn["messages"][-1]["idempotencyKey"], "cli-assistant:msg-c-stub-1-1.0")
@@ -627,32 +628,20 @@ class StubTurnTests(unittest.TestCase):
         self.assertEqual(r.text, "Reading them.\n\nFound it.")
         self.assertEqual(sum(1 for i in r.output if i["type"] == "function_call"), 1)
 
-    def test_older_run_ids_fall_back_to_the_user_text(self):
-        hist = _turn_history(run="msg-c-1.0")
-        self.assertEqual(_stub_turn(hist, "stub-1", "check the logs")["run_id"], "msg-c-1.0")
-        self.assertIsNone(_stub_turn(hist, "stub-1", "never sent"))
-
     def test_open_turn_is_not_closed_until_the_transcript_says_so(self):
-        self.assertFalse(_stub_turn(_turn_history(closed=False), "stub-1", "")["closed"])
+        self.assertFalse(_stub_turn(_turn_history(closed=False), "stub-1")["closed"])
         # A later turn means a run that wrote is over even without a closing message.
         hist = _turn_history(closed=False, later=True)
         hist["messages"][5]["idempotencyKey"] = "msg-c-stub-1-1.0"     # it wrote: it ran
-        turn = _stub_turn(hist, "stub-1", "")
+        turn = _stub_turn(hist, "stub-1")
         self.assertTrue(turn["closed"])
         self.assertNotIn("later answer", json.dumps(turn["messages"]))
         # One that never wrote was steered into the run before it (2026.10.10+): not this turn's to close.
-        self.assertFalse(_stub_turn(_turn_history(closed=False, later=True), "stub-1", "")["closed"])
+        self.assertFalse(_stub_turn(_turn_history(closed=False, later=True), "stub-1")["closed"])
 
-    def test_a_repeated_text_matches_the_first_run_sent_after_the_stub(self):
-        hist = _turn_history(run="msg-c-100.5", text="works?")
-        hist["messages"] += [
-            {"role": "user", "content": "works?", "idempotencyKey": "msg-c-200.5:user"},
-            {"role": "assistant", "content": [{"type": "text", "text": "second"}],
-             "idempotencyKey": "cli-assistant:msg-c-200.5"}]
-        self.assertEqual(_stub_turn(hist, "s", "works?", 100.0)["run_id"], "msg-c-100.5")
-        self.assertEqual(_stub_turn(hist, "s", "works?", 199.0)["run_id"], "msg-c-200.5")
-        self.assertIsNone(_stub_turn(hist, "s", "works?", 300.0))
-        self.assertEqual(_stub_turn(hist, "s", "works?", 100.0)["by"], "text")
+    def test_the_same_text_of_another_message_is_not_its_run(self):
+        for run in ("msg-c-other-100.5", "msg-c-100.5"):
+            self.assertIsNone(_stub_turn(_turn_history(run=run, text="ok"), "stub-1"))
 
     def test_the_imported_copy_of_the_user_message_starts_no_turn(self):
         self.assertIsNone(_history_user_run_id(_turn_history()["messages"][3]))
@@ -664,12 +653,14 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
     waiting for a running run's pushed settle, never on a clock."""
 
     USER = "11111111-1111-1111-1111-111111111111"
+    OTHER = "44444444-4444-4444-4444-444444444444"
     CHAT = "22222222-2222-2222-2222-222222222222"
     STUB = "stub-1"
     RUN = "msg-c-stub-1-1.0"
 
     def setUp(self):
         self.sk = _owui_session_key("main", self.USER, self.CHAT)
+        self.read = []  # the sessions whose transcript was asked for
         self.chat = {"history": {"currentId": self.STUB, "messages": {
             "u1": {"role": "user", "content": "check the logs", "childrenIds": [self.STUB]},
             self.STUB: {"role": "assistant", "content": "", "done": False,
@@ -683,11 +674,15 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.live_task = False
         test = self
 
+        self.writers = set()
+
         class FakeChat:
             def __init__(self):
-                self.chat, self.id, self.user_id = test.chat, test.CHAT, test.USER
+                self.chat, self.id, self.user_id, self.folder_id = test.chat, test.CHAT, test.USER, None
 
         class FakeChats:
+            get_accessible_chat_by_id = accessible_chat(self.writers)
+
             @staticmethod
             async def get_chat_by_id(chat_id):
                 return FakeChat()
@@ -702,7 +697,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         chats_mod = types.ModuleType("open_webui.models.chats")
         chats_mod.Chats = FakeChats
         self.sio = mock.AsyncMock()
-        self.modules = {**owui_modules(sio=self.sio),
+        self.modules = {**owui_modules(sio=self.sio), **owui_people(self.USER, self.OTHER),
                         "open_webui.models": types.ModuleType("open_webui.models"),
                         "open_webui.models.chats": chats_mod}
         self.conn = _GatewayConnection(lambda: types.SimpleNamespace(AGENT_ID="main"))
@@ -711,7 +706,10 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
             if method == "chat.history":
                 if test.on_history:
                     test.on_history()
-                return copy.deepcopy(test.history)
+                test.read.append(params["sessionKey"])
+                if isinstance(test.history, dict) and test.sk not in test.history:
+                    return copy.deepcopy(test.history)
+                return copy.deepcopy(test.history.get(params["sessionKey"]) or {"messages": []})
             if method == "sessions.list":
                 return {"sessions": [{"key": test.sk, "hasActiveRun": test.active}]}
             raise AssertionError(method)
@@ -794,6 +792,117 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.sk, asked)
         self.assertIs(self._stub()["done"], True)
 
+    def _asked_by(self, user_id, text="check the logs"):
+        for m in self.chat["history"]["messages"].values():
+            m["user_id"] = user_id
+        self.chat["history"]["messages"]["u1"]["content"] = text
+
+    async def test_the_owners_own_reply_is_recovered_from_their_session(self):
+        self._asked_by(self.USER)
+        self.history, self.active = _turn_history(), False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual((self.read, self._stub()["content"]), ([self.sk], "Reading them.\n\nFound it."))
+
+    async def test_a_reply_a_second_person_asked_for_is_recovered_from_their_session(self):
+        """Both wrote the same short text: each session holds its own answer."""
+        self._asked_by(self.OTHER, "ok")
+        self.writers.add(self.OTHER)
+        theirs = _owui_session_key("main", self.OTHER, self.CHAT)
+        owners = _turn_history(run="msg-c-other-9.0", text="ok")
+        owners["messages"][-1]["content"][0]["text"] = "the owner's answer"
+        self.history, self.active = {self.sk: owners, theirs: _turn_history(text="ok")}, False
+        published = mock.AsyncMock()
+        self.conn._valves = lambda: types.SimpleNamespace(AGENT_ID="main", PUBLISH_CHAT_FINISHED=True)
+        with mock.patch.object(openclaw_pipe, "_publish_chat_finished", published):
+            await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual((self.read, self._stub()["content"]), ([theirs], "Reading them.\n\nFound it."))
+        published.assert_awaited_once_with(self.CHAT, self.STUB, self.OTHER)
+        rooms = {c.kwargs["room"] for c in self.sio.emit.await_args_list}
+        self.assertEqual(rooms, {f"user:{self.OTHER}", f"user:{self.USER}"})
+
+    async def test_a_reply_whose_run_is_not_found_says_so_however_alike_the_texts(self):
+        for asker in (self.USER, self.OTHER):
+            with self.subTest(asker=asker):
+                self._stub().update(done=False, content="")
+                self._stub().pop("output", None)
+                self._asked_by(asker, "ok")
+                self.writers.add(self.OTHER)
+                self.history, self.active = {
+                    _owui_session_key("main", u, self.CHAT): _turn_history(run="msg-c-other-9.0", text="ok")
+                    for u in (self.USER, self.OTHER)}, False
+                await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                self.assertEqual((self._stub()["content"], self._stub()["done"]), (ui_text("orphan_stub"), True))
+
+    async def test_a_reply_whose_user_is_not_certain_is_closed_and_no_session_is_read(self):
+        def unknown():
+            self._asked_by("gone")
+
+        def no_longer_writes_here():
+            self._asked_by(self.OTHER)
+
+        def not_named_beside_another_person():
+            self._asked_by(self.OTHER)
+            self._stub().pop("user_id")
+
+        self.history, self.active = _turn_history(), False
+        for case in (unknown, no_longer_writes_here, not_named_beside_another_person):
+            for meta in ({"task_id": "task-dead"}, {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}):
+                with self.subTest(case=case.__name__, meta=meta), \
+                        mock.patch("openclaw_pipe._adopt_turn_message", mock.AsyncMock()) as adopt:
+                    self._stub().update(done=False, content="", meta=meta)
+                    self._stub().pop("output", None)
+                    case()
+                    self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+                    adopt.assert_not_awaited()
+                    self.assertEqual((self.read, self._stub()["content"]), ([], ui_text("orphan_stub")))
+
+    async def test_a_user_who_leaves_while_the_run_goes_on_gets_no_part_of_it(self):
+        self._asked_by(self.OTHER)
+        self.writers.add(self.OTHER)
+        theirs = _owui_session_key("main", self.OTHER, self.CHAT)
+        self.history = {self.sk: {"messages": []}, theirs: _turn_history(closed=False)}
+        with mock.patch.object(openclaw_pipe, "_session_list_active", mock.AsyncMock(return_value=True)):
+            task = asyncio.create_task(_reconcile_stub(self.conn, "main", self.CHAT, self.STUB))
+            await self._spin()
+            self.assertFalse(task.done())
+            self.writers.clear()
+            self.conn._on_sessions_changed({"sessionKey": theirs, "hasActiveRun": False})
+            await self._spin()
+        self.assertTrue(task.done())
+        self.assertEqual(self._stub()["content"], ui_text("orphan_stub"))
+
+    async def test_a_reply_marked_waiting_is_recovered_only_when_its_list_lost_it(self):
+        async def let_go(_chat_id, message_id):
+            if listed:
+                return False
+            self.chat["history"]["messages"][message_id]["meta"].update(delivery="failed")
+            return True
+        for listed, text in ((True, ""), (False, ui_text("orphan_stub"))):
+            with self.subTest(listed=listed), mock.patch.object(openclaw_pipe, "_pending_let_go", let_go):
+                self._stub()["meta"] = {"task_id": "task-dead", "delivery": "pending"}
+                self.history, self.active = {"messages": []}, False
+                got = await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                self.assertEqual((got, self._stub()["content"]), ("skip" if listed else "done", text))
+
+    async def test_a_user_that_cannot_be_read_now_leaves_the_reply_as_it_is(self):
+        self.history, self.active = _turn_history(), False
+        users = sys.modules["open_webui.models.users"].Users
+        with mock.patch.object(users, "get_user_by_id", mock.AsyncMock(side_effect=RuntimeError("db"))):
+            got = await openclaw_pipe._reconcile_stub_logged(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual((got, self._stub()["done"], self.read), ("failed", False, []))
+
+    async def test_a_gone_writers_message_is_adopted_for_the_user_it_was_made_for(self):
+        self.writers.add(self.OTHER)
+        for user in (self.USER, self.OTHER):
+            with self.subTest(user=user):
+                self._asked_by(user)
+                self._stub()["meta"] = {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}
+                with mock.patch("openclaw_pipe._adopt_turn_message", mock.AsyncMock(return_value="adopted")) as adopt:
+                    await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+                got = adopt.await_args.kwargs
+                self.assertEqual((got["user_id"], got["session_key"]),
+                                 (user, _owui_session_key("main", user, self.CHAT)))
+
     async def test_a_gone_writers_message_is_adopted_even_with_another_task_in_the_chat(self):
         self._stub()["meta"] = {"openclaw_writer": "1:gone", "openclaw_run": "agent-run-1"}
         self.live_task = True
@@ -816,7 +925,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self._stub()["done"], True)
         self.assertEqual(self._stub()["content"], ui_text("orphan_stub"))
 
-    async def test_content_a_stub_already_shows_is_not_replaced_on_a_text_match(self):
+    async def test_content_a_stub_already_shows_is_not_replaced_by_another_messages_run(self):
         self.history, self.active = _turn_history(run="msg-c-1.0"), False
         self._stub()["content"] = "what streamed before"
         await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
@@ -6987,9 +7096,33 @@ class DiscoverModelsTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ValveOptionsTests(unittest.TestCase):
+    """Open WebUI resolves a valve's `input.options` method on the Valves or UserValves class itself
+    (utils/plugin.py resolve_valves_schema_options, the same from 0.12.4 to 0.14.3)."""
+
+    def test_every_options_method_resolves_to_a_list_of_choices(self):
+        found = []
+        for module, owner in ((openclaw_pipe, Pipe), (openclaw_status_action, openclaw_status_action.Action)):
+            for cls in (getattr(owner, name, None) for name in ("Valves", "UserValves")):
+                for name, field in getattr(cls, "model_fields", {}).items():
+                    extra = field.json_schema_extra
+                    options = (extra.get("input") or {}).get("options") if isinstance(extra, dict) else None
+                    if not isinstance(options, str):
+                        continue
+                    found.append(name)
+                    with self.subTest(valve=f"{module.__name__} {cls.__name__}.{name}"):
+                        method = getattr(cls, options, None)
+                        self.assertTrue(callable(method), f"{options} is not on {cls.__name__}")
+                        choices = method()
+                        self.assertIsInstance(choices, list)
+                        self.assertTrue(choices)
+                        self.assertTrue(all({"value", "label"} <= set(c) for c in choices), choices)
+        self.assertIn("DEFAULT_MODEL", found)
+
+
 class GetModelOptionsTests(unittest.TestCase):
     def test_returns_fallback_when_no_cache(self):
-        options = Pipe.get_model_options()
+        options = Pipe.Valves.get_model_options()
         self.assertEqual(len(options), 5)
         values = {opt["value"] for opt in options}
         self.assertIn("deepseek/deepseek-v4-flash", values)
@@ -7395,7 +7528,7 @@ class ReviewFollowupRegressionTests(unittest.TestCase):
                 {"models": [{"key": "vendor/real", "name": "Real", "tags": []}]},
             )
             asyncio.run(p.pipes())
-            labels = [o["label"] for o in Pipe.get_model_options()]
+            labels = [o["label"] for o in Pipe.Valves.get_model_options()]
             self.assertTrue(any("Real" in l for l in labels), labels)
             for l in labels:
                 self.assertNotIn(UNVERIFIED_MODEL_SUFFIX, l)
@@ -8199,11 +8332,17 @@ class ClaimTurnMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((m["role"], m["done"], m["content"], m["output"]), ("assistant", False, "", []))
         self.assertEqual(m["meta"], {"openclaw_run": "run-1", "openclaw_writer": "w1"})
         self.assertEqual(m["model"], "openclaw_gateway.m")
+        self.assertEqual(m["user_id"], self.USER)
         self.assertEqual(self.msgs()["a1"]["childrenIds"], ["m1"])
         self.assertEqual(self.chat.chat["history"]["currentId"], "m1")
         self.assertEqual(self.chat.current_message_id, "m1")
         self.assertEqual(set(self.rows), {"m1", "a1"}, "chat_message rows mirrored")
         self.assertEqual(set(r["messages"]), {"m1", "a1"})
+
+    async def test_a_message_written_above_the_reply_names_its_user_too(self):
+        await _claim_turn_message(self.CHAT, self.USER, "m1", "run-1", "w1",
+                                  row={"id": "row", "content": "x", "meta": {}})
+        self.assertEqual([self.msgs()[m]["user_id"] for m in ("row", "m1")], [self.USER] * 2)
 
     async def test_the_tail_is_the_deepest_leaf_not_a_stale_current_id(self):
         self.chat.chat["history"]["currentId"] = "q1"
@@ -13765,7 +13904,16 @@ class GatewayTenRecoveryRoutingTests(_RoutingCase):
         self.conn.gateway_version = version
         self.conn._note_gateway_boot("boot-b")
         self.conn._on_sessions_changed({"sessionKey": self.key, "hasActiveRun": False, **row})
-        await self.spin()
+        pump = self.conn._turn_pumps.get((self.key, self.RUN))
+        if pump and version == "2026.11.5":
+            # Observe the pump's actual decision, not 300 debug-loop ticks
+            # that can outlast the entire grace under 3.11 coverage.
+            async def armed():
+                while not pump.grace_armed:
+                    await asyncio.sleep(0)
+            await asyncio.wait_for(armed(), timeout=5)
+        else:
+            await self.spin()
         return self.owui.msgs().get(turn_message_id(self.key, self.RUN, self.CHAT), {})
 
     async def test_on_11_5_a_crash_nothing_continues_ends_the_message_after_the_grace(self):
@@ -18299,7 +18447,7 @@ class SteeredTranscriptSpanTests(unittest.TestCase):
             self._user("R1", "hold"), copy("hold"), self._said("HOLD_START", stop="end_turn"),
             self._user(r2, "aside"), copy("aside"), self._said("STEERED: aside", stop="end_turn"),
             self._said("HOLD_START\n\nSTEERED: aside", run="R1", key="cli-assistant:R1")]}
-        turn = openclaw_pipe._stub_turn(hist, stub, "")
+        turn = openclaw_pipe._stub_turn(hist, stub)
         self.assertTrue(turn["closed"])
         self.assertEqual(self._texts(turn["messages"]), ["STEERED: aside"])
 
@@ -19490,6 +19638,236 @@ class MidRunSteeringTests(_TurnCase):
         if closed:
             messages.append(said(self.WHOLE, run=self.R1, key=f"cli-assistant:{self.R1}"))
         return {"messages": [*messages, *after]}
+
+    async def test_final_steer_import_position_controls_live_recovery_and_settle(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "continue")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        prefix = f"cli-assistant:{self.R1}"
+        rows = [user(self.R1, "initial"), marker,
+                said("Intro", self.R1, key=prefix + ":interim:a"),
+                said("Analysis", self.R1, key=prefix + ":interim:b"),
+                {"role": "user", "content": "context\ncontinue", "__openclaw": {"importedFrom": "claude-cli"}},
+                said("Next", self.R1, key=prefix)]
+        history = {"messages": rows}
+        first, second = self._refs()[:2]
+        saved = {first["message_id"]: self._msg("Intro Analysis"),
+                 second["message_id"]: self._msg("Intro Analysis Next")}
+        updates, logs = await self._settle([first, second], saved, history)
+        mid = second["message_id"]
+        self.assertIn(mid, updates, logs)
+        self.assertEqual(updates[mid]["content"], "Next")
+        self.assertEqual(owui_014_page_shows(self.emitted[mid], dict(saved[mid], done=True))["content"], "Next")
+        self.assertEqual(openclaw_pipe._history_steered_span(history, self.R2), rows[-1:])
+        self.assertEqual(openclaw_pipe._history_span_messages(history, self.R1), rows[2:4])
+
+    def test_final_steer_cli_cursor_reset_after_writer_handoff(self):
+        pump = openclaw_pipe._RunPump()
+        previous = openclaw_pipe._TurnRenderer()
+        pump.writer = types.SimpleNamespace(renderer=previous)
+        def event(text, delta):
+            return {"stream": "assistant", "data": {"itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        previous.feed(event("Part ", "Part "))
+        pump.queue.put_nowait((openclaw_pipe._PUMP_EVENT, event("Part A", "A")))
+        baseline = openclaw_pipe._pump_baselines(pump)
+        self.assertEqual(baseline["received"], "Part A")
+        for answer in ("Part A", "Other"):
+            following = openclaw_pipe._TurnRenderer()
+            following.seed(baseline)
+            # The first CLI delta after completedText starts again at offset zero.
+            whole = "Part A" + answer
+            chunks = following.feed(event(whole, whole))
+            chunks += following.feed(event(whole + "!", "!"))
+            chunks += following.feed(event(whole + "!", ""))
+            self.assertEqual("".join(chunks), answer + "!")
+            self.assertEqual(following.received, whole + "!")
+            self.assertEqual(following.finished_output()[-1]["content"][0]["text"], answer + "!")
+
+            # A second steer inherits the advanced cursor, not the first seed.
+            third = openclaw_pipe._TurnRenderer()
+            third.seed(following.steer_baseline())
+            cumulative = whole + "!Again"
+            self.assertEqual(third.feed(event(cumulative, cumulative)), ["Again"])
+            self.assertEqual(third.finished_output()[-1]["content"][0]["text"], "Again")
+
+        # A real incremental delta may itself repeat everything already seen.
+        repeat = openclaw_pipe._TurnRenderer()
+        repeat.seed(baseline)
+        self.assertEqual(repeat.feed(event("Part APart A", "Part A")), ["Part A"])
+
+    async def test_final_steer_waits_for_cli_closer_before_repair(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "next")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        rows = [user(self.R1, "first"), said("Alpha", self.R1, key=f"cli-assistant:{self.R1}:interim:a"), marker]
+        closed = {"messages": [*rows, said("Beta", self.R1, key=f"cli-assistant:{self.R1}")]}
+        a, b = self._refs()[:2]
+        saved = {a["message_id"]: self._msg("Alpha"), b["message_id"]: self._msg("Alpha Beta")}
+        with mock.patch.object(openclaw_pipe, "_await_steered_answer", mock.AsyncMock(return_value=closed)):
+            updates, logs = await self._settle([a, b], saved, {"messages": rows})
+        self.assertIn(b["message_id"], updates, logs)
+        self.assertEqual(updates[b["message_id"]]["content"], "Beta")
+
+    def test_final_steer_never_moves_past_foreign_interim_or_other_prompt(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        marker = user(self.R2, "more")
+        marker["__openclaw"]["steerTargetRunId"] = self.R1
+        for host, prompt in ((self.R3, "more"), (self.R1, "anymore")):
+            history = {"messages": [
+                marker, said("A", host, key=f"cli-assistant:{host}:interim:x"),
+                {"role": "user", "content": prompt, "__openclaw": {"importedFrom": "claude-cli"}}]}
+            self.assertIs(openclaw_pipe._ordered_cli_steers(history), history)
+
+    async def test_final_steer_matches_multiple_early_markers_in_order(self):
+        user, said = SteeredTranscriptSpanTests._user, SteeredTranscriptSpanTests._said
+        for other in ("go", "next"):
+            markers = [user(self.R2, "go"), user(self.R3, other)]
+            for marker in markers:
+                marker["__openclaw"]["steerTargetRunId"] = self.R1
+            def imported(prompt):
+                return {"role": "user", "content": prompt, "__openclaw": {"importedFrom": "claude-cli"}}
+            prefix = f"cli-assistant:{self.R1}"
+            rows = [user(self.R1, "start"), *markers,
+                    said("A", self.R1, key=prefix + ":interim:a"), imported("go"),
+                    said("B", self.R1, key=prefix + ":interim:b"), imported(other),
+                    said("C", self.R1, key=prefix)]
+            history = {"messages": rows}
+            refs = self._refs()
+            saved = {r["message_id"]: self._msg(text) for r, text in zip(refs, "ABC")}
+            updates, _ = await self._settle(refs, saved, history)
+            self.assertEqual(updates, {})
+            for ref, expected in zip(refs, "ABC"):
+                span = openclaw_pipe._history_span_messages(history, ref["span_run"])
+                self.assertEqual(openclaw_pipe._history_renderer(span).text, expected)
+            incomplete = {"messages": rows[:5]}
+            self.assertIs(openclaw_pipe._ordered_cli_steers(incomplete), incomplete)
+
+    def test_final_steer_new_item_owns_its_entire_delta(self):
+        def event(run, text):
+            return {"stream": "assistant", "data": {"itemId": f"cli-assistant:{run}", "text": text, "delta": text}}
+        first = openclaw_pipe._TurnRenderer()
+        first.feed(event("host", "OK"))
+        second = openclaw_pipe._TurnRenderer()
+        second.seed(first.steer_baseline())
+        self.assertEqual(second.feed(event("resume", "OK it is")), ["OK it is"])
+
+    def test_final_steer_cursor_reset_without_handoff(self):
+        renderer = openclaw_pipe._TurnRenderer()
+        def feed(value):
+            return renderer.feed({"stream": "assistant", "data": {
+                "itemId": "cli-assistant:one", "text": value, "delta": value}})
+        self.assertEqual(feed("OK"), ["OK"])
+        self.assertEqual(feed("OK now"), [" now"])
+        self.assertEqual(renderer.received, "OK now")
+
+    def test_cli_snapshot_is_authoritative_across_merged_reset_and_gap(self):
+        def event(text, delta, item="host"):
+            return {"stream": "assistant", "data": {
+                "itemId": f"cli-assistant:{item}", "text": text, "delta": delta}}
+
+        for label, text, delta, expected in (
+                ("merged reset", "One end.Two", " end.One end.Two", " end.Two"),
+                ("gap", "One, two, three", " three", ", two, three"),
+                ("plain", "One more", " more", " more"),
+                ("intentional repeat", "OneOne", "", "One")):
+            for steer in (False, True):
+                with self.subTest(label=label, steer=steer):
+                    host = openclaw_pipe._TurnRenderer()
+                    host.feed(event("One", "One"))
+                    reply = host
+                    if steer:
+                        reply = openclaw_pipe._TurnRenderer()
+                        reply.seed(host.steer_baseline())
+                    self.assertEqual(reply.feed(event(text, delta)), [expected])
+                    self.assertEqual(reply.received, text)
+                    self.assertEqual(reply.feed(event(text + "!", text + "!")), ["!"])
+                    self.assertEqual(reply.feed(event("One more", "One more", "new")), ["\n\nOne more"])
+
+    def test_cli_snapshot_with_refused_metadata_keeps_clean_incremental_delta(self):
+        renderer = openclaw_pipe._TurnRenderer()
+        def feed(snapshot, delta):
+            return renderer.feed({"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": snapshot, "delta": delta}})
+        refused = "Sender (untrusted metadata) sample"
+        self.assertEqual(feed("Hi", "Hi"), ["Hi"])
+        self.assertEqual(feed("Hi" + refused, refused), [])
+        self.assertEqual(feed("Hi" + refused + " there", " there"), [" there"])
+        self.assertNotIn(refused, str(renderer.steer_baseline()))
+        self.assertEqual(renderer.text, "Hi there")
+
+    def test_cli_split_quote_does_not_suppress_next_reply(self):
+        def frame(text, delta):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        for parts in (("Next answer.",), ("Next answer.", " More.")):
+            with self.subTest(parts=parts):
+                host = openclaw_pipe._TurnRenderer()
+                text = ""
+                for chunk in ("The line Sender (untru", "sted metadata) is by design."):
+                    text += chunk
+                    host.feed(frame(text, chunk))
+                self.assertEqual(host.text, text)
+                reply = openclaw_pipe._TurnRenderer()
+                reply.seed(host.steer_baseline())
+                for index, chunk in enumerate(parts):
+                    text += chunk
+                    reply.feed(frame(text, chunk if index else text))
+                self.assertEqual(reply.text, "".join(parts))
+
+    def test_cli_refused_block_cannot_be_recovered_by_a_later_reset(self):
+        def frame(text, delta):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:host", "text": text, "delta": delta}}
+
+        host = openclaw_pipe._TurnRenderer()
+        host.feed(frame("Hello", "Hello"))
+        block = "Sender (untrusted metadata):\n"
+        self.assertEqual(host.feed(frame("Hello" + block, block)), [])
+        reply = openclaw_pipe._TurnRenderer()
+        reply.seed(host.steer_baseline())
+        whole = "Hello" + block + "synthetic payload"
+        self.assertEqual(reply.feed(frame(whole, whole)), [])
+        self.assertEqual(reply.text, "")
+        self.assertNotIn("synthetic payload", str(reply.steer_baseline()))
+
+        # A marker split across the cursor is not an already accepted quote.
+        partial = openclaw_pipe._TurnRenderer()
+        partial.feed(frame("Sender (untru", "Sender (untru"))
+        reset = openclaw_pipe._TurnRenderer()
+        reset.seed(partial.steer_baseline())
+        full = block + "synthetic payload"
+        self.assertEqual(reset.feed(frame(full, full)), [])
+
+    def test_cli_final_stream_tail_stays_with_writer_at_steer(self):
+        def frame(text, delta=None):
+            return {"stream": "assistant", "data": {
+                "itemId": "cli-assistant:run", "text": text, "delta": delta}}
+
+        for parts in ((), (" rest",), (" more", " text", " here")):
+            for snapshots in ("both", "snapshot", "delta"):
+                with self.subTest(parts=parts, snapshots=snapshots):
+                    writer = openclaw_pipe._TurnRenderer()
+                    writer.feed(frame("Opening", "Opening"))
+                    pump = openclaw_pipe._RunPump()
+                    pump.writer = types.SimpleNamespace(renderer=writer)
+                    whole = "Opening"
+                    # The new prompt has been sent but its admission hasn't
+                    # switched consumers. The writer owns these final frames.
+                    for part in parts:
+                        whole += part
+                        payload = frame(whole if snapshots != "delta" else None,
+                                        None if snapshots == "snapshot" else part)
+                        pump.queue.put_nowait((openclaw_pipe._PUMP_EVENT, payload))
+                    following = openclaw_pipe._TurnRenderer()
+                    following.seed(openclaw_pipe._pump_baselines(pump))
+                    while not pump.queue.empty():
+                        writer.feed(pump.queue.get_nowait()[1])
+                    self.assertEqual(writer.text, whole)
+                    snapshot = whole + " next"
+                    self.assertEqual(following.feed(frame(snapshot, snapshot)), [" next"])
+                    self.assertEqual(following.text, " next")
 
     async def _settle(self, refs, saved, history, *, hold=None, tasks=None):
         """Run `_settle_steered_replies` on `refs`. `saved`: message id -> the saved message, or a

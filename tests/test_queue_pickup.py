@@ -114,6 +114,20 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(t._close_steering)
         self.addCleanup(t._clear_claim)
 
+    async def test_direct_listener_idle_until_saved_queue_enabled(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        t = self.t
+        t._unlisten_queue()
+        t.pipe = SimpleNamespace(valves=SimpleNamespace(AUTO_SEND_WHILE_RUNNING=True))
+        t.queue = Mock()
+        t._listen_queue()
+        t.queue.put_control.assert_not_called()
+        listeners, key = t.queue_listener
+        t.pipe.valves.AUTO_SEND_WHILE_RUNNING = False
+        listeners[key]()
+        t.queue.put_control.assert_called_once_with({"type": oc._QUEUE_NOTICE, "reply": "r"})
+
     async def test_explicit_pi_overrides_claude_model_prefix(self):
         t = self.t
         t.session_runtime = "pi"
@@ -171,6 +185,94 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(t.queue_claim)
         t._observe_queue_progress("run", "thinking")
         await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def test_embedded_exec_keeps_result_before_pickup(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def test_wrapped_exec_defers(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        t.renderer._active_tool_names["call"] = "dispatch_action"
+        t.renderer._active_tool_args["call"] = '{"id":"openclaw:exec"}'
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertTrue(t.queue_deferred)
+
+    async def test_exec_started_during_claim_restores_pending(self):
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+
+        async def race(*args, **kwargs):
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.assertTrue(t.queue_deferred)
+        t._claim_queue = claim
+        t.renderer._active_tool_names.clear()
+        t._observe_queue_progress("run", "tool")
+        await t.pickup_job
+        self.send.assert_awaited_once()
+
+    async def _fail_exec_restore(self, failures):
+        from unittest.mock import AsyncMock
+        t = self.t
+        t.session_runtime = "openclaw"
+        t.renderer = oc._TurnRenderer("en")
+        claim = t._claim_queue
+        attempts = []
+
+        async def race(*args, **kwargs):
+            if kwargs.get("restore"):
+                attempts.append((args, kwargs))
+                if len(attempts) <= failures:
+                    raise RuntimeError("db")
+            ok = await claim(*args, **kwargs)
+            t.renderer._active_tool_names["call"] = "exec"
+            return ok
+
+        t._claim_queue = race
+        t._warn_unconfirmed = AsyncMock()
+        await t._pickup_queue()
+        self.send.assert_not_awaited()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(*attempts)
+
+    async def test_exec_restore_retries_only_local_transaction(self):
+        await self._fail_exec_restore(1)
+        self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+        self.t._warn_unconfirmed.assert_not_awaited()
+
+    async def test_exec_restore_failure_warns_without_dispatch(self):
+        await self._fail_exec_restore(2)
+        self.t._warn_unconfirmed.assert_awaited_once()
+        self.assertFalse(self.t.queue_deferred)
+
+    async def test_cli_exec_still_steers_in_run(self):
+        from types import SimpleNamespace as NS
+        t = self.t
+        t.session_runtime = "claude-cli"
+        t.queue_ready_run = "run"
+        t.renderer = NS(_active_tool_names={"call": "exec"})
+        await t._pickup_queue()
         self.send.assert_awaited_once()
 
     async def test_codex_still_admits_before_output(self):
@@ -274,6 +376,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         import test_pipe_unit as support
         harness = support._TurnCase()
         await harness.asyncSetUp()
+        harness.pipe.valves.AUTO_SEND_WHILE_RUNNING = False
         self.addAsyncCleanup(harness.asyncTearDown)
         self.row.user_id = self.user.id = "u1"
         for mid in ("a", "b"):
@@ -375,6 +478,15 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         await self.t._pickup_queue()
         self.assertIsNone(self.t.queue_claim)
         self.assertEqual(self.rows["a"]["meta"], {"status": "pending"})
+
+    async def test_steer_finishes_status_on_original_bubble(self):
+        from unittest.mock import AsyncMock, patch
+        t = self.t
+        original = t.__event_emitter__
+        await t._pickup_queue()
+        with patch.object(oc, "_owui_upsert_message", AsyncMock(return_value=True)):
+            await t._queue_boundary({"idem": t.queue_claim[0], "into": "run"})
+        original.assert_any_await({"type": "status", "data": {"description": "", "done": True}})
 
     async def test_migration_error_does_not_lose_the_confirmed_target(self):
         from unittest.mock import AsyncMock, patch
@@ -766,6 +878,55 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
 
 
 class QueueVisibility(unittest.IsolatedAsyncioTestCase):
+    async def test_read_during_room_join_reconciles_after_join(self):
+        import asyncio
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        pool = {"new": {"id": "u", "rooms": []}}
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def native(sid, data):
+            if data["data"]["type"] == "join":
+                entered.set()
+                await release.wait()
+                pool[sid]["rooms"] = ["chat:c"]
+            return True
+
+        sio = NS(handlers={"/": {"events:chat": native}}, emit=AsyncMock())
+        watch = oc._queue_visibility(NS(sio=sio, SESSION_POOL=pool),
+                                     AsyncMock(return_value=NS(user_id="u", current_message_id="b")))
+        hook = sio.handlers["/"]["events:chat"]
+        watch.begin("u", "c", "claim", set())
+        watch.committed("u", "c", "claim", "b")
+        job = asyncio.create_task(hook("new", {"chat_id": "c", "data": {"type": "join"}}))
+        await asyncio.wait_for(entered.wait(), 2)
+        await hook("new", {"chat_id": "c", "data": {"type": "last_read_at"}})
+        sio.emit.assert_not_awaited()
+        release.set()
+        await job
+        sio.emit.assert_awaited_once_with("events", {"chat_id": "c", "message_id": "b",
+                                          "data": {"type": "chat:reload"}}, to="new")
+
+    async def test_failed_or_abandoned_join_never_refreshes(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import AsyncMock
+        for abandoned in (True, False):
+            async def native(sid, data):
+                if data["data"]["type"] == "join":
+                    await hook(sid, {"chat_id": "c", "data": {"type": "last_read_at"}})
+                    if abandoned:
+                        await hook(sid, {"chat_id": "c", "data": {"type": "leave"}})
+                    return abandoned
+                return True
+            sio = NS(handlers={"/": {"events:chat": native}}, emit=AsyncMock())
+            room = NS(sio=sio, SESSION_POOL={"sid": {"id": "u", "rooms": ["chat:c"]}})
+            watch = oc._queue_visibility(room, AsyncMock(return_value=NS(user_id="u", current_message_id="a")))
+            hook = sio.handlers["/"]["events:chat"]
+            watch.begin("u", "c", "claim", set())
+            watch.committed("u", "c", "claim", "a")
+            await hook("sid", {"chat_id": "c", "data": {"type": "join"}})
+            sio.emit.assert_not_awaited()
+
     async def test_rejoin_after_missed_commit_is_private_and_one_shot(self):
         from types import SimpleNamespace as NS
         from unittest.mock import AsyncMock

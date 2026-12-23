@@ -956,18 +956,32 @@ def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
     chat_id, _ = _chat_turn(token, "Respond with exactly: E2E_STEER_CHAT")
     word = f"E2E_STEER_{uuid.uuid4().hex[:6]}"
     key = _session_key(token, chat_id)
-    hold_token = f"steer{uuid.uuid4().hex[:8]}"
+    interruptible = _gateway_at_least(2026, 12, 7)
+    prefix = "afterexec" if interruptible else "steer"
+    hold_token = f"{prefix}{uuid.uuid4().hex[:8]}"
     gate = os.path.join(os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"]), f"hold-{hold_token}")
+    since = str(int(time.time()))
+
+    def logged(marker):
+        lines = subprocess.run(["docker", "logs", "--since", since, "owui"],
+                               capture_output=True, text=True, timeout=60, check=True)
+        return any(chat_id in line and marker in line for line in (lines.stdout + lines.stderr).splitlines())
+
     held = _post_turn(token, chat_id, f"E2E_HOLD {hold_token}")
     try:
         _until("the held run", lambda: _gw("sessions.describe", {"key": key})
                .get("session", {}).get("hasActiveRun"), timeout_s=60, every_s=0.5)
-        since = str(int(time.time()))
+        if interruptible:
+            _until("exec start", lambda: logged("Tool start: exec"), timeout_s=60, every_s=0.5)
         aside = _post_turn(token, chat_id, f"E2E_ECHO: {word}")
-        # Sent to the Gateway while the run works, not held in the Pipe. The
-        # tool is let go only once the Gateway took the send (its run id came
-        # back): the Gateway decides steer or follow-up then, and a run whose
-        # reply already ended gets a follow-up ("reply-owner-ended").
+        # 12.7+ interrupts a held exec on injection. Release that tool only
+        # after the Pipe defers, then keep the SAME run open at its next
+        # model request until the Gateway has taken the aside.
+        if interruptible:
+            _until("the aside deferred during exec", lambda: logged("Direct steer: waiting for exec result"),
+                   timeout_s=60, every_s=0.5)
+            open(gate, "w").close()
+
         def sent_into_run():
             log = subprocess.run(["docker", "logs", "--since", since, "owui"],
                                  capture_output=True, text=True, timeout=60)
@@ -977,13 +991,14 @@ def test_a_message_sent_while_a_run_works_is_steered_into_it(token):
         _until("the Gateway taking the aside into the active run", sent_into_run, timeout_s=60, every_s=0.5)
     finally:
         open(gate, "w").close()
+        if interruptible:
+            open(gate + ".dispatch", "w").close()
     _until("both replies done", lambda: all(
         _chat_messages(token, chat_id)[r].get("done") for r in (held, aside)))
     msgs = _chat_messages(token, chat_id)
     assert msgs[aside]["content"].strip() == word, msgs[aside]["content"]
     assert msgs[held]["content"].strip() == "E2E_HOLD_START", msgs[held]["content"]
-    # From OpenClaw 2026.12.7 the message cuts the held command short (it goes on in the
-    # background): its card says so, and nothing failed.
+    # The first exec must finish successfully even on interruptible versions.
     cards = [o for o in msgs[held].get("output") or [] if o.get("type") == "function_call"]
     assert cards and not [o for o in cards if o.get("status") == "failed" or "❌" in (o.get("name") or "")], cards
     statuses = json.dumps([msgs[r].get("statusHistory") for r in (held, aside)])
@@ -1816,6 +1831,11 @@ def _kill_and_restart_gateway(sig: int = 9, while_down=None) -> None:
 
 
 STARTUP_REFUSAL = "has not completed startup inspection"
+# 2026.12.18 gates chat.send itself before readiness. Generic UNAVAILABLE
+# errors or a startup announcement do not prove the Pipe hit that gate.
+CHAT_STARTUP_REFUSAL = re.compile(
+    r"res ✗ chat\.send \d+ms errorCode=UNAVAILABLE errorMessage=chat\.send unavailable during gateway startup(?: |$)"
+)
 
 
 # ELI-275: after an unclean stop the Gateway prepares each agent's database in
@@ -1840,7 +1860,8 @@ def _preparation_window(log_path: str, start: int, since: float) -> dict:
     with open(log_path, errors="replace") as f:
         f.seek(start)
         out = f.read()
-    refused = sorted({m.group(1) for line in out.splitlines() if STARTUP_REFUSAL in line
+    refused = sorted({m.group(1) for line in out.splitlines()
+                      if STARTUP_REFUSAL in line or CHAT_STARTUP_REFUSAL.search(line)
                       for m in [re.search(r"res ✗ (\S+)", line)] if m})
     files = re.findall(r"\[gateway\] log file: (\S+)", out)
     seen = {"refused": refused, "log_file": files[-1] if files else None, "main_ready": None, "first": None}
@@ -2405,6 +2426,14 @@ def test_the_status_action_lists_a_running_subagent_and_opens_its_drawer(token):
     assert drawer["items"][-1]["text"].startswith("E2E_CHILDTASK slow-1"), drawer
     assert drawer["parent"]["chatId"] == chat_id, drawer
 
+    # The drawer is the chat's own user's: another id gets the answer of a session that does not exist.
+    def ask(key, user_id):
+        codes = _run_action(token, lambda a, emit: a._run_subagent_detail(
+            {"mode": "subagent-detail", "taskId": key, "opened": True}, {"id": user_id}, emit))
+        return [c.replace(key, "KEY") for c in codes]
+    absent = f"agent:main:subagent:{uuid.uuid4()}"
+    assert ask(child, str(uuid.uuid4())) == ask(absent, me["id"])
+
 
 def test_a_subagent_spawned_after_the_status_dialog_opened_is_listed_while_it_stays_open(token):
     """ELI-260: opened while the chat's run went on, the dialog
@@ -2654,6 +2683,7 @@ def test_a_reply_the_agent_starts_that_errors_still_finishes(token):
 import shutil  # noqa: E402
 
 DOWN_RUN_WORDS = 40
+DOWN_RUN_WORDS_PAST_RESTART = 90  # one a second: still running when Open WebUI is back
 
 
 # ── The Status Action's Background section (ELI-163) ─────────────────────────
@@ -2838,17 +2868,19 @@ def _down_state(token: str, chat_id: str, key: str) -> str:
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs the e2e stack's Open WebUI container")
-@pytest.mark.parametrize("down", [
+@pytest.mark.parametrize("down, words", [
     # SIGTERM: Open WebUI's shutdown cancels the reply and saves what it
     # showed, done:true. The Pipe writes nothing after it (ELI-173).
-    pytest.param(["stop", "-t", "30"], id="stop"),
+    pytest.param(["stop", "-t", "30"], DOWN_RUN_WORDS, id="stop"),
     # SIGKILL (an OOM kill): nothing saves the reply, it stays the empty stub, done:false.
-    pytest.param(["kill", "-s", "KILL"], id="kill"),
+    pytest.param(["kill", "-s", "KILL"], DOWN_RUN_WORDS, id="kill"),
+    # The same, started again at once: the run still goes on and the reply waits for its end.
+    pytest.param(["kill", "-s", "KILL"], DOWN_RUN_WORDS_PAST_RESTART, id="kill-run-goes-on"),
 ])
-def test_a_reply_whose_run_ends_while_owui_is_stopped_is_completed_on_start(token, down):
+def test_a_reply_whose_run_ends_while_owui_is_stopped_is_completed_on_start(token, down, words):
     now = int(time.time())
     uid, aid = str(uuid.uuid4()), str(uuid.uuid4())
-    prompt = f"E2E_SLOW:{DOWN_RUN_WORDS} E2E_DOWN"
+    prompt = f"E2E_SLOW:{words} E2E_DOWN"
     user = {"id": uid, "parentId": None, "childrenIds": [aid], "role": "user",
             "content": prompt, "timestamp": now, "models": [DEFAULT_MODEL]}
     assistant = {"id": aid, "parentId": uid, "childrenIds": [], "role": "assistant",
@@ -2872,9 +2904,10 @@ def test_a_reply_whose_run_ends_while_owui_is_stopped_is_completed_on_start(toke
     _until("the reply to show text", lambda: _chat_messages(token, chat_id)[aid].get("content"))
     subprocess.run(["docker", *down, "owui"], check=True, capture_output=True)
     assert _session_row(key).get("hasActiveRun"), (
-        f"the run ended before Open WebUI was down; raise DOWN_RUN_WORDS ({DOWN_RUN_WORDS})")
-    # The run closes while Open WebUI is down.
-    _until("the run to end", lambda: not _session_row(key).get("hasActiveRun"), timeout_s=120)
+        f"the run ended before Open WebUI was down; raise its words ({words})")
+    goes_on = words == DOWN_RUN_WORDS_PAST_RESTART
+    if not goes_on:  # the run closes while Open WebUI is down
+        _until("the run to end", lambda: not _session_row(key).get("hasActiveRun"), timeout_s=120)
     subprocess.run(["docker", "start", "owui"], check=True, capture_output=True)
     _until("Open WebUI to come back", _owui_up, timeout_s=300, every_s=2)
 
@@ -2882,20 +2915,22 @@ def test_a_reply_whose_run_ends_while_owui_is_stopped_is_completed_on_start(toke
     before = _chat_messages(token, chat_id)[aid]
     text = before.get("content") or ""
     shown = ("empty" if not text else "partial" if text.startswith("E2E_DOWN")
-             and f"slow-{DOWN_RUN_WORDS}" not in text else "other")
+             and f"slow-{words}" not in text else "other")
     expected = {"stop": (True, "partial"), "kill": (False, "empty")}[down[0]]
     assert (before.get("done"), shown) == expected, (
         f"precondition: docker {down[0]} should leave the reply done:{str(expected[0]).lower()} and {expected[1]}: "
         f"{json.dumps(before)[:1500]}")
 
     # The first model listing after a start runs the startup reconcile.
+    assert bool(_session_row(key).get("hasActiveRun")) == goes_on, (
+        f"precondition: the run {'ended before Open WebUI was back; raise its words' if goes_on else 'still goes on'}")
     status, _models = _request("GET", "/api/models", token=token)
     assert status == 200
     try:
-        msgs = _wait_for(token, chat_id, [f"slow-{DOWN_RUN_WORDS}"])
+        msgs = _wait_for(token, chat_id, [f"slow-{words}"])
     except pytest.fail.Exception as ex:
         pytest.fail(f"{ex}\n{_down_state(token, chat_id, key)}")
-    holders = [k for k, m in msgs.items() if f"slow-{DOWN_RUN_WORDS}" in (m.get("content") or "")]
+    holders = [k for k, m in msgs.items() if f"slow-{words}" in (m.get("content") or "")]
     assert holders == [aid], f"the end of the run went to {holders}, not the reply {aid}"
     assert msgs[aid]["content"].strip().startswith("E2E_DOWN slow-1"), msgs[aid]["content"][:300]
     assert [k for k, m in msgs.items() if m.get("role") == "assistant"] == [aid], "a second reply"

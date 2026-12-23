@@ -45,6 +45,78 @@ class ListenerOwnershipTests(unittest.IsolatedAsyncioTestCase):
         modules.start()
         self.addCleanup(modules.stop)
 
+    async def test_direct_by_default_scoped_to_parent_function(self):
+        self.assertTrue(oc.Pipe.Valves().AUTO_SEND_WHILE_RUNNING)
+        lookup = AsyncMock()
+        chats = SimpleNamespace(Chats=SimpleNamespace(get_message_by_id_and_message_id=lookup))
+        with patch.dict(sys.modules, {"open_webui.models.chats": chats}):
+            for fid, direct in (("one", True), ("two", False)):
+                with patch.object(oc, "_composer_own_function_id", return_value=fid):
+                    oc._ensure_no_owui_hold(lambda value=direct: value)
+            for model, held in (("one.default", False), ("two.default", True), ("other", True)):
+                lookup.return_value = {"model": model}
+                self.assertIs(await self.mod.queue_user_message(None, "chat", SimpleNamespace(id="u"),
+                                                                {"content": "hello"}, "r"), held)
+
+    async def test_direct_workspace_model_uses_base(self):
+        lookup = AsyncMock(return_value={"model": "custom"})
+        chats = SimpleNamespace(Chats=SimpleNamespace(get_message_by_id_and_message_id=lookup))
+        with patch.dict(sys.modules, {"open_webui.models.chats": chats}), patch.object(
+                oc, "resolve_base_model", AsyncMock(return_value="openclaw_gateway.default")):
+            oc._ensure_no_owui_hold(lambda: True)
+            self.assertFalse(await self.mod.queue_user_message(None, "chat", SimpleNamespace(id="u"), {}, "r"))
+
+    def test_exec_wait_only_on_interrupting_gateways(self):
+        renderer = oc._TurnRenderer("en")
+        renderer._active_tool_names["call"] = "exec"
+        t = oc._PipeTurn.__new__(oc._PipeTurn)
+        t.session_runtime, t.session_key = "openclaw", "s"
+        t.conn = SimpleNamespace(_turn_pumps={}, _run_renderers={"s:run": renderer},
+                                 live_runs=lambda key: {"run"}, gateway_version="2026.10.10")
+        self.assertFalse(t._busy_direct_exec())
+        t.conn.gateway_version = "2026.12.16"
+        self.assertTrue(t._busy_direct_exec())
+
+    async def test_direct_exec_rechecked_after_sender_resolution(self):
+        import asyncio
+        t = oc._PipeTurn.__new__(oc._PipeTurn)
+        t.session_key, t.session_runtime, t.to_be_steered = "s", "openclaw", True
+        renderer = oc._TurnRenderer("en")
+        event, waiting = asyncio.Event(), asyncio.Event()
+        def changed(key):
+            waiting.set()
+            return event
+        t.conn = SimpleNamespace(_turn_pumps={}, _run_renderers={"s:run": renderer},
+                                 live_runs=lambda key: {"run"}, session_change_event=changed,
+                                 send_request=AsyncMock(return_value={"runId": "run"}))
+        async def owner(*args):
+            renderer._active_tool_names["x"] = "exec"
+            return True
+        with patch.object(oc, "_sender_is_owner", owner):
+            task = asyncio.create_task(oc._run_request(t.conn, oc.RUN_SEND, {"sessionKey": "s"},
+                                                      before_send=t._before_direct_send))
+            await asyncio.wait_for(waiting.wait(), 2)
+            t.conn.send_request.assert_not_awaited()
+            renderer._active_tool_names.clear()
+            event.set()
+            await asyncio.wait_for(task, 2)
+            t.conn.send_request.assert_awaited_once()
+
+    def test_direct_exec_guard_tracks_handoff_and_result_by_run(self):
+        renderer = oc._TurnRenderer("en")
+        renderer._active_tool_names["call"] = "exec"
+        conn = SimpleNamespace(_turn_pumps={}, _run_renderers={"session:run": renderer})
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        pump = SimpleNamespace(writer=None, handover={"renderer": conn._run_renderers.pop("session:run")})
+        conn._turn_pumps["session", "run"] = pump
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        self.assertFalse(oc._running_exec(conn, "other", "run"))
+        self.assertFalse(oc._running_exec(conn, "session", "other"))
+        pump.writer = SimpleNamespace(renderer=renderer)
+        self.assertTrue(oc._running_exec(conn, "session", "run"))
+        renderer._active_tool_names.clear()
+        self.assertFalse(oc._running_exec(conn, "session", "run"))
+
     def install_old_pipe(self):
         # #505's wrapper predates functools.wraps. Its closure has a direct
         # reference to the original, and its marker names the previous load.

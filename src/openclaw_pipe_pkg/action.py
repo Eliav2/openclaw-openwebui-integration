@@ -3231,6 +3231,44 @@ _OWUI_SESSION_KEY_RE = re.compile(
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.IGNORECASE)
 
 
+# An Open WebUI session's key on any agent: where a sub-agent's line of parents ends, a chat or a channel thread.
+_OWUI_ROOT_KEY_RE = re.compile(r"agent:[^:]+:openwebui[-:]", re.IGNORECASE)
+# The same, whole, for a chat: the user, then a saved chat or a temporary one, then the column's `-m<n>` if any.
+_OWUI_CHAT_ROOT_KEY_RE = re.compile(
+    rf"agent:[^:]+:openwebui-({_UUID_RE})-(?:{_UUID_RE}|(?:temporary|local):[^:]+(?::{_UUID_RE})?)(?:-m\d+)?",
+    re.IGNORECASE)
+
+
+async def _described_session(conn, key: str) -> dict:
+    """The session's row, {} when the Gateway has none."""
+    return ((await conn.send_request("sessions.describe", dict(key=key), timeout=8)) or {}).get("session") or {}
+
+
+async def _own_session_row(conn, key: str, user_id) -> dict | None:
+    """The session's row ({} when it is gone) when it is a chat of this user or descends from one, else None.
+    The parents are the Gateway's own, or the child index's for a session it removed. Only the last one is judged
+    by its key, which names the user the Pipe built it for. A failed read is None too."""
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    first, seen, at = None, set(), key
+    try:
+        while isinstance(at, str) and at and at.lower() not in seen:
+            seen.add(at.lower())
+            root = _OWUI_ROOT_KEY_RE.match(at)
+            if root:
+                chat = _OWUI_CHAT_ROOT_KEY_RE.fullmatch(at)
+                if chat is None or chat.group(1).lower() != user_id.lower():
+                    return None
+                return first if first is not None else await _described_session(conn, at)
+            row = await _described_session(conn, at)
+            first = row if first is None else first
+            at = (row.get("spawnedBy") or row.get("parentSessionKey") if row
+                  else (_subagent_record(at) or {}).get("parent"))
+    except Exception as ex:
+        pipe_log(f"[status-action] subagent-detail: its parents could not be read: {ex}")
+    return None
+
+
 async def _drawer_parent(conn, session_row: dict, user_id) -> dict | None:
     """The header's "from" link: the Open WebUI chat or the parent sub-agent."""
     key = session_row.get("spawnedBy") or session_row.get("parentSessionKey")
@@ -4137,7 +4175,7 @@ class Action:
         _SUBAGENT_POLL_INTERVAL_S while it runs, so nothing outlives a closed
         drawer (ELI-155). Without `opened`, the drawer is opened from here."""
         task_id = body.get("taskId")
-        if not task_id:
+        if not task_id or not isinstance(task_id, str):
             await __event_emitter__({"type": "execute", "data": {
                 "code": _render_drawer_error_js("Missing taskId")
             }})
@@ -4167,24 +4205,32 @@ class Action:
             return {"status": "error", "detail": str(ex)}
 
         user_id = (__user__ or {}).get("id") if isinstance(__user__, dict) else None
+        session_row = await _own_session_row(conn, task_id, user_id)
+        if session_row is None:
+            return await self._subagent_not_found(task_id, __event_emitter__)
         return await self._fill_subagent_detail(
-            conn, source, task_id, __event_emitter__,
+            conn, source, task_id, session_row, __event_emitter__,
             # The header's "from" link is read once, with the drawer's first fill.
             parent_for=user_id if (body.get("first") or not body.get("opened")) else False,
             earlier=bool(body.get("earlier")),
         )
 
-    async def _fill_subagent_detail(self, conn, source, child_key, __event_emitter__, *,
+    async def _subagent_not_found(self, child_key, __event_emitter__):
+        """The one answer for a session that does not exist and for one that is not under the caller's chats."""
+        await __event_emitter__({"type": "execute", "data": {
+            "code": _render_drawer_error_js("Sub-agent not found.", child_key)
+        }})
+        return {"status": "error", "detail": "sub-agent not found"}
+
+    async def _fill_subagent_detail(self, conn, source, child_key, session_row, __event_emitter__, *,
                                     parent_for=False, earlier=False):
-        """Push one read of the child session and its run to the drawer.
+        """Push one read of the child session's run to the drawer.
+        `session_row`: its row as `_own_session_row` read it, {} when it is gone.
         `parent_for`: the user to read the parent chat as, or False to skip.
         `earlier`: include the steps a normal read leaves out."""
         budget = _DRAWER_RUN_BYTES_EARLIER if earlier else _DRAWER_RUN_BYTES
         try:
-            desc_resp, (messages, whole) = await asyncio.gather(
-                conn.send_request("sessions.describe", dict(key=child_key), timeout=8),
-                _read_child_history(conn, child_key, budget, all_pages=earlier),
-            )
+            messages, whole = await _read_child_history(conn, child_key, budget, all_pages=earlier)
         except Exception as ex:
             pipe_log(f"[status-action] subagent detail fetch failed: {ex}")
             await __event_emitter__({"type": "execute", "data": {
@@ -4192,7 +4238,6 @@ class Action:
             }})
             return {"status": "error", "detail": str(ex)}
 
-        session_row = (desc_resp or {}).get("session") or {}
         record = _subagent_record(child_key)
         gone = not session_row and record is not None
         if gone:
@@ -4200,10 +4245,7 @@ class Action:
             # there is (ELI-276).
             session_row = {"spawnedBy": record["parent"], "gone": True, **(record["row"] or {})}
         if not session_row:
-            await __event_emitter__({"type": "execute", "data": {
-                "code": _render_drawer_error_js("Sub-agent not found.", child_key)
-            }})
-            return {"status": "error", "detail": "sub-agent not found"}
+            return await self._subagent_not_found(child_key, __event_emitter__)
         if record and record["run"].get("error"):
             session_row = {**session_row, "runError": record["run"]["error"]}
 

@@ -819,6 +819,16 @@ def _one_break(text: str) -> str:
     return _LINE_BREAKS_RE.sub("\n", text)
 
 
+_SENDER_METADATA_MARKERS = ("Sender (untrusted metadata)", "UnTrustedMetadata")
+
+
+def _contains_sender_metadata(text: str, offset: int = 0) -> bool:
+    # A complete quote before the cursor belongs to the accepted prefix.
+    # Include markers that straddle the cursor, not only those starting after it.
+    return any(text.find(marker, max(0, offset - len(marker) + 1)) >= 0
+               for marker in _SENDER_METADATA_MARKERS)
+
+
 def _item_delta_text(item_text: str, last_item_text: str, assistant_stream_text: str) -> str:
     """The new text an `item` event adds beyond what was already shown. Some
     items echo the complete final text, which must not be shown twice."""
@@ -1468,6 +1478,8 @@ class _TurnRenderer:
         self.text = ""
         self.output: list[dict] = []
         self._assistant_stream_text = ""
+        self._cli_cursor_id = None
+        self._cli_cursor_text = ""
         # A steered message's answer is a new `itemId` in the same run.
         self._assistant_item_id: str | None = None
         self._last_item_text = ""
@@ -1512,6 +1524,8 @@ class _TurnRenderer:
     def steer_baseline(self) -> dict:
         """Carry unfinished call IDs across steers, never the call arguments."""
         baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        if self._cli_cursor_id:
+            baseline.update(cli_cursor_id=self._cli_cursor_id, cli_cursor_text=self._cli_cursor_text)
         pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
         if pending:
             baseline["prior_open_calls"] = sorted(pending)
@@ -1522,6 +1536,8 @@ class _TurnRenderer:
         if run_text:
             self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
+            self._cli_cursor_id = run_text.get("cli_cursor_id")
+            self._cli_cursor_text = run_text.get("cli_cursor_text", "")
             self._last_item_text = run_text.get("item", "")
 
     def restore(self, output: list, text: str) -> None:
@@ -1761,10 +1777,20 @@ class _TurnRenderer:
             events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
-            if raw_delta:
+            item_id = data.get("itemId")
+            cli_item = isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
+            raw_text = data.get("text") or ""
+            # mergeAgentTextPayload concatenates buffered deltas across
+            # CLI cursor resets but retains only the newest snapshot. Use
+            # that snapshot's offset, even for a snapshot-only repeat.
+            # Never recover refused metadata from a cumulative snapshot.
+            if (cli_item and item_id == self._cli_cursor_id and raw_text
+                    and raw_text.startswith(self._cli_cursor_text)
+                    and not _contains_sender_metadata(raw_text, len(self._cli_cursor_text))):
+                delta = raw_text[len(self._cli_cursor_text):]
+            elif raw_delta:
                 delta = raw_delta
             else:
-                raw_text = data.get("text") or ""
                 delta = (
                     _item_delta_text(raw_text, "", self._assistant_stream_text)
                     if raw_text else ""
@@ -1773,12 +1799,15 @@ class _TurnRenderer:
                     pipe_log("  suppressed duplicate catch-all assistant text")
                 delta = _suppress_already_shown(delta, self.visible_text)
             if delta:
-                if (
-                    "Sender (untrusted metadata)" in delta
-                    or "UnTrustedMetadata" in delta
-                ):
+                if _contains_sender_metadata(delta):
                     pipe_log("  filtered metadata block")
                     return events
+                # projectAssistantWireDelta omits text, not itemId. Advance
+                # on every accepted fragment, including snapshot-only frames.
+                if cli_item:
+                    if item_id != self._cli_cursor_id:
+                        self._cli_cursor_id, self._cli_cursor_text = item_id, ""
+                    self._cli_cursor_text += delta
                 self._assistant_stream_text += delta
                 self._mark_new_reply(data.get("itemId"))
                 events.append(self._add_text(delta))
@@ -2053,6 +2082,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
     if run["end"] is None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
+
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
 
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
@@ -3230,6 +3263,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -4970,7 +5006,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None, admit_once=None):
+                       started: "float | None" = None, admit_once=None, before_send=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -4990,11 +5026,11 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                                               else f"run-{uuid.uuid4().hex[:8]}",
                                               method=method, params=params)))
         return None
-    return await _send_when_prepared(target, method, params, timeout=timeout, started=started)
+    return await _send_when_prepared(target, method, params, timeout=timeout, started=started, before_send=before_send)
 
 
 async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float = 10,
-                              started: "float | None" = None):
+                              started: "float | None" = None, before_send=None):
     """`conn.send_request`, resent while the Gateway is still preparing the
     agent (up to STARTUP_REFUSAL_WAIT_S), or on any other retryable refusal
     (up to RETRYABLE_REFUSAL_WAIT_S): 2026.10.5 refuses sessions.patch that
@@ -5004,6 +5040,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
     told = set()
     while True:
         try:
+            if before_send is not None:
+                await before_send()
             return await conn.send_request(method, params, timeout=timeout)
         except GatewayError as ex:
             retry_ms, why = _startup_refusal_retry_ms(ex), "preparing"

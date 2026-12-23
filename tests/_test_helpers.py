@@ -169,3 +169,28 @@ def owui_014_page_shows(events: list, message: dict) -> dict:
         if data.get("done"):
             shown["done"] = True
     return shown
+
+
+def owui_people(*active) -> dict:
+    """sys.modules entries of the Open WebUI rows that say whose a reply is: the users `active`, a chat that is
+    not shared and in no folder. `accessible_chat` goes on the fake `Chats` beside it."""
+    def module(name, **attributes):
+        made = types.ModuleType(name)
+        vars(made).update(attributes)
+        return {name: made}
+
+    async def user(user_id):
+        return types.SimpleNamespace(id=user_id, role="user") if user_id in active else None
+
+    async def nothing(_id):
+        return None
+    return {**module("open_webui.models.users", Users=types.SimpleNamespace(get_user_by_id=user)),
+            **module("open_webui.models.shared_chats", SharedChats=types.SimpleNamespace(get_by_chat_id=nothing)),
+            **module("open_webui.models.folders", Folders=types.SimpleNamespace(get_folder_by_id=nothing))}
+
+
+def accessible_chat(writers=()):
+    """`Chats.get_accessible_chat_by_id` of a chat its owner and `writers` may write in."""
+    async def get(chat_id, user, *, permission, chat):
+        return chat if user.id == chat.user_id or user.id in writers else None
+    return staticmethod(get)

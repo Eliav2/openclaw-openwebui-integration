@@ -243,6 +243,15 @@ UI_TEXT = {
                            "he": "**התשובה לקחה יותר מדי זמן.** כדאי לנסות שוב."},
     "pending_sent": {"en": "_(Sent at {when}, while the gateway was down. Delivered now.)_",
                      "he": "_(נשלחה ב-{when}, כשלא היה חיבור. נמסרה עכשיו.)_"},
+    "pending_no_sender": {"en": "**Not sent.** This message waited for the connection, and it is no longer known "
+                                "who wrote it. Please send it again.",
+                          "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, וכבר לא ידוע מי כתב אותה. אפשר לשלוח שוב."},
+    "pending_no_chat_access": {"en": "**Not sent.** This message waited for the connection, and whoever wrote it can "
+                                     "no longer write in this chat.",
+                               "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, ומי שכתב אותה כבר לא יכול לכתוב בשיחה הזו."},
+    "pending_no_model": {"en": "**Not sent.** This message waited for the connection, and its model is no longer "
+                               "available to you. Please choose another model and send it again.",
+                         "he": "**לא נשלחה.** ההודעה חיכתה לחיבור, והמודל שלה כבר לא זמין לך. אפשר לבחור מודל אחר ולשלוח שוב."},
     "gateway_lost_run": {"en": "_(The Gateway restarted while this reply was running and did not continue it.)_",
                          "he": "_(המערכת הופעלה מחדש באמצע התשובה, והתשובה לא הושלמה. אפשר לשלוח שוב.)_"},
     "limit_parked": {"en": "_(Out of model budget until {when}. I'll continue on my own then.)_",
@@ -1013,8 +1022,16 @@ def _owns_queue_wrapper(current, original):
     return bool(owner and owner == current.__globals__.get("__name__"))
 
 
+def _ensure_no_owui_hold(auto_send):
+    """Register this Function only, including after a hot reload."""
+    if _install_queue_listener() is not None:
+        hook = sys.modules["open_webui.utils.subagents"].queue_user_message
+        fid = _composer_own_function_id() or _COMPOSER_DEFAULT_MODEL_PREFIX.rstrip(".")
+        hook._oc_direct_settings[fid] = auto_send
+
+
 def _install_queue_listener():
-    """One post-commit notification per saved queue item. No network or DB work in the hook."""
+    """Dispatch by the saved parent model. Never wrap our own hook twice."""
     mod = sys.modules.get("open_webui.utils.subagents")
     if mod is None:
         try:
@@ -1034,12 +1051,20 @@ def _install_queue_listener():
             delattr(mod, _HOLD_ORIG_ATTR)
         pipe_log("OWUI queue contract changed; automatic steering disabled")
         return None
-    if owned and hasattr(current, "_oc_queue_listeners"):
+    if owned and hasattr(current, "_oc_direct_settings"):
         return current._oc_queue_listeners
-    listeners = {}
+    listeners = getattr(current, "_oc_queue_listeners", {}) if owned else {}
+    settings = {}
 
     @functools.wraps(orig)
     async def queue_user_message(request, chat_id, user, user_message, parent_id):
+        if settings and parent_id:
+            from open_webui.models.chats import Chats
+            parent = await Chats.get_message_by_id_and_message_id(chat_id, parent_id) or {}
+            model = await resolve_base_model(parent.get("model"))
+            direct = settings.get(str(model or "").partition(".")[0])
+            if direct and direct():
+                return False
         saved = await orig(request, chat_id, user, user_message, parent_id)
         if saved:
             notify = listeners.get((chat_id, user.id, user_message.get("parentId") or parent_id))
@@ -1052,6 +1077,7 @@ def _install_queue_listener():
                     pipe_log(f"OWUI queue listener failed: {type(ex).__name__}")
         return saved
 
+    queue_user_message._oc_direct_settings = settings
     queue_user_message._oc_queue_listeners = listeners
     setattr(mod, _HOLD_ORIG_ATTR, orig)
     mod.queue_user_message = queue_user_message
@@ -1293,7 +1319,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                 msgs[row["id"]] = {
                     "id": row["id"], "parentId": parent, "childrenIds": [], "role": "user",
                     "content": row["content"], "timestamp": int(time.time()),
-                    "models": [model] if model else [], "meta": dict(row["meta"]),
+                    "models": [model] if model else [], "meta": dict(row["meta"]), "user_id": user_id,
                 }
                 if parent:
                     msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), row["id"]]}
@@ -1304,7 +1330,7 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                 "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
                 "content": "", "output": [], "done": False, "model": model,
                 "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id},
+                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
             }
             changed[message_id] = msgs[message_id]
             if parent:
@@ -2656,6 +2682,16 @@ def _one_break(text: str) -> str:
     return _LINE_BREAKS_RE.sub("\n", text)
 
 
+_SENDER_METADATA_MARKERS = ("Sender (untrusted metadata)", "UnTrustedMetadata")
+
+
+def _contains_sender_metadata(text: str, offset: int = 0) -> bool:
+    # A complete quote before the cursor belongs to the accepted prefix.
+    # Include markers that straddle the cursor, not only those starting after it.
+    return any(text.find(marker, max(0, offset - len(marker) + 1)) >= 0
+               for marker in _SENDER_METADATA_MARKERS)
+
+
 def _item_delta_text(item_text: str, last_item_text: str, assistant_stream_text: str) -> str:
     """The new text an `item` event adds beyond what was already shown. Some
     items echo the complete final text, which must not be shown twice."""
@@ -3305,6 +3341,8 @@ class _TurnRenderer:
         self.text = ""
         self.output: list[dict] = []
         self._assistant_stream_text = ""
+        self._cli_cursor_id = None
+        self._cli_cursor_text = ""
         # A steered message's answer is a new `itemId` in the same run.
         self._assistant_item_id: str | None = None
         self._last_item_text = ""
@@ -3349,6 +3387,8 @@ class _TurnRenderer:
     def steer_baseline(self) -> dict:
         """Carry unfinished call IDs across steers, never the call arguments."""
         baseline: dict = {"received": self.received, "stream": self.received, "item": self.last_item}
+        if self._cli_cursor_id:
+            baseline.update(cli_cursor_id=self._cli_cursor_id, cli_cursor_text=self._cli_cursor_text)
         pending = self._prior_open_calls | (self._tool_items.keys() - self._tool_results)
         if pending:
             baseline["prior_open_calls"] = sorted(pending)
@@ -3359,6 +3399,8 @@ class _TurnRenderer:
         if run_text:
             self._prior_open_calls = set(run_text.get("prior_open_calls", ()))
             self._assistant_stream_text = run_text.get("received", "")
+            self._cli_cursor_id = run_text.get("cli_cursor_id")
+            self._cli_cursor_text = run_text.get("cli_cursor_text", "")
             self._last_item_text = run_text.get("item", "")
 
     def restore(self, output: list, text: str) -> None:
@@ -3598,10 +3640,20 @@ class _TurnRenderer:
             events += self._close_thinking()
         if stream == "assistant":
             raw_delta = data.get("delta")
-            if raw_delta:
+            item_id = data.get("itemId")
+            cli_item = isinstance(item_id, str) and item_id.startswith(_CLI_ASSISTANT_KEY_PREFIX)
+            raw_text = data.get("text") or ""
+            # mergeAgentTextPayload concatenates buffered deltas across
+            # CLI cursor resets but retains only the newest snapshot. Use
+            # that snapshot's offset, even for a snapshot-only repeat.
+            # Never recover refused metadata from a cumulative snapshot.
+            if (cli_item and item_id == self._cli_cursor_id and raw_text
+                    and raw_text.startswith(self._cli_cursor_text)
+                    and not _contains_sender_metadata(raw_text, len(self._cli_cursor_text))):
+                delta = raw_text[len(self._cli_cursor_text):]
+            elif raw_delta:
                 delta = raw_delta
             else:
-                raw_text = data.get("text") or ""
                 delta = (
                     _item_delta_text(raw_text, "", self._assistant_stream_text)
                     if raw_text else ""
@@ -3610,12 +3662,15 @@ class _TurnRenderer:
                     pipe_log("  suppressed duplicate catch-all assistant text")
                 delta = _suppress_already_shown(delta, self.visible_text)
             if delta:
-                if (
-                    "Sender (untrusted metadata)" in delta
-                    or "UnTrustedMetadata" in delta
-                ):
+                if _contains_sender_metadata(delta):
                     pipe_log("  filtered metadata block")
                     return events
+                # projectAssistantWireDelta omits text, not itemId. Advance
+                # on every accepted fragment, including snapshot-only frames.
+                if cli_item:
+                    if item_id != self._cli_cursor_id:
+                        self._cli_cursor_id, self._cli_cursor_text = item_id, ""
+                    self._cli_cursor_text += delta
                 self._assistant_stream_text += delta
                 self._mark_new_reply(data.get("itemId"))
                 events.append(self._add_text(delta))
@@ -3890,6 +3945,10 @@ def _end_cron_run(run: dict, at_ms) -> None:
     if run["end"] is None:
         run["end"] = at_ms if isinstance(at_ms, (int, float)) else time.time() * 1000
     run["ended"].set()
+
+_EXEC_EVENT_STREAM = "tool"
+_EXEC_EVENT_RESULT = "result"
+
 
 class _GatewayConnection:
     """Persistent WebSocket connection to the Gateway: dispatches events to
@@ -5067,6 +5126,9 @@ class _GatewayConnection:
             if _renderer is not None:
                 try:
                     _renderer.feed(payload)
+                    if (payload.get("stream") == _EXEC_EVENT_STREAM
+                            and (payload.get("data") or {}).get("phase") == _EXEC_EVENT_RESULT):
+                        self._wake_session_waiters(_evt_sess)
                 except Exception as ex:
                     pipe_log(f"  shadow renderer feed failed: {ex}")
 
@@ -6807,7 +6869,7 @@ def _non_owner_send_params(params: dict) -> dict:
 
 async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                        owner: "bool | None" = None, wait: bool = True,
-                       started: "float | None" = None, admit_once=None):
+                       started: "float | None" = None, admit_once=None, before_send=None):
     """Send a run request on `conn` for an owner, else on the restricted
     connection. `owner` overrides the session-key decision; `started`
     (monotonic) is an earlier send's, whose wait budget this one shares."""
@@ -6827,11 +6889,11 @@ async def _run_request(conn, method: str, params: dict, *, timeout: float = 10,
                                               else f"run-{uuid.uuid4().hex[:8]}",
                                               method=method, params=params)))
         return None
-    return await _send_when_prepared(target, method, params, timeout=timeout, started=started)
+    return await _send_when_prepared(target, method, params, timeout=timeout, started=started, before_send=before_send)
 
 
 async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float = 10,
-                              started: "float | None" = None):
+                              started: "float | None" = None, before_send=None):
     """`conn.send_request`, resent while the Gateway is still preparing the
     agent (up to STARTUP_REFUSAL_WAIT_S), or on any other retryable refusal
     (up to RETRYABLE_REFUSAL_WAIT_S): 2026.10.5 refuses sessions.patch that
@@ -6841,6 +6903,8 @@ async def _send_when_prepared(conn, method: str, params: dict, *, timeout: float
     told = set()
     while True:
         try:
+            if before_send is not None:
+                await before_send()
             return await conn.send_request(method, params, timeout=timeout)
         except GatewayError as ex:
             retry_ms, why = _startup_refusal_retry_ms(ex), "preparing"
@@ -11406,6 +11470,44 @@ _OWUI_SESSION_KEY_RE = re.compile(
     r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.IGNORECASE)
 
 
+# An Open WebUI session's key on any agent: where a sub-agent's line of parents ends, a chat or a channel thread.
+_OWUI_ROOT_KEY_RE = re.compile(r"agent:[^:]+:openwebui[-:]", re.IGNORECASE)
+# The same, whole, for a chat: the user, then a saved chat or a temporary one, then the column's `-m<n>` if any.
+_OWUI_CHAT_ROOT_KEY_RE = re.compile(
+    rf"agent:[^:]+:openwebui-({_UUID_RE})-(?:{_UUID_RE}|(?:temporary|local):[^:]+(?::{_UUID_RE})?)(?:-m\d+)?",
+    re.IGNORECASE)
+
+
+async def _described_session(conn, key: str) -> dict:
+    """The session's row, {} when the Gateway has none."""
+    return ((await conn.send_request("sessions.describe", dict(key=key), timeout=8)) or {}).get("session") or {}
+
+
+async def _own_session_row(conn, key: str, user_id) -> dict | None:
+    """The session's row ({} when it is gone) when it is a chat of this user or descends from one, else None.
+    The parents are the Gateway's own, or the child index's for a session it removed. Only the last one is judged
+    by its key, which names the user the Pipe built it for. A failed read is None too."""
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    first, seen, at = None, set(), key
+    try:
+        while isinstance(at, str) and at and at.lower() not in seen:
+            seen.add(at.lower())
+            root = _OWUI_ROOT_KEY_RE.match(at)
+            if root:
+                chat = _OWUI_CHAT_ROOT_KEY_RE.fullmatch(at)
+                if chat is None or chat.group(1).lower() != user_id.lower():
+                    return None
+                return first if first is not None else await _described_session(conn, at)
+            row = await _described_session(conn, at)
+            first = row if first is None else first
+            at = (row.get("spawnedBy") or row.get("parentSessionKey") if row
+                  else (_subagent_record(at) or {}).get("parent"))
+    except Exception as ex:
+        pipe_log(f"[status-action] subagent-detail: its parents could not be read: {ex}")
+    return None
+
+
 async def _drawer_parent(conn, session_row: dict, user_id) -> dict | None:
     """The header's "from" link: the Open WebUI chat or the parent sub-agent."""
     key = session_row.get("spawnedBy") or session_row.get("parentSessionKey")
@@ -12312,7 +12414,7 @@ class Action:
         _SUBAGENT_POLL_INTERVAL_S while it runs, so nothing outlives a closed
         drawer (ELI-155). Without `opened`, the drawer is opened from here."""
         task_id = body.get("taskId")
-        if not task_id:
+        if not task_id or not isinstance(task_id, str):
             await __event_emitter__({"type": "execute", "data": {
                 "code": _render_drawer_error_js("Missing taskId")
             }})
@@ -12342,24 +12444,32 @@ class Action:
             return {"status": "error", "detail": str(ex)}
 
         user_id = (__user__ or {}).get("id") if isinstance(__user__, dict) else None
+        session_row = await _own_session_row(conn, task_id, user_id)
+        if session_row is None:
+            return await self._subagent_not_found(task_id, __event_emitter__)
         return await self._fill_subagent_detail(
-            conn, source, task_id, __event_emitter__,
+            conn, source, task_id, session_row, __event_emitter__,
             # The header's "from" link is read once, with the drawer's first fill.
             parent_for=user_id if (body.get("first") or not body.get("opened")) else False,
             earlier=bool(body.get("earlier")),
         )
 
-    async def _fill_subagent_detail(self, conn, source, child_key, __event_emitter__, *,
+    async def _subagent_not_found(self, child_key, __event_emitter__):
+        """The one answer for a session that does not exist and for one that is not under the caller's chats."""
+        await __event_emitter__({"type": "execute", "data": {
+            "code": _render_drawer_error_js("Sub-agent not found.", child_key)
+        }})
+        return {"status": "error", "detail": "sub-agent not found"}
+
+    async def _fill_subagent_detail(self, conn, source, child_key, session_row, __event_emitter__, *,
                                     parent_for=False, earlier=False):
-        """Push one read of the child session and its run to the drawer.
+        """Push one read of the child session's run to the drawer.
+        `session_row`: its row as `_own_session_row` read it, {} when it is gone.
         `parent_for`: the user to read the parent chat as, or False to skip.
         `earlier`: include the steps a normal read leaves out."""
         budget = _DRAWER_RUN_BYTES_EARLIER if earlier else _DRAWER_RUN_BYTES
         try:
-            desc_resp, (messages, whole) = await asyncio.gather(
-                conn.send_request("sessions.describe", dict(key=child_key), timeout=8),
-                _read_child_history(conn, child_key, budget, all_pages=earlier),
-            )
+            messages, whole = await _read_child_history(conn, child_key, budget, all_pages=earlier)
         except Exception as ex:
             pipe_log(f"[status-action] subagent detail fetch failed: {ex}")
             await __event_emitter__({"type": "execute", "data": {
@@ -12367,7 +12477,6 @@ class Action:
             }})
             return {"status": "error", "detail": str(ex)}
 
-        session_row = (desc_resp or {}).get("session") or {}
         record = _subagent_record(child_key)
         gone = not session_row and record is not None
         if gone:
@@ -12375,10 +12484,7 @@ class Action:
             # there is (ELI-276).
             session_row = {"spawnedBy": record["parent"], "gone": True, **(record["row"] or {})}
         if not session_row:
-            await __event_emitter__({"type": "execute", "data": {
-                "code": _render_drawer_error_js("Sub-agent not found.", child_key)
-            }})
-            return {"status": "error", "detail": "sub-agent not found"}
+            return await self._subagent_not_found(child_key, __event_emitter__)
         if record and record["run"].get("error"):
             session_row = {**session_row, "runError": record["run"]["error"]}
 
