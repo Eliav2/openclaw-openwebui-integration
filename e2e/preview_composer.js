@@ -1,5 +1,17 @@
 // Inside the isolated composer closure, after the version guard.
 const digest = "__PREVIEW_DIGEST__";
+// Reload discarded the mounted layers, not their same-document entries.
+// Never traverse an entry copied to a different chat by the host router.
+if (!window.__clawCheckedReload) {
+  window.__clawCheckedReload = true;
+  const saved = history.state;
+  if (
+    performance.getEntriesByType("navigation")[0]?.type === "reload" &&
+    saved?.clawRoot &&
+    saved.clawUrl === location.href
+  )
+    history.go(saved.clawDetail ? -2 : -1);
+}
 function ensureUI() {
   const cached = window.__clawPreviewBuild;
   if (cached?.digest === digest) return cached.ready;

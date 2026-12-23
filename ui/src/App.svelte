@@ -131,7 +131,10 @@
     const rootEntry =
       s.loading && phone.current ? crypto.randomUUID() : undefined;
     if (rootEntry)
-      history.pushState({ ...history.state, clawRoot: rootEntry }, "");
+      history.pushState(
+        { ...history.state, clawRoot: rootEntry, clawUrl: openedAt },
+        "",
+      );
     function rootBack() {
       if (rootEntry && history.state?.clawRoot !== rootEntry) closeDialog();
     }
