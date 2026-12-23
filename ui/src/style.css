@@ -305,8 +305,11 @@
   gap: 8px;
   align-items: center;
 }
-.claw-window #openclaw-drawer-meta > a { flex-shrink: 0; }
-.claw-window [data-openclaw-meta-info], .claw-window header strong {
+.claw-window #openclaw-drawer-meta > a {
+  flex-shrink: 0;
+}
+.claw-window [data-openclaw-meta-info],
+.claw-window header strong {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;

@@ -321,6 +321,11 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 
 // Inside the composer closure, after the version guard.
 const digest = "__STATUS_SHA256__";
+function statusCopy(key) {
+  let locale = document.documentElement.lang;
+  try { locale = localStorage.getItem("locale") || locale; } catch {}
+  return CFG.statusCopy[key][/^he(?:-|$)/i.test(locale) ? "he" : "en"];
+}
 // Reload discarded the mounted layers, not their same-document entries.
 // Never traverse an entry copied to a different chat by the host router.
 if (!window.__clawCheckedReload) {
@@ -353,7 +358,7 @@ function ensureUI() {
         session_id: state.sessionId,
       }),
     });
-    if (!r.ok) throw Error("Could not load Status");
+    if (!r.ok) throw Error(statusCopy("reload"));
     const { code } = await r.json();
     const bytes = await crypto.subtle.digest(
       "SHA-256",
@@ -364,7 +369,7 @@ function ensureUI() {
         b.toString(16).padStart(2, "0"),
       ).join("") !== digest
     )
-      throw Error("Status version changed. Reload the page.");
+      throw Error(statusCopy("changed"));
     let url;
     try {
       url = URL.createObjectURL(
@@ -390,7 +395,7 @@ function ensureUI() {
         const pending = window.__openclawComposerBtn?.opening();
         if (pending?.valid() && pending.id === identity.openId) {
           pending.close();
-          toast("Status changed. Reload the page.");
+          toast(statusCopy("changed"));
         }
       },
     }))
@@ -470,7 +475,7 @@ function beginOpen(chatId, button) {
       clearTimeout(timer);
       timer = setTimeout(
         () =>
-          failedOpen(opening, Error("Status is taking longer than expected.")),
+          failedOpen(opening, Error(statusCopy("slow"))),
         8000,
       );
       postAction({ ...body, open_id: id }).catch((err) => {
@@ -486,7 +491,7 @@ function beginOpen(chatId, button) {
   return opening;
 }
 function sendOpen(opening, body) {
-  if (!body) throw Error("This chat has no OpenClaw message yet");
+  if (!body) throw Error(statusCopy("no_message"));
   return opening.send(body);
 }
 function failedOpen(opening, err) {
@@ -495,7 +500,7 @@ function failedOpen(opening, err) {
     opening.session.message = err.message || "Could not load Status.";
   else {
     opening.close();
-    toast(err instanceof EvalError ? "Could not load Status. Reload the page." : String(err));
+    toast(err instanceof Error && err.message === statusCopy("changed") ? err.message : statusCopy("reload"));
   }
 }
 
@@ -882,6 +887,7 @@ def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=
         "chatId": chat_id if isinstance(chat_id, str) and chat_id else None,
         "chatModel": chat_model if chat_id and isinstance(chat_model, str) and chat_model else None,
         "dispatchModel": dispatch_model if isinstance(dispatch_model, str) and dispatch_model else None,
+        "statusCopy": {k: UI_TEXT["status_" + k] for k in ("changed", "reload", "slow", "no_message")},
         "thinkingChipLabel": _COMPOSER_THINKING_CHIP_LABEL,
     }
     payload = json.dumps(config).replace("<", "\\u003c")

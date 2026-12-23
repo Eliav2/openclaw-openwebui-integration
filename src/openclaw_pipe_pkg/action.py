@@ -72,7 +72,7 @@ async def _get_action_connection(valves_getter):
 # The Action serves the pinned library once per page. Subsequent execute
 # events only dispatch data into the current session.
 _STATUS_BUNDLE = "__STATUS_BUNDLE__"
-_MODAL_OPEN_JS_TEMPLATE = '(() => {\n      const id = __OPENCLAW_IDENTITY__;\n      if (id.pageId && id.pageId !== window.__openclawPageId) return;\n      const build = window.__clawPreviewBuild;\n      const digest = "__STATUS_SHA256__";\n      if (build?.protocol === 1 && build.digest === digest) {\n        build.ready.then(ui => ui.open(id, digest));\n        return;\n      }\n      const pending = window.__openclawComposerBtn?.opening?.();\n      if (id.openId && (!pending?.valid() || pending.id !== id.openId)) return;\n      pending?.close();\n      const note = document.createElement("div");\n      note.setAttribute("role", "alert");\n      note.textContent = "Status changed. Reload the page.";\n      note.style.cssText = "position:fixed;top:1rem;left:1rem;padding:1rem;background:Canvas;color:CanvasText;z-index:2147483647";\n      document.body.append(note);\n      setTimeout(() => note.remove(), 6000);\n    })()'
+_MODAL_OPEN_JS_TEMPLATE = '(() => {\n      const id = __OPENCLAW_IDENTITY__;\n      if (id.pageId && id.pageId !== window.__openclawPageId) return;\n      const build = window.__clawPreviewBuild;\n      const digest = "__STATUS_SHA256__";\n      if (build?.protocol === 1 && build.digest === digest) {\n        build.ready.then(ui => ui.open(id, digest));\n        return;\n      }\n      const pending = window.__openclawComposerBtn?.opening?.();\n      if (id.openId && (!pending?.valid() || pending.id !== id.openId)) return;\n      pending?.close();\n      const note = document.createElement("div");\n      note.setAttribute("role", "alert");\n      let lang = document.documentElement.lang; try { lang = localStorage.getItem("locale") || lang; } catch {} note.textContent = __STATUS_CHANGED__[/^he(?:-|$)/i.test(lang) ? "he" : "en"];\n      note.style.cssText = "position:fixed;top:1rem;left:1rem;padding:1rem;background:Canvas;color:CanvasText;z-index:2147483647";\n      document.body.append(note);\n      setTimeout(() => note.remove(), 6000);\n    })()'
 _RESET_SECTIONS_JS = 'window.__openclawStatus?.session?.reset(__OPENCLAW_DIALOG_ID__);'
 _MODAL_COMPACTING_JS = 'if(window.__openclawStatus)window.__openclawStatus.session.busy=true;'
 _SECTIONS_ERROR_JS_TEMPLATE = 'if(window.__openclawStatus){window.__openclawStatus.session.fatal=true;}window.__openclawStatus?.session?.fail(__OPENCLAW_ERROR_MESSAGE__);'
@@ -102,7 +102,8 @@ def _render_modal_open_js(identity: dict) -> str:
         return ("(()=>{const id=" + _json_for_js(identity) + ";"
                 "if(id.pageId&&id.pageId!==window.__openclawPageId)return;\n"
                 + _STATUS_BUNDLE + "\nClawPreview.open(id);})();")
-    return _MODAL_OPEN_JS_TEMPLATE.replace("__OPENCLAW_IDENTITY__", _json_for_js(identity))
+    return (_MODAL_OPEN_JS_TEMPLATE.replace("__STATUS_CHANGED__", _json_for_js(UI_TEXT["status_changed"]))
+            .replace("__OPENCLAW_IDENTITY__", _json_for_js(identity)))
 
 
 def _render_sections_error_js(message: str) -> str:

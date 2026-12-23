@@ -49,6 +49,7 @@ def _run(script, data, timezone, width):
             fetches.push({url,body:JSON.parse(init.body),...(auth?{auth}:{})});
             if(input.answers?.length){
               const status=input.answers.shift();
+              if(typeof status==='object')return Response.json(status);
               if(status==='reject')throw TypeError('Failed to fetch');
               return Response.json({}, {status});
             }

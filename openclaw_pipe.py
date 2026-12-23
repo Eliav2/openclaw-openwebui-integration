@@ -281,6 +281,19 @@ UI_TEXT = {
     "status_model": {"en": "Model default", "he": "ברירת המחדל של המודל"},
     "status_save_error": {"en": "Could not save: ", "he": "לא הצלחתי לשמור: "},
     "status_changed": {"en": "Status changed. Reload the page.", "he": "חלון המצב השתנה. יש לרענן את הדף."},
+    "status_chat_model": {"en": "this chat's model", "he": "המודל של השיחה"},
+    "status_ladder_advertised": {"en": "The levels are the ones the Gateway offers for {model}.", "he": "אלו רמות החשיבה שה־Gateway מציע עבור {model}."},
+    "status_ladder_empty": {"en": "The Gateway offers no thinking levels for {model}.", "he": "ה־Gateway אינו מציע רמות חשיבה עבור {model}."},
+    "status_ladder_unknown": {"en": "The Gateway lists no thinking levels for {model}.", "he": "ה־Gateway לא מציין רמות חשיבה עבור {model}."},
+    "status_ladder_unavailable": {"en": "Could not read the thinking levels from the Gateway; only Model default can be saved now.", "he": "לא ניתן לקרוא את רמות החשיבה מה־Gateway. כרגע אפשר לשמור רק את ברירת המחדל של המודל."},
+    "status_not_offered": {"en": " (not offered by {model})", "he": " (לא זמין עבור {model})"},
+    "status_unchecked": {"en": " (saved, not checked)", "he": " (נשמר, לא נבדק)"},
+    "status_thinking_note": {"en": "Your default for chats that set no level in Advanced Params (Reasoning Effort). Model default sends no level, so the model uses its own.", "he": "ברירת המחדל לשיחות שלא הוגדרה בהן רמת חשיבה בהגדרות המתקדמות. בחירה בברירת המחדל של המודל משאירה את ההחלטה למודל."},
+    "status_retained_known": {"en": "Your saved level {level} is kept, but {model} does not offer it, so it uses its own level.", "he": "הרמה {level} נשמרה, אך אינה זמינה עבור {model}. המודל ישתמש בברירת המחדל שלו."},
+    "status_retained_unknown": {"en": "Your saved level {level} is kept; the Gateway decides at send time.", "he": "הרמה {level} נשמרה. ה־Gateway יחליט בזמן השליחה."},
+    "status_slow": {"en": "Status is taking longer than expected.", "he": "טעינת חלון המצב נמשכת יותר מהצפוי."},
+    "status_no_message": {"en": "This chat has no OpenClaw message yet", "he": "עדיין אין בשיחה הזו הודעה של OpenClaw"},
+    "status_not_saved": {"en": "Not saved", "he": "לא נשמר"},
     "status_reload": {"en": "Could not load Status. Reload the page.", "he": "לא הצלחתי לטעון את חלון המצב. יש לרענן את הדף."},
     # Status lines.
     "thinking": {"en": "Thinking...", "he": "חושב…"},
@@ -3149,7 +3162,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-504d6e97118b9c8371c12e4474863a0c820f6d0485f33ea7bab872ae7e4922fe';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-d5c75cd9dac2e54836d83794009810c497b3c7b8576ad10a23e3366fe63b27d2';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3433,7 +3446,12 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "504d6e97118b9c8371c12e4474863a0c820f6d0485f33ea7bab872ae7e4922fe";
+const digest = "d5c75cd9dac2e54836d83794009810c497b3c7b8576ad10a23e3366fe63b27d2";
+function statusCopy(key) {
+  let locale = document.documentElement.lang;
+  try { locale = localStorage.getItem("locale") || locale; } catch {}
+  return CFG.statusCopy[key][/^he(?:-|$)/i.test(locale) ? "he" : "en"];
+}
 // Reload discarded the mounted layers, not their same-document entries.
 // Never traverse an entry copied to a different chat by the host router.
 if (!window.__clawCheckedReload) {
@@ -3466,7 +3484,7 @@ function ensureUI() {
         session_id: state.sessionId,
       }),
     });
-    if (!r.ok) throw Error("Could not load Status");
+    if (!r.ok) throw Error(statusCopy("reload"));
     const { code } = await r.json();
     const bytes = await crypto.subtle.digest(
       "SHA-256",
@@ -3477,7 +3495,7 @@ function ensureUI() {
         b.toString(16).padStart(2, "0"),
       ).join("") !== digest
     )
-      throw Error("Status version changed. Reload the page.");
+      throw Error(statusCopy("changed"));
     let url;
     try {
       url = URL.createObjectURL(
@@ -3503,7 +3521,7 @@ function ensureUI() {
         const pending = window.__openclawComposerBtn?.opening();
         if (pending?.valid() && pending.id === identity.openId) {
           pending.close();
-          toast("Status changed. Reload the page.");
+          toast(statusCopy("changed"));
         }
       },
     }))
@@ -3583,7 +3601,7 @@ function beginOpen(chatId, button) {
       clearTimeout(timer);
       timer = setTimeout(
         () =>
-          failedOpen(opening, Error("Status is taking longer than expected.")),
+          failedOpen(opening, Error(statusCopy("slow"))),
         8000,
       );
       postAction({ ...body, open_id: id }).catch((err) => {
@@ -3599,7 +3617,7 @@ function beginOpen(chatId, button) {
   return opening;
 }
 function sendOpen(opening, body) {
-  if (!body) throw Error("This chat has no OpenClaw message yet");
+  if (!body) throw Error(statusCopy("no_message"));
   return opening.send(body);
 }
 function failedOpen(opening, err) {
@@ -3608,7 +3626,7 @@ function failedOpen(opening, err) {
     opening.session.message = err.message || "Could not load Status.";
   else {
     opening.close();
-    toast(err instanceof EvalError ? "Could not load Status. Reload the page." : String(err));
+    toast(err instanceof Error && err.message === statusCopy("changed") ? err.message : statusCopy("reload"));
   }
 }
 
@@ -3995,6 +4013,7 @@ def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=
         "chatId": chat_id if isinstance(chat_id, str) and chat_id else None,
         "chatModel": chat_model if chat_id and isinstance(chat_model, str) and chat_model else None,
         "dispatchModel": dispatch_model if isinstance(dispatch_model, str) and dispatch_model else None,
+        "statusCopy": {k: UI_TEXT["status_" + k] for k in ("changed", "reload", "slow", "no_message")},
         "thinkingChipLabel": _COMPOSER_THINKING_CHIP_LABEL,
     }
     payload = json.dumps(config).replace("<", "\\u003c")

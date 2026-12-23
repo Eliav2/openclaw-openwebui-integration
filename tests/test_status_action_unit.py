@@ -74,53 +74,6 @@ class RenderJsTests(unittest.TestCase):
             self.assertNotIn(leftover, executable)
 
 
-# A page just big enough to run the dialog's JS under bun or node. Reads
-# {"open": js, "fills": [js, ...], "steps": [...]} on stdin.
-_FAKE_DOM_JS = r"""
-const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-let now = input.now;
-Date.now = () => now;
-const timers = new Map();
-let nextTimer = 1;
-global.setInterval = (fn) => { const id = nextTimer++; timers.set(id, fn); return id; };
-global.clearInterval = (id) => { timers.delete(id); };
-const camel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-class El {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase(); this.children = []; this.parent = null;
-    this.style = {}; this.dataset = {}; this.className = ''; this.id = ''; this.text = '';
-  }
-  appendChild(c) { c.remove(); c.parent = this; this.children.push(c); return c; }
-  remove() {
-    if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this);
-    this.parent = null;
-  }
-  get isConnected() { let n = this; while (n.parent) n = n.parent; return n === document.body; }
-  get parentElement() { return this.parent; }
-  set innerHTML(v) { this.children = []; this.text = ''; }
-  set textContent(v) { this.children = []; this.text = String(v); }
-  get textContent() { return this.text + this.children.map((c) => c.textContent).join(''); }
-  addEventListener() {}
-  setAttribute() {}
-  walk(out = []) { for (const c of this.children) { out.push(c); c.walk(out); } return out; }
-  querySelectorAll(sel) {
-    const m = /^\[data-([a-z-]+)\]$/.exec(sel);
-    if (!m) throw new Error('unsupported selector ' + sel);
-    return this.walk().filter((e) => camel(m[1]) in e.dataset);
-  }
-}
-global.window = global;
-global.document = {
-  body: new El('body'),
-  documentElement: { classList: { contains: () => false } },
-  createElement: (t) => new El(t),
-  createTextNode: (t) => { const e = new El('#text'); e.text = String(t); return e; },
-  getElementById: (id) => document.body.walk().find((e) => e.id === id) || null,
-  addEventListener() {}, removeEventListener() {},
-};
-const run = (js) => new Function(js)();
-"""
-
 _DIALOG_PAGE_JS = """
 const seen=[];
 for(const step of input.steps){
@@ -667,6 +620,7 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(f"unexpected RPC: {method}")
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
 
         async def fake_get_connection(_valves_getter):
@@ -727,6 +681,7 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
             return {}
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
         with mock.patch("openclaw_status_action._get_action_connection",
                         new=mock.AsyncMock(return_value=(fake_conn, "pipe"))):
@@ -795,6 +750,7 @@ class ActionEndToEndTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(f"unexpected RPC: {method}")
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
 
         with action_gateway(fake_conn):
@@ -832,6 +788,7 @@ class ClaudeCliUsageFallbackTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(f"unexpected RPC: {method}")
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
         with action_gateway(fake_conn):
             await Action().action({"chat_id": "chat-1"}, __user__={"id": "user-1"}, __event_emitter__=emitter)
@@ -1515,6 +1472,7 @@ class UpdatedTimeIsTheBrowsersClockTests(unittest.IsolatedAsyncioTestCase):
             return {}
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=fake_send_request)
 
         with action_gateway(fake_conn), \
@@ -1562,6 +1520,7 @@ class ControlUiLinkTests(unittest.IsolatedAsyncioTestCase):
         emitter = RecordingEmitter(emitted)
 
         fake_conn = mock.AsyncMock()
+        fake_conn.has_reply = mock.Mock(return_value=False)
         fake_conn.send_request = mock.AsyncMock(side_effect=lambda method, params, timeout=5: {
             "sessions.describe": {"session": {}}, "usage.status": {"providers": []},
             "sessions.list": {"sessions": []}}.get(method, {}))

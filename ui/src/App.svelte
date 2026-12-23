@@ -46,16 +46,38 @@
   const active = (row: Task) =>
     ["running", "queued"].includes(row.status ?? row.state ?? "");
   function statusLabel(value = "") {
-    return ["running","queued","failed","completed","scheduled","stopped","launched","returned","done"].includes(value) ? t("state_"+value) : value;
+    return [
+      "running",
+      "queued",
+      "failed",
+      "completed",
+      "scheduled",
+      "stopped",
+      "launched",
+      "returned",
+      "done",
+    ].includes(value)
+      ? t("state_" + value)
+      : value;
   }
   function bgLine(row: Task) {
     let info = row.error || row.preview;
     if (row.job && row.status === "failed" && (row.failedInARow ?? 0) > 1)
-      info = t("failure_count").replace("{n}", String(row.failedInARow)).toLowerCase() + ": " + (row.error || "");
+      info =
+        t("failure_count")
+          .replace("{n}", String(row.failedInARow))
+          .toLowerCase() +
+        ": " +
+        (row.error || "");
     else if (row.job && row.nextRunAtMs && !active(row) && !row.error)
-      info = t("next")+new Date(row.nextRunAtMs).toLocaleString();
-    const kind = row.kind === "Automation" ? t("automation") : row.kind === "Command" ? t("command") : row.kind;
-    return [kind,info].filter(Boolean).join(" · ");
+      info = t("next") + new Date(row.nextRunAtMs).toLocaleString();
+    const kind =
+      row.kind === "Automation"
+        ? t("automation")
+        : row.kind === "Command"
+          ? t("command")
+          : row.kind;
+    return [kind, info].filter(Boolean).join(" · ");
   }
   const warn = 60,
     critical = 85,
@@ -103,55 +125,70 @@
         rowError = t("waiting");
     } catch (error) {
       if (source === s.sections.subagents) {
-        const http = error instanceof Error && error.message.match(/Action failed: (\d{3})$/);
-        rowError = t("children_error") + " " + (http ? "HTTP " + http[1] : t("fetch_failed"));
+        const http =
+          error instanceof Error &&
+          error.message.match(/Action failed: (\d{3})$/);
+        rowError =
+          t("children_error") +
+          " " +
+          (http ? "HTTP " + http[1] : t("fetch_failed"));
       }
     }
   }
   const minute = 60;
   function duration(start: number | string, end: number | string) {
-    const toMs = (value: number | string) => typeof value === "string" ? Date.parse(value) : value;
+    const toMs = (value: number | string) =>
+      typeof value === "string" ? Date.parse(value) : value;
     const seconds = Math.max(0, Math.floor((toMs(end) - toMs(start)) / second));
     const minutes = Math.floor(seconds / minute);
     const hours = Math.floor(minutes / minute);
     const day = 24;
-    const pad = (n:number) => String(n).padStart(2, "0");
-    if (hours >= day) return Math.floor(hours/day)+"d"+pad(hours%day)+"h";
-    if (hours) return hours+"h"+pad(minutes%minute)+"m";
-    return minutes ? minutes+"m" : seconds+"s";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    if (hours >= day)
+      return Math.floor(hours / day) + "d" + pad(hours % day) + "h";
+    if (hours) return hours + "h" + pad(minutes % minute) + "m";
+    return minutes ? minutes + "m" : seconds + "s";
   }
 
   let context = $derived(s.sections.context);
   let thinking = $derived(s.sections.thinking);
-  const modelName = $derived(thinking?.model || "this chat's model");
+  const modelName = $derived(thinking?.model || t("chat_model"));
   const known = $derived(
     thinking?.state === "advertised" || thinking?.state === "empty",
   );
   const sourceNote = $derived(
-    thinking?.state
-      ? {
-          advertised: `The levels are the ones the Gateway offers for ${modelName}.`,
-          empty: `The Gateway offers no thinking levels for ${modelName}.`,
-          unknown: `The Gateway lists no thinking levels for ${modelName}.`,
-          unavailable:
-            "Could not read the thinking levels from the Gateway; only Model default can be saved now.",
-        }[thinking.state]
+    thinking?.state &&
+      ["advertised", "empty", "unknown", "unavailable"].includes(thinking.state)
+      ? t("ladder_" + thinking.state).replace("{model}", modelName)
       : "",
   );
   let limits = $derived(s.sections.limits);
-  const billingEntry = $derived(!limits?.windows?.length ? limits?.entry : undefined);
-  const billingTitle = $derived([...new Set([billingEntry?.name, billingEntry?.plan, billingEntry?.summary].filter(Boolean))].join(" · "));
+  const billingEntry = $derived(
+    !limits?.windows?.length ? limits?.entry : undefined,
+  );
+  const billingTitle = $derived(
+    [
+      ...new Set(
+        [billingEntry?.name, billingEntry?.plan, billingEntry?.summary].filter(
+          Boolean,
+        ),
+      ),
+    ].join(" · "),
+  );
   const retained = $derived(
     thinking?.unsupported ? thinking.current : thinking?.retained,
   );
   let task = $derived(s.detail?.task ?? s.selected);
   let localAgent = $derived(!task?.childSessionKey && !!task?.state);
-  const clockTime = (date: number) => new Date(date).toLocaleTimeString("en-GB");
+  const clockTime = (date: number) =>
+    new Date(date).toLocaleTimeString("en-GB");
   onMount(() => {
     const clock = setInterval(() => (now = Date.now()), second);
     const openedAt = location.href;
     const rootEntry =
-      (s.loading || s.identity.initialTask) && phone.current ? crypto.randomUUID() : undefined;
+      (s.loading || s.identity.initialTask) && phone.current
+        ? crypto.randomUUID()
+        : undefined;
     if (rootEntry)
       history.pushState(
         { ...history.state, clawRoot: rootEntry, clawUrl: openedAt },
@@ -217,7 +254,7 @@
     saving = true;
     try {
       const res = await s.ask("thinking-default", { level });
-      if (res.status !== "ok") throw Error(res.detail || "Not saved");
+      if (res.status !== "ok") throw Error(res.detail || t("not_saved"));
       // Compact rotates the dialog ID, not this session. A successful
       // preference write also wins if the new catalog has not arrived yet.
       s.savedLevel = level;
@@ -304,10 +341,18 @@
   $effect.pre(() => {
     const body = scroller;
     const data = s.detail;
-    if (!data || !body) { followed = undefined; return; }
-    const followEnd = followed !== data.childSessionKey || body.scrollHeight-body.clientHeight-body.scrollTop < 32;
+    if (!data || !body) {
+      followed = undefined;
+      return;
+    }
+    const followEnd =
+      followed !== data.childSessionKey ||
+      body.scrollHeight - body.clientHeight - body.scrollTop < 32;
     followed = data.childSessionKey;
-    if (followEnd) void tick().then(()=>{if (body.isConnected) body.scrollTop = body.scrollHeight});
+    if (followEnd)
+      void tick().then(() => {
+        if (body.isConnected) body.scrollTop = body.scrollHeight;
+      });
   });
   const parent = $derived(s.detail?.parent);
   function openParent() {
@@ -351,7 +396,8 @@
   });
   $effect(() => {
     const bg = s.sections.background;
-    if (!bg?.retryRead && !bg?.errors?.length && !bg?.rows?.some(active)) return;
+    if (!bg?.retryRead && !bg?.errors?.length && !bg?.rows?.some(active))
+      return;
     return follow(s.identity.backgroundPollMs, () =>
       request("background-rows"),
     );
@@ -359,15 +405,22 @@
   $effect(() => {
     const revision = s.sections.scheduled?.revision;
     const source = s.sections.scheduled;
-    if (revision != null) void s.ask("scheduled-rows", { revision }).catch(()=>{
-      if (source === s.sections.scheduled) s.stale = t("stale");
-    });
+    if (revision != null)
+      void s.ask("scheduled-rows", { revision }).catch(() => {
+        if (source === s.sections.scheduled) s.stale = t("stale");
+      });
   });
 </script>
 
 <!-- Stock Action inline/prose subset: keep code literal and emit only escaped text. -->
 {#snippet prose(text: string)}
-  {#each text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/) as part, i}{#if i % 2 === 0}{part}{:else if part.startsWith("[")}<a href={part.slice(part.indexOf("](")+2,-1)} target="_blank" rel="noopener noreferrer">{part.slice(1,part.indexOf("]("))}</a>{:else if part.startsWith("**")}<strong>
+  {#each text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/) as part, i}{#if i % 2 === 0}{part}{:else if part.startsWith("[")}<a
+        href={part.slice(part.indexOf("](") + 2, -1)}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {part.slice(1, part.indexOf("]("))}
+      </a>{:else if part.startsWith("**")}<strong>
         {part.slice(2, -2)}
       </strong>{:else if part.startsWith("```")}<code>
         {part.slice(3).replace(/```$/, "")}
@@ -388,19 +441,51 @@
 {/snippet}
 {#snippet scheduleTime(row: Task)}
   {#if row.nextRunAtMs && row.status !== "running"}
-    <small>{row.nextRunAtMs <= now ? t("now") : t("in")+duration(now,row.nextRunAtMs)}</small>
+    <small>
+      {row.nextRunAtMs <= now
+        ? t("now")
+        : t("in") + duration(now, row.nextRunAtMs)}
+    </small>
   {/if}
-                  <small data-openclaw-meta>{[row.nextRunAtMs && row.status !== "running" ? t("next")+new Date(row.nextRunAtMs).toLocaleString(locale === "en" ? "en-US":"he-IL",{weekday:"short",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "",row.createdBy?t("by")+row.createdBy:""].filter(Boolean).join(" · ")}</small>
+  <small data-openclaw-meta>
+    {[
+      row.nextRunAtMs && row.status !== "running"
+        ? t("next") +
+          new Date(row.nextRunAtMs).toLocaleString(
+            locale === "en" ? "en-US" : "he-IL",
+            {
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            },
+          )
+        : "",
+      row.createdBy ? t("by") + row.createdBy : "",
+    ]
+      .filter(Boolean)
+      .join(" · ")}
+  </small>
 {/snippet}
 <Layer mobile={phone.current} close={closeDialog} title="Claw">
   <header>
     <strong>Claw</strong><button
       class="compact"
-      disabled={s.busy || s.loading || !s.identity.chatId || !s.identity.messageId || !s.identity.sessionId || !context?.context}
+      disabled={s.busy ||
+        s.loading ||
+        !s.identity.chatId ||
+        !s.identity.messageId ||
+        !s.identity.sessionId ||
+        !context?.context}
       onclick={compact}
     >
       {s.busy ? t("compacting") : t("compact")}
-    </button><button class="close" aria-label={t("close")} onclick={closeDialog}>
+    </button><button
+      class="close"
+      aria-label={t("close")}
+      onclick={closeDialog}
+    >
       ×
     </button>
   </header>
@@ -428,7 +513,8 @@
           <div class="numbers">
             <strong>{context.context.pct}%</strong>
             <small>
-              {context.context.usedTokens} / {context.context.totalTokens} {t("tokens")}
+              {context.context.usedTokens} / {context.context.totalTokens}
+              {t("tokens")}
             </small>
           </div>
           {@render bar(context.context.pct)}
@@ -459,7 +545,14 @@
                   ? new Date(win.resetAtMs).toLocaleString()
                   : undefined}
               >
-                {win.resetIn ? t("reset") + win.resetIn : ""}{#if win.resetAtMs}{" · "}{new Date(win.resetAtMs).toLocaleTimeString("en-GB", {hour:"2-digit",minute:"2-digit"})}{/if}
+                {win.resetIn
+                  ? t("reset") + win.resetIn
+                  : ""}{#if win.resetAtMs}{" · "}{new Date(
+                    win.resetAtMs,
+                  ).toLocaleTimeString("en-GB", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}{/if}
               </small>
             </div>
           {:else}<small>
@@ -499,11 +592,17 @@
           </button>
           {#if shown}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
-                {#if rowError !== t("waiting")}<button onclick={loadRows}>{t("retry")}</button>{/if}{:else}<small>
+                {#if rowError !== t("waiting")}<button onclick={loadRows}>
+                    {t("retry")}
+                  </button>{/if}{:else}<small>
                   {t("loading")}
                 </small>{/if}{/if}
             {#if key === "agents" && rows.length}
-              <small>{source?.recent?t("agents_recent").replace("{n}",String(source.recent)):t("agents_note")}</small>
+              <small>
+                {source?.recent
+                  ? t("agents_recent").replace("{n}", String(source.recent))
+                  : t("agents_note")}
+              </small>
             {/if}
             {#each source?.errors ?? [] as error}<p role="alert">
                 {error}
@@ -512,32 +611,46 @@
                 {t("tasks_error")}
               </small>{/if}
             {#if source?.error}<p role="alert">{source.error}</p>{/if}
-            {#if key === "scheduled" && source?.available === false && !source.error}<small>{t("schedule_unavailable")}</small>{/if}
+            {#if key === "scheduled" && source?.available === false && !source.error}<small>
+                {t("schedule_unavailable")}
+              </small>{/if}
             {#if key === "scheduled" && s.stale}<small>{s.stale}</small>{/if}
             {#each source?.pending ? [] : rows as row (row.id)}
               {#snippet summary()}
                 <div class="line">
                   <b>{row.title}</b><small>
-                    {statusLabel(row.status ?? row.state)}</small>
+                    {statusLabel(row.status ?? row.state)}
+                  </small>
                   {#if row.startedAt && (row.endedAt || active(row))}
-                    <small>{duration(row.startedAt, row.endedAt ?? now)}</small>{/if}
+                    <small>
+                      {duration(row.startedAt, row.endedAt ?? now)}
+                    </small>{/if}
                 </div>
                 {#if key === "scheduled"}
                   {#if row.message}<small>{row.message}</small>{/if}
                   {@render scheduleTime(row)}
-                  {#if row.cadence}<small data-openclaw-meta>{row.cadence}</small>{/if}
-                  {#if row.status==="failed"}<small data-openclaw-meta>{(row.failedInARow??0)>1?t("failure_count").replace("{n}",String(row.failedInARow)):t("last_failed")}{row.error?": "+row.error:""}</small>{/if}
+                  {#if row.cadence}<small data-openclaw-meta>
+                      {row.cadence}
+                    </small>{/if}
+                  {#if row.status === "failed"}<small data-openclaw-meta>
+                      {(row.failedInARow ?? 0) > 1
+                        ? t("failure_count").replace(
+                            "{n}",
+                            String(row.failedInARow),
+                          )
+                        : t("last_failed")}{row.error ? ": " + row.error : ""}
+                    </small>{/if}
                 {:else if key === "background"}
                   <small>{bgLine(row)}</small>
                 {:else}
-                <small>
-                  {row.error ||
-                    row.progressSummary ||
-                    row.terminalSummary ||
-                    row.preview ||
-                    row.message ||
-                    ""}
-                </small>
+                  <small>
+                    {row.error ||
+                      row.progressSummary ||
+                      row.terminalSummary ||
+                      row.preview ||
+                      row.message ||
+                      ""}
+                  </small>
                 {/if}
               {/snippet}
               {#if row.childSessionKey || row.agent || key === "agents"}<button
@@ -547,7 +660,9 @@
                   {@render summary()}
                 </button>
               {:else if row.command}<details>
-                  <summary class="claw-row" title={row.command}>{@render summary()}</summary>
+                  <summary class="claw-row" title={row.command}>
+                    {@render summary()}
+                  </summary>
                   <pre dir="auto">{row.command}</pre>
                 </details>
               {:else}<div class="claw-row">{@render summary()}</div>{/if}
@@ -555,7 +670,10 @@
                   {!source
                     ? t("loading")
                     : key === "agents" && source.recent
-                      ? t("agents_none_recent").replace("{n}",String(source.recent))
+                      ? t("agents_none_recent").replace(
+                          "{n}",
+                          String(source.recent),
+                        )
                       : empty[key]}
                 </small>{/if}{/each}
           {/if}
@@ -578,8 +696,8 @@
             {#if retained && !thinking?.levels?.includes(retained)}
               <option value={retained} disabled>
                 {retained}{known
-                  ? " (not offered by " + modelName + ")"
-                  : " (saved, not checked)"}
+                  ? t("not_offered").replace("{model}", modelName)
+                  : t("unchecked")}
               </option>
             {/if}
           </select>
@@ -588,15 +706,12 @@
           {#if thinking?.error}{thinking.error}
           {:else if saving}{t("saving")}
           {:else if saved && (savedFor === thinking || (s.savedLevel === thinking?.current && s.savedLevel !== undefined))}{saved}
-          {:else if thinking}Your default for chats that set no level in
-            Advanced Params (Reasoning Effort). Model default sends no level, so
-            the model uses its own. {sourceNote}
+          {:else if thinking}{t("thinking_note")}
+            {sourceNote}
             {#if thinking.unsupported}
-              Your saved level {thinking.current} is kept{known
-                ? ", but " +
-                  modelName +
-                  " does not offer it, so it uses its own level."
-                : "; the Gateway decides at send time."}
+              {t(known ? "retained_known" : "retained_unknown")
+                .replace("{model}", modelName)
+                .replace("{level}", thinking.current ?? "")}
             {/if}
           {/if}
         </small>
@@ -626,105 +741,154 @@
   {#if task}
     <Layer mobile={phone.current} nested close={back} title={t("details")}>
       <header>
-        <button onclick={back}>{t("back")}</button><strong>{task?.title ?? t("details")}</strong>
+        <button onclick={back}>{t("back")}</button><strong>
+          {task?.title ?? t("details")}
+        </strong>
       </header>
       <div class="claw-body" bind:this={scroller}>
-        <small data-task-state>{statusLabel(task?.status ?? task?.state)}</small>
+        <small data-task-state>
+          {statusLabel(task?.status ?? task?.state)}
+        </small>
         <div id="openclaw-drawer-meta">
-        <small data-openclaw-meta-info>{task?.model ?? ""}{task?.model && parent ? " · " : ""}
-        {#if parent}
-          {t("from")}
-            {#if parent.chatId}
-              <a
-                data-openclaw-parent="1"
-                class="underline"
-                onclick={followChat}
-                href={"/c/" + encodeURIComponent(parent.chatId)}
-              >
+          <small data-openclaw-meta-info>
+            {task?.model ?? ""}{task?.model && parent ? " · " : ""}
+            {#if parent}
+              {t("from")}
+              {#if parent.chatId}
+                <a
+                  data-openclaw-parent="1"
+                  class="underline"
+                  onclick={followChat}
+                  href={"/c/" + encodeURIComponent(parent.chatId)}
+                >
+                  {parent.title}
+                </a>
+              {:else if parent.childKey}
+                <button
+                  type="button"
+                  data-openclaw-parent="1"
+                  class="underline"
+                  onclick={openParent}
+                >
+                  {parent.title}
+                </button>
+              {:else}
                 {parent.title}
-              </a>
-            {:else if parent.childKey}
-              <button
-                type="button"
-                data-openclaw-parent="1"
-                class="underline"
-                onclick={openParent}
-              >
-                {parent.title}
-              </button>
-            {:else}
-              {parent.title}
+              {/if}
             {/if}
-        {/if}</small>
-        {#if s.selected?.controlUiUrl}<a
-            href={s.selected.controlUiUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {t("open")}
-          </a>{/if}
+          </small>
+          {#if s.selected?.controlUiUrl}<a
+              href={s.selected.controlUiUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t("open")}
+            </a>{/if}
         </div>
         {#if !localAgent}
-        <section id="openclaw-drawer-task">
-          <b>{t("task")}</b>
-          {#if initialFailure && !s.detail}
-            <p role="alert">{t("task_error")}</p>
-            <button onclick={() => void read()}>{t("retry")}</button>
-          {/if}
-          {#if task?.task || !initialFailure || s.detail}
-            <div
-              data-openclaw-block-text
-              class={{ more }}
-              bind:clientHeight={visibleHeight}
-            >
-              <div bind:offsetHeight={contentHeight}>
-                {@render prose(task?.task ?? t("loading"))}
-              </div>
-            </div>
-            {#if more || contentHeight > visibleHeight}
-              <button data-openclaw-more="task" onclick={() => (more = !more)}>
-                {more ? t("less") : t("more")}
-              </button>
+          <section id="openclaw-drawer-task">
+            <b>{t("task")}</b>
+            {#if initialFailure && !s.detail}
+              <p role="alert">{t("task_error")}</p>
+              <button onclick={() => void read()}>{t("retry")}</button>
             {/if}
-          {/if}
-        </section>
+            {#if task?.task || !initialFailure || s.detail}
+              <div
+                data-openclaw-block-text
+                class={{ more }}
+                bind:clientHeight={visibleHeight}
+              >
+                <div bind:offsetHeight={contentHeight}>
+                  {@render prose(task?.task ?? t("loading"))}
+                </div>
+              </div>
+              {#if more || contentHeight > visibleHeight}
+                <button
+                  data-openclaw-more="task"
+                  onclick={() => (more = !more)}
+                >
+                  {more ? t("less") : t("more")}
+                </button>
+              {/if}
+            {/if}
+          </section>
         {/if}
         <div data-run>
-        {#if localAgent && task.task}<blockquote data-kind="user" dir="auto"><b>{t("task")}</b> <span>{@render prose(task.task)}</span></blockquote>{/if}
-        {#if task?.result}<p data-kind="text" dir="auto">
-            {@render prose(task?.result ?? "")}
-          </p>{/if}
-        {#if s.detail?.earlier}<div data-kind="earlier">{t("excluded").replace("{n}",String(s.detail.earlier.count))}<button onclick={() => read(true)}>
-            {t("earlier")}
-          </button></div>{/if}
-        {#each s.detail?.items ?? [] as item, index (item.id ? "call:" + item.id : "step:" + index)}
-          {#if item.kind === "tool"}<details data-kind="tool">
-              <summary>{item.name}</summary>
-              <pre dir="auto">{item.args}</pre>
-              {#if item.result == null}<small>{t("result")}</small>
-              {:else}<pre dir="auto">{item.result}</pre>{/if}
-            </details>
-          {:else if item.kind === "user"}<blockquote data-kind="user" dir="auto"><b>{t("user")}</b> <span>{@render prose(item.text ?? "")}</span></blockquote>
-          {:else}<div data-kind="text" dir="auto">
-            {#each (item.text ?? "").split("\n\n") as block}
-              {#if block.startsWith("- ")}<ul>{#each block.split("\n") as line}<li>{@render prose(line.replace(/^- /,""))}</li>{/each}</ul>
-              {:else}<p>{@render prose(block)}</p>{/if}
-            {/each}
-          </div>{/if}
-        {/each}
-        {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
-          <small>{t("messages")}</small>
-        {/if}
-        {#if task?.error || s.detail?.error}<p data-kind="error" role="alert">{task?.error || s.detail?.error}</p>
-        {:else if s.detail?.note==="cli-running"}
-          <p data-kind="note" data-note="working">{t("cli_running")}{#if s.detail.latest}<small>{s.detail.latest}</small>{/if}</p>
-        {:else if s.detail?.note==="cli-stopped"}
-          <p data-kind="note" data-note="stopped">{t("cli_stopped")}</p>
-        {:else if s.detail && task && active(task)}
-          <p data-kind="note" data-note="working">{t("working_step").replace("{n}", String(1+(s.detail.items??[]).filter(i=>i.kind==="tool").length))}</p>
-        {:else if s.detail?.noteText}<small data-kind="note" data-note={s.detail.note}>{s.detail.noteText}</small>{/if}
+          {#if localAgent && task.task}<blockquote data-kind="user" dir="auto">
+              <b>{t("task")}</b> <span>{@render prose(task.task)}</span>
+            </blockquote>{/if}
+          {#if task?.result}<p data-kind="text" dir="auto">
+              {@render prose(task?.result ?? "")}
+            </p>{/if}
+          {#if s.detail?.earlier}<div data-kind="earlier">
+              {t("excluded").replace(
+                "{n}",
+                String(s.detail.earlier.count),
+              )}<button onclick={() => read(true)}>
+                {t("earlier")}
+              </button>
+            </div>{/if}
+          {#each s.detail?.items ?? [] as item, index (item.id ? "call:" + item.id : "step:" + index)}
+            {#if item.kind === "tool"}<details data-kind="tool">
+                <summary>{item.name}</summary>
+                <pre dir="auto">{item.args}</pre>
+                {#if item.result == null}<small>{t("result")}</small>
+                {:else}<pre dir="auto">{item.result}</pre>{/if}
+              </details>
+            {:else if item.kind === "user"}<blockquote
+                data-kind="user"
+                dir="auto"
+              >
+                <b>{t("user")}</b> <span>{@render prose(item.text ?? "")}</span>
+              </blockquote>
+            {:else}<div data-kind="text" dir="auto">
+                {#each (item.text ?? "").split("\n\n") as block}
+                  {#if block.startsWith("- ")}<ul>
+                      {#each block.split("\n") as line}<li>
+                          {@render prose(line.replace(/^- /, ""))}
+                        </li>{/each}
+                    </ul>
+                  {:else}<p>{@render prose(block)}</p>{/if}
+                {/each}
+              </div>{/if}
+          {/each}
+          {#if s.detail && !s.detail.items?.length && !s.detail.noteText && !s.detail.error && !task?.error && !task?.result && task && !active(task)}
+            <small>{t("messages")}</small>
+          {/if}
+          {#if task?.error || s.detail?.error}<p data-kind="error" role="alert">
+              {task?.error || s.detail?.error}
+            </p>
+          {:else if s.detail?.note === "cli-running"}
+            <p data-kind="note" data-note="working">
+              {t("cli_running")}{#if s.detail.latest}<small>
+                  {s.detail.latest}
+                </small>{/if}
+            </p>
+          {:else if s.detail?.note === "cli-stopped"}
+            <p data-kind="note" data-note="stopped">{t("cli_stopped")}</p>
+          {:else if s.detail && task && active(task)}
+            <p data-kind="note" data-note="working">
+              {t("working_step").replace(
+                "{n}",
+                String(
+                  1 +
+                    (s.detail.items ?? []).filter((i) => i.kind === "tool")
+                      .length,
+                ),
+              )}
+            </p>
+          {:else if s.detail?.noteText}<small
+              data-kind="note"
+              data-note={s.detail.note}
+            >
+              {s.detail.noteText}
+            </small>{/if}
         </div>
-        {#if s.detail?.fetchedAt}<small>{t("updated")}{clockTime(s.detail.fetchedAt)}{s.detail.source?t("via")+s.detail.source:""}</small>{/if}
+        {#if s.detail?.fetchedAt}<small>
+            {t("updated")}{clockTime(s.detail.fetchedAt)}{s.detail.source
+              ? t("via") + s.detail.source
+              : ""}
+          </small>{/if}
       </div>
     </Layer>
   {/if}
