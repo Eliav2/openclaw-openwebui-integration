@@ -855,6 +855,33 @@ def observe(browser, output, width, theme, rtl):
             if hold_toast:
                 expect(toast).to_be_visible()
                 print("PASS mobile toast through snap cycle and dismissal", flush=True)
+        if label == "390-dark-ltr":
+            page.wait_for_function("!history.state?.clawRoot && !history.state?.clawDetail")
+            original_url = page.url
+            page.goto(BASE + "/")
+            page.locator("#chat-input").wait_for()
+            home = page.url
+            page.goto(original_url)
+            button.wait_for()
+            entry = page.evaluate("navigation.currentEntry.index")
+            button.tap()
+            expect(context).to_contain_text("200k tokens", timeout=30000)
+            fold = page.locator("#openclaw-status-section-subagents button.fold[aria-expanded=false]")
+            if fold.count():
+                fold.tap()
+            child.tap()
+            drawer.wait_for()
+            page.wait_for_function("!!history.state?.clawDetail")
+            page.reload()
+            button.wait_for()
+            print("reload history delta", page.evaluate("navigation.currentEntry.index") - entry, flush=True)
+            page.wait_for_function("i => navigation.currentEntry.index === i", arg=entry)
+            expect(modal).to_have_count(0)
+            expect(drawer).to_have_count(0)
+            assert page.url == original_url
+            page.go_back()
+            expect(page).to_have_url(home)
+            print("PASS stock reload from detail clears both layer entries", flush=True)
         if label == "1366-light-ltr":
             toolbar = page.locator('button[aria-label="OpenClaw Status"]').last
             page.locator(".chat-assistant").last.hover()

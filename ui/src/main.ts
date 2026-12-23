@@ -47,6 +47,7 @@ export function loading(
   chatId: string,
   dismiss: () => void,
   retry: () => void,
+  trigger?: () => HTMLElement | null,
 ) {
   return mountFrame(
     {
@@ -61,6 +62,7 @@ export function loading(
     host,
     dismiss,
     retry,
+    trigger,
   );
 }
 
@@ -69,6 +71,7 @@ function mountFrame(
   host: HTMLElement = document.createElement("div"),
   dismiss?: () => void,
   retry?: () => void,
+  trigger?: () => HTMLElement | null,
 ) {
   window.__openclawStatus?.closeDialog();
   const opener = document.activeElement;
@@ -89,8 +92,9 @@ function mountFrame(
     dismiss?.();
     void unmount(app).then(() => {
       host.remove();
-      if (!window.__openclawStatus && opener instanceof HTMLElement)
-        opener.focus({ preventScroll: true });
+      const target = trigger ? trigger() : opener;
+      if (!window.__openclawStatus && target instanceof HTMLElement)
+        target.focus({ preventScroll: true });
     });
   }
   const app = mount(App, { target: host, props: { session, closeDialog } });

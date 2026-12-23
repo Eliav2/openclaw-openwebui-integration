@@ -36,7 +36,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__;
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-__STATUS_SHA256__';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -319,71 +319,232 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     };
   }
 
-  // Paint a fresh shell synchronously. Only this click may upgrade it to
-  // the server-rendered panel. A pending HTTP response never holds the button.
-  function beginOpen(chatId) {
-    if (state.opening) state.opening.close();
-    const root = document.createElement('div');
-    root.id = 'openclaw-status-modal-root';
-    root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
-    root.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4)';
-    root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', 'Claw');
-    root.setAttribute('aria-busy', 'true');
-    root.innerHTML = '<div style="width:min(380px,88vw);background:Canvas;color:CanvasText;padding:20px;border-radius:16px">'
-      + '<button type="button" aria-label="Close" style="float:right;font-size:20px">×</button>'
-      + '<strong>Claw</strong><div role="status" style="padding:24px 0">Loading status…</div></div>';
-    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    const opening = { id, chatId, root, close, valid, accept };
-    function valid() {
-      return state.opening === opening && currentChatId() === chatId && root.isConnected !== false;
+// Inside the composer closure, after the version guard.
+const digest = "__STATUS_SHA256__";
+function statusCopy(key) {
+  let locale = document.documentElement.lang;
+  try { locale = localStorage.getItem("locale") || locale; } catch {}
+  return CFG.statusCopy[key][/^he(?:-|$)/i.test(locale) ? "he" : "en"];
+}
+// Reload discarded the mounted layers, not their same-document entries.
+// Never traverse an entry copied to a different chat by the host router.
+if (!window.__clawCheckedReload) {
+  window.__clawCheckedReload = true;
+  // Stock OWUI replaces history.state during startup. Navigation entry
+  // keys survive reload and replaceState but not a new same-URL push.
+  const slot = "openclaw.status.reload";
+  const depth = () => {
+    const saved = history.state;
+    return saved?.clawRoot && saved.clawUrl === location.href ? (saved.clawDetail ? 2 : 1) : 0;
+  };
+  window.addEventListener("pagehide", () => {
+    try {
+      sessionStorage.removeItem(slot);
+      const key = window.navigation?.currentEntry?.key;
+      if (key && depth()) sessionStorage.setItem(slot, JSON.stringify([key, depth()]));
+    } catch { /* storage disabled: rely on the host preserving state */ }
+  });
+  let layers = depth();
+  try {
+    const raw = sessionStorage.getItem(slot);
+    sessionStorage.removeItem(slot);
+    if (raw && !layers) {
+      const [key, count] = JSON.parse(raw);
+      const nav = window.navigation;
+      const current = nav?.currentEntry;
+      if (key && current?.key === key && (count === 1 || count === 2) &&
+          nav.entries()[current.index - count]?.url === location.href)
+        layers = count;
     }
-    function key(e) { if (e.key === 'Escape') close(); }
-    function close() {
-      if (state.opening !== opening) return;
-      state.opening = null;
-      document.removeEventListener('keydown', key);
-      if (opening.dismiss) opening.dismiss();
-      else root.remove();
+  } catch { /* invalid or unavailable storage */ }
+  if (layers && performance.getEntriesByType("navigation")[0]?.type === "reload")
+    history.go(-layers);
+}
+const uid = () => crypto.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
+function ensureUI(background = false) {
+  const cached = window.__clawPreviewBuild;
+  if (cached?.digest === digest) return cached.ready;
+  const slot = { digest, protocol: 1 };
+  slot.ready = (async () => {
+    const model =
+      state.dispatchModel ||
+      state.models[currentChatId()] ||
+      state.prefixes[0] + "default";
+    const r = await fetch("/api/chat/actions/" + CFG.actionId, {
+      method: "POST",
+      signal: AbortSignal.timeout(20000),
+      priority: background ? "low" : "auto",
+      headers: actionHeaders(),
+      body: JSON.stringify({
+        mode: "preview-ui",
+        chat_id: currentChatId(),
+        model,
+        id: "preview-ui",
+        session_id: state.sessionId,
+      }),
+    });
+    if (!r.ok) throw Error(statusCopy("reload"));
+    const { code, digest: served } = await r.json();
+    // Plain http has no crypto.subtle: the version the Action names decides there.
+    if (!crypto.subtle && served !== digest) throw Error(statusCopy("changed"));
+    const bytes = crypto.subtle && await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(code),
+    );
+    if (
+      bytes && Array.from(new Uint8Array(bytes), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("") !== digest
+    )
+      throw Error(statusCopy("changed"));
+    let url;
+    try {
+      url = URL.createObjectURL(
+        new Blob([code, "\nexport default ClawPreview;"], {
+          type: "text/javascript",
+        }),
+      );
+      return (await import(url)).default;
+    } catch (error) {
+      // Same execution policy as stock Chat.svelte's execute event. Never
+      // compile unverified bytes or retry a module initialization error.
+      if (!(error instanceof TypeError)) throw error;
+      return new Function(code + "\nreturn ClawPreview;")();
+    } finally {
+      if (url) URL.revokeObjectURL(url);
     }
-    function accept(identity) {
-      if (!valid() || opening.accepted || identity.openId !== id || identity.chatId !== chatId) return null;
-      opening.accepted = true;
-      document.removeEventListener('keydown', key);
-      root.onclick = null;
-      root.removeAttribute('aria-busy');
-      root.replaceChildren();
-      return root;
-    }
-    const previous = document.getElementById(root.id);
-    if (previous) {
-      if (window.__openclawStatus?.closeDialog) window.__openclawStatus.closeDialog();
-      else previous.remove();
-    }
-    state.opening = opening;
-    root.onclick = function(e) { if (e.target === root || e.target.closest('button')) close(); };
-    document.addEventListener('keydown', key);
-    document.body.appendChild(root);
-    return opening;
-  }
+  })()
+    .then((ui) => ({
+      ...ui,
+      open(identity, version) {
+        if (version === digest || !identity.openId) return ui.open(identity);
+        // Older Actions call open without a version. Ignore a late reply.
+        const pending = window.__openclawComposerBtn?.opening();
+        if (pending?.valid() && pending.id === identity.openId) {
+          pending.close();
+          toast(statusCopy("changed"));
+        }
+      },
+    }))
+    .catch((error) => {
+      if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
+      throw error;
+    });
+  window.__clawPreviewBuild = slot;
+  return slot.ready;
+}
+function preload() {
+  // No idle deadline: never force this download onto a busy chat startup.
+  // Without idle callbacks the first tap loads the same verified bundle.
+  if (!window.requestIdleCallback || !window.requestAnimationFrame) return;
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    window.requestIdleCallback(() => {
+      if (!state.dead && !document.hidden && !state.opening)
+        ensureUI(true).catch(() => {});
+    });
+  }));
+}
+if (document.readyState === "complete") preload();
+else window.addEventListener("load", preload, { once: true });
 
-  function sendOpen(opening, body) {
-    if (!opening.valid()) return;
-    if (!body) throw new Error('this chat has no OpenClaw message yet');
-    return postAction(Object.assign({ open_id: opening.id }, body));
+function beginOpen(chatId, button) {
+  state.opening?.close();
+  const messageHost = button?.closest?.('[id^="message-"]')?.id;
+  function trigger() {
+    if (currentChatId() !== chatId) return null;
+    if (button?.isConnected) return button;
+    if (messageHost)
+      return document.getElementById(messageHost)?.querySelector('button[aria-label="OpenClaw Status"]');
+    return document.getElementById(BTN_ID);
   }
-
-  function failedOpen(opening, err) {
-    if (!opening.valid() || opening.accepted) return;
+  const opacity = button?.style.opacity;
+  function markBusy() {
+    if (!button) return;
+    button.setAttribute("aria-busy", "true");
+    button.style.opacity = "0.5";
+  }
+  function clearBusy() {
+    if (!button) return;
+    button.removeAttribute("aria-busy");
+    button.style.opacity = opacity;
+  }
+  const root = document.createElement("div");
+  document.body.append(root);
+  let timer;
+  const opening = { chatId, root, close, valid, accept, accepted: false };
+  function valid() {
+    return (
+      state.opening === opening &&
+      currentChatId() === chatId &&
+      root.isConnected
+    );
+  }
+  function close() {
+    if (state.opening !== opening) return;
+    clearTimeout(timer);
+    clearBusy();
+    state.opening = null;
+    if (opening.dismiss) opening.dismiss();
+    else root.remove();
+  }
+  function accept(identity) {
+    if (
+      !valid() ||
+      opening.accepted ||
+      identity.openId !== opening.id ||
+      identity.chatId !== chatId
+    )
+      return null;
+    clearTimeout(timer);
+    opening.accepted = true;
+    return root;
+  }
+  opening.send = async (body) => {
+    if (!valid()) return;
+    markBusy();
+    const ui = await ensureUI();
+    if (!valid()) return;
+    function attempt() {
+      if (!valid() || opening.accepted) return;
+      const id = (opening.id = uid());
+      const session = opening.session;
+      session.message = "";
+      clearTimeout(timer);
+      timer = setTimeout(
+        () =>
+          failedOpen(opening, Error(statusCopy("slow"))),
+        8000,
+      );
+      postAction({ ...body, open_id: id }).catch((err) => {
+        if (id === opening.id) failedOpen(opening, err);
+      });
+    }
+    clearBusy();
+    opening.session = ui.loading(root, chatId, close, attempt, trigger);
+    opening.dismiss = window.__openclawStatus.closeDialog;
+    attempt();
+  };
+  state.opening = opening;
+  return opening;
+}
+function sendOpen(opening, body) {
+  if (!body) throw Error(statusCopy("no_message"));
+  return opening.send(body);
+}
+function failedOpen(opening, err) {
+  if (!opening.valid() || opening.accepted) return;
+  if (opening.session)
+    opening.session.message = err.message || "Could not load Status.";
+  else {
     opening.close();
-    console.warn('[openclaw-composer] status failed', err);
-    toast('OpenClaw status: ' + ((err && err.message) || err));
+    toast(err instanceof Error && err.message === statusCopy("changed") ? err.message : statusCopy("reload"));
   }
+}
 
-  function openStatus() {
+  function openStatus(btn) {
     const chatId = currentChatId();
     if (!chatId) return;
-    const opening = beginOpen(chatId);
+    const opening = beginOpen(chatId, btn);
     const known = bodyFromPage(chatId, latestUserMessageId(), latestReplyModel());
     (known ? Promise.resolve(known) : chatInfo(chatId).then(function (info) {
       return actionBody(chatId, info);
@@ -406,7 +567,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if (body) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const opening = beginOpen(chatId);
+      const opening = beginOpen(chatId, btn);
       sendOpen(opening, body).catch(err => failedOpen(opening, err));
       return;
     }
@@ -419,7 +580,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if ((avatar && !isOpenclawModel(avatar)) || (known && !known.ok)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const opening = beginOpen(chatId);
+    const opening = beginOpen(chatId, btn);
     chatInfo(chatId).then(function (info) {
       if (!opening.valid()) return;
       const own = actionBody(chatId, info, messageIdOf(btn));
@@ -622,7 +783,6 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if (state.inserts.length > LOOP_LIMIT) {
       warnOnce('the composer keeps removing the button; giving up until reload', null);
       teardown();
-      state.dead = true;
       return;
     }
     if (!btn) btn = makeButton();
@@ -648,6 +808,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   function teardown() {
+    state.dead = true;
     if (state.opening) state.opening.close();
     if (state.observer) state.observer.disconnect();
     state.observer = null;
@@ -763,6 +924,7 @@ def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=
         "chatId": chat_id if isinstance(chat_id, str) and chat_id else None,
         "chatModel": chat_model if chat_id and isinstance(chat_model, str) and chat_model else None,
         "dispatchModel": dispatch_model if isinstance(dispatch_model, str) and dispatch_model else None,
+        "statusCopy": {k: UI_TEXT["status_" + k] for k in ("changed", "reload", "slow", "no_message")},
         "thinkingChipLabel": _COMPOSER_THINKING_CHIP_LABEL,
     }
     payload = json.dumps(config).replace("<", "\\u003c")

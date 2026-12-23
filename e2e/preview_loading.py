@@ -8,12 +8,10 @@ from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import stock_ui
 
 repo = Path(__file__).resolve().parents[1]
 bundle = (repo / "ui/dist/claw.js").read_text()
 source = (repo / "openclaw_pipe.py").read_text()
-source = stock_ui.preview_pipe(source, bundle)
 template = next(
     ast.literal_eval(n.value)
     for n in ast.parse(source).body

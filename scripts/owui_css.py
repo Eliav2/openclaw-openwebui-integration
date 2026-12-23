@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""Check that every CSS class the Status Action's browser JS uses exists in
-Open WebUI's shipped stylesheet.
+"""Check every Status class against either bundled CSS or the host stylesheet.
 
-The Action builds its dialog and drawer from JS strings with Tailwind class
-names. Open WebUI ships a prebuilt Tailwind stylesheet that only holds the
-classes Open WebUI's own source uses, so any other class (an arbitrary value
-like `z-[10000]`, or a shade Open WebUI never needed) silently does nothing in
-the browser. That is how the sub-agent drawer ended up behind the Status
-dialog (ELI-118).
+Svelte ships its own window styles. Any remaining host utilities still have
+to exist in the Open WebUI version under test. CI separately rebuilds the
+bundle from the same Svelte and CSS sources and compares distributed bytes.
 
     python3 scripts/owui_css.py check [OWUI_URL]   # the Action vs a running Open WebUI
     python3 scripts/owui_css.py dump  [OWUI_URL]   # regenerate the vendored class list
@@ -86,8 +82,26 @@ def shipped_css(base_url: str) -> str:
 
 
 def action_classes() -> set:
+    """Count static markup plus the layer and state classes supplied by Svelte expressions."""
     with open(ACTION_SRC, encoding="utf-8") as fh:
-        return used_classes(fh.read())
+        used = used_classes(fh.read())
+    directory = os.path.join(ROOT, "ui", "src")
+    for name in os.listdir(directory):
+        if name.endswith(".svelte"):
+            with open(os.path.join(directory, name), encoding="utf-8") as fh:
+                source = fh.read()
+            used.update(used_classes(source))
+            for binding in re.findall(r"class=\{(\w+)\}", source):
+                expression = re.search(r"const " + binding + r" = \$derived\((.*?)\);", source, re.S)
+                if expression:
+                    used.update(re.findall(r"\bclaw-[a-z-]+", expression.group(1)))
+            used.update(re.findall(r"class=\{\{\s*(\w+)\s*\}\}", source))
+    return used
+
+
+def bundled_classes() -> set:
+    with open(os.path.join(ROOT, "ui", "src", "style.css"), encoding="utf-8") as fh:
+        return css_class_names(fh.read())
 
 
 def pinned_owui_ref() -> str:
@@ -132,7 +146,7 @@ def main(argv=None) -> int:
         print(f"wrote {len(names)} class names to {FIXTURE}")
         return 0
     used = action_classes()
-    gone = sorted(used - names)
+    gone = sorted(used - bundled_classes() - names)
     print(f"{len(used)} classes used by the Status Action, {len(gone)} not in {base}'s CSS")
     for cls in gone:
         print(f"  {cls}")

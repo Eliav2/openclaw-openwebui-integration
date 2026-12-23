@@ -8,8 +8,9 @@ import unittest
 from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import action_gateway, RecordingEmitter, run_page
-from test_status_action_unit import _FAKE_DOM_JS, _drawer_conn, DRAWER_USER, _emitted_codes
+from _status_browser import render
+from _test_helpers import action_gateway, RecordingEmitter
+from test_status_action_unit import _drawer_conn, DRAWER_USER, _emitted_codes
 
 import openclaw_status_action
 from openclaw_status_action import (
@@ -31,30 +32,6 @@ LONG_TASK = ("Repo: private GitHub repo example/trade-bot (gh: GH_CONFIG_DIR=/ho
              ".github/workflows/bench.yml, code in experiments/bench/. ") + "Goal: a head-to-head, net of fees. " * 31
 LONG_RESULT = "Now rewriting run.sh and the workflow into a two-phase matrix. Polling. " * 14
 IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
-
-# The fake page plus the viewport width, a recording fetch and a token store.
-_PAGE_JS = _FAKE_DOM_JS + r"""
-global.innerWidth = input.width || 1280;
-global.localStorage = { getItem: () => 'tok' };
-const fetches = [];
-global.fetch = (url, opts) => {
-  fetches.push(JSON.parse(opts.body));
-  const p = { then(f) { try { f({ ok: true }); } catch (e) {} return p; }, catch() { return p; },
-              finally(f) { f(); return p; } };
-  return p;
-};
-const byData = (root, key) => root ? root.walk().filter((e) => key in e.dataset) : [];
-const drawer = () => document.getElementById('openclaw-drawer-root');
-const tick = (seconds) => { for (let s = 0; s < seconds; s++) { now += 1000; [...timers.values()].forEach((f) => f()); } };
-const style = (e) => e ? { whiteSpace: e.style.whiteSpace || null, textOverflow: e.style.textOverflow || null,
-                           lineClamp: e.style.webkitLineClamp || null } : null;
-run(input.open);
-"""
-
-
-def _page(body: str, payload: dict) -> dict:
-    return run_page(_PAGE_JS + body, {"now": NOW, **payload})
-
 
 def _rows():
     """A labelled child with a 1,200-character task and an unlabelled one."""
@@ -115,16 +92,15 @@ class DialogRowTests(unittest.TestCase):
     """B2, B4, B7: one-line title, a status chip, the time, a 2-line preview."""
 
     def test_rows_are_one_line_with_a_chip_and_a_clamped_preview(self):
-        seen = _page(r"""
-run(input.fill);
-const section = document.getElementById('openclaw-status-section-subagents');
-console.log(JSON.stringify(byData(section, 'openclawRow').map((row) => ({
-  title: byData(row, 'openclawTitle').map((e) => [e.textContent, style(e)])[0] || null,
-  chip: byData(row, 'openclawChip').map((e) => e.textContent)[0] || null,
-  preview: byData(row, 'openclawPreview').map((e) => style(e).lineClamp)[0] || null,
-}))));
+        seen = render(r"""
+await run(input.fill); await unfold('subagents');
+return [...section('subagents').querySelectorAll('.claw-row')].map(row=>{
+ const b=row.querySelector('b'), c=getComputedStyle(b);
+ return {title:[text(b),{whiteSpace:c.whiteSpace,textOverflow:c.textOverflow}],
+ chip:text(row.querySelector('.line small')),preview:getComputedStyle(row.querySelector(':scope > small')).webkitLineClamp};
+});
 """, {"open": _render_modal_open_js(IDENTITY), "fill": _section(_rows())})
-        one_line = {"whiteSpace": "nowrap", "textOverflow": "ellipsis", "lineClamp": None}
+        one_line = {"whiteSpace": "nowrap", "textOverflow": "ellipsis"}
         self.assertEqual(seen[0]["title"], ["trade-bot: freqtrade head-to-head", one_line])
         self.assertEqual(seen[0]["chip"], "Done")
         self.assertEqual(seen[0]["preview"], "2")
@@ -145,22 +121,18 @@ class DrawerHeaderTests(unittest.TestCase):
 
     def _open(self, width):
         labelled, _ = _rows()
-        return _page(r"""
-run(input.drawer);
-run(input.fill);
-const panel = drawer().children[1];
-const header = panel.children[0];
-const scroller = panel.walk().find((e) => e.style.overflowY === 'auto');
-console.log(JSON.stringify({
-  header: header.textContent,
-  title: byData(header, 'openclawTitle').map(style)[0] || null,
-  chip: byData(header, 'openclawChip').map((e) => e.textContent)[0] || null,
-  task: byData(header, 'openclawBlockText').map(style)[0] || null,
-  scroller: scroller ? { minHeight: scroller.style.minHeight || null } : null,
-  width: panel.style.width || null,
-  buttons: header.walk().filter((e) => e.tagName === 'BUTTON').map((e) => e.textContent),
-  tabs: drawer().walk().filter((e) => e.dataset.tab).length,
-}));
+        return _run_page(r"""
+await fill(input.fill);
+const panel=drawer(), body=panel.querySelector('.claw-body');
+const title=panel.querySelector('header strong'),style=getComputedStyle(title);
+return {
+ header:[title,body.querySelector('#openclaw-drawer-meta'),body.querySelector('#openclaw-drawer-task')].map(text).join(' '),
+ title:{whiteSpace:style.whiteSpace,textOverflow:style.textOverflow},
+ chip:text(body.querySelector('[data-task-state]')),
+ task:{lineClamp:getComputedStyle(body.querySelector('[data-openclaw-block-text]')).maxHeight},
+ scroller:{minHeight:getComputedStyle(body).minHeight}, width:panel.offsetWidth,
+ buttons:[...panel.querySelectorAll('header button')].map(text), tabs:panel.querySelectorAll('[data-tab]').length
+};
 """, {"width": width, "open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**labelled, "kind": "child", "controlUiUrl": None}),
       "fill": _fill(CHILD, {**labelled, "model": "claude-opus-5-5"},
@@ -170,79 +142,79 @@ console.log(JSON.stringify({
     def test_the_header_holds_the_task_head_and_no_reply(self):
         seen = self._open(1280)
         self.assertIn("re-clone", seen["header"])                  # the task, clamped
-        self.assertEqual(seen["task"]["lineClamp"], "2")
+        self.assertEqual(seen["task"]["lineClamp"], "40px")
         self.assertNotIn("two-phase matrix", seen["header"])       # the reply is the run's
         self.assertIn("trade-bot: freqtrade head-to-head", seen["header"])
         self.assertIn("claude-opus-5-5 · from Investing upkeep", seen["header"])
-        self.assertEqual(seen["title"], {"whiteSpace": "nowrap", "textOverflow": "ellipsis", "lineClamp": None})
+        self.assertEqual(seen["title"], {"whiteSpace": "nowrap", "textOverflow": "ellipsis"})
         self.assertEqual(seen["chip"], "Done")
-        self.assertEqual(seen["scroller"], {"minHeight": "0"})
+        self.assertEqual(seen["scroller"], {"minHeight": "0px"})
         self.assertEqual(seen["tabs"], 0)
 
     def test_a_phone_gets_a_full_screen_sheet_with_a_back_button(self):
         phone = self._open(390)
-        self.assertEqual(phone["width"], "100%")
-        self.assertIn("‹ Back", phone["buttons"])
+        self.assertEqual(phone["width"], 390)
+        self.assertIn("Back", phone["buttons"])
         self.assertNotIn("×", phone["buttons"])
         wide = self._open(1280)
-        self.assertEqual(wide["width"], "min(480px, 92vw)")
-        self.assertIn("×", wide["buttons"])
+        self.assertEqual(wide["width"], 568)
+        self.assertIn("Back", wide["buttons"])
 
     def test_a_long_parent_name_never_clips_the_control_ui_link(self):
         # Only the model and parent shrink; the "Open in OpenClaw" link keeps its full width.
         labelled, _ = _rows()
-        seen = _page(r"""
-run(input.drawer);
-run(input.fill);
-const meta = document.getElementById('openclaw-drawer-meta');
-const info = byData(meta, 'openclawMetaInfo')[0];
-const link = meta.children.find((e) => e.tagName === 'A' && e.textContent.includes('Open in OpenClaw'));
-console.log(JSON.stringify({
-  meta: {display: meta.style.display, whiteSpace: meta.style.whiteSpace || null, overflow: meta.style.overflow || null},
-  info: info ? {text: info.textContent, whiteSpace: info.style.whiteSpace, overflow: info.style.overflow,
-                textOverflow: info.style.textOverflow, minWidth: info.style.minWidth} : null,
-  link: link ? {inInfo: info.walk().includes(link), flexShrink: link.style.flexShrink} : null,
-}));
+        seen = _run_page(r"""
+await fill(input.fill);
+const meta=drawer().querySelector('#openclaw-drawer-meta'),info=meta.querySelector('[data-openclaw-meta-info]');
+const link=meta.querySelector(':scope > a'),c=getComputedStyle(info);
+return {meta:{display:getComputedStyle(meta).display,fits:meta.scrollWidth<=meta.clientWidth},
+ info:{text:text(info),whiteSpace:c.whiteSpace,overflow:c.overflow,textOverflow:c.textOverflow,minWidth:c.minWidth},
+ link:{inInfo:info.contains(link),flexShrink:getComputedStyle(link).flexShrink,visible:link.offsetWidth>=link.scrollWidth}};
 """, {"width": 390, "open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**labelled, "kind": "child",
                                          "controlUiUrl": "https://claw.example.com/chat/main/aa"}),
       "fill": _fill(CHILD, {**labelled, "model": "claude-opus-5-5"},
                     parent={"title": "Investment Bot Options Research and Long-Term Planning " * 3, "chatId": "c"})})
-        self.assertEqual(seen["meta"], {"display": "flex", "whiteSpace": None, "overflow": None})
+        self.assertEqual(seen["meta"], {"display": "flex", "fits": True})
         self.assertTrue(seen["info"]["text"].startswith("claude-opus-5-5 · from Investment Bot"))
         self.assertEqual({k: seen["info"][k] for k in ("whiteSpace", "overflow", "textOverflow", "minWidth")},
-                         {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis", "minWidth": "0"})
-        self.assertEqual(seen["link"], {"inInfo": False, "flexShrink": "0"})
+                         {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis", "minWidth": "0px"})
+        self.assertEqual(seen["link"], {"inInfo": False, "flexShrink": "0", "visible": True})
 
     def test_show_all_on_the_task_survives_a_refill(self):
         labelled, _ = _rows()
-        seen = _page(r"""
-run(input.drawer);
-run(input.fill);
-const clamp = () => byData(drawer(), 'openclawBlockText').map((e) => style(e).lineClamp)[0];
-const first = clamp();
-byData(drawer(), 'openclawMore')[0].onclick();
-run(input.fill);
-console.log(JSON.stringify({first, after: clamp()}));
+        seen = _run_page(r"""
+await fill(input.fill);
+const clamp=()=>getComputedStyle(drawer().querySelector('[data-openclaw-block-text]')).maxHeight;
+const first=clamp();
+drawer().querySelector('[data-openclaw-more]').click();
+await fill(input.fill);
+return {first,expanded:parseFloat(clamp())>parseFloat(first),
+ scroll:getComputedStyle(drawer().querySelector('[data-openclaw-block-text]')).overflowY};
 """, {"open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**labelled, "kind": "child", "controlUiUrl": None}),
       "fill": _fill(CHILD, labelled)})
-        self.assertEqual(seen, {"first": "2", "after": "unset"})
+        self.assertEqual(seen, {"first": "40px", "expanded": True, "scroll": "auto"})
 
 
 # What a filled drawer's run shows: each item's kind and text, and its notes.
-_RUN_JS = r"""
-const stream = () => document.getElementById('openclaw-drawer-stream');
-const shown = () => stream().children.map((e) => {
-  if ('openclawUser' in e.dataset) return ['user', e.textContent];
-  if ('openclawText' in e.dataset) return ['text', e.textContent];
-  if ('openclawCard' in e.dataset) return ['tool', byData(e, 'openclawCardName')[0].textContent];
-  if ('openclawNote' in e.dataset) return ['note', e.dataset.openclawNote, e.textContent];
-  if ('openclawEarlier' in e.dataset) return ['earlier', e.textContent];
-  if ('openclawRunError' in e.dataset) return ['error', e.textContent];
-  return ['other', e.textContent];
+_RUN_JS = """
+const drawer = ()=>document.querySelector('[data-testid=openclaw-drawer-root]');
+const stream = ()=>drawer().querySelector('[data-run]');
+const shown=()=>Array.from(stream().children,e=>{
+ const k=e.dataset.kind;
+ if(k==='tool')return [k,text(e.querySelector('summary'))];
+ if(k==='note')return [k,e.dataset.note,e.textContent.trim()];
+ if(k==='user')return [k,text(e.querySelector('span'))];
+ return [k,e.textContent.trim()];
 });
+if(input.drawer) await run(input.drawer);
+const fill=async js=>{await run('const requestId=null;'+js);await new Promise(r=>later(r,30))};
 """
+
+
+def _run_page(js, payload):
+    return render(_RUN_JS + js, {"now": NOW, **payload}, width=payload.get("width", 390))
 
 
 class RunTests(unittest.TestCase):
@@ -250,14 +222,13 @@ class RunTests(unittest.TestCase):
 
     def _shown(self, fills, task=None, width=390):
         _, unlabelled = _rows()
-        return _page(_RUN_JS + r"""
-run(input.drawer);
-const out = [];
-for (const f of input.fills) { run(f); out.push(shown()); }
-console.log(JSON.stringify(out));
+        return _run_page(r"""
+const out=[];
+for(const f of input.history){await fill(f);out.push(shown())}
+return out;
 """, {"width": width, "open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**(task or unlabelled), "kind": "child", "controlUiUrl": None}),
-      "fills": fills})
+      "history": fills})
 
     def test_turns_cards_and_the_reply_in_order(self):
         _, unlabelled = _rows()
@@ -296,19 +267,22 @@ console.log(JSON.stringify(out));
         seen = self._shown([_fill(CHILD, {**labelled, "status": "failed", "error": "provider 529"})], labelled)
         self.assertEqual(seen[0], [["error", "provider 529"]])
 
+    def test_failed_removed_child_keeps_both_error_and_history_explanation(self):
+        labelled, _ = _rows()
+        task = {**labelled, "status": "failed", "error": "provider 529"}
+        note = 'Its session was removed when it ended (spawned with cleanup "delete"), so its run is no longer kept.'
+        seen = self._shown([_fill(CHILD, task, note="gone", noteText=note)], labelled)
+        self.assertEqual(seen[0], [["error", "provider 529"], ["note", "gone", note]])
+
     def test_text_is_never_html(self):
         _, unlabelled = _rows()
-        seen = _page(_RUN_JS + r"""
-run(input.drawer);
-run(input.fill);
-const text = byData(stream(), 'openclawText')[0];
-console.log(JSON.stringify({
-  tags: text.walk().map((e) => e.tagName),
-  strong: text.walk().filter((e) => e.tagName === 'STRONG').map((e) => e.textContent),
-  code: text.walk().filter((e) => e.tagName === 'CODE').map((e) => e.textContent),
-  links: text.walk().filter((e) => e.tagName === 'A').map((e) => [e.textContent, e.href]),
-  all: text.textContent,
-}));
+        seen = _run_page(r"""
+await fill(input.fill);
+const block=stream().querySelector('[data-kind=text]');
+return {tags:[...block.querySelectorAll('*')].map(e=>e.tagName),
+strong:[...block.querySelectorAll('strong')].map(text),
+code:[...block.querySelectorAll('code')].map(text),
+links:[...block.querySelectorAll('a')].map(e=>[text(e),e.href]), all:block.textContent};
 """, {"open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**unlabelled, "kind": "child", "controlUiUrl": None}),
       "fill": _fill(OTHER, {**unlabelled, "status": "completed"}, [{"kind": "text", "text":
@@ -325,34 +299,29 @@ console.log(JSON.stringify({
         """At the bottom the run follows new steps; scrolled up it stays."""
         _, unlabelled = _rows()
         step = lambda n: [{"kind": "text", "text": f"Step {i}."} for i in range(n)]  # noqa: E731
-        seen = _page(r"""
-run(input.drawer);
-const scroller = document.getElementById('openclaw-drawer-stream').parent;
-scroller.clientHeight = 400;
-scroller.scrollHeight = 1000;
-run(input.fills[0]);
-const opened = scroller.scrollTop;                // a first fill shows the newest
-scroller.scrollTop = 100;                         // the reader scrolls up
-scroller.scrollHeight = 1200;
-run(input.fills[1]);
-const up = scroller.scrollTop;
-scroller.scrollTop = 800;                         // back at the bottom
-run(input.fills[2]);
-console.log(JSON.stringify({opened, up, bottom: scroller.scrollTop}));
+        seen = _run_page(r"""
+const scroller=drawer().querySelector('.claw-body');
+const atEnd=()=>scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<3;
+await fill(input.history[0]);
+const opened=atEnd() && scroller.scrollTop>100;
+scroller.scrollTop=100;
+await fill(input.history[1]);
+const up=scroller.scrollTop;
+scroller.scrollTop=scroller.scrollHeight;
+await fill(input.history[2]);
+return {opened,up,bottom:atEnd()};
 """, {"open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**unlabelled, "kind": "child", "controlUiUrl": None}),
-      "fills": [_fill(OTHER, unlabelled, step(n)) for n in (3, 4, 5)]})
-        self.assertEqual(seen, {"opened": 1000, "up": 100, "bottom": 1200})
+      "history": [_fill(OTHER, unlabelled, step(n)) for n in (55, 65, 75)]})
+        self.assertEqual(seen, {"opened": True, "up": 100, "bottom": True})
 
     def test_earlier_steps_left_out_can_be_shown(self):
         _, unlabelled = _rows()
-        seen = _page(_RUN_JS + r"""
-run(input.drawer);
-run(input.fill);
-const before = shown()[0];
-const asked = fetches.length;
-byData(stream(), 'openclawShowEarlier')[0].onclick();
-console.log(JSON.stringify({before, request: fetches.slice(asked)}));
+        seen = _run_page(r"""
+await fill(input.fill);
+const before=shown()[0],asked=fetches.length;
+stream().querySelector('button').click();
+return {before,request:fetches.slice(asked).map(r=>r.body)};
 """, {"open": _render_modal_open_js(IDENTITY),
       "drawer": _render_drawer_open_js({**unlabelled, "kind": "child", "controlUiUrl": None, "server": True}),
       "fill": _fill(OTHER, {**unlabelled, "status": "completed"}, [{"kind": "text", "text": "Last."}],
@@ -379,8 +348,8 @@ class FinalReplyTests(unittest.IsolatedAsyncioTestCase):
 
         with action_gateway(_drawer_conn(send_request)):
             await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD}, {"id": DRAWER_USER}, emitter)
-        code = [c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c][-1]
-        return json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0])["items"]
+        code = [c for c in _emitted_codes(emitted) if "session?.receive(" in c][-1]
+        return json.JSONDecoder().raw_decode(code.split("session?.receive(", 1)[1])[0]["items"]
 
     async def test_a_claude_cli_run_ends_with_its_last_turn_not_the_closer(self):
         report = "The baseline won out-of-sample: +48.2%."
@@ -432,24 +401,30 @@ class PollTests(unittest.IsolatedAsyncioTestCase):
 
     def _poll_page(self, steps_js):
         _, unlabelled = _rows()
-        return _page(r"""
-run(input.fill);
-const refreshes = () => fetches.filter((b) => b.mode === 'subagent-detail').length;
-const row = byData(document.getElementById('openclaw-status-section-subagents'), 'openclawRow')[0];
-const base = timers.size;    // the dialog's own elapsed ticker
-row.onclick();
-""" + steps_js, {"open": _render_modal_open_js(IDENTITY), "fill": _section([unlabelled]),
+        return render(r"""
+await run(input.fill);
+const refreshes=()=>fetches.filter(r=>r.body.mode==='subagent-detail').length;
+const advance=async seconds=>{
+ for(let i=0;i<seconds;i+=2){
+  now+=2000;
+  const due=[...pending.values()];pending.clear();
+  await Promise.all(due.map(fn=>fn()));
+ }
+};
+section('subagents').querySelector('button.claw-row').click();
+await new Promise(resolve=>later(resolve,30));
+""" + steps_js, {"open": _render_modal_open_js({**IDENTITY, "subagentPollMs": 2000}), "fill": _section([unlabelled]),
                  "done": _fill(OTHER, {**unlabelled, "status": "completed", "endedAt": NOW})})
 
     def test_the_drawer_refreshes_past_15_minutes_until_the_child_ends(self):
         seen = self._poll_page(r"""
-tick(15 * 60);
+await advance(15 * 60);
 const at15 = refreshes();
-tick(5 * 60);
+await advance(5 * 60);
 const at20 = refreshes();
-run(input.done);
-tick(60);
-console.log(JSON.stringify({at15, at20, after: refreshes(), timers: timers.size - base}));
+await run('const requestId=null;'+input.done);
+await advance(60);
+return {at15,at20,after:refreshes(),timers:pending.size};
 """)
         self.assertGreater(seen["at15"], 300)
         self.assertGreater(seen["at20"], seen["at15"] + 100)
@@ -458,12 +433,12 @@ console.log(JSON.stringify({at15, at20, after: refreshes(), timers: timers.size 
 
     def test_closing_the_drawer_stops_its_refresh(self):
         seen = self._poll_page(r"""
-tick(10);
+await advance(10);
 const before = refreshes();
-const close = drawer().walk().find((e) => e.tagName === 'BUTTON' && (e.textContent === '×' || e.textContent === '‹ Back'));
-close.onclick();
-tick(60);
-console.log(JSON.stringify({before, after: refreshes(), open: !!drawer(), timers: timers.size - base}));
+document.querySelector('[data-testid=openclaw-drawer-root] header button').click();
+await new Promise(resolve=>later(resolve,400));
+await advance(60);
+return {before,after:refreshes(),open:!!document.querySelector('[data-testid=openclaw-drawer-root]'),timers:pending.size};
 """)
         self.assertGreater(seen["before"], 1)
         self.assertEqual(seen["after"], seen["before"])
@@ -472,12 +447,10 @@ console.log(JSON.stringify({before, after: refreshes(), open: !!drawer(), timers
 
     def test_a_fill_for_another_sub_agent_leaves_the_open_drawer_alone(self):
         labelled, unlabelled = _rows()
-        seen = _page(r"""
-run(input.drawer);
-run(input.stale);
-console.log(JSON.stringify({run: document.getElementById('openclaw-drawer-stream').textContent,
-                            chip: byData(drawer(), 'openclawChip').map((e) => e.textContent)}));
-""", {"open": _render_modal_open_js(IDENTITY),
+        seen = _run_page(r"""
+await fill(input.stale);
+return {run:text(stream()),chip:[text(drawer().querySelector('[data-task-state]'))]};
+""", {"open": _render_modal_open_js({**IDENTITY, "subagentPollMs": 2000}),
       "drawer": _render_drawer_open_js({**unlabelled, "kind": "child", "controlUiUrl": None}),
       "stale": _fill(CHILD, labelled, [{"kind": "text", "text": LONG_RESULT}])})
         self.assertEqual(seen["chip"], ["Running"])
@@ -493,8 +466,8 @@ async def _drawer_fill(send_request, body=None, user=None):
     with action_gateway(conn):
         await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD, "opened": True,
                                              **(body or {})}, user or {"id": DRAWER_USER}, emitter)
-    code = [c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c][-1]
-    return (json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0]),
+    code = [c for c in _emitted_codes(emitted) if "session?.receive(" in c][-1]
+    return (json.JSONDecoder().raw_decode(code.split("session?.receive(", 1)[1])[0],
             [(c.args[0], c.args[1]) for c in conn.send_request.call_args_list])
 
 
@@ -658,18 +631,12 @@ class InProcessAgentDetailTests(unittest.TestCase):
         """Its task is the opening turn, its result the reply."""
         agent = {"id": "t2", "title": "Broker research", "state": "returned", "startedAt": NOW - 60_000,
                  "task": "Compare IBKR and Trading212 for a small account.", "result": "IBKR: lower fees."}
-        seen = _page(_RUN_JS + r"""
-run(input.fill);
-const row = byData(document.getElementById('openclaw-status-section-agents'), 'openclawAgentRow')[0];
-row.onclick();
-console.log(JSON.stringify({
-  title: byData(drawer(), 'openclawTitle').map((e) => e.textContent),
-  chip: byData(drawer(), 'openclawChip').map((e) => e.textContent),
-  run: shown(),
-  taskHead: byData(drawer(), 'openclawBlock').length,
-  fetches: fetches.length,
-  timers: timers.size,
-}));
+        seen = _run_page(r"""
+await run(input.fill); await unfold('agents');
+section('agents').querySelector('.claw-row').click();
+await new Promise(r=>later(r,30));
+return {title:[text(drawer().querySelector('header strong'))],chip:[text(drawer().querySelector('[data-task-state]'))],
+ run:shown(),taskHead:drawer().querySelectorAll('#openclaw-drawer-task').length,fetches:fetches.length};
 """, {"open": _render_modal_open_js(IDENTITY),
                      "fill": openclaw_status_action._render_agents_fill_js(
                          {"agents": [agent], "total": 1, "fetchedAt": NOW, "error": None})})

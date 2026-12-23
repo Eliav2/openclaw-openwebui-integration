@@ -8,6 +8,7 @@ re-reads the Gateway and refuses a level it does not offer. Reading and switchin
 
 import asyncio
 import json
+from _status_browser import render
 import os
 import tempfile
 import unittest
@@ -94,8 +95,7 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         await action.Action()._fill_thinking({"model": model, "chat_id": "c1"}, o.user(),
                                              lambda code: emitted({"code": code}))
         code = emitted.events[-1]["code"]
-        start = code.index("const DATA = ") + len("const DATA = ")
-        return json.loads(code[start:code.index(";\n", start)])
+        return json.JSONDecoder().raw_decode(code.split("session?.fill('thinking',", 1)[1])[0]
 
     async def save(self, level, model="openclaw_gateway.default"):
         return await action.Action().action(
@@ -181,11 +181,15 @@ class Renderer(unittest.TestCase):
     def test_unsupported_wording_follows_the_state(self):
         known = action._render_thinking_fill_js({"levels": ["default", "off"], "current": "xhigh", "model": KIMI,
                                                  "state": "advertised", "unsupported": True})
-        self.assertIn("not offered by", known)
+        def wording(fill):
+            return render("return text(el('openclaw-thinking-default').selectedOptions[0]);",
+                          {"open": action._render_modal_open_js({"chatId": "c1"}), "fills": [fill]})
+
+        self.assertIn("not offered by", wording(known))
         for state in ("unknown", "unavailable"):
             code = action._render_thinking_fill_js({"levels": ["default"], "current": "high", "model": None,
                                                     "state": state, "unsupported": True})
-            self.assertIn("saved, not checked", code)
+            self.assertIn("saved, not checked", wording(code))
 
 
 class SavedValues(_Case):

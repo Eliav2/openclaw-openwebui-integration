@@ -13,13 +13,13 @@ _Separate function: install the Status Action first, see [Status button](../inst
 
 _The rate limits in this screenshot are sample data._
 
-The Status Action adds a button to the message toolbar. It opens a dialog, titled **Claw**, with six sections: Context, Rate limits, [Background](#background), [Scheduled](#scheduled), [Subagents](#sub-agents) and In-process agents.
+The Status Action adds a button to the message toolbar. It opens a dialog, titled **Claw**, with seven sections: Context, Rate limits, [Background](#background), [Scheduled](#scheduled), [Subagents](#sub-agents), In-process agents and Thinking level.
 
 <img src="../img/toolbar-button-light.png" alt="The Status Action's crab-claw button at the end of a reply's toolbar" width="300">
 
-The dialog opens at once with every section's title. Each section then reads its own source and fills the moment that source answers, with its own loading, empty and error state, so a slow or failing source shows in its own section only:
+On phones, Claw opens as a bottom sheet. Drag the handle up to expand it, down to collapse it, or down again to dismiss it. On desktop it opens as a centered dialog. While the Action loads, placeholders appear in the same frame. Each section then reads its own source and fills the moment that source answers, with its own loading, empty and error state, so a slow or failing source shows in its own section only:
 
-<img src="../img/status-dialog-loading-light.png" alt="The Status dialog while its rate limits are still loading: Context, Background, Subagents and In-process agents already filled" width="320">
+<img src="../img/status-dialog-loading-light.png" alt="Claw on a phone: Context and running Background tasks are visible while Rate limits is still loading" width="320">
 
 _Here the rate limits were held back on purpose, to show it._
 
@@ -36,7 +36,7 @@ Each source is read once per open, all at the same time. None grows with the cha
 
 Opening the dialog sends a small request, from the toolbar button or the composer's: the chat, the message and the model. Open WebUI's own handler for an Action button uploads every message of the branch first and saves the whole chat again after, which on a big chat over a phone connection takes seconds; the Claw button skips it. The model comes from the page script's delivery, else from the reply's own avatar. The script arrives within about a second of opening a chat; a click before that, or on a reply that is not on an OpenClaw model, goes through Open WebUI's handler as before.
 
-Background, Scheduled, Subagents and In-process agents fold, with their count in the title, for example "Background (3)". Each opens when something in it is running and starts folded otherwise; a tap opens or folds it, and stays that way while the dialog is open. When the dialog is taller than the screen, its sections scroll between the title bar and the footer, which stay in view, on a phone too:
+Background, Scheduled, Subagents and In-process agents fold, with their count in the title, for example "Background 3". Each opens when something in it is running and starts folded otherwise; a tap opens or folds it, and stays that way while the dialog is open. When the dialog is taller than the screen, its sections scroll between the title bar and the footer, which stay in view, on a phone too:
 
 <img src="../img/status-dialog-scrolled-light.png" alt="The Status dialog on a small phone, scrolled to its end: the title bar and the footer stay on screen" width="320">
 
@@ -116,7 +116,7 @@ There is no cancel button yet: ask the agent, or use the Control UI.
 
 The Subagents section lists every child session this chat's runs spawned, ended ones included, newest first, up to 20 ("20 of N" when there are more). A running one's elapsed time counts up while the dialog is open; one that finishes meanwhile shows its end as soon as the Gateway pushes the change, and its last reply once that reaches its transcript (on the claude-cli runtime, just after its run ends). While the chat's own run goes on, including a reply just sent whose run has not started yet, a sub-agent it spawns after the dialog opened shows in it as soon as the Gateway pushes the new child's row, and Context is read again each time the chat's run starts or ends. With none running, the section opens folded and reads the sub-agents' transcripts (their tasks and latest replies) on its first tap:
 
-<img src="../img/status-dialog-folded-light.png" alt="The Status dialog with every section folded, each with its count" width="320">
+<img src="../img/status-dialog-folded-light.png" alt="The Status sheet with the activity groups folded and their counts visible" width="320">
 
 If that tap's request fails, for example when a phone loses its connection, the section says so and offers **Retry**.
 
@@ -132,13 +132,13 @@ Each row is one line: the sub-agent's spawn label (else the first sentence of it
 
 ## Sub-agent drawer
 
-<img src="../img/subagent-drawer-light.png" alt="A running sub-agent's drawer on a phone: its name, status and time, its model and the chat it came from, the head of its task, then its run so far with a tool card opened and the step it is on" width="320">
+<img src="../img/subagent-drawer-light.png" alt="A running sub-agent's drawer on a phone: its name, status, model and the chat it came from, the head of its task, then its run so far with a tool card opened and the step it is on" width="320">
 
-Click a sub-agent to open its drawer: a side panel, or on a phone a full-screen sheet with a **‹ Back** button. The top is a short header: the sub-agent's name, its status and its time; its model and the chat it came from (a link; for a sub-agent spawned by another sub-agent, its parent's drawer); and the first two lines of its task, with "Show all". Shown whole, a long task scrolls in its own box of up to 40% of the screen, so the run below it and the close button stay in reach. "Show less" puts the box back at the task's first two lines.
+Select a sub-agent to see its details in a sheet on mobile or a centered dialog on desktop. **Back** returns to Status on both. Escape or the phone’s Back button closes one layer at a time. The details show the task name, status, model and parent when available. The parent link opens the chat or the parent task. **Show more** expands a long task into its own scrollable box. **Show less** returns to the first two lines.
 
 <img src="../img/demos/status-dialog.gif" alt="The Status dialog opened from the composer, two sub-agents running in it; a click on one opens its drawer with its task and its run so far" width="800">
 
-Below the header is the sub-agent's run as a read-only chat, oldest first: what it said, every tool call as a collapsed card (tap it for the input and the output; a failed one is marked ❌, as in the chat), any message it was sent after its task, and its reply last. The cards are the same ones the chat shows for a run, drawn from the same transcript the same way. There is no composer.
+The run is read-only, oldest step first. Expand a tool call to inspect its input and output. Messages sent during the task appear alongside the sub-agent’s replies. A failed task shows its error. If the session was removed, the drawer explains why its history is unavailable.
 
 An in-process agent opens the same sheet: its task as the message that started it, and its result as the reply.
 

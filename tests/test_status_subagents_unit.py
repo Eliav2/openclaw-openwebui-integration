@@ -10,7 +10,8 @@ import unittest
 from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import action_gateway, fresh_child_index, RecordingEmitter, run_page
+from _status_browser import render
+from _test_helpers import action_gateway, fresh_child_index, RecordingEmitter
 from test_status_action_unit import _drawer_conn, _emitted_codes, _open_dialog, DRAWER_USER
 
 import openclaw_status_action
@@ -125,7 +126,7 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((b["title"], b["task"], b["status"]), ("y-summary", "Summarise Y.", "queued"))
         self.assertEqual((done["status"], done["startedAt"], done["endedAt"]), ("completed", 900, 990))
         code = next(c for c in _emitted_codes(emitted)
-                    if "getElementById('openclaw-status-section-subagents')" in c)
+                    if "session?.fill('subagents'," in c)
         self.assertIn("Research X and report.", code)
 
     async def test_a_task_cut_off_by_the_preview_cap_is_read_from_the_childs_history(self):
@@ -205,7 +206,7 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(a["progressSummary"])
                 self.assertEqual(b["progressSummary"], "Fly.io: about $3 a month")
                 code = next(c for c in _emitted_codes(emitted)
-                            if "getElementById('openclaw-status-section-subagents')" in c)
+                            if "session?.fill('subagents'," in c)
                 self.assertNotIn("Subagent Context", code)
 
     async def test_no_preview_call_without_children(self):
@@ -276,8 +277,8 @@ async def _noop():
 
 def _dialog_id(emitted):
     """The id the open handed the page (its IDENTITY)."""
-    code = next(c for c in _emitted_codes(emitted) if "const IDENTITY = " in c)
-    return json.loads(code.split("const IDENTITY = ", 1)[1].split(";\n", 1)[0])["dialogId"]
+    code = next(c for c in _emitted_codes(emitted) if "const id=" in c)
+    return json.JSONDecoder().raw_decode(code.split("const id=", 1)[1])[0]["dialogId"]
 
 
 class TaskTextTests(unittest.TestCase):
@@ -327,8 +328,8 @@ class SubagentDrawerTests(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def _fill(emitted):
-        code = [c for c in _emitted_codes(emitted) if "S.fillDrawer(DATA)" in c][-1]
-        return json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0])
+        code = [c for c in _emitted_codes(emitted) if "session?.receive(" in c][-1]
+        return json.JSONDecoder().raw_decode(code.split("session?.receive(", 1)[1])[0]
 
     async def test_reads_the_child_session_once_per_request(self):
         """The open drawer asks again while the child runs (ELI-155)."""
@@ -502,14 +503,14 @@ class FinishedWhileOpenTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(opened, 5)
 
         fills = [c for c in _emitted_codes(emitted)
-                 if "getElementById('openclaw-status-section-subagents')" in c]
+                 if "session?.fill('subagents'," in c]
         # The page shows the dialog the fills are for (each fill names its dialog).
         identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x",
                     "dialogId": _dialog_id(emitted)}
         payload = {"now": self.NOW, "open": _render_modal_open_js(identity), "fills": fills,
                    "steps": [{"advance": 60}]}
         # The ended child is still listed (ELI-152) and stops counting.
-        self.assertEqual(run_page(_DIALOG_PAGE_JS, payload), [{"cells": ["1s"], "timers": 1}])
+        self.assertEqual(render(_DIALOG_PAGE_JS, payload), [{"cells": ["1s"], "timers": 1}])
 
     async def test_a_child_opened_before_its_task_is_in_its_transcript_is_titled_once_it_is(self):
         """ELI-253: a late spawn message refills the section on `session.message`."""
@@ -1334,21 +1335,21 @@ class SubagentSectionRenderTests(unittest.TestCase):
     NOW = 1_783_790_100_000
 
     def _page(self, data, section="subagents"):
-        from test_status_action_unit import _FAKE_DOM_JS, _render_modal_open_js
+        from test_status_action_unit import _render_modal_open_js
 
-        page = _FAKE_DOM_JS + r"""
-run(input.open);
-run(input.fill);
-const section = document.getElementById('openclaw-status-section-' + input.section);
-console.log(JSON.stringify(section.walk().filter((e) => e.children.length === 0 && e.text)
-  .map((e) => e.text)));
+        page = """
+await run(input.fill);
+const group=section(input.section);
+if(!input.count && group.querySelector('.fold').ariaExpanded!=="false")throw Error('empty section expanded');
+await unfold(input.section);
+return [...group.querySelectorAll("b,small")].map(text).filter(Boolean);
 """
         identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
-        render = (openclaw_status_action._render_subagents_fill_js if section == "subagents"
+        encode = (openclaw_status_action._render_subagents_fill_js if section == "subagents"
                   else openclaw_status_action._render_agents_fill_js)
-        payload = {"now": self.NOW, "open": _render_modal_open_js(identity), "fill": render(data),
+        payload = {"now": self.NOW, "open": _render_modal_open_js(identity), "fill": encode(data), "count": data["total"],
                    "section": section}
-        return run_page(page, payload)
+        return render(page, payload)
 
     def test_both_groups_with_their_counts_and_states(self):
         task = {"id": CHILD_A, "title": "Research X", "status": "completed", "childSessionKey": CHILD_A,
@@ -1356,9 +1357,9 @@ console.log(JSON.stringify(section.walk().filter((e) => e.children.length === 0 
         agents = [{"id": "t6", "title": "Benchmark run", "state": "running", "startedAt": self.NOW - 30_000},
                   {"id": "t1", "title": "Tax research", "state": "launched", "startedAt": self.NOW - 600_000}]
         texts = self._page({"tasks": [task], "total": 21, "source": "pipe", "fetchedAt": self.NOW, "error": None})
-        self.assertEqual(texts[:5], ["Subagents (1 of 21)", "Research X", "Done", "1m", "X is fine"])
+        self.assertEqual(texts[:6], ["Subagents", "1 of 21", "Research X", "Done", "1m", "X is fine"])
         texts = self._page({"agents": agents, "total": 2, "fetchedAt": self.NOW, "error": None}, "agents")
-        self.assertEqual(texts[:3], ["In-process agents (2)",
+        self.assertEqual(texts[:4], ["In-process agents", "2",
                                      "Claude Code Agent calls in this chat, as their tool cards show them.",
                                      "Benchmark run"])
         # Their states as chips (ELI-155).
@@ -1368,38 +1369,34 @@ console.log(JSON.stringify(section.walk().filter((e) => e.children.length === 0 
     def test_nothing_to_show_is_a_folded_count_of_zero(self):
         """Every section keeps its title from the open on (ELI-163)."""
         self.assertEqual(self._page({"tasks": [], "total": 0, "source": "pipe", "fetchedAt": self.NOW,
-                                     "error": None}), ["Subagents (0)", "No sub-agents in this chat."])
+                                     "error": None}), ["Subagents", "0", "No sub-agents in this chat."])
         self.assertEqual(self._page({"agents": [], "total": 0, "fetchedAt": self.NOW, "error": None}, "agents"),
-                         ["In-process agents (0)", "No Claude Code Agent calls in this chat."])
+                         ["In-process agents", "0", "No Claude Code Agent calls in this chat."])
 
     def test_a_long_chat_says_its_agents_are_the_recent_ones(self):
         agents = [{"id": "t6", "title": "Benchmark run", "state": "returned", "startedAt": self.NOW}]
         texts = self._page({"agents": agents, "total": 1, "recent": 40, "fetchedAt": self.NOW, "error": None},
                            "agents")
-        self.assertEqual(texts[1], "Claude Code Agent calls in this chat's last 40 messages, "
+        self.assertEqual(texts[2], "Claude Code Agent calls in this chat's last 40 messages, "
                                    "as their tool cards show them.")
         texts = self._page({"agents": [], "total": 0, "recent": 40, "fetchedAt": self.NOW, "error": None},
                            "agents")
-        self.assertEqual(texts[1], "No Claude Code Agent calls in this chat's last 40 messages.")
+        self.assertEqual(texts[2], "No Claude Code Agent calls in this chat's last 40 messages.")
 
     def test_a_long_dialog_scrolls_instead_of_running_off_the_screen(self):
         """Up to 20 rows of each kind must scroll on a phone screen."""
-        from test_status_action_unit import _FAKE_DOM_JS, _render_modal_open_js
-
-        page = _FAKE_DOM_JS + r"""
-run(input.open);
-const panel = document.getElementById('openclaw-status-modal-root').children[0];
-const body = document.getElementById('openclaw-status-sections');
-const [head, , foot] = panel.children;
-console.log(JSON.stringify({maxHeight: panel.style.maxHeight, display: panel.style.display,
-  bodyScroll: body.style.overflowY, bodyMin: body.style.minHeight,
-  pinned: [head.style.flexShrink, foot.style.flexShrink]}));
+        from test_status_action_unit import _render_modal_open_js
+        data = {"tasks": [{"id": str(i), "status": "running", "title": str(i)} for i in range(20)], "total": 20}
+        page = """
+await new Promise(resolve=>later(resolve,500));
+const body=document.querySelector('.claw-body');
+const fixed=()=>['header','footer'].map(sel=>document.querySelector(sel).getBoundingClientRect());
+const before=fixed();
+body.scrollTop=body.scrollHeight;
+return body.scrollTop>0 && fixed().every((r,i)=>r.top===before[i].top && r.top>=0 && r.bottom<=innerHeight+1);
 """
-        identity = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x"}
-        # The sections scroll; title bar and footer stay in view.
-        self.assertEqual(run_page(page, {"now": self.NOW, "open": _render_modal_open_js(identity)}),
-                         {"maxHeight": "88vh", "display": "flex", "bodyScroll": "auto", "bodyMin": "0",
-                          "pinned": ["0", "0"]})
+        self.assertTrue(render(page, {"open": _render_modal_open_js({"chatId":"c"}),
+                                      "fills": [openclaw_status_action._render_subagents_fill_js(data)]}, width=390))
 
 
 if __name__ == "__main__":

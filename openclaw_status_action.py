@@ -197,6 +197,110 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "status_state_running": {"en": "Running", "he": "פועל"},
+    "status_state_queued": {"en": "Queued", "he": "בתור"},
+    "status_state_completed": {"en": "Done", "he": "הושלם"},
+    "status_state_failed": {"en": "Failed", "he": "נכשל"},
+    "status_state_scheduled": {"en": "Scheduled", "he": "מתוזמן"},
+    "status_state_stopped": {"en": "Stopped", "he": "נעצר"},
+    "status_automation": {"en": "Automation", "he": "אוטומציה"},
+    "status_command": {"en": "Command", "he": "פקודה"},
+    "status_background": {"en": "Background", "he": "ברקע"},
+    "status_stale": {"en": "This section is out of date: open the dialog again to update it.", "he": "הנתונים אינם עדכניים. יש לפתוח את החלון מחדש."},
+    "status_schedule_unavailable": {"en": "Scheduled automations are unavailable on this Gateway.", "he": "משימות מתוזמנות לא זמינות בשער הזה."},
+    "status_next": {"en": "Next ", "he": "הפעלה הבאה: "},
+    "status_by": {"en": "by ", "he": "על ידי "},
+    "status_now": {"en": "now", "he": "עכשיו"},
+    "status_in": {"en": "in ", "he": "בעוד "},
+    "status_last_failed": {"en": "Last run failed", "he": "ההרצה האחרונה נכשלה"},
+    "status_failure_count": {"en": "Failed {n} times in a row", "he": "נכשל {n} פעמים ברצף"},
+    "status_scheduled": {"en": "Scheduled", "he": "משימות מתוזמנות"},
+    "status_subagents": {"en": "Subagents", "he": "עוזרים"},
+    "status_state_cancelled": {"en": "Cancelled", "he": "בוטל"},
+    "status_state_timed_out": {"en": "Timed out", "he": "תם הזמן"},
+    "status_state_ended": {"en": "Ended", "he": "הסתיים"},
+    "status_state_skipped": {"en": "Skipped", "he": "דולג"},
+    "status_state_cut_off": {"en": "Cut off", "he": "נקטע"},
+    "status_state_done": {"en": "Done", "he": "הושלם"},
+    "status_state_returned": {"en": "Returned", "he": "החזיר תשובה"},
+    "status_state_launched": {"en": "Background", "he": "ברקע"},
+    "status_agents_recent": {"en": "Claude Code Agent calls in this chat's last {n} messages, as their tool cards show them.", "he": "קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות, לפי כרטיסי הכלים."},
+    "status_agents_none_recent": {"en": "No Claude Code Agent calls in this chat's last {n} messages.", "he": "לא נמצאו קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות."},
+    "status_agents_note": {"en": "Claude Code Agent calls in this chat, as their tool cards show them.", "he": "קריאות לעוזרי Claude Code בשיחה זו, לפי כרטיסי הכלים."},
+    "status_agents": {"en": "In-process agents", "he": "עוזרים פנימיים"},
+    "status_bg_empty": {"en": "Nothing in the background for this chat.", "he": "אין משימות ברקע בשיחה הזו."},
+    "status_scheduled_empty": {"en": "Nothing scheduled for this chat.", "he": "אין משימות מתוזמנות בשיחה הזו."},
+    "status_children_empty": {"en": "No sub-agents in this chat.", "he": "אין עוזרים בשיחה הזו."},
+    "status_agents_empty": {"en": "No Claude Code Agent calls in this chat.", "he": "אין פעולות של עוזרי Claude Code בשיחה הזו."},
+    "status_waiting": {"en": "Still waiting for subagents.", "he": "עדיין מחכה לעוזרים."},
+    "status_fetch_failed": {"en": "Failed to fetch", "he": "הבקשה נכשלה"},
+    "status_children_error": {"en": "Could not load the sub-agents.", "he": "לא הצלחתי לטעון את העוזרים."},
+    "status_compact": {"en": "Compact", "he": "צמצום ההקשר"},
+    "status_compacting": {"en": "Compacting…", "he": "מצמצם…"},
+    "status_close": {"en": "Close", "he": "סגירה"},
+    "status_retry": {"en": "Retry", "he": "ניסיון נוסף"},
+    "status_loading_status": {"en": "Loading status", "he": "טוען מצב"},
+    "status_week": {"en": "Week", "he": "שבוע"},
+    "status_five_hours": {"en": "5h", "he": "5 שעות"},
+    "status_context": {"en": "Context", "he": "הקשר"},
+    "status_no_context": {"en": "No context data", "he": "אין נתוני הקשר"},
+    "status_loading": {"en": "Loading…", "he": "טוען…"},
+    "status_limits": {"en": "Rate limits", "he": "מגבלות שימוש"},
+    "status_provider": {"en": "This session has no provider yet.", "he": "עדיין אין ספק לשיחה הזו."},
+    "status_used": {"en": "used", "he": "בשימוש"},
+    "status_reset": {"en": "resets in ", "he": "איפוס בעוד "},
+    "status_response": {"en": "No rate-limit data available right now (a response is in progress).", "he": "אין כרגע נתוני מגבלות שימוש (תשובה נכתבת)."},
+    "status_no_limits": {"en": "No rate-limit data available right now.", "he": "אין כרגע נתוני מגבלות שימוש."},
+    "status_unavailable": {"en": "Unavailable", "he": "לא זמין"},
+    "status_error": {"en": "Error", "he": "שגיאה"},
+    "status_tasks_error": {"en": "Background commands and media jobs are not available on this Gateway.", "he": "משימות הרקע לא זמינות"},
+    "status_thinking": {"en": "Thinking level", "he": "רמת חשיבה"},
+    "status_default": {"en": "Model default (inherit)", "he": "ברירת המחדל של המודל"},
+    "status_saving": {"en": "Saving...", "he": "שומר…"},
+    "status_open": {"en": "Open in OpenClaw ↗", "he": "פתיחה ב־OpenClaw ↗"},
+    "status_refresh": {"en": "Refresh", "he": "רענון"},
+    "status_details": {"en": "Agent details", "he": "פרטי העוזר"},
+    "status_back": {"en": "Back", "he": "חזרה"},
+    "status_from": {"en": "from", "he": "מתוך"},
+    "status_from_standalone": {"en": "From", "he": "מתוך"},
+    "status_task": {"en": "Task", "he": "משימה"},
+    "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
+    "status_less": {"en": "Show less", "he": "הצג פחות"},
+    "status_more": {"en": "Show more", "he": "הצג עוד"},
+    "status_gone": {
+        "en": 'Its session was removed when it ended (spawned with cleanup "delete"), so its run is no longer kept.',
+        "he": "השיחה של העוזר נמחקה אוטומטית בסיום העבודה, ולכן אין עוד תיעוד של השלבים.",
+    },
+    "status_cli_running": {"en": "Working… tool calls appear when this run ends", "he": "עובד… הפעלות הכלים יופיעו בסיום העבודה"},
+    "status_cli_stopped": {"en": "Stopped: its tool calls were not saved. A claude-cli run saves them when it ends.", "he": "נעצר: הפעלות הכלים לא נשמרו. הן נשמרות רק בסיום העבודה."},
+    "status_working_step": {"en": "Working… (step {n})", "he": "עובד… (שלב {n})"},
+    "status_excluded": {"en": "{n} earlier steps not shown", "he": "{n} שלבים קודמים לא מוצגים"},
+    "status_earlier": {"en": "Show earlier steps", "he": "הצג שלבים קודמים"},
+    "status_output": {"en": "Output", "he": "פלט"},
+    "status_result": {"en": "No result.", "he": "אין תוצאה."},
+    "status_messages": {"en": "No messages.", "he": "אין הודעות."},
+    "status_tokens": {"en": "tokens", "he": "יחידות טקסט"},
+    "status_updated": {"en": "Updated ", "he": "עודכן בשעה "},
+    "status_via": {"en": "via ", "he": "דרך "},
+    "status_user": {"en": "You", "he": "אתם"},
+    "status_saved": {"en": "Saved: ", "he": "נשמר: "},
+    "status_model": {"en": "Model default", "he": "ברירת המחדל של המודל"},
+    "status_save_error": {"en": "Could not save: ", "he": "לא הצלחתי לשמור: "},
+    "status_changed": {"en": "Status changed. Reload the page.", "he": "חלון המצב השתנה. יש לרענן את הדף."},
+    "status_chat_model": {"en": "this chat's model", "he": "המודל של השיחה"},
+    "status_ladder_advertised": {"en": "The levels are the ones the Gateway offers for {model}.", "he": "אלו רמות החשיבה הזמינות עבור {model}."},
+    "status_ladder_empty": {"en": "The Gateway offers no thinking levels for {model}.", "he": "אין רמות חשיבה זמינות עבור {model}."},
+    "status_ladder_unknown": {"en": "The Gateway lists no thinking levels for {model}.", "he": "לא צוינו רמות חשיבה עבור {model}."},
+    "status_ladder_unavailable": {"en": "Could not read the thinking levels from the Gateway; only Model default can be saved now.", "he": "לא הצלחתי לבדוק אילו רמות חשיבה זמינות. כרגע אפשר לשמור רק את ברירת המחדל של המודל."},
+    "status_not_offered": {"en": " (not offered by {model})", "he": " (לא זמין עבור {model})"},
+    "status_unchecked": {"en": " (saved, not checked)", "he": " (נשמר, לא נבדק)"},
+    "status_thinking_note": {"en": "Your default for chats that set no level in Advanced Params (Reasoning Effort). Model default sends no level, so the model uses its own.", "he": "ברירת המחדל לשיחות שלא הוגדרה בהן רמת חשיבה בהגדרות המתקדמות. בחירה בברירת המחדל של המודל משאירה את ההחלטה למודל."},
+    "status_retained_known": {"en": "Your saved level {level} is kept, but {model} does not offer it, so it uses its own level.", "he": "הרמה {level} נשמרה, אך אינה זמינה עבור {model}. המודל ישתמש בברירת המחדל שלו."},
+    "status_retained_unknown": {"en": "Your saved level {level} is kept; the Gateway decides at send time.", "he": "הרמה {level} נשמרה. הרמה תיקבע בזמן השליחה."},
+    "status_slow": {"en": "Status is taking longer than expected.", "he": "טעינת חלון המצב נמשכת יותר מהצפוי."},
+    "status_no_message": {"en": "This chat has no OpenClaw message yet", "he": "עדיין אין בשיחה הזו הודעה של OpenClaw"},
+    "status_not_saved": {"en": "Not saved", "he": "לא נשמר"},
+    "status_reload": {"en": "Could not load Status. Reload the page.", "he": "לא הצלחתי לטעון את חלון המצב. יש לרענן את הדף."},
     # Status lines.
     "thinking": {"en": "Thinking...", "he": "חושב…"},
     "queued_behind": {"en": "Waiting -- your message is queued behind an active response...",
@@ -7519,7 +7623,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__;
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -7802,71 +7906,232 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     };
   }
 
-  // Paint a fresh shell synchronously. Only this click may upgrade it to
-  // the server-rendered panel. A pending HTTP response never holds the button.
-  function beginOpen(chatId) {
-    if (state.opening) state.opening.close();
-    const root = document.createElement('div');
-    root.id = 'openclaw-status-modal-root';
-    root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
-    root.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4)';
-    root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-label', 'Claw');
-    root.setAttribute('aria-busy', 'true');
-    root.innerHTML = '<div style="width:min(380px,88vw);background:Canvas;color:CanvasText;padding:20px;border-radius:16px">'
-      + '<button type="button" aria-label="Close" style="float:right;font-size:20px">×</button>'
-      + '<strong>Claw</strong><div role="status" style="padding:24px 0">Loading status…</div></div>';
-    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-    const opening = { id, chatId, root, close, valid, accept };
-    function valid() {
-      return state.opening === opening && currentChatId() === chatId && root.isConnected !== false;
+// Inside the composer closure, after the version guard.
+const digest = "b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629";
+function statusCopy(key) {
+  let locale = document.documentElement.lang;
+  try { locale = localStorage.getItem("locale") || locale; } catch {}
+  return CFG.statusCopy[key][/^he(?:-|$)/i.test(locale) ? "he" : "en"];
+}
+// Reload discarded the mounted layers, not their same-document entries.
+// Never traverse an entry copied to a different chat by the host router.
+if (!window.__clawCheckedReload) {
+  window.__clawCheckedReload = true;
+  // Stock OWUI replaces history.state during startup. Navigation entry
+  // keys survive reload and replaceState but not a new same-URL push.
+  const slot = "openclaw.status.reload";
+  const depth = () => {
+    const saved = history.state;
+    return saved?.clawRoot && saved.clawUrl === location.href ? (saved.clawDetail ? 2 : 1) : 0;
+  };
+  window.addEventListener("pagehide", () => {
+    try {
+      sessionStorage.removeItem(slot);
+      const key = window.navigation?.currentEntry?.key;
+      if (key && depth()) sessionStorage.setItem(slot, JSON.stringify([key, depth()]));
+    } catch { /* storage disabled: rely on the host preserving state */ }
+  });
+  let layers = depth();
+  try {
+    const raw = sessionStorage.getItem(slot);
+    sessionStorage.removeItem(slot);
+    if (raw && !layers) {
+      const [key, count] = JSON.parse(raw);
+      const nav = window.navigation;
+      const current = nav?.currentEntry;
+      if (key && current?.key === key && (count === 1 || count === 2) &&
+          nav.entries()[current.index - count]?.url === location.href)
+        layers = count;
     }
-    function key(e) { if (e.key === 'Escape') close(); }
-    function close() {
-      if (state.opening !== opening) return;
-      state.opening = null;
-      document.removeEventListener('keydown', key);
-      if (opening.dismiss) opening.dismiss();
-      else root.remove();
+  } catch { /* invalid or unavailable storage */ }
+  if (layers && performance.getEntriesByType("navigation")[0]?.type === "reload")
+    history.go(-layers);
+}
+const uid = () => crypto.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16));
+function ensureUI(background = false) {
+  const cached = window.__clawPreviewBuild;
+  if (cached?.digest === digest) return cached.ready;
+  const slot = { digest, protocol: 1 };
+  slot.ready = (async () => {
+    const model =
+      state.dispatchModel ||
+      state.models[currentChatId()] ||
+      state.prefixes[0] + "default";
+    const r = await fetch("/api/chat/actions/" + CFG.actionId, {
+      method: "POST",
+      signal: AbortSignal.timeout(20000),
+      priority: background ? "low" : "auto",
+      headers: actionHeaders(),
+      body: JSON.stringify({
+        mode: "preview-ui",
+        chat_id: currentChatId(),
+        model,
+        id: "preview-ui",
+        session_id: state.sessionId,
+      }),
+    });
+    if (!r.ok) throw Error(statusCopy("reload"));
+    const { code, digest: served } = await r.json();
+    // Plain http has no crypto.subtle: the version the Action names decides there.
+    if (!crypto.subtle && served !== digest) throw Error(statusCopy("changed"));
+    const bytes = crypto.subtle && await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(code),
+    );
+    if (
+      bytes && Array.from(new Uint8Array(bytes), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("") !== digest
+    )
+      throw Error(statusCopy("changed"));
+    let url;
+    try {
+      url = URL.createObjectURL(
+        new Blob([code, "\nexport default ClawPreview;"], {
+          type: "text/javascript",
+        }),
+      );
+      return (await import(url)).default;
+    } catch (error) {
+      // Same execution policy as stock Chat.svelte's execute event. Never
+      // compile unverified bytes or retry a module initialization error.
+      if (!(error instanceof TypeError)) throw error;
+      return new Function(code + "\nreturn ClawPreview;")();
+    } finally {
+      if (url) URL.revokeObjectURL(url);
     }
-    function accept(identity) {
-      if (!valid() || opening.accepted || identity.openId !== id || identity.chatId !== chatId) return null;
-      opening.accepted = true;
-      document.removeEventListener('keydown', key);
-      root.onclick = null;
-      root.removeAttribute('aria-busy');
-      root.replaceChildren();
-      return root;
-    }
-    const previous = document.getElementById(root.id);
-    if (previous) {
-      if (window.__openclawStatus?.closeDialog) window.__openclawStatus.closeDialog();
-      else previous.remove();
-    }
-    state.opening = opening;
-    root.onclick = function(e) { if (e.target === root || e.target.closest('button')) close(); };
-    document.addEventListener('keydown', key);
-    document.body.appendChild(root);
-    return opening;
-  }
+  })()
+    .then((ui) => ({
+      ...ui,
+      open(identity, version) {
+        if (version === digest || !identity.openId) return ui.open(identity);
+        // Older Actions call open without a version. Ignore a late reply.
+        const pending = window.__openclawComposerBtn?.opening();
+        if (pending?.valid() && pending.id === identity.openId) {
+          pending.close();
+          toast(statusCopy("changed"));
+        }
+      },
+    }))
+    .catch((error) => {
+      if (window.__clawPreviewBuild === slot) delete window.__clawPreviewBuild;
+      throw error;
+    });
+  window.__clawPreviewBuild = slot;
+  return slot.ready;
+}
+function preload() {
+  // No idle deadline: never force this download onto a busy chat startup.
+  // Without idle callbacks the first tap loads the same verified bundle.
+  if (!window.requestIdleCallback || !window.requestAnimationFrame) return;
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+    window.requestIdleCallback(() => {
+      if (!state.dead && !document.hidden && !state.opening)
+        ensureUI(true).catch(() => {});
+    });
+  }));
+}
+if (document.readyState === "complete") preload();
+else window.addEventListener("load", preload, { once: true });
 
-  function sendOpen(opening, body) {
-    if (!opening.valid()) return;
-    if (!body) throw new Error('this chat has no OpenClaw message yet');
-    return postAction(Object.assign({ open_id: opening.id }, body));
+function beginOpen(chatId, button) {
+  state.opening?.close();
+  const messageHost = button?.closest?.('[id^="message-"]')?.id;
+  function trigger() {
+    if (currentChatId() !== chatId) return null;
+    if (button?.isConnected) return button;
+    if (messageHost)
+      return document.getElementById(messageHost)?.querySelector('button[aria-label="OpenClaw Status"]');
+    return document.getElementById(BTN_ID);
   }
-
-  function failedOpen(opening, err) {
-    if (!opening.valid() || opening.accepted) return;
+  const opacity = button?.style.opacity;
+  function markBusy() {
+    if (!button) return;
+    button.setAttribute("aria-busy", "true");
+    button.style.opacity = "0.5";
+  }
+  function clearBusy() {
+    if (!button) return;
+    button.removeAttribute("aria-busy");
+    button.style.opacity = opacity;
+  }
+  const root = document.createElement("div");
+  document.body.append(root);
+  let timer;
+  const opening = { chatId, root, close, valid, accept, accepted: false };
+  function valid() {
+    return (
+      state.opening === opening &&
+      currentChatId() === chatId &&
+      root.isConnected
+    );
+  }
+  function close() {
+    if (state.opening !== opening) return;
+    clearTimeout(timer);
+    clearBusy();
+    state.opening = null;
+    if (opening.dismiss) opening.dismiss();
+    else root.remove();
+  }
+  function accept(identity) {
+    if (
+      !valid() ||
+      opening.accepted ||
+      identity.openId !== opening.id ||
+      identity.chatId !== chatId
+    )
+      return null;
+    clearTimeout(timer);
+    opening.accepted = true;
+    return root;
+  }
+  opening.send = async (body) => {
+    if (!valid()) return;
+    markBusy();
+    const ui = await ensureUI();
+    if (!valid()) return;
+    function attempt() {
+      if (!valid() || opening.accepted) return;
+      const id = (opening.id = uid());
+      const session = opening.session;
+      session.message = "";
+      clearTimeout(timer);
+      timer = setTimeout(
+        () =>
+          failedOpen(opening, Error(statusCopy("slow"))),
+        8000,
+      );
+      postAction({ ...body, open_id: id }).catch((err) => {
+        if (id === opening.id) failedOpen(opening, err);
+      });
+    }
+    clearBusy();
+    opening.session = ui.loading(root, chatId, close, attempt, trigger);
+    opening.dismiss = window.__openclawStatus.closeDialog;
+    attempt();
+  };
+  state.opening = opening;
+  return opening;
+}
+function sendOpen(opening, body) {
+  if (!body) throw Error(statusCopy("no_message"));
+  return opening.send(body);
+}
+function failedOpen(opening, err) {
+  if (!opening.valid() || opening.accepted) return;
+  if (opening.session)
+    opening.session.message = err.message || "Could not load Status.";
+  else {
     opening.close();
-    console.warn('[openclaw-composer] status failed', err);
-    toast('OpenClaw status: ' + ((err && err.message) || err));
+    toast(err instanceof Error && err.message === statusCopy("changed") ? err.message : statusCopy("reload"));
   }
+}
 
-  function openStatus() {
+  function openStatus(btn) {
     const chatId = currentChatId();
     if (!chatId) return;
-    const opening = beginOpen(chatId);
+    const opening = beginOpen(chatId, btn);
     const known = bodyFromPage(chatId, latestUserMessageId(), latestReplyModel());
     (known ? Promise.resolve(known) : chatInfo(chatId).then(function (info) {
       return actionBody(chatId, info);
@@ -7889,7 +8154,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if (body) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      const opening = beginOpen(chatId);
+      const opening = beginOpen(chatId, btn);
       sendOpen(opening, body).catch(err => failedOpen(opening, err));
       return;
     }
@@ -7902,7 +8167,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if ((avatar && !isOpenclawModel(avatar)) || (known && !known.ok)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const opening = beginOpen(chatId);
+    const opening = beginOpen(chatId, btn);
     chatInfo(chatId).then(function (info) {
       if (!opening.valid()) return;
       const own = actionBody(chatId, info, messageIdOf(btn));
@@ -8105,7 +8370,6 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
     if (state.inserts.length > LOOP_LIMIT) {
       warnOnce('the composer keeps removing the button; giving up until reload', null);
       teardown();
-      state.dead = true;
       return;
     }
     if (!btn) btn = makeButton();
@@ -8131,6 +8395,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
   function teardown() {
+    state.dead = true;
     if (state.opening) state.opening.close();
     if (state.observer) state.observer.disconnect();
     state.observer = null;
@@ -8246,6 +8511,7 @@ def _render_composer_button_js(*, session_id=None, model_prefixes=None, chat_id=
         "chatId": chat_id if isinstance(chat_id, str) and chat_id else None,
         "chatModel": chat_model if chat_id and isinstance(chat_model, str) and chat_model else None,
         "dispatchModel": dispatch_model if isinstance(dispatch_model, str) and dispatch_model else None,
+        "statusCopy": {k: UI_TEXT["status_" + k] for k in ("changed", "reload", "slow", "no_message")},
         "thinkingChipLabel": _COMPOSER_THINKING_CHIP_LABEL,
     }
     payload = json.dumps(config).replace("<", "\\u003c")
@@ -8339,1766 +8605,24 @@ async def _get_action_connection(valves_getter):
 
 
 # ---------------------------------------------------------------------------
-# The dialog runs via the "execute" event in the real OWUI page (not a
-# sandboxed iframe) to use OWUI's own Tailwind classes and theme. Safe because
-# the code is admin-authored and data goes in only as one JSON blob per section.
-#
-# Each section has its own skeleton and its own `execute` fill, so a slow call
-# holds up only its section. Rate Limits waits on Context's sessions.describe
-# (shared Task) for the provider. Shared helpers live on `window.__openclawStatus`
-# since each fill is a separate script with no shared scope.
-# ---------------------------------------------------------------------------
-
-_MODAL_OPEN_JS_TEMPLATE = r"""
-(function() {
-  const IDENTITY = __OPENCLAW_IDENTITY__;
-  // The Action's events reach every page of the user (Open WebUI emits to the
-  // user's room), so a page that did not ask for this dialog ignores it. The
-  // composer's page id rides on the open request; the native action button
-  // sends none, and then every page shows it (the dialog-id guard on each
-  // fill and the Action's one-follow-per-dialog rule bound that).
-  if (IDENTITY.pageId && window.__openclawPageId !== IDENTITY.pageId) return;
-  const opening = IDENTITY.openId && window.__openclawComposerBtn?.opening?.();
-  const pending = opening && opening.accept(IDENTITY);
-  if (IDENTITY.openId && !pending) {
-    // This page dismissed or replaced the shell. Close only the rejected
-    // server dialog, never a duplicate delivery of the current dialog.
-    if (IDENTITY.dialogId && IDENTITY.dialogId !== window.__openclawStatus?.identity?.dialogId) {
-      askAction({ mode: 'status-closed' }).catch(function() {});
-    }
-    return;
-  }
-  const existing = !pending && document.getElementById('openclaw-status-modal-root');
-  if (existing) {
-    // A dialog replaced by this one is dismissed too: tell the Action, so its
-    // follow stops reading for a dialog nobody sees (like closeDialog does).
-    const old = window.__openclawStatus;
-    if (old?.closeDialog) old.closeDialog();
-    else if (old && old.identity && old.identity.dialogId && old.askAction) {
-      old.askAction({ mode: 'status-closed' }).catch(function() {});
-    }
-    existing.remove();
-  }
-
-  const isDark = document.documentElement.classList.contains('dark');
-
-  // Used-percent -> color: green while healthy, amber approaching the
-  // limit, red once it's mostly consumed. Same thresholds for every bar.
-  //
-  // Inline hex, not Tailwind utility classes: Tailwind only ships the
-  // utility classes it finds referenced somewhere in ITS OWN build's
-  // source, so a class this injected code invents (rather than one OWUI's
-  // own frontend already uses) can silently have zero CSS behind it --
-  // confirmed live: 'bg-rose-500' is never referenced anywhere in
-  // open-webui/open-webui's own source, so that utility class was never
-  // generated in OWUI's compiled stylesheet, and a bar using it rendered
-  // as an invisible 0-color fill even at 86% width. Inline styles have no
-  // dependency on the host page's Tailwind content scan at all.
-  function barColor(usedPercent) {
-    if (usedPercent >= 85) return '#f43f5e';
-    if (usedPercent >= 60) return '#f59e0b';
-    return '#10b981';
-  }
-
-  function makeBar(usedPercent) {
-    const track = document.createElement('div');
-    track.className = 'h-1.5 w-full rounded-full overflow-hidden';
-    track.style.backgroundColor = isDark ? '#1f2937' : '#f3f4f6';
-    const fill = document.createElement('div');
-    const clamped = Math.max(0, Math.min(100, usedPercent));
-    fill.className = 'h-full rounded-full';
-    fill.style.backgroundColor = barColor(usedPercent);
-    fill.style.width = clamped + '%';
-    track.appendChild(fill);
-    return track;
-  }
-
-  function sectionHeader(text) {
-    const h = document.createElement('div');
-    h.className = 'font-semibold tracking-wide uppercase '
-      + 'text-gray-400 dark:text-gray-500 mb-1.5';
-    h.style.fontSize = '10px';  // inline: see the panel's width below
-    h.textContent = text;
-    return h;
-  }
-
-  function errorEl(message) {
-    const err = document.createElement('div');
-    err.className = 'text-sm';
-    err.style.color = isDark ? '#fb7185' : '#e11d48';
-    err.textContent = message;
-    return err;
-  }
-
-  // A section still loading: its title (when given) over a pulse.
-  function skeletonSection(id, title) {
-    const el = document.createElement('div');
-    el.id = id;
-    el.className = 'mb-4';
-    if (title) el.appendChild(sectionHeader(title));
-    // Marks the section as still loading until a fill replaces it.
-    const pulse = document.createElement('div');
-    pulse.dataset.openclawLoading = '1';
-    pulse.innerHTML = '<div class="animate-pulse space-y-2">'
-      + '<div class="h-3 w-2/3 bg-gray-200 dark:bg-gray-700 rounded"></div>'
-      + '<div class="h-3 w-full bg-gray-200 dark:bg-gray-700 rounded"></div>'
-      + '</div>';
-    el.appendChild(pulse);
-    return el;
-  }
-
-  // When the data was fetched (epoch ms), on the browser's clock like the
-  // rate-limit resets: the Open WebUI server's timezone is not the reader's
-  // (ELI-140).
-  function clockTime(ms) {
-    return new Date(ms).toLocaleTimeString([], {
-      hour: '2-digit', minute: '2-digit', second: '2-digit'
-    });
-  }
-
-  // "Open in OpenClaw": this session's page in the Control UI, in a new tab
-  // (CONTROL_UI_URL valve, ELI-141).
-  function controlUiLink(url) {
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.className = 'text-xs text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap';
-    a.textContent = 'Open in OpenClaw ↗';
-    return a;
-  }
-
-  function touchFooter(fetchedAt, source) {
-    const f = document.getElementById('openclaw-status-footer');
-    if (f) f.textContent = 'Updated ' + clockTime(fetchedAt) + ' · via ' + source;
-  }
-
-  // Same-origin cookies authenticate 0.14.2+. Never mask one with Bearer null.
-  function actionHeaders() {
-    const headers = { 'Content-Type': 'application/json' };
-    try {
-      const token = localStorage.getItem('token');
-      if (token) headers.Authorization = 'Bearer ' + token;
-    } catch (_) { /* same-origin cookie */ }
-    return headers;
-  }
-
-  function triggerCompact() {
-    fetch('/api/chat/actions/openclaw_status_action', {
-      method: 'POST',
-      headers: actionHeaders(),
-      body: JSON.stringify({
-        model: IDENTITY.owuiModel,
-        chat_id: IDENTITY.chatId,
-        id: IDENTITY.messageId,
-        session_id: IDENTITY.sessionId,
-        dialogId: IDENTITY.dialogId,
-        mode: 'compact',
-      }),
-    }).catch(function(err) {
-      const wrap = document.getElementById('openclaw-status-sections');
-      if (!wrap) return;
-      wrap.innerHTML = '';
-      wrap.appendChild(errorEl('Could not start compact: ' + err));
-    });
-  }
-
-  // TaskSummary timestamps can arrive as either an ISO string or an epoch-ms
-  // integer (schema allows both) -- normalize once here rather than in every
-  // caller. Elapsed time is computed client-side from raw ms (not a
-  // server-formatted duration) for the same reason resetAtMs already is:
-  // avoids clock-skew between whenever the RPC resolved and whenever the
-  // user actually reads the row.
-  function toMs(v) {
-    if (v == null) return null;
-    if (typeof v === 'number') return v;
-    const parsed = new Date(v).getTime();
-    return isNaN(parsed) ? null : parsed;
-  }
-
-  function elapsedTime(startedAt, endedAt) {
-    const startMs = toMs(startedAt);
-    if (startMs == null) return '';
-    const endMs = toMs(endedAt) || Date.now();
-    const deltaS = Math.max(0, Math.floor((endMs - startMs) / 1000));
-    const days = Math.floor(deltaS / 86400);
-    const hours = Math.floor((deltaS % 86400) / 3600);
-    const minutes = Math.floor((deltaS % 3600) / 60);
-    if (days) return days + 'd' + String(hours).padStart(2, '0') + 'h';
-    if (hours) return hours + 'h' + String(minutes).padStart(2, '0') + 'm';
-    if (minutes) return minutes + 'm';
-    return deltaS + 's';
-  }
-
-  // Until a scheduled run: "in 2h05m", "now" once it is due.
-  function untilTime(atMs) {
-    const at = toMs(atMs);
-    if (at == null) return '';
-    if (at <= Date.now()) return 'now';
-    return 'in ' + elapsedTime(Date.now(), at);
-  }
-
-  // The dialog's own requests back to this same Action, the way
-  // triggerCompact() makes one: same-origin, OWUI's stored token, and the
-  // opening click's identity, so the Action's pushed fills reach this tab.
-  //
-  // Capped, as a seatbelt: at most ASK_MAX asks per ASK_WINDOW_MS for this
-  // dialog; past it the dialog stops asking for good (closing it still tells
-  // the Action) and every later ask rejects, so no loop can flood the server.
-  const ASK_MAX = 30;
-  const ASK_WINDOW_MS = 10000;
-  const askTimes = [];
-  let askHalted = false;
-  function askAction(extra) {
-    if (!(extra && extra.mode === 'status-closed')) {
-      if (askHalted) return Promise.reject(new Error('status asks halted'));
-      const now = Date.now();
-      while (askTimes.length && now - askTimes[0] > ASK_WINDOW_MS) askTimes.shift();
-      if (askTimes.length >= ASK_MAX) {
-        askHalted = true;
-        return Promise.reject(new Error('status asks halted'));
-      }
-      askTimes.push(now);
-    }
-    return fetch('/api/chat/actions/openclaw_status_action', {
-      method: 'POST',
-      headers: actionHeaders(),
-      body: JSON.stringify(Object.assign({
-        model: IDENTITY.owuiModel,
-        chat_id: IDENTITY.chatId,
-        id: IDENTITY.messageId,
-        session_id: IDENTITY.sessionId,
-        dialogId: IDENTITY.dialogId,
-      }, extra)),
-    });
-  }
-
-  // A sub-agent's status as a coloured chip (ELI-155): the run statuses of
-  // a child session, and the states an in-process agent's card tells.
-  const CHIP = {
-    queued: ['Queued', '#9ca3af'], running: ['Running', '#3b82f6'], completed: ['Done', '#10b981'],
-    failed: ['Failed', '#f43f5e'], cancelled: ['Cancelled', '#f59e0b'], timed_out: ['Timed out', '#f59e0b'],
-    ended: ['Ended', '#9ca3af'], launched: ['Background', '#9ca3af'], returned: ['Returned', '#10b981'],
-    'cut off': ['Cut off', '#f59e0b'], scheduled: ['Scheduled', '#9ca3af'], skipped: ['Skipped', '#f59e0b'],
-  };
-  function setChip(chip, status) {
-    const c = CHIP[status] || [String(status || 'unknown'), '#9ca3af'];
-    chip.textContent = c[0];
-    chip.style.color = c[1];
-    chip.style.backgroundColor = c[1] + '22';
-    return chip;
-  }
-  function statusChip(status) {
-    const chip = document.createElement('span');
-    chip.dataset.openclawChip = '1';
-    chip.className = 'shrink-0 rounded-full font-semibold whitespace-nowrap';
-    chip.style.fontSize = '11px';
-    chip.style.padding = '1px 7px';
-    return setChip(chip, status);
-  }
-
-  // Inline, for the same reason as barColor(): a class OWUI's build never
-  // scanned can carry no CSS.
-  function oneLine(el) {
-    el.style.whiteSpace = 'nowrap';
-    el.style.overflow = 'hidden';
-    el.style.textOverflow = 'ellipsis';
-    el.style.minWidth = '0';
-    return el;
-  }
-
-  function clampLines(el, lines) {
-    el.style.display = '-webkit-box';
-    el.style.webkitBoxOrient = 'vertical';
-    el.style.webkitLineClamp = String(lines);
-    el.style.overflow = 'hidden';
-    return el;
-  }
-
-  // A text clamped to `lines`, with "Show all". Whether it is open is kept
-  // in `state[name]`, so a refill does not close it again.
-  function textBlock(name, text, lines, state) {
-    const wrap = document.createElement('div');
-    wrap.dataset.openclawBlock = name;
-    const body = document.createElement('div');
-    body.dataset.openclawBlockText = '1';
-    body.className = 'text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap break-words';
-    body.textContent = text;
-    clampLines(body, lines);
-    wrap.appendChild(body);
-    const more = document.createElement('button');
-    more.type = 'button';
-    more.dataset.openclawMore = name;
-    more.className = 'text-xs text-blue-600 dark:text-blue-400 mt-1';
-    // Shown whole, the text scrolls in a box of at most 40% of the screen:
-    // uncapped, a long task pushed the header, "Show less" and the whole run
-    // below the bottom of the drawer, with nothing to scroll (ELI-201).
-    function show(open) {
-      body.style.webkitLineClamp = open ? 'unset' : String(lines);
-      body.style.maxHeight = open ? '40vh' : '';
-      body.style.overflowY = open ? 'auto' : 'hidden';
-      body.style.overscrollBehavior = open ? 'contain' : '';
-      more.textContent = open ? 'Show less' : 'Show all';
-    }
-    more.onclick = function() {
-      state[name] = !state[name];
-      show(state[name]);
-      if (state[name]) return;
-      // Clamped again, the preview is the text's first lines: a box left
-      // scrolled showed two lines from wherever it was (ELI-236). And if
-      // whatever holds the block scrolled past its top, bring it back.
-      body.scrollTop = 0;
-      wrap.scrollIntoView({ block: 'nearest' });
-    };
-    show(!!state[name]);
-    wrap.appendChild(more);
-    return wrap;
-  }
-
-  // The sub-agent drawer: a compact header, then the run as a read-only chat,
-  // as the Pipe's history renderer draws it for the chat.
-
-  // Open WebUI's tool card (ToolCallDisplay.svelte): its markup, classes and
-  // icons, so a card here looks like one in the chat.
-  const ICON = {
-    done: '<svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">'
-      + '<path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>',
-    none: '<svg class="size-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
-      + '<path fill-rule="evenodd" d="M12 6.75a5.25 5.25 0 0 1 6.775-5.025.75.75 0 0 1 .313 1.248l-3.32 3.319c.063.475.276.934.641 1.299.365.365.824.578 1.3.64l3.318-3.319a.75.75 0 0 1 1.248.313 5.25 5.25 0 0 1-5.472 6.756c-1.018-.086-1.87.1-2.309.634L7.344 21.3A3.298 3.298 0 1 1 2.7 16.657l8.684-7.151c.533-.44.72-1.291.634-2.309A5.342 5.342 0 0 1 12 6.75ZM4.117 19.125a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-.75.75h-.008a.75.75 0 0 1-.75-.75v-.008Z" clip-rule="evenodd"/></svg>',
-    down: '<svg class="size-3" fill="none" viewBox="0 0 24 24" stroke-width="3.5" stroke="currentColor" aria-hidden="true">'
-      + '<path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/></svg>',
-    up: '<svg class="size-3" fill="none" viewBox="0 0 24 24" stroke-width="3.5" stroke="currentColor" aria-hidden="true">'
-      + '<path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5"/></svg>',
-  };
-
-  function parseJson(text) {
-    let value = text;
-    while (typeof value === 'string') {
-      try { value = JSON.parse(value); } catch (e) { break; }
-    }
-    return value;
-  }
-
-  function cardLabel(text) {
-    const el = document.createElement('div');
-    el.className = 'text-[0.625rem] uppercase tracking-wider font-normal text-gray-400 dark:text-gray-500 mb-1.5 px-1';
-    el.textContent = text;
-    return el;
-  }
-
-  function cardPre(text, json) {
-    const pre = document.createElement('pre');
-    pre.className = json
-      ? 'text-xs text-gray-600 dark:text-gray-300 whitespace-pre font-mono bg-gray-50 dark:bg-gray-900 rounded-lg p-2 overflow-x-auto'
-      : 'text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap break-words font-mono';
-    pre.textContent = text;
-    return pre;
-  }
-
-  // One tool call: collapsed, its name and a done mark; open, its input and
-  // output. `opened[id]` keeps it open across refills, keyed by the call.
-  function toolCard(c, opened) {
-    const card = document.createElement('div');
-    card.dataset.openclawCard = c.id || '';
-    const btn = document.createElement('div');
-    btn.dataset.openclawCardButton = '1';
-    btn.setAttribute('role', 'button');
-    btn.className = 'py-1 text-[0.9375rem] text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition '
-      + 'w-full min-w-0 cursor-pointer';
-    const row = document.createElement('div');
-    row.className = 'w-full min-w-0 max-w-full font-normal flex items-center gap-1.5';
-    const mark = document.createElement('div');
-    mark.className = c.result == null ? 'text-gray-400 dark:text-gray-500' : 'text-emerald-500 dark:text-emerald-400';
-    mark.innerHTML = c.result == null ? ICON.none : ICON.done;
-    row.appendChild(mark);
-    const label = document.createElement('div');
-    label.className = 'flex-1 min-w-0 line-clamp-1';
-    const name = document.createElement('span');
-    name.dataset.openclawCardName = '1';
-    name.className = 'text-black dark:text-white';
-    name.textContent = c.name;
-    label.appendChild(name);
-    row.appendChild(label);
-    const chevron = document.createElement('div');
-    chevron.className = 'flex shrink-0 self-center translate-y-[1px]';
-    row.appendChild(chevron);
-    btn.appendChild(row);
-    card.appendChild(btn);
-
-    const body = document.createElement('div');
-    body.className = 'border border-gray-50 dark:border-gray-850 rounded-2xl my-1.5 p-2.5 space-y-2';
-    const input = document.createElement('div');
-    input.appendChild(cardLabel('Input'));
-    const args = parseJson(c.args || '');
-    if (args && typeof args === 'object' && !Array.isArray(args)) {
-      const list = document.createElement('div');
-      list.className = 'px-1 space-y-0.5';
-      Object.keys(args).forEach(function(key) {
-        const line = document.createElement('div');
-        line.className = 'flex gap-2 text-xs py-0.5';
-        const k = document.createElement('span');
-        k.className = 'font-normal text-gray-600 dark:text-gray-400 shrink-0';
-        k.textContent = key;
-        const v = document.createElement('span');
-        v.className = 'text-gray-800 dark:text-gray-200 break-all';
-        v.textContent = typeof args[key] === 'object' ? JSON.stringify(args[key]) : String(args[key]);
-        line.appendChild(k);
-        line.appendChild(v);
-        list.appendChild(line);
-      });
-      input.appendChild(list);
-    } else if (c.args) {
-      input.appendChild(cardPre(String(c.args), false));
-    }
-    body.appendChild(input);
-    const output = document.createElement('div');
-    output.dataset.openclawCardOutput = '1';
-    output.appendChild(cardLabel('Output'));
-    if (c.result == null) {
-      const none = document.createElement('div');
-      none.className = 'text-xs text-gray-400 dark:text-gray-500 px-1';
-      none.textContent = 'No result.';
-      output.appendChild(none);
-    } else {
-      const parsed = parseJson(c.result);
-      output.appendChild(parsed !== null && typeof parsed === 'object'
-        ? cardPre(JSON.stringify(parsed, null, 2), true) : cardPre(c.result, false));
-    }
-    body.appendChild(output);
-    card.appendChild(body);
-
-    function show(open) {
-      body.style.display = open ? 'block' : 'none';
-      chevron.innerHTML = open ? ICON.up : ICON.down;
-      card.dataset.open = open ? 'true' : 'false';
-    }
-    btn.onclick = function() { opened[c.id] = !opened[c.id]; show(opened[c.id]); };
-    show(!!opened[c.id]);
-    return card;
-  }
-
-  // A message's text, with a safe subset of Markdown: paragraphs, lists,
-  // code blocks, **bold**, `code` and http(s) links. Built with textContent,
-  // so nothing in the text is ever HTML.
-  function inline(parent, text) {
-    text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/).forEach(function(part) {
-      if (!part) return;
-      let el;
-      if (/^\*\*[^*]+\*\*$/.test(part)) {
-        el = document.createElement('strong');
-        el.textContent = part.slice(2, -2);
-      } else if (/^`[^`]+`$/.test(part)) {
-        el = document.createElement('code');
-        el.className = 'rounded px-1.5 bg-gray-100 dark:bg-gray-800 font-mono text-xs';
-        el.textContent = part.slice(1, -1);
-      } else if (/^\[[^\]]+\]\(https?:\/\//.test(part)) {
-        el = document.createElement('a');
-        el.textContent = part.slice(1, part.indexOf(']('));
-        el.href = part.slice(part.indexOf('](') + 2, -1);
-        el.target = '_blank';
-        el.rel = 'noopener noreferrer';
-        el.className = 'text-blue-600 dark:text-blue-400 underline';
-      } else {
-        el = document.createTextNode(part);
-      }
-      parent.appendChild(el);
-    });
-  }
-
-  function prose(text) {
-    const wrap = document.createElement('div');
-    wrap.dataset.openclawText = '1';
-    wrap.className = 'text-gray-800 dark:text-gray-200 break-words mb-2';
-    wrap.style.fontSize = '15px';
-    wrap.style.lineHeight = '1.6';
-    String(text).split(/(```[\s\S]*?(?:```|$))/).forEach(function(chunk) {
-      if (!chunk.trim()) return;
-      if (chunk.indexOf('```') === 0) {
-        const code = chunk.replace(/^```[^\n]*\n?/, '').replace(/```$/, '');
-        const pre = cardPre(code.replace(/\n$/, ''), true);
-        pre.className += ' mb-2';
-        wrap.appendChild(pre);
-        return;
-      }
-      chunk.split(/\n\s*\n/).forEach(function(block) {
-        const lines = block.split('\n').filter(function(l) { return l.trim(); });
-        if (!lines.length) return;
-        const bullets = lines.every(function(l) { return /^\s*[-*] /.test(l); });
-        const numbers = lines.every(function(l) { return /^\s*\d+[.)] /.test(l); });
-        if (bullets || numbers) {
-          const list = document.createElement(bullets ? 'ul' : 'ol');
-          list.className = (bullets ? 'list-disc ' : '') + 'mb-2';
-          list.style.paddingLeft = '1.25rem';  // inline: Open WebUI 0.14.0 ships no pl-5
-          if (numbers) list.style.listStyleType = 'decimal';
-          lines.forEach(function(l) {
-            const li = document.createElement('li');
-            inline(li, l.replace(/^\s*(?:[-*]|\d+[.)]) /, ''));
-            list.appendChild(li);
-          });
-          wrap.appendChild(list);
-          return;
-        }
-        const p = document.createElement('p');
-        p.className = 'mb-2 whitespace-pre-wrap';
-        if (/^#{1,6} /.test(lines[0])) {
-          p.className += ' font-semibold';
-          lines[0] = lines[0].replace(/^#{1,6} /, '');
-        }
-        inline(p, lines.join('\n'));
-        wrap.appendChild(p);
-      });
-    });
-    return wrap;
-  }
-
-  // A turn someone sent the sub-agent after its task, as a chat shows a
-  // user message: a bubble on the right.
-  function userTurn(text) {
-    const row = document.createElement('div');
-    row.dataset.openclawUser = '1';
-    row.className = 'flex justify-end mb-3';
-    const bubble = document.createElement('div');
-    bubble.className = 'rounded-3xl bg-gray-50 dark:bg-gray-850 px-4 py-2 text-gray-800 dark:text-gray-200 '
-      + 'whitespace-pre-wrap break-words';
-    bubble.style.maxWidth = '85%';
-    bubble.style.fontSize = '15px';
-    bubble.textContent = text;
-    row.appendChild(bubble);
-    return row;
-  }
-
-  function note(kind, text, sub) {
-    const el = document.createElement('div');
-    el.dataset.openclawNote = kind;
-    el.className = 'text-sm text-gray-500 dark:text-gray-400 mt-2 mb-2';
-    const line = document.createElement('div');
-    line.className = 'flex items-center gap-2';
-    if (kind === 'working') {
-      const dot = document.createElement('span');
-      dot.className = 'inline-block rounded-full bg-blue-500 animate-pulse shrink-0';
-      dot.style.width = '8px';
-      dot.style.height = '8px';
-      line.appendChild(dot);
-    }
-    const t = document.createElement('span');
-    t.textContent = text;
-    line.appendChild(t);
-    el.appendChild(line);
-    if (sub) {
-      const s = document.createElement('div');
-      s.dataset.openclawLatest = '1';
-      s.className = 'text-xs text-gray-400 dark:text-gray-500 mt-1 whitespace-pre-wrap break-words';
-      s.textContent = sub;
-      clampLines(s, 3);
-      el.appendChild(s);
-    }
-    return el;
-  }
-
-  // The header from what is known: the row at open, then each refill.
-  function paintDrawer(root, task) {
-    if (task.status) {
-      const chip = document.getElementById('openclaw-drawer-chip');
-      if (chip) setChip(chip, task.status);
-      root.dataset.live = (task.status === 'running' || task.status === 'queued') ? 'true' : 'false';
-    }
-    const time = document.getElementById('openclaw-drawer-time');
-    if (time) time.textContent = elapsedTime(task.startedAt, task.endedAt);
-    if (task.task) root.__texts.task = task.task;
-    if (task.model) root.__texts.model = task.model;
-    const head = document.getElementById('openclaw-drawer-task');
-    if (head && root.__texts.task && root.dataset.kind !== 'agent') {
-      head.innerHTML = '';
-      head.appendChild(textBlock('task', root.__texts.task, 2, root.__open));
-      // "Show all" only where the clamp hid something (laid out by now).
-      const body = head.children[0].children[0], more = head.children[0].children[1];
-      if (!root.__open.task && body.scrollHeight <= body.clientHeight) more.style.display = 'none';
-    }
-    const meta = document.getElementById('openclaw-drawer-meta');
-    if (meta) {
-      meta.innerHTML = '';
-      // Model and parent shrink to an ellipsis; the Control UI link beside
-      // them keeps its width, so a long parent name on a phone cannot
-      // clip it off the line.
-      const info = oneLine(document.createElement('span'));
-      info.dataset.openclawMetaInfo = '1';
-      info.style.flex = '0 1 auto';
-      meta.appendChild(info);
-      if (root.__texts.model) info.appendChild(document.createTextNode(root.__texts.model));
-      const parent = root.__parent;
-      if (parent && parent.title) {
-        info.appendChild(document.createTextNode((root.__texts.model ? ' · ' : '') + 'from '));
-        let link;
-        if (parent.chatId) {
-          link = document.createElement('a');
-          link.href = '/c/' + parent.chatId;
-        } else {
-          link = document.createElement('button');
-          link.type = 'button';
-          link.onclick = function() {
-            openSubagentDrawer({ id: parent.childKey, childSessionKey: parent.childKey, title: parent.title });
-          };
-        }
-        link.dataset.openclawParent = '1';
-        link.className = 'underline';
-        link.textContent = parent.title;
-        info.appendChild(link);
-      }
-      if (root.__controlUiUrl) {
-        const link = controlUiLink(root.__controlUiUrl);
-        link.style.marginLeft = '8px';
-        link.style.flexShrink = '0';
-        meta.appendChild(link);
-      }
-    }
-  }
-
-  // The run: every item, then where it stands. Keeps the reader's place: at
-  // the bottom it follows the run, scrolled up it stays put.
-  function fillDrawer(DATA) {
-    const root = document.getElementById('openclaw-drawer-root');
-    const stream = document.getElementById('openclaw-drawer-stream');
-    if (!root || !stream || root.dataset.taskId !== DATA.childSessionKey) return;
-    if (DATA.parent) root.__parent = DATA.parent;
-    if (DATA.task) paintDrawer(root, DATA.task);
-    const scroller = stream.parentElement;
-    const first = !root.__filled;
-    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    const top = scroller.scrollTop;
-    root.__filled = true;
-
-    stream.innerHTML = '';
-    if (DATA.error) {
-      stream.appendChild(errorEl(DATA.error));
-      return;
-    }
-    const earlier = DATA.earlier;
-    if (earlier) {
-      const box = document.createElement('div');
-      box.dataset.openclawEarlier = '1';
-      box.className = 'text-xs text-gray-400 dark:text-gray-500 mb-3';
-      const t = document.createElement('span');
-      t.textContent = earlier.count
-        ? earlier.count + ' earlier step' + (earlier.count === 1 ? '' : 's') + ' not shown' + (earlier.more ? ', and more' : '')
-        : 'Earlier steps not shown';
-      box.appendChild(t);
-      if (!root.__earlier) {
-        const more = document.createElement('button');
-        more.type = 'button';
-        more.dataset.openclawShowEarlier = '1';
-        more.className = 'text-blue-600 dark:text-blue-400';
-        more.style.marginLeft = '0.5rem';  // inline: Open WebUI 0.14.0 ships no ml-2
-        more.textContent = 'Show earlier steps';
-        more.onclick = function() {
-          root.__earlier = true;
-          if (root.__ask) root.__ask();
-        };
-        box.appendChild(more);
-      }
-      stream.appendChild(box);
-    }
-    const items = DATA.items || [];
-    items.forEach(function(it) {
-      if (it.kind === 'user') stream.appendChild(userTurn(it.text));
-      else if (it.kind === 'text') stream.appendChild(prose(it.text));
-      else if (it.kind === 'tool') stream.appendChild(toolCard(it, root.__cards));
-    });
-    const status = DATA.task && DATA.task.status;
-    if (DATA.task && DATA.task.error) {
-      const err = errorEl(DATA.task.error);
-      err.dataset.openclawRunError = '1';
-      stream.appendChild(err);
-    }
-    if (DATA.note === 'cli-running') {
-      stream.appendChild(note('working', 'Working… tool calls appear when this run ends', DATA.latest));
-    } else if (DATA.note === 'cli-stopped') {
-      stream.appendChild(note('stopped', 'Stopped: its tool calls were not saved.'
-        + ' A claude-cli run saves them when it ends.'));
-    } else if (status === 'running' || status === 'queued') {
-      const steps = items.filter(function(it) { return it.kind === 'tool'; }).length;
-      stream.appendChild(note('working', 'Working… (step ' + (steps + 1) + ')'));
-    } else if (DATA.noteText) {
-      stream.appendChild(note(DATA.note, DATA.noteText));
-    }
-    if (!stream.children.length) {
-      const empty = document.createElement('div');
-      empty.className = 'text-gray-400 dark:text-gray-500 text-xs';
-      empty.textContent = 'No messages.';
-      stream.appendChild(empty);
-    }
-    scroller.scrollTop = (first || atBottom) ? scroller.scrollHeight : top;
-    const footer = document.getElementById('openclaw-drawer-footer');
-    if (footer && DATA.fetchedAt) footer.textContent = 'Updated ' + clockTime(DATA.fetchedAt) + ' · via ' + DATA.source;
-  }
-
-  // A full-screen sheet with a ‹ Back button on a phone, a side panel on a
-  // wide screen. `task.kind` "child" is a Gateway child session: it fills
-  // from the Action, and while it runs the drawer asks again every few
-  // seconds until it ends or the drawer closes. "agent" is an in-process
-  // Agent call: its task and result, from its card, nothing to fetch.
-  function openDrawer(task) {
-    const old = document.getElementById('openclaw-drawer-root');
-    if (old) (old.__close || function() { old.remove(); })();
-    const child = task.kind !== 'agent';
-    const phone = (window.innerWidth || 1024) < 768;
-
-    const root = document.createElement('div');
-    root.id = 'openclaw-drawer-root';
-    root.className = 'fixed inset-0';
-    // Inline: Open WebUI's CSS has no `z-[10000]` rule, so with the class the
-    // drawer had no z-index at all and opened behind the Status dialog
-    // (z-[9999]), which then swallowed every click on it (ELI-118).
-    root.style.zIndex = '10000';
-    root.dataset.taskId = task.childSessionKey || task.id;
-    root.dataset.kind = child ? 'child' : 'agent';
-    root.__texts = {};
-    root.__open = {};
-    root.__cards = {};
-    root.__controlUiUrl = task.controlUiUrl || null;
-    const onKey = function(e) { if (e.key === 'Escape') close(); };
-    function close() {
-      if (root.__poll) clearInterval(root.__poll);
-      root.__poll = null;
-      root.remove();
-      document.removeEventListener('keydown', onKey);
-    }
-    root.__close = close;
-    root.__statusOwner = IDENTITY;
-
-    const backdrop = document.createElement('div');
-    backdrop.className = 'absolute inset-0';
-    backdrop.style.background = 'rgba(0,0,0,0.25)';
-    backdrop.onclick = close;
-    root.appendChild(backdrop);
-
-    const panel = document.createElement('div');
-    panel.className = 'absolute right-0 top-0 bottom-0 '
-      + 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex flex-col';
-    if (phone) {
-      panel.style.width = '100%';
-      panel.style.left = '0';
-    } else {
-      // A wide viewport keeps the sub-agent list glanceable beside it.
-      panel.className += ' shadow-xl border-l border-gray-100 dark:border-gray-800';
-      panel.style.width = 'min(480px, 92vw)';
-    }
-    panel.addEventListener('click', function(e) { e.stopPropagation(); });
-    root.appendChild(panel);
-
-    // The header: name, status and time; model and where it came from; the
-    // head of its task.
-    const header = document.createElement('div');
-    header.className = 'px-4 pt-3 pb-3 border-b border-gray-100 dark:border-gray-800';
-    const top = document.createElement('div');
-    top.className = 'flex items-center gap-2';
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.onclick = close;
-    if (phone) {
-      closeBtn.textContent = '‹ Back';
-      closeBtn.className = 'text-sm text-blue-600 dark:text-blue-400 shrink-0';
-      closeBtn.style.paddingRight = '0.25rem';  // inline: Open WebUI 0.14.0 ships no pr-1
-      top.appendChild(closeBtn);
-    }
-    const titleEl = document.createElement('div');
-    titleEl.dataset.openclawTitle = '1';
-    titleEl.className = 'text-sm font-semibold flex-1';
-    titleEl.textContent = task.title || task.id;
-    oneLine(titleEl);
-    top.appendChild(titleEl);
-    const chip = statusChip(task.status);
-    chip.id = 'openclaw-drawer-chip';
-    top.appendChild(chip);
-    const time = document.createElement('span');
-    time.id = 'openclaw-drawer-time';
-    time.className = 'text-xs text-gray-500 dark:text-gray-400 shrink-0';
-    top.appendChild(time);
-    if (!phone) {
-      closeBtn.textContent = '×';
-      closeBtn.className = 'text-xl leading-none text-gray-400 hover:text-gray-700 '
-        + 'dark:hover:text-gray-200 px-1 shrink-0';
-      top.appendChild(closeBtn);
-    }
-    header.appendChild(top);
-    const meta = document.createElement('div');
-    meta.id = 'openclaw-drawer-meta';
-    meta.className = 'text-xs text-gray-500 dark:text-gray-400 mt-1';
-    meta.style.display = 'flex';
-    meta.style.alignItems = 'baseline';
-    meta.style.minWidth = '0';
-    header.appendChild(meta);
-    const taskHead = document.createElement('div');
-    taskHead.id = 'openclaw-drawer-task';
-    taskHead.className = 'mt-2';
-    header.appendChild(taskHead);
-    panel.appendChild(header);
-
-    // The one scroller: the run.
-    const content = document.createElement('div');
-    content.className = 'flex-1 px-4 py-3';
-    content.style.overflowY = 'auto';
-    content.style.minHeight = '0';
-    const stream = document.createElement('div');
-    stream.id = 'openclaw-drawer-stream';
-    content.appendChild(stream);
-    panel.appendChild(content);
-    if (child) stream.appendChild(skeletonSection('openclaw-drawer-loading'));
-
-    if (child) {
-      const footer = document.createElement('div');
-      footer.id = 'openclaw-drawer-footer';
-      footer.className = 'text-[11px] text-gray-400 dark:text-gray-600 px-4 py-2 '
-        + 'border-t border-gray-100 dark:border-gray-800';
-      footer.textContent = ' ';
-      panel.appendChild(footer);
-    }
-
-    document.addEventListener('keydown', onKey);
-    document.body.appendChild(root);
-    paintDrawer(root, task);
-    if (!child) {
-      // Its task as the turn that started it, its result as the reply.
-      const items = [];
-      if (task.task) items.push({ kind: 'user', text: task.task });
-      if (task.result) items.push({ kind: 'text', text: task.result });
-      fillDrawer({ childSessionKey: root.dataset.taskId, items: items,
-                   note: task.status === 'running' ? 'working' : 'agent', noteText: {
-        launched: 'Running in the background: its report comes as a message of its own.',
-        'cut off': 'Cut off: the run ended before it returned.', running: 'Working…' }[task.status] });
-      return;
-    }
-
-    // Each refresh is one Action request that fills the drawer once; the
-    // next waits for it to come back. A fill that ends the run stops it.
-    let inflight = false;
-    let firstAsk = true;
-    function ask() {
-      if (inflight) return;
-      inflight = true;
-      const done = function() { inflight = false; };
-      askAction({ mode: 'subagent-detail', opened: true, taskId: root.dataset.taskId,
-                  first: firstAsk, earlier: !!root.__earlier }).then(done, done);
-      firstAsk = false;
-    }
-    root.__ask = ask;
-    function refresh() {
-      if (!root.isConnected || root.dataset.live === 'false') {
-        if (root.__poll) clearInterval(root.__poll);
-        root.__poll = null;
-        return;
-      }
-      ask();
-    }
-    if (task.server) firstAsk = false;
-    else ask();
-    if (root.dataset.live === 'true') root.__poll = setInterval(refresh, IDENTITY.subagentPollMs || 2500);
-  }
-
-  function openSubagentDrawer(task) {
-    openDrawer(Object.assign({}, task, { kind: 'child' }));
-  }
-
-  function openAgentDetail(agent) {
-    openDrawer({ kind: 'agent', id: agent.id, title: agent.title, status: agent.state,
-                 task: agent.task, result: agent.result, startedAt: agent.startedAt });
-  }
-
-  // "Subagents (3)", or "(20 of 31)" when the list is capped.
-  function countLabel(name, shown, total) {
-    return name + ' (' + (total > shown ? shown + ' of ' + total : shown) + ')';
-  }
-
-  // A section that folds (ELI-163): its title with its count, and a chevron.
-  // It opens when something in it runs at its first fill and is closed
-  // otherwise; a tap wins after that, so a refill leaves it as it is.
-  // `onOpen`: what to fetch the first time it is open (once per dialog), and
-  // again when the section is drawn anew still waiting for it while open: the
-  // reader asked already, so a skeleton must not wait for a tap that came
-  // (ELI-268).
-  const folds = {};
-  const foldFetched = {};
-  function collapsible(name, label, live, onOpen) {
-    if (!(name in folds)) folds[name] = !!live;
-    const wrap = document.createElement('div');
-    wrap.dataset.openclawFold = name;
-    const head = document.createElement('button');
-    head.type = 'button';
-    head.dataset.openclawFoldHead = name;
-    head.className = 'w-full flex items-center gap-2 text-left mb-1.5 '
-      + 'text-gray-400 dark:text-gray-500 hover:text-gray-700 dark:hover:text-gray-200';
-    // Divs, not spans: a 10 px span in a list is its time cell.
-    const text = document.createElement('div');
-    text.className = 'flex-1 font-semibold tracking-wide uppercase';
-    text.style.fontSize = '10px';  // inline: see sectionHeader()
-    text.textContent = label;
-    head.appendChild(text);
-    const chevron = document.createElement('div');
-    chevron.className = 'flex shrink-0';
-    head.appendChild(chevron);
-    wrap.appendChild(head);
-    const body = document.createElement('div');
-    body.dataset.openclawFoldBody = name;
-    wrap.appendChild(body);
-    function show(open, drawn) {
-      body.style.display = open ? 'block' : 'none';
-      chevron.innerHTML = open ? ICON.up : ICON.down;
-      head.setAttribute('aria-expanded', open ? 'true' : 'false');
-      wrap.dataset.open = open ? 'true' : 'false';
-      if (open && onOpen && (drawn || !foldFetched[name])) {
-        foldFetched[name] = true;
-        onOpen();
-      }
-    }
-    head.onclick = function() { folds[name] = !folds[name]; show(folds[name]); };
-    show(folds[name], true);
-    return { wrap: wrap, body: body };
-  }
-
-  // A section's error, under its own title, in its own place.
-  function sectionError(name, message) {
-    const section = document.getElementById('openclaw-status-section-' + name);
-    if (!section) return;
-    section.innerHTML = '';
-    section.className = 'mb-4';
-    const title = SECTIONS.find(function(s) { return s[0] === name; });
-    if (title) section.appendChild(sectionHeader(title[1]));
-    section.appendChild(errorEl(message));
-  }
-
-  // The dialog's sections, drawn at open with their titles: each fills on
-  // its own (ELI-163), so the dialog never waits for its slowest source.
-  const SECTIONS = __OPENCLAW_SECTIONS__;
-  function skeletons(wrap) {
-    SECTIONS.forEach(function(s) {
-      wrap.appendChild(skeletonSection('openclaw-status-section-' + s[0], s[1]));
-    });
-  }
-
-  // One list row (ELI-155): a one-line title, a status chip and the time,
-  // then optional one-line `meta` lines, then at most two lines of preview. A
-  // row with `open` is a button that opens its detail.
-  function listRow(o) {
-    const el = document.createElement(o.open ? 'button' : 'div');
-    if (o.open) {
-      el.type = 'button';
-      el.onclick = o.open;
-    }
-    el.dataset[o.kind] = '1';
-    el.className = 'w-full block text-left py-1.5 px-1.5 -mx-1.5 rounded-lg'
-      + (o.open ? ' hover:bg-gray-50 dark:hover:bg-gray-850' : '');
-    const top = document.createElement('div');
-    top.className = 'flex items-center gap-2';
-    const titleEl = document.createElement('div');
-    titleEl.dataset.openclawTitle = '1';
-    titleEl.className = 'text-sm text-gray-700 dark:text-gray-200 flex-1';
-    titleEl.textContent = o.title;
-    top.appendChild(oneLine(titleEl));
-    top.appendChild(statusChip(o.status));
-    if (o.time) top.appendChild(o.time);
-    el.appendChild(top);
-    (o.meta || []).filter(Boolean).forEach(function(text) {
-      // Wraps, never cut: on a phone the owner ("by another chat of yours")
-      // would not fit beside the time.
-      const meta = document.createElement('div');
-      meta.dataset.openclawMeta = '1';
-      meta.className = 'text-xs text-gray-500 dark:text-gray-400 mt-0.5 break-words';
-      meta.textContent = text;
-      el.appendChild(meta);
-    });
-    if (o.preview) {
-      const preview = document.createElement('div');
-      preview.dataset.openclawPreview = '1';
-      preview.className = 'text-xs text-gray-400 dark:text-gray-500 break-words mt-0.5';
-      preview.textContent = o.preview;
-      el.appendChild(clampLines(preview, 2));
-    }
-    return el;
-  }
-
-  function timeCell(text) {
-    const cell = document.createElement('span');
-    cell.className = 'text-gray-400 dark:text-gray-500 shrink-0';
-    cell.style.fontSize = '10px';
-    cell.textContent = text;
-    return cell;
-  }
-
-  // A run's time: counting up while it runs (the dialog's ticker rewrites a
-  // cell marked with its start), its duration once it ended.
-  function elapsedCell(startedAt, endedAt, running) {
-    const cell = timeCell(elapsedTime(startedAt, endedAt));
-    const startMs = toMs(startedAt);
-    if (running && !endedAt && startMs != null) cell.dataset.openclawStartedMs = String(startMs);
-    return cell;
-  }
-
-  function noteEl(text) {
-    const el = document.createElement('div');
-    el.className = 'text-xs text-gray-400 dark:text-gray-500 mb-1';
-    el.textContent = text;
-    return el;
-  }
-
-  window.__openclawStatus = {
-    identity: IDENTITY, isDark: isDark, barColor: barColor, makeBar: makeBar,
-    sectionHeader: sectionHeader, errorEl: errorEl,
-    skeletonSection: skeletonSection, touchFooter: touchFooter, clockTime: clockTime, controlUiLink: controlUiLink,
-    triggerCompact: triggerCompact, elapsedTime: elapsedTime, untilTime: untilTime, toMs: toMs,
-    openSubagentDrawer: openSubagentDrawer, openAgentDetail: openAgentDetail, openDrawer: openDrawer,
-    fillDrawer: fillDrawer, statusChip: statusChip, oneLine: oneLine, clampLines: clampLines,
-    countLabel: countLabel, collapsible: collapsible, listRow: listRow, timeCell: timeCell,
-    elapsedCell: elapsedCell, noteEl: noteEl, sectionError: sectionError, skeletons: skeletons,
-    askAction: askAction, closeDialog: closeDialog, current: () => !opening || opening.valid(),
-  };
-
-  const root = pending || document.createElement('div');
-  root.id = 'openclaw-status-modal-root';
-  root.className = 'fixed inset-0 z-[9999] flex items-center justify-center';
-  root.style.background = 'rgba(0,0,0,0.4)';
-
-  const panel = document.createElement('div');
-  panel.className = 'bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 '
-    + 'rounded-2xl shadow-xl border border-gray-100 dark:border-gray-800 p-5';
-  // Inline, not a `w-[380px] max-w-[90vw]` utility class: same reasoning as
-  // barColor() below -- an arbitrary-value class OWUI's own Tailwind build
-  // never scanned out of its own source can silently carry zero CSS.
-  // min() keeps this mobile-first: a narrow viewport wins the 88vw side (a
-  // visible margin, not edge-to-edge), a wide one wins the 380px cap.
-  panel.style.width = 'min(380px, 88vw)';
-  // Up to 20 sub-agents of each kind (ELI-152) outgrow a phone screen: the
-  // panel is capped to the screen and its sections scroll between the title
-  // bar and the footer, which stay in view (ELI-163).
-  panel.style.maxHeight = '88vh';
-  panel.style.display = 'flex';
-  panel.style.flexDirection = 'column';
-  panel.addEventListener('click', function(e) { e.stopPropagation(); });
-
-  // Dismissed: tell the Action, so its open request stops reading for a
-  // dialog nobody sees (ELI-163). Best effort; its follow is bounded anyway.
-  function closeDialog() {
-    if (!root.isConnected) return;
-    root.remove();
-    const drawer = document.getElementById('openclaw-drawer-root');
-    if (drawer?.__statusOwner === IDENTITY) drawer.__close();
-    if (window.__openclawStatus?.identity === IDENTITY) window.__openclawStatus = null;
-    document.removeEventListener('keydown', onKey);
-    if (IDENTITY.dialogId) askAction({ mode: 'status-closed' }).catch(function() {});
-  }
-
-  const header = document.createElement('div');
-  header.className = 'flex items-center justify-between mb-3';
-  header.style.flexShrink = '0';
-  const title = document.createElement('div');
-  title.className = 'text-sm font-semibold';
-  title.textContent = 'Claw';
-  header.appendChild(title);
-  const headerEnd = document.createElement('div');
-  headerEnd.className = 'flex items-center gap-3';
-  if (IDENTITY.controlUiUrl) headerEnd.appendChild(controlUiLink(IDENTITY.controlUiUrl));
-  header.appendChild(headerEnd);
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.textContent = '×';
-  closeBtn.className = 'text-xl leading-none text-gray-400 hover:text-gray-700 '
-    + 'dark:hover:text-gray-200 px-1';
-  closeBtn.onclick = closeDialog;
-  headerEnd.appendChild(closeBtn);
-  panel.appendChild(header);
-
-  const sections = document.createElement('div');
-  sections.id = 'openclaw-status-sections';
-  sections.style.overflowY = 'auto';
-  sections.style.minHeight = '0';
-  sections.style.flex = '1 1 auto';
-  skeletons(sections);
-  panel.appendChild(sections);
-
-  const footer = document.createElement('div');
-  footer.id = 'openclaw-status-footer';
-  footer.className = 'text-[11px] text-gray-400 dark:text-gray-600 pt-3 '
-    + 'border-t border-gray-100 dark:border-gray-800';
-  footer.textContent = ' ';
-  footer.style.flexShrink = '0';
-  panel.appendChild(footer);
-
-  root.appendChild(panel);
-  root.addEventListener('click', closeDialog);
-  const onKey = function(e) {
-    if (e.key === 'Escape') closeDialog();
-  };
-  document.addEventListener('keydown', onKey);
-
-  // A running sub-agent's elapsed time counts up while the dialog is open
-  // (ELI-120): the Subagents fill writes it once, so a child spawned a
-  // second before the dialog opened kept saying "1s". The fill marks those
-  // cells with data-openclaw-started-ms; one ticker per dialog rewrites
-  // them every second and stops itself once the dialog is gone. Reopening
-  // replaces the previous dialog, so its ticker is cleared first.
-  if (window.__openclawStatusTicker) clearInterval(window.__openclawStatusTicker);
-  const ticker = setInterval(function() {
-    if (!root.isConnected) {
-      clearInterval(ticker);
-      return;
-    }
-    root.querySelectorAll('[data-openclaw-started-ms]').forEach(function(el) {
-      el.textContent = elapsedTime(Number(el.dataset.openclawStartedMs), null);
-    });
-    root.querySelectorAll('[data-openclaw-next-ms]').forEach(function(el) {
-      el.textContent = untilTime(Number(el.dataset.openclawNextMs));
-    });
-  }, 1000);
-  window.__openclawStatusTicker = ticker;
-
-  if (opening) opening.dismiss = closeDialog;
-  if (!pending) document.body.appendChild(root);
-})();
-"""
-
-# Post-compact refresh only: _MODAL_COMPACTING_JS replaced the sections, so
-# recreate their skeletons before the refreshed reads.
-_RESET_SECTIONS_JS = r"""
-(function() {
-  const wrap = document.getElementById('openclaw-status-sections');
-  const S = window.__openclawStatus;
-  if (!wrap || !S) return;
-  // The refresh's reads are a new dialog's: the page's later requests name it.
-  S.identity.dialogId = __OPENCLAW_DIALOG_ID__;
-  wrap.innerHTML = '';
-  S.skeletons(wrap);
-})();
-"""
-
-# Fired the moment a compact starts: a distinct "Compacting..." state, since
-# compaction is an LLM call that can take a while.
-_MODAL_COMPACTING_JS = r"""
-(function() {
-  const wrap = document.getElementById('openclaw-status-sections');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-
-  const isDark = document.documentElement.classList.contains('dark');
-
-  const box = document.createElement('div');
-  box.className = 'flex flex-col items-center justify-center py-6 text-center';
-
-  const spinner = document.createElement('div');
-  spinner.className = 'animate-spin rounded-full h-6 w-6 border-2 mb-3';
-  spinner.style.borderColor = isDark ? '#4b5563' : '#d1d5db';
-  spinner.style.borderTopColor = 'transparent';
-  box.appendChild(spinner);
-
-  const title = document.createElement('div');
-  title.className = 'text-sm font-medium text-gray-700 dark:text-gray-200';
-  title.textContent = 'Compacting…';
-  box.appendChild(title);
-
-  const sub = document.createElement('div');
-  sub.className = 'text-xs text-gray-400 dark:text-gray-500 mt-1';
-  sub.textContent = 'This can take a moment for long conversations.';
-  box.appendChild(sub);
-
-  wrap.appendChild(box);
-})();
-"""
-
-# Dialog-wide error (connection failure, "busy" guard, compact timeout).
-_SECTIONS_ERROR_JS_TEMPLATE = r"""
-(function() {
-  const MESSAGE = __OPENCLAW_ERROR_MESSAGE__;
-  const wrap = document.getElementById('openclaw-status-sections');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-  const S = window.__openclawStatus;
-  if (S) {
-    wrap.appendChild(S.errorEl(MESSAGE));
-  } else {
-    wrap.textContent = MESSAGE;
-  }
-})();
-"""
-
-_CONTEXT_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const section = document.getElementById('openclaw-status-section-context');
-  const S = window.__openclawStatus;
-  if (!section || !S) return;
-  if (DATA.error) {
-    S.sectionError('context', DATA.error);
-    return;
-  }
-  section.innerHTML = '';
-  section.className = 'mb-4';
-
-  const sub = document.createElement('div');
-  sub.className = 'text-xs text-gray-500 dark:text-gray-400 mb-3';
-  sub.textContent = DATA.provider + (DATA.model ? (' · ' + DATA.model) : '');
-  section.appendChild(sub);
-
-  // A compaction the Gateway refused, in its own words (ELI-209).
-  function addNotice() {
-    if (!DATA.notice) return;
-    const notice = S.errorEl(DATA.notice);
-    notice.className += ' mt-2';
-    section.appendChild(notice);
-  }
-
-  if (!DATA.context) {
-    const empty = document.createElement('div');
-    empty.className = 'text-gray-400 dark:text-gray-500 text-xs';
-    empty.textContent = 'No context data available for this session yet.';
-    section.appendChild(empty);
-    addNotice();
-    return;
-  }
-
-  const headerRow = document.createElement('div');
-  headerRow.className = 'flex items-center justify-between mb-1.5';
-  const headerLabel = document.createElement('div');
-  headerLabel.className = 'font-semibold tracking-wide uppercase '
-    + 'text-gray-400 dark:text-gray-500';
-  headerLabel.style.fontSize = '10px';
-  headerLabel.textContent = 'Context';
-  headerRow.appendChild(headerLabel);
-  if (S.identity.chatId && S.identity.messageId && S.identity.sessionId) {
-    const compactBtn = document.createElement('button');
-    compactBtn.type = 'button';
-    compactBtn.textContent = 'Compact';
-    compactBtn.className = 'font-medium px-2 py-0.5 rounded-full '
-      + 'border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 '
-      + 'hover:text-gray-800 dark:hover:text-gray-100';
-    compactBtn.style.fontSize = '10px';
-    compactBtn.onclick = S.triggerCompact;
-    headerRow.appendChild(compactBtn);
-  }
-  section.appendChild(headerRow);
-
-  section.appendChild(S.makeBar(DATA.context.pct));
-  const label = document.createElement('div');
-  label.className = 'text-xs text-gray-500 dark:text-gray-400 mt-1.5';
-  label.textContent = DATA.context.usedTokens + ' / ' + DATA.context.totalTokens
-    + ' tokens · ' + DATA.context.pct + '%';
-  section.appendChild(label);
-  addNotice();
-
-  if (DATA.goal) {
-    const goalWrap = document.createElement('div');
-    goalWrap.className = 'mt-3 pt-3 border-t border-gray-100 dark:border-gray-800';
-    goalWrap.appendChild(S.sectionHeader('Goal'));
-    const line = document.createElement('div');
-    line.className = 'text-sm text-gray-700 dark:text-gray-200';
-    line.textContent = DATA.goal.line;
-    goalWrap.appendChild(line);
-    if (DATA.goal.pct !== null) {
-      const barWrap = document.createElement('div');
-      barWrap.className = 'mt-1.5';
-      barWrap.appendChild(S.makeBar(DATA.goal.pct));
-      goalWrap.appendChild(barWrap);
-    }
-    section.appendChild(goalWrap);
-  }
-
-  S.touchFooter(DATA.fetchedAt, DATA.source);
-})();
-"""
-
-# Always shown for a real provider: usage.status can report zero windows while
-# a run is in flight, and a missing section looked like a missing feature.
-_LIMITS_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const section = document.getElementById('openclaw-status-section-limits');
-  const S = window.__openclawStatus;
-  if (!section || !S) return;
-  section.innerHTML = '';
-
-  section.className = 'mb-4';
-  section.appendChild(S.sectionHeader('Rate limits'));
-  if (DATA.error) {
-    section.appendChild(S.errorEl(DATA.error));
-    return;
-  }
-
-  if (!DATA.provider || DATA.provider === '?') {
-    section.appendChild(S.noteEl('This session has no provider yet.'));
-    return;
-  }
-
-  if (DATA.windows.length === 0 && DATA.entry) {
-    // The provider answered with a plan but no usage windows (xAI SuperGrok,
-    // ELI-327): its own words instead of the generic note.
-    const E = DATA.entry;
-    const parts = [E.name];
-    if (E.plan && E.plan !== E.name) parts.push(E.plan);
-    if (E.summary) parts.push(E.summary);
-    const head = document.createElement('div');
-    head.className = 'text-xs text-gray-600 dark:text-gray-300';
-    head.textContent = parts.join(' · ');
-    section.appendChild(head);
-    E.billing.forEach(function(b) {
-      const row = document.createElement('div');
-      row.className = 'mt-2 flex items-center justify-between text-xs '
-        + 'text-gray-600 dark:text-gray-300';
-      const labelEl = document.createElement('span');
-      labelEl.textContent = b.label;
-      const valueEl = document.createElement('span');
-      valueEl.textContent = b.value;
-      row.appendChild(labelEl);
-      row.appendChild(valueEl);
-      section.appendChild(row);
-    });
-  } else if (DATA.windows.length === 0) {
-    const note = document.createElement('div');
-    note.className = 'text-xs text-gray-400 dark:text-gray-500';
-    note.textContent = 'No rate-limit data available right now'
-      + (DATA.sessionActive ? ' (a response is in progress).' : '.');
-    section.appendChild(note);
-  }
-  DATA.windows.forEach(function(w, i) {
-    const row = document.createElement('div');
-    row.className = i > 0 ? 'mt-3' : '';
-    const top = document.createElement('div');
-    top.className = 'flex items-center justify-between text-xs '
-      + 'text-gray-600 dark:text-gray-300 mb-1';
-    const labelEl = document.createElement('span');
-    labelEl.textContent = w.label;
-    const pctEl = document.createElement('span');
-    pctEl.textContent = Math.round(w.usedPercent) + '% used';
-    top.appendChild(labelEl);
-    top.appendChild(pctEl);
-    row.appendChild(top);
-    row.appendChild(S.makeBar(w.usedPercent));
-    if (w.resetIn) {
-      const reset = document.createElement('div');
-      reset.className = 'text-[11px] text-gray-400 dark:text-gray-500 mt-1';
-      let text = 'resets in ' + w.resetIn;
-      if (w.resetAtMs) {
-        // Formatted in the browser's own local timezone, not computed
-        // server-side -- the gateway/OWUI container's system timezone and
-        // the person actually looking at this dialog aren't guaranteed to
-        // be the same, so doing this client-side is the only way to get
-        // it right regardless of where either runs.
-        const abs = new Date(w.resetAtMs).toLocaleTimeString([], {
-          hour: '2-digit', minute: '2-digit'
-        });
-        text += ' · ' + abs;
-      }
-      reset.textContent = text;
-      row.appendChild(reset);
-    }
-    section.appendChild(row);
-  });
-
-  S.touchFooter(DATA.fetchedAt, DATA.source);
-})();
-"""
-
-# The Subagents section (ELI-152/155/163): a fold opened for the first time
-# with rows still `pending` asks the Action for them (mode "subagent-rows").
-_SUBAGENTS_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  const section = document.getElementById('openclaw-status-section-subagents');
-  if (!section || !S) return;
-  if (DATA.error) {
-    S.sectionError('subagents', DATA.error);
-    return;
-  }
-  section.innerHTML = '';
-  section.className = 'mb-4';
-  const tasks = DATA.tasks || [];
-  const live = tasks.some(function(t) { return t.status === 'running' || t.status === 'queued'; });
-  // A failed ask (a dropped phone connection, a proxy's error page) says so
-  // in the fold with a Retry; a good one is answered by the Action's fill.
-  function loadRows() {
-    S.askAction({ mode: 'subagent-rows' }).then(function(r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-    }).catch(function(err) {
-      fold.body.innerHTML = '';
-      fold.body.appendChild(S.errorEl('Could not load the sub-agents: ' + ((err && err.message) || err)));
-      const retry = document.createElement('button');
-      retry.type = 'button';
-      retry.className = 'mt-1 text-xs underline text-gray-500 dark:text-gray-400';
-      retry.textContent = 'Retry';
-      retry.onclick = function() {
-        fold.body.innerHTML = '';
-        fold.body.appendChild(S.skeletonSection('openclaw-status-subagents-loading'));
-        loadRows();
-      };
-      fold.body.appendChild(retry);
-    });
-  }
-  const fold = S.collapsible('subagents', S.countLabel('Subagents', tasks.length, DATA.total || 0), live,
-    DATA.pending ? loadRows : null);
-  section.appendChild(fold.wrap);
-  if (!tasks.length) {
-    fold.body.appendChild(S.noteEl('No sub-agents in this chat.'));
-  } else if (DATA.pending) {
-    fold.body.appendChild(S.skeletonSection('openclaw-status-subagents-loading'));
-  }
-  if (!DATA.pending) tasks.forEach(function(t) {
-    const running = t.status === 'running';
-    fold.body.appendChild(S.listRow({
-      kind: 'openclawRow', title: t.title || t.id, status: t.status,
-      time: S.elapsedCell(t.startedAt, t.endedAt, running),
-      preview: running ? t.progressSummary : (t.terminalSummary || t.error),
-      open: function() { S.openSubagentDrawer(t); },
-    }));
-  });
-  S.touchFooter(DATA.fetchedAt, DATA.source);
-})();
-"""
-
-# Claude Code's in-process Agent calls (ELI-152, ELI-155): not Gateway
-# sessions, read from Open WebUI's copy of the chat alone.
-_AGENTS_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  const section = document.getElementById('openclaw-status-section-agents');
-  if (!section || !S) return;
-  if (DATA.error) {
-    S.sectionError('agents', DATA.error);
-    return;
-  }
-  section.innerHTML = '';
-  section.className = 'mb-4';
-  const agents = DATA.agents || [];
-  const live = agents.some(function(a) { return a.state === 'running'; });
-  const fold = S.collapsible('agents', S.countLabel('In-process agents', agents.length, DATA.total || 0), live);
-  section.appendChild(fold.wrap);
-  // A long chat is read from its recent messages only (DATA.recent of them).
-  const where = DATA.recent ? 'in this chat\'s last ' + DATA.recent + ' messages' : 'in this chat';
-  fold.body.appendChild(S.noteEl(agents.length
-    ? 'Claude Code Agent calls ' + where + ', as their tool cards show them.'
-    : 'No Claude Code Agent calls ' + where + '.'));
-  agents.forEach(function(a) {
-    // When its reply started, on the reader's clock.
-    const started = S.toMs(a.startedAt);
-    let when = null;
-    if (started != null) {
-      when = S.timeCell(new Date(started).toLocaleString([], {
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-      }));
-      when.title = 'Started';
-    }
-    fold.body.appendChild(S.listRow({
-      kind: 'openclawAgentRow', title: a.title, status: a.state, time: when, preview: a.result,
-      open: function() { S.openAgentDetail(a); },
-    }));
-  });
-})();
-"""
-
-# The Thinking level section (ELI-442): the user's own default for chats that set none in Advanced Params.
-# It is a key in their Open WebUI settings (thinking.py), not a user valve, so Open WebUI draws no Valves
-# button of its own in the composer. A change is saved at once by the Action's `thinking-default` mode.
-_THINKING_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  const section = document.getElementById('openclaw-status-section-thinking');
-  if (!section || !S) return;
-  if (DATA.error) {
-    S.sectionError('thinking', DATA.error);
-    return;
-  }
-  section.innerHTML = '';
-  section.className = 'mb-4';
-  section.appendChild(S.sectionHeader('Thinking level'));
-  const select = document.createElement('select');
-  select.id = 'openclaw-thinking-default';
-  select.className = 'w-full text-sm rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 '
-    + 'dark:border-gray-700 px-2 py-1.5 mb-1';
-  // ELI-652: the levels are the ones the Gateway offers for this chat's model, as its ids; DATA.unset sends no
-  // level (the model's own). A saved level the model does not offer is kept and shown as such, never converted.
-  const modelName = DATA.model || 'this chat\'s model';
-  const addOption = function(level, text, disabled) {
-    const option = document.createElement('option');
-    option.value = level;
-    option.textContent = text;
-    option.disabled = !!disabled;
-    select.appendChild(option);
-  };
-  (DATA.levels || []).forEach(function(level) {
-    addOption(level, level === DATA.unset ? 'Model default (inherit)' : level, false);
-  });
-  // Only an advertised or empty ladder says what the model does not offer; otherwise it is not known.
-  const known = DATA.state === 'advertised' || DATA.state === 'empty';
-  if (DATA.unsupported) {
-    addOption(DATA.current, DATA.current + (known ? ' (not offered by ' + modelName + ')' : ' (saved, not checked)'), true);
-  }
-  select.value = DATA.current;
-  // What is stored: the level this dialog loaded, then the last one a save went through for. A failed save puts
-  // the list back to it, not to the level the dialog opened with.
-  let saved = DATA.current;
-  const source = {
-    advertised: 'The levels are the ones the Gateway offers for ' + modelName + '.',
-    empty: 'The Gateway offers no thinking levels for ' + modelName + '.',
-    unknown: 'The Gateway lists no thinking levels for ' + modelName + '.',
-    unavailable: 'Could not read the thinking levels from the Gateway; only Model default can be saved now.',
-  }[DATA.state] || '';
-  const kept = !DATA.unsupported ? ''
-    : known ? ' Your saved level ' + DATA.current + ' is kept, but ' + modelName + ' does not offer it, so it uses its own level.'
-      : ' Your saved level ' + DATA.current + ' is kept; the Gateway decides at send time.';
-  const note = S.noteEl('Your default for chats that set no level in Advanced Params (Reasoning Effort). '
-    + 'Model default sends no level, so the model uses its own. ' + source + kept);
-  select.onchange = function() {
-    const level = select.value;
-    select.disabled = true;
-    note.textContent = 'Saving...';
-    return S.askAction({ mode: 'thinking-default', level: level })
-      .then(function(r) { return r.json(); })
-      .then(function(r) {
-        if (!r || r.status !== 'ok') throw new Error((r && r.detail) || 'not saved');
-        saved = level;
-        note.textContent = 'Saved: ' + (level === DATA.unset ? 'Model default' : level) + '.';
-      })
-      .catch(function(err) {
-        note.textContent = 'Could not save: ' + err.message;
-        select.value = saved;
-      })
-      .then(function() { select.disabled = false; });
-  };
-  section.appendChild(select);
-  section.appendChild(note);
-})();
-"""
-
-# The Background section (ELI-163): this chat's background work and bound
-# automations. A missing or failed source says so in a note.
-_BACKGROUND_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  const section = document.getElementById('openclaw-status-section-background');
-  if (!section || !S) return;
-  if (DATA.error) {
-    S.sectionError('background', DATA.error);
-    return;
-  }
-  const isLive = function(r) { return r.status === 'running' || r.status === 'queued'; };
-
-  // ELI-256: the Gateway pushes nothing when a background task ends, so
-  // while a row runs the open dialog reads the section again, one ask at a
-  // time, as the drawer follows its child (ELI-155). The fill each ask
-  // brings sets the next; an ask that brought none (failed, or its fill was
-  // lost) tries again; none once the dialog is gone. A read that failed
-  // keeps following and, on a refill, keeps the rows shown (ELI-261): only a
-  // good read with nothing running ends it.
-  const failed = (DATA.errors || []).length > 0;
-  function follow(rows) {
-    clearTimeout(S.bgPoll);
-    S.bgFills = (S.bgFills || 0) + 1;
-    if (!failed && !rows.some(isLive)) return;
-    const wait = S.identity.backgroundPollMs || 5000;
-    function ask() {
-      if (!section.isConnected) return;
-      const fills = S.bgFills;
-      const again = function() {
-        if (S.bgFills === fills) S.bgPoll = setTimeout(ask, wait);
-      };
-      S.askAction({ mode: 'background-rows' }).then(again, again);
-    }
-    S.bgPoll = setTimeout(ask, wait);
-  }
-  if (failed && DATA.refill && S.bgShown) {
-    follow(S.bgShown);
-    return;
-  }
-
-  section.innerHTML = '';
-  section.className = 'mb-4';
-  const rows = DATA.rows || [];
-  if (!failed) S.bgShown = rows;
-  const live = rows.some(isLive);
-  const fold = S.collapsible('background', S.countLabel('Background', rows.length, DATA.total || 0), live);
-  section.appendChild(fold.wrap);
-
-  // The row's second line: what it is, then what it says. The title keeps
-  // the whole first line.
-  function line(kind, detail) {
-    return [kind, detail].filter(Boolean).join(' · ') || null;
-  }
-  // An automation: its error when it failed, else when it runs next.
-  function automationDetail(r) {
-    if (r.status === 'failed') {
-      return (r.failedInARow > 1 ? 'failed ' + r.failedInARow + ' times in a row: ' : '') + (r.error || '');
-    }
-    if (r.status === 'running' || !r.nextRunAtMs) return null;
-    return 'next run ' + new Date(r.nextRunAtMs).toLocaleString([], {
-      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
-  }
-  function row(r) {
-    if (r.job) {
-      return S.listRow({ kind: 'openclawBgRow', title: r.title, status: r.status,
-                         time: r.status === 'running' ? S.elapsedCell(r.startedAt, null, true) : null,
-                         preview: line(r.kind, automationDetail(r)) });
-    }
-    let el = null;
-    el = S.listRow({
-      kind: 'openclawBgRow', title: r.title, status: r.status,
-      time: S.elapsedCell(r.startedAt, r.endedAt, isLive(r)), preview: line(r.kind, r.preview),
-      open: r.agent ? function() { S.openAgentDetail(r.agent); }
-        : r.command ? function() { toggleCommand(el, r.command); } : null,
-    });
-    // ELI-232: the whole command, on hover and on a tap.
-    if (r.command) el.title = r.command;
-    if (r.command && opened[r.command]) showCommand(el, r.command);
-    return el;
-  }
-  // A command shown stays shown when the section is read again (ELI-256).
-  const opened = S.bgCommandsShown = S.bgCommandsShown || {};
-  function toggleCommand(el, command) {
-    const shown = el.querySelectorAll('[data-openclaw-command]')[0];
-    if (shown) {
-      shown.remove();
-      delete opened[command];
-      return;
-    }
-    opened[command] = true;
-    showCommand(el, command);
-  }
-  function showCommand(el, command) {
-    const pre = document.createElement('div');
-    pre.dataset.openclawCommand = '1';
-    pre.className = 'text-xs font-mono text-gray-500 dark:text-gray-400 whitespace-pre-wrap break-all mt-1 '
-      + 'p-1.5 rounded bg-gray-50 dark:bg-gray-850';
-    pre.textContent = command;
-    el.appendChild(pre);
-  }
-
-  (DATA.errors || []).forEach(function(e) { fold.body.appendChild(S.errorEl(e)); });
-  if (!DATA.tasksAvailable) {
-    fold.body.appendChild(S.noteEl('Background commands and media jobs are not available on this Gateway.'));
-  }
-  if (!rows.length) fold.body.appendChild(S.noteEl('Nothing in the background for this chat.'));
-  rows.forEach(function(r) { fold.body.appendChild(row(r)); });
-  S.touchFooter(DATA.fetchedAt, DATA.source);
-  follow(rows);
-})();
-"""
-
-# The Scheduled section: this chat's automations, read-only. Each row: when
-# it fires next (counting down) and at what time, once or how often, the
-# first line of its message, and who made it. Unreadable says so, never "0".
-# After each fill the page asks for the next one; the Action answers when the
-# Gateway's `cron` event says the jobs changed (no timer).
-_SCHEDULED_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  const section = document.getElementById('openclaw-status-section-scheduled');
-  if (!section || !S) return;
-  section.innerHTML = '';
-  section.className = 'mb-4';
-  // The rows shown stay; a note under them says they may be old.
-  S.schedStale = function(text) {
-    const el = document.getElementById('openclaw-status-section-scheduled');
-    if (!el) return;
-    let note = el.querySelectorAll('[data-openclaw-sched-stale]')[0];
-    if (!note) {
-      note = S.noteEl(text);
-      note.dataset.openclawSchedStale = '1';
-      el.appendChild(note);
-    }
-    note.textContent = text;
-  };
-  const rows = DATA.rows || [];
-  const known = DATA.available && !DATA.error;
-  const label = known ? S.countLabel('Scheduled', rows.length, DATA.total || 0) : 'Scheduled';
-  const fold = S.collapsible('scheduled', label, rows.some(function(r) { return r.status === 'running'; }));
-  section.appendChild(fold.wrap);
-  if (DATA.error) fold.body.appendChild(S.errorEl(DATA.error));
-  else if (!DATA.available) {
-    fold.body.appendChild(S.noteEl('Scheduled automations are unavailable on this Gateway.'));
-  } else if (!rows.length) fold.body.appendChild(S.noteEl('Nothing scheduled for this chat.'));
-
-  function exact(ms) {
-    return new Date(ms).toLocaleString([], {
-      weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-    });
-  }
-  // When it runs next and who made it; then how often; then a failure.
-  function meta(r) {
-    const when = r.nextRunAtMs && r.status !== 'running' ? 'Next ' + exact(r.nextRunAtMs) : null;
-    const failed = r.status === 'failed'
-      ? (r.failedInARow > 1 ? 'Failed ' + r.failedInARow + ' times in a row' : 'Last run failed')
-        + (r.error ? ': ' + r.error : '')
-      : null;
-    return [[when, r.createdBy ? 'by ' + r.createdBy : null].filter(Boolean).join(' · '), r.cadence, failed];
-  }
-  rows.forEach(function(r) {
-    let time = null;
-    if (r.status === 'running') time = S.elapsedCell(r.startedAt, null, true);
-    else if (r.nextRunAtMs) {
-      time = S.timeCell(S.untilTime(r.nextRunAtMs));
-      time.dataset.openclawNextMs = String(r.nextRunAtMs);
-      time.title = exact(r.nextRunAtMs);
-    }
-    fold.body.appendChild(S.listRow({
-      kind: 'openclawScheduledRow', title: r.title, status: r.status === 'completed' ? 'scheduled' : r.status,
-      time: time, meta: meta(r), preview: r.message,
-    }));
-  });
-  S.touchFooter(DATA.fetchedAt, DATA.source);
-
-  // The next fill, when the jobs change. One ask per fill; none once the
-  // dialog is gone or the Action ended the follow without a fill.
-  // While the Gateway is unreachable the Action keeps the request and marks
-  // the rows out of date; it fills again when the connection is back. A
-  // request that never reaches the Action (Open WebUI itself is down) marks
-  // them out of date for good: reopening the dialog reads again. No retries.
-  S.schedFills = (S.schedFills || 0) + 1;
-  if (DATA.revision != null) {
-    S.askAction({ mode: 'scheduled-rows', revision: DATA.revision }).catch(function() {
-      S.schedStale('This section is out of date: open the dialog again to update it.');
-    });
-  }
-})();
-"""
-
-# One section's error in its place (S.sectionError).
-_SECTION_ERROR_JS_TEMPLATE = r"""
-(function() {
-  const S = window.__openclawStatus;
-  if (S && S.sectionError) S.sectionError(__OPENCLAW_SECTION__, __OPENCLAW_ERROR_MESSAGE__);
-})();
-"""
-
-
-# The drawer opened from here (an old sub-agent message's toolbar click).
-_DRAWER_OPEN_JS_TEMPLATE = r"""
-(function() {
-  const S = window.__openclawStatus;
-  if (S && S.openDrawer) S.openDrawer(Object.assign({ kind: 'child', server: true }, __OPENCLAW_TASK__));
-})();
-"""
-
-# Whole-drawer error. `KEY`: only the drawer showing that sub-agent.
-_DRAWER_ERROR_JS_TEMPLATE = r"""
-(function() {
-  const MESSAGE = __OPENCLAW_ERROR_MESSAGE__;
-  const KEY = __OPENCLAW_TASK_KEY__;
-  const S = window.__openclawStatus;
-  const root = document.getElementById('openclaw-drawer-root');
-  const stream = document.getElementById('openclaw-drawer-stream');
-  if (!stream || (KEY && (!root || root.dataset.taskId !== KEY))) return;
-  stream.innerHTML = '';
-  stream.appendChild(S ? S.errorEl(MESSAGE) : document.createTextNode(MESSAGE));
-})();
-"""
-
-# One read of the sub-agent (S.fillDrawer); a fill for a closed or other drawer is dropped.
-_DRAWER_FILL_JS_TEMPLATE = r"""
-(function() {
-  const DATA = __OPENCLAW_STATUS_DATA__;
-  const S = window.__openclawStatus;
-  if (S && S.fillDrawer && document.getElementById('openclaw-drawer-stream')) S.fillDrawer(DATA);
-})();
-"""
+# The Action serves the pinned library once per page. Subsequent execute
+# events only dispatch data into the current session.
+_STATUS_BUNDLE = 'var ClawPreview=(function(e){Object.defineProperty(e,Symbol.toStringTag,{value:`Module`});var t=`.claw-scrim{z-index:10000;background:#0006;position:fixed;inset:0}.claw-window{box-sizing:border-box;--line:#e7e7e7;--muted:#626262;--soft:#f5f5f5;--panel:white;color:#191919;--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light;z-index:10001;background:var(--panel);border:1px solid var(--line);font-variant-numeric:tabular-nums;border-radius:20px;outline:none;flex-direction:column;width:min(568px,96vw);max-height:84dvh;font:400 14px/1.45 Inter,system-ui,sans-serif;display:flex;position:fixed;inset:50% auto auto 50%;overflow:hidden;transform:translate(-50%,-50%);box-shadow:0 14px 50px #0002}.dark .claw-window{--line:#393939;--muted:#b2b2b2;--soft:#303030;--panel:#202020;color:#f5f5f5;--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark}.claw-window.claw-detail{z-index:10003;min-height:52dvh}.claw-window:has(.claw-body){isolation:isolate}.claw-window :is(header,footer,.line,.numbers,.limit){align-items:center;gap:12px;display:flex}.claw-window :is(header,footer){flex:none;min-height:54px;padding:10px 20px}.claw-window header{border-bottom:1px solid var(--line);font-size:16px}.claw-window header strong{white-space:nowrap;text-overflow:ellipsis;flex:1;overflow:hidden}.claw-window footer{border-top:1px solid var(--line);font-size:12px}.claw-window footer small{flex:1}.claw-window button{cursor:pointer;font:inherit;text-align:start;border-radius:12px;min-height:36px;padding:5px 9px}.claw-window :is(.compact,select){background:var(--soft);border-radius:16px;padding:6px 12px;font-size:13px}.claw-window :is(.close,footer button){text-align:center;font-size:22px;line-height:1}.claw-window button:hover{background:var(--soft)}.claw-window[data-part=content]:focus:not(:focus-visible){outline:none}.claw-window[data-part=content]:focus-visible,.claw-window :focus-visible{outline-offset:-2px;outline:2px solid #3491ff}.claw-window small{color:var(--muted);overflow-wrap:anywhere;font-size:12px}.claw-window .line{justify-content:space-between}.claw-window .numbers strong{letter-spacing:-1px;font-size:30px}.claw-window .limit{margin-block:10px}.claw-window .limit .claw-meter{flex:1}.claw-window .limit span{min-width:44px}.claw-window .limit small{text-align:end;min-width:68px}.claw-meter{background:var(--line);border-radius:7px;height:6px;overflow:hidden}.claw-meter i{border-radius:inherit;height:100%;display:block}.claw-body{overscroll-behavior:contain;touch-action:pan-y;overflow-wrap:anywhere;min-height:0;padding-inline:20px;overflow-y:auto}.claw-body section{border-bottom:1px solid var(--line);padding-block:13px}.claw-body .fold,.claw-body .claw-row{width:100%;padding:6px 0;display:flex}.claw-body .fold small{margin-inline-end:auto}.claw-body .claw-row{flex-direction:column;align-items:stretch;gap:3px}.claw-body .claw-row b{white-space:nowrap;text-overflow:ellipsis;font-weight:500;overflow:hidden}.claw-body .claw-row small{-webkit-line-clamp:2;-webkit-box-orient:vertical;display:-webkit-box;overflow:hidden}.claw-body [role=alert]{color:#eb5266}.claw-body :is(pre,p,[data-openclaw-block-text]){white-space:pre-wrap;overflow-wrap:anywhere;margin-block:10px;font-size:13px}.claw-body [data-openclaw-block-text]{max-height:2lh;line-height:20px;overflow:hidden}.claw-body [data-openclaw-block-text].more{overscroll-behavior:contain;touch-action:pan-y;max-height:32dvh;overflow-y:auto}.claw-sr{clip-path:inset(50%);width:1px;height:1px;position:absolute;overflow:hidden}@media (max-width:639px){.claw-window{width:100%;height:82dvh;max-height:90dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:auto;border-radius:20px 20px 0 0;inset:auto 0 0;transform:none}.claw-window:not(.claw-detail){height:100dvh;max-height:100dvh}.claw-sheet-region{flex-direction:column;flex:1;min-height:0;display:flex}.claw-window .claw-grab{background:var(--muted);touch-action:none;cursor:grab;border-radius:6px;flex:none;width:42px;height:5px;margin:11px auto}.claw-window .claw-body{flex:1}.claw-window button{min-height:44px}}@media (prefers-reduced-motion:reduce){.claw-window,.claw-scrim{transition:none!important;animation:none!important}}.claw-child-scrim{z-index:10002;background:#0004}.claw-window .claw-body pre{text-align:start}.claw-window .claw-body [data-openclaw-block-text]{unicode-bidi:plaintext}.claw-window label.line{white-space:nowrap}.claw-window select{text-overflow:ellipsis;min-width:0}.claw-skeleton i{background:var(--line);border-radius:8px;width:38%;height:13px;margin-block:9px;display:block}.claw-skeleton i:nth-child(2){width:62%;height:23px}.claw-skeleton i:nth-child(3){width:100%;height:6px}@media (min-width:640px){.claw-window:not(.claw-detail){height:min(688px,84dvh)}.claw-window:not(.claw-detail) .claw-body{flex:1}}.claw-window [data-openclaw-meta]{overflow-wrap:anywhere;white-space:normal;text-overflow:clip;display:block}.claw-window #openclaw-drawer-meta{align-items:center;gap:8px;display:flex}.claw-window #openclaw-drawer-meta>a{flex-shrink:0}.claw-window [data-openclaw-meta-info],.claw-window header strong{white-space:nowrap;text-overflow:ellipsis;min-width:0;overflow:hidden}`,n=Array.isArray,r=Array.prototype.indexOf,i=Array.prototype.includes,a=Array.from,o=Object.defineProperty,s=Object.getOwnPropertyDescriptor,c=Object.getOwnPropertyDescriptors,l=Object.prototype,u=Array.prototype,d=Object.getPrototypeOf,f=Object.isExtensible;function p(e){return typeof e==`function`}var m=()=>{};function h(e){for(var t=0;t<e.length;t++)e[t]()}function g(){var e,t;return{promise:new Promise((n,r)=>{e=n,t=r}),resolve:e,reject:t}}function _(e,t){if(Array.isArray(e))return e;if(t===void 0)return Array.from(e);if(!(Symbol.iterator in Object(e))){let n=Math.min(t,e.length);return Array.from({length:n},(t,n)=>e[n])}let n=[];for(let r of e)if(n.push(r),n.length===t)break;return n}var v=1<<24,y=2048,b=4096,x=8192,S=16384,C=32768,w=1<<25,T=65536,ee=1<<19,te=1<<28,ne=1<<21,re=1<<22,ie=1<<23,E=1<<26,D=Symbol(`$state`),ae=Symbol(`component`),oe=Symbol(`legacy props`),se=Symbol(`attributes`),ce=Symbol(`class`),le=Symbol(`style`),ue=Symbol(`text`),de=Symbol(`form reset`),O=!!globalThis.document?.contentType&&globalThis.document.contentType.includes(`xml`),fe={},pe=Symbol(`uninitialized`),me=`http://www.w3.org/2000/svg`,he=`@attach`;function ge(e){console.warn(`https://svelte.dev/e/derived_inert`)}function _e(e){console.warn(`https://svelte.dev/e/hydration_mismatch`)}function ve(e){console.warn(`https://svelte.dev/e/select_multiple_invalid_value`)}function ye(e){console.warn(`https://svelte.dev/e/svelte_boundary_reset_noop`)}var k=!1;function be(e){k=e}var xe=!1;function Se(e){xe=e}var A;function Ce(e){if(e===null)throw _e(),fe;return A=e}function we(){return Ce(Ti(A))}function j(e){if(k){if(Ti(A)!==null)throw _e(),fe;A=e}}function Te(e=1){if(k){for(var t=e,n=A;t--;)n=Ti(n);A=n}}function Ee(e=!0){for(var t=0,n=A;;){if(sa(n)===8){var r=_a(n)??``;if(r===`]`){if(t===0)return n;--t}else(r===`[`||r===`[!`||r.startsWith(`[?`)||r[0]===`[`&&!isNaN(Number(r.slice(1))))&&(t+=1)}var i=Ti(n);e&&ma(n),n=i}}function et(e){if(!e||sa(e)!==8)throw _e(),fe;return _a(e)??``}function tt(e){return e===this.v}function nt(e,t){return e==e?e!==t||typeof e==`object`&&!!e||typeof e==`function`:t==t}function rt(e){return!nt(e,this.v)}function it(e){throw Error(`https://svelte.dev/e/lifecycle_outside_component`)}function at(e){throw Error(`https://svelte.dev/e/each_key_duplicate`)}function ot(e){throw Error(`https://svelte.dev/e/effect_in_teardown`)}function st(e){throw Error(`https://svelte.dev/e/effect_in_unowned_derived`)}function ct(e){throw Error(`https://svelte.dev/e/effect_orphan`)}function lt(e){throw Error(`https://svelte.dev/e/effect_update_depth_exceeded`)}function ut(e){throw Error(`https://svelte.dev/e/invalid_bundler_config`)}function dt(e){throw Error(`https://svelte.dev/e/props_invalid_value`)}function ft(e){throw Error(`https://svelte.dev/e/state_descriptors_fixed`)}function pt(e){throw Error(`https://svelte.dev/e/state_prototype_fixed`)}function mt(e){throw Error(`https://svelte.dev/e/state_unsafe_mutation`)}function ht(e){throw Error(`https://svelte.dev/e/svelte_boundary_reset_onerror`)}var gt=[];function _t(){var e=gt;gt=[],h(e)}function vt(e){if(gt.length===0&&!rr){var t=gt;queueMicrotask(()=>{t===gt&&_t()})}gt.push(e)}function yt(){for(;gt.length>0;)_t()}var bt=~(y|b);function xt(e,t){e.f=e.f&bt|t}function St(e){e.f&512||e.edges===null?xt(e,0):xt(e,b)}function Ct(e){let t=e.p;for(;t!==null&&t.c===null;)t=t.p;return t?.c??null}function wt(e,t){return e===null&&it({name:t}),e.c??=new Map(Ct(e)||void 0)}var Tt=null;function Et(e){Tt=e}function en(e){return wt(Tt,`getContext`).get(e)}function tn(e,t){return wt(Tt,`setContext`).set(e,t),t}function nn(e){return wt(Tt,`hasContext`).has(e)}function rn(){return wt(Tt,`getAllContexts`)}function an(e,t=!1,n){Tt={p:Tt,i:!1,c:null,e:null,s:e,x:null,r:U,l:null}}function on(e){var t=Tt,n=t.e;if(n!==null){t.e=null;for(var r of n)ho(r)}return e!==void 0&&(t.x=e),t.i=!0,Tt=t.p,sn(e)}function sn(e={}){return o(e,ae,{value:!0}),e}function cn(){return!0}var ln=null;function un(e,t,n,r){r(t.map(cn()?fn:pn))}function dn(e){for(;e.merged!==null;)e=e.merged;return e}function fn(e){var t=2|y;return U!==null&&(U.f|=ee),{ctx:Tt,deps:null,dv:null,edges:null,effects:null,equals:tt,f:t,fn:e,reactions:null,rv:0,v:pe,wv:0,parent:U,ac:null}}function M(e){let t=fn(e);return Ts(t),t}function pn(e){let t=fn(e);return t.equals=rt,t}function mn(e){var t=e.effects;if(t!==null){e.effects=null;for(var n=0;n<t.length;n+=1)ts(t[n])}}function hn(e){var t=U,n=e.parent;if(!gs&&n!==null&&e.v!==pe&&n.f&24576)return ge(),St(e),e.v;Cs(n);try{return mn(e),tl(e)}finally{Cs(t)}}function gn(e){var t=e;if(Cc(t)){var n=tr?.records,r=n?.get(t),i=r===void 0?null:xc(t);if(r!==void 0&&vc(r.deps,r.dv,i)){if(Sc(i))return;n.delete(t),cl(t,r)}else hn(t)}}function _n(e){return e}function vn(e){if(e.effects!==null)for(let t of e.effects)(t.teardown||t.f&0x8000000)&&(t.teardown?.(),t.fn!==null&&(t.teardown=m),pl(t),To(t))}function yn(e){if(e.effects!==null)for(let t of e.effects)t.teardown&&t.fn!==null&&ml(t)}var bn=null,xn=null,N=null,Sn=null,Cn=null;function wn(e){Cn=e}function Tn(e){var t=Cn={reverted_values:new Map(Cn?.reverted_values),derived_cache:null,parent:Cn};for(let[n,r]of e??[])t.reverted_values.set(n,r);return t}function En(e){for(var t=Cn;t!==null;t=t.parent)t.reverted_values.delete(e),t.derived_cache?.clear()}var P=null,er=null,tr=null,nr=null,rr=!1,ir=null,ar=null,or=0,sr=null,cr=0,lr=1,ur=null,dr=0,fr=[],pr=[];function mr(e){for(let t=pr.length-1;t>=0;t--)e.wv>=pr[t]&&fr[t].push(e)}var hr=class e{id=lr++;started=!1;linked=!0;prev=null;next=null;async_deriveds=null;current=new Map;previous=new Map;records=null;folded=[];#e=null;#t=null;#n=null;#r=[];#i=null;#a=null;#o=[];#s=null;#c=null;is_fork=!1;merged=null;merge_requests=null;constructor(){xn===null?bn=xn=this:(xn.next=this,this.prev=xn),xn=this}#l(){return!1}#u(e){if(this.#s?.has(e))return!0;if(this.#c?.has(e))return!1;if(e.f&268435456)return!0;for(var t=this.folded.length-1;t>=0;t--){var n=this.folded[t];if(n.#s?.has(e))return!0;if(n.#c?.has(e))return!1}return!1}is_skipped(e){for(var t=e;t!==null;t=t.parent)if(this.#u(t))return!0;return!1}is_blocked_by(e,t=null){return!1}is_boundary_ready(e){return!0}skip_effect(e){(this.#s??=new Set).add(e),this.#c?.delete(e)}unskip_effect(e){(this.#s?.delete(e)||!this.#c?.has(e)&&e.f&268435456)&&this.revalidate_branch(e),(this.#c??=new Set).add(e)}get has_skipped_branches(){return this.#s!==null&&this.#s.size>0}unskip_new_effect(e){(this.#c??=new Set).add(e)}revalidate_branch(e){for(var t=e.first;t!==null;t=t.next){var n=t.f;!(n&24576)&&!this.#u(t)&&(!(n&131168)&&t.fn!==null&&this.schedule(t,b),this.revalidate_branch(t))}}#d(e){var t=[];for(let i of this.#o)if(!(i.f&24576||!(i.f&6144))){for(var n=i,r=!1;n.parent!==null;)if((n=n.parent).f&96){if(n.wv===e){r=!0;break}n.wv=e}r||t.push(n)}return this.#o=[],t}#f(){for(var e=this;e!==null;)e=e.#p()}#p(){if(N=Sn=this,this.#n!==null&&this.#r.length>0){for(let e of this.#r){var t=this.#n.get(e)??0;t<=1?this.#n.delete(e):this.#n.set(e,t-1)}this.#r.length=0}if(Cn?.derived_cache?.clear(),this.started=!0,ur=this.id,this.#a!==null){for(let[e,t]of this.#a)this.#x(e,t);this.#a.clear()}this.activate();var n=ir=[],r=[],i=ar=[];for(dr+1;this.#o.length>0;){or++>1e3&&(this.#C(),vr());var a=++dr,o=this.#d(a);fr.push(o),pr.push(a);try{for(let e=0;e<o.length;e++){var s=o[e];s.f&16384||this.#m(s,n,r,a)}}catch(e){let t=this.#l();if(t)this.#y(r),this.#y(n),this.#y(this.#o),this.#y(i);else{for(let e of this.#o)xt(e,0);for(let e of i)xt(e,0)}this.#o=[];for(let e of o)ii(e,0);throw t||this.discard(),e}finally{fr.pop(),pr.pop()}if(this.#o.length>0){for(let e of r)this.#o.push(e);for(let e of n)this.#o.push(e);r.length=0,n.length=0}}if(N=null,i.length>0){var c=e.ensure();for(let e of i)e.f&6144&&c.schedule(e,b)}if(ar=ir=null,this.merge_requests!==null&&this.merge_requests.size>0){let e=Array.from(this.merge_requests,dn).filter(e=>e!==this&&e.linked&&!e.is_fork).sort((e,t)=>e.id-t.id);if(this.merge_requests.clear(),e.length>0){this.#y(r),this.#y(n);for(var l=this,u=e.length;u--;){var d=e[u];d!==l&&(d.#_(l),l=d)}return l}}let f=this.#h();if(f)return this.#y(r),this.#y(n),f.#_(this),f;this.#S(!0),this.#b(this.#e);var p=yr,m=br;try{yr=!0,wr(n,wr(r))}finally{yr=p,br=m}this.#i?.resolve();var h=N;if(this.#n?.size||this.#o.length!==0&&h===null||this.#C(),h!==null&&Cn!==null)for(let[e,t]of Cn.reverted_values)h.previous.get(e)?.wv!==t.wv&&Cn.reverted_values.delete(e);return h}#m(e,t,n,r){e.wv=r-1;for(var i=e.first;i!==null;){var a=i.f,o=!!(a&96);if(!(o&&i.wv<r||a&139264||this.#u(i))&&i.fn!==null){o?a&64&&(i.wv=r-1):a&4?t.push(i):a&1048576?n.push(i):Cc(i)&&ml(i);var s=i.first;if(s!==null){i=s;continue}}for(;i!==null;){var c=i.next;if(c!==null){i=c;break}i=i.parent}}}#h(){for(var e=this.prev;e!==null;e=e.prev)if(!e.is_fork&&this.#g(e))return e;return null}#g(e){for(let t of this.current.keys())if(e.current.has(t))return!0;return!1}#_(e){if(e.merge_requests!==null){for(let t of e.merge_requests)(this.merge_requests??=new Set).add(t);e.merge_requests.clear()}for(let[t,n]of e.current){if(!this.previous.has(t)){let n=e.previous.get(t);n&&this.previous.set(t,n)}this.current.set(t,n)}for(let[t,n]of e.records??[])t.f&16||(this.records?.get(t),(this.records??=new Map).set(t,n),e.records?.delete(t));if(e.#r.length>0){for(let t of e.#r)this.#r.push(t);e.#r.length=0}if(e.#a!==null){for(let[t,n]of e.#a)this.#v(t,n);e.#a.clear()}let t=()=>e.discard();this.oncommit(t),this.ondiscard(t),e.merged=this,e.#C()}#v(e,t){(t===2048||this.#a?.get(e)!==2048)&&(this.#a??=new Map).set(e,t)}#y(e){for(var t=0;t<e.length;t+=1){var n=e[t],r=n.f&(y|b);r!==0&&(this.#v(n,n.dv===null?b:r),xt(n,0))}}capture(e,t,n,r=!1,i=null){var a=this.previous.get(e),o=Tr(this,e);a===void 0&&((a=o?.previous.get(e))!==void 0||e.v===pe&&e.f&4194306||(a={v:e.v,wv:e.wv,e:(e.f&ie)!==0,assigned:(e.f&E)!==0}),a!==void 0&&this.previous.set(e,a)),gs?En(e):a!==void 0&&(Cn?.reverted_values.set(e,a),Cn?.derived_cache?.clear());var s={v:t,wv:n?e.wv:gc(),e:r,assigned:!!(e.f&2),async:(e.f&re)!==0};this.current.set(e,s),yr&&(br??=new Set).add(e),P?.set(e,s),n&&mc(),er?.delete(e),!this.is_fork&&o!==null&&o.previous.set(e,s),!this.is_fork&&!n&&o===null&&Er(e,s),n||(sr=null,cr=0,this.mark(e,y,i),sr=null)}deactivate(){N=Sn=tr=null}flush(){var e=Tn(this.previous);try{this.#f()}finally{or=0,ar=ir=nr=null,Cn=e.parent,this.deactivate()}}discard(){this.#b(this.#t),this.#C(),this.#i?.resolve()}commit_writes(){}increment(e){}decrement(e){}oncommit(e){(this.#e??=new Map).set(e,Sr?.size?Sr:null)}ondiscard(e){(this.#t??=new Map).set(e,Sr?.size?Sr:null)}#b(e){e!==null&&e.size!==0&&(xl(()=>{for(let[n,r]of e)if(r===null)n(this);else{var t=Tn();for(let[e,n]of r)t.reverted_values.has(e)&&t.reverted_values.set(e,n);try{n(this)}finally{Cn=t.parent}}}),e.clear())}settled(){return(this.#i??=g()).promise}static ensure(){if(N===null){let t=N=new e;Sn===null&&!rr&&vt(()=>{t.started||t.flush()})}return N}activate(){N=this,tr=this,ur!==this.id&&(ur=null)}with_view(e){return tr===this?e():ri(()=>(this.activate(),e()))}get_record(e){return this.records?.get(e)}mark(e,t,n=null){var r=e.reactions;if(r!==null){var i=cn(),a=r.length;if((cr+=a)>1e5&&sr===null&&(sr=new Set),sr!==null){if(sr.has(e))return;sr.add(e)}for(var o=0;o<a;o++){var s=r[o],c=s.f;if(i||s!==U){var l=(c&y)===0;if(_o&&c&131072){if(!this.is_fork){l&&xt(s,t);var u=s;ei.size===0&&vt(ti),ei.set(u,this)}}else if(c&2){l&&xt(s,t);var d=s;er?.delete(d),this.mark(d,b,n)}else if(l){var f=s;c&16&&xr!==null&&(xt(f,t),xr.add(f)),n===null?this.schedule(f,t):(xt(f,t),n.push(f))}}}}}schedule(e,t){nr=e,Sn===this||!this.started&&!this.is_fork&&e===H||!this.started&&!this.is_fork&&this.prev===null&&this.next===null&&tr===null?this.#x(e,t):(e.f&2097152||(t=b),this.#v(e,t))}#x(e,t){e.f&2048||xt(e,t),this.#o.push(e)}#S(e=!1){var t=this.records;if(t!==null){this.records=null;for(let[n,r]of t)n.f&16386||(e&&cl(n,r),ul(n))}}#C(){if(this.linked){var e=this.prev,t=this.next;e===null?bn=t:e.next=t,t===null?xn=e:t.prev=e,this.linked=!1,this.#S()}}};function gr(e){return _r(e)}function _r(e){var t=rr,n=tr===N?null:tr;rr=!0;try{var r;for(e&&(_r(),r=e());;){if(yt(),N===null)return r;N.flush()}}finally{rr=t,tr=n}}function vr(){try{lt()}catch(e){so(e,nr)}}var yr=!1,br=null,xr=null,Sr=null;function Cr(e){if((e.f&32772)!=4)return!1;for(var t=e.b;t!==null;t=t.parent)if(t.is_pending)return t.defer_effect(e),!0;return!1}function wr(e,t=null){var n=e.length;if(n===0)return t;for(var r=0;r<n;){var i=e[r++];if(!(i.f&24576)&&!N?.is_skipped(i)&&!Cr(i)&&Cc(i)){xr=new Set;var a=rc;if(ml(i),i.edges===null&&i.first===null&&i.nodes===null&&i.teardown===null&&i.ac===null&&rs(i),xr?.size>0){var o=Cn;t!==null&&Tn(t);var s=Sr;Sr=new Map(t);try{for(let e of xr){if(e.f&24576||N?.is_skipped(e))continue;let t=[e],n=e.parent;for(;n!==null;)xr.has(n)&&(xr.delete(n),t.push(n)),n=n.parent;for(let e=t.length-1;e>=0;e--){let n=t[e];n.f&24576||N?.is_skipped(n)||ml(n)}}}finally{Sr=s,xr?.clear(),Cn=o}}if(rc!==a&&N!==null&&br!==null)for(let e of br){var c=N.current.get(e);c!==void 0&&c.wv>a&&(t??=new Map).set(e,c)}}br?.clear()}return xr=null,t}function Tr(e,t){for(var n=e.next;n!==null&&(n.is_fork||!n.current.has(t));)n=n.next;return n}function Er(e,t){mc(),e.v=t.v,e.wv=t.wv,e.f=t.e?e.f|ie:e.f&~ie,e.f&2&&(e.f|=E,St(e))}var ei=new Map;function ti(){gr(()=>{let e=ei;ei=new Map;for(let[t,n]of e){let e=ni.get(t);t.f&16384||!(t.f&10240)&&(t.f&4096||xt(t,b),Cc(t)===!1)||di(e)}})}var ni=new WeakMap;function ri(e){var t=tr;tr=null;try{return e()}finally{tr=t}}function ii(e,t){if(!(t!==0&&e.f&32&&e.wv<t)){xt(e,0);for(var n=e.first;n!==null;)ii(n,t),n=n.next}}function ai(e,t){return{f:0,v:e,reactions:null,equals:tt,rv:0,wv:0}}function F(e,t){let n=ai(e,t);return Ts(n),n}function oi(e,t=!1,n=!0){let r=ai(e);return t||(r.equals=rt),r}function si(e){if(H!==null){var t=H.f;(t&131072||!xs&&t&4194322)&&cn()&&(ws===null||!ws.has(e))&&mt()}}function I(e,t,n=!1){return si(e),ci(e,t,n)}function ci(e,t,n=!1){return ui(e,n?hi(t):t,ar)}function li(e,t){return si(e),ui(e,t,ar)}function ui(e,t,n=null){var r=e.equals(t)&&!(e.f&8388608),i=P?.get(e);if(!r||i!==void 0&&(i.e||!e.equals.call(i,t))){var a=hr.ensure();(e.f&67110914)==2050&&hn(e),a.capture(e,t,r,!1,n),cn()&&U!==null&&!(U.f&6240)&&nc(e)}else gs&&En(e);return t}function di(e){li(e,e.v+1)}function fi(e){ci(e,e.v+1)}function pi(e){return(P?.get(e)??e).v}function mi(e){return((gs&&e.wv<=_s?Cn?.reverted_values.get(e):void 0)??P?.get(e)??e).v}function hi(e){if(typeof e!=`object`||!e||D in e||ae in e)return e;let t=d(e);if(t!==l&&t!==u)return e;var r=new Map,i=n(e),a=F(0),o=null,c=lc,f=e=>{if(lc===c)return e();var t=H,n=lc;Ss(null),uc(c);var r=e();return Ss(t),uc(n),r},p=e;i&&r.set(`length`,F(e.length,o));var m=(e,t)=>f(()=>{var e=t?.writable?t.value:pe,n=F(e,o);try{n.v=hi(e)}catch{}return n});return new Proxy(p,{defineProperty(e,t,n){`value`in n&&n.configurable!==!1&&n.enumerable!==!1&&n.writable!==!1||ft(),si(a);var i=r.get(t);return i===void 0?f(()=>{var e=F(n.value,o);return r.set(t,e),e}):ci(i,n.value,!0),!0},deleteProperty(e,t){si(a);var n=r.get(t);return n===void 0&&t in e&&(n=m(t,s(e,t)),r.set(t,n)),n!==void 0&&(ci(n,pe),fi(a)),!0},get(t,n,i){if(n===D)return e;var a=r.get(n),c=n in t;if(a===void 0&&(!c||s(t,n)?.writable)&&(a=f(()=>F(hi(c?t[n]:pe),o)),r.set(n,a)),a!==void 0){var l=W(a);return l===pe?void 0:l}return Reflect.get(t,n,i)},getOwnPropertyDescriptor(e,t){this.has?.(e,t);var n=Reflect.getOwnPropertyDescriptor(e,t),i=r.get(t);if(i!==void 0){var a=W(i);if(a===pe)return;if(n&&`value`in n)n.value=a;else return{enumerable:!0,configurable:!0,value:a,writable:!0}}return n},has(e,t){if(t===D)return!0;var n=r.get(t),i=n===void 0&&Reflect.has(e,t);return n!==void 0||(U!==null||H!==null)&&(!i||s(e,t)?.writable)?(n===void 0&&(n=f(()=>F(i?hi(e[t]):pe,o)),r.set(t,n)),W(n)!==pe):i},set(e,t,n,o){si(a);var c=r.get(t),l=t in e;if(i&&t===`length`)for(var u=n;u<pi(c);u+=1){var d=r.get(u+``);d===void 0&&u in e&&(d=m(u+``,s(e,u)),r.set(u+``,d)),d!==void 0&&ci(d,pe)}var p=s(e,t);if(c===void 0)(!l||p?.writable)&&(c=m(t,p),ci(c,hi(n)),r.set(t,c));else{l=pi(c)!==pe;var h=f(()=>hi(n));ci(c,h)}if(p?.set&&p.set.call(o,n),!l){if(i&&typeof t==`string`){var g=r.get(`length`),_=Number(t);Number.isInteger(_)&&_>=pi(g)&&ci(g,_+1)}fi(a)}return!0},ownKeys(e){W(a);var t=Reflect.ownKeys(e).filter(e=>{var t=r.get(e);return t===void 0||mi(t)!==pe});for(var[n,i]of r)mi(i)!==pe&&!(n in e)&&t.push(n);return t},setPrototypeOf(){pt()}})}function gi(e){try{if(typeof e==`object`&&e&&D in e)return e[D]}catch{}return e}function _i(e,t){return Object.is(gi(e),gi(t))}var vi,yi=ut,bi=ut;function xi(e){return document.createTextNode(e)}function Si(){return document.createTextNode(``)}function Ci(){return document.createTextNode(``)}function wi(e){return yi.call(e)}function Ti(e){return bi.call(e)}function L(e,t){if(!k)return wi(e);var n=wi(A);if(n===null)n=da(A,Si());else if(t&&sa(n)!==3){var r=Si();return fa(n,r),Ce(r),r}return t&&aa(n),Ce(n),n}function R(e,t=!1){if(!k){var n=wi(e);return oa(n)&&_a(n)===``?Ti(n):n}if(t){if(sa(A)!==3){var r=Si();return A&&fa(A,r),Ce(r),r}aa(A)}return A}function z(e,t=!1){if(!k)return wi(e);var n=L(e,t);return j(e),n}function B(e,t=1,n=!1){let r=k?A:e;for(var i;t--;)i=r,r=Ti(r);if(!k)return r;if(n){if(sa(r)!==3){var a=Si();return r===null?i&&pa(i,a):fa(r,a),Ce(a),a}aa(r)}return Ce(r),r}function Ei(e){e.textContent=``}function ea(){return Sr!==null&&(U.f&C)!==0}function ta(e,t,n){return t==null||t===`http://www.w3.org/1999/xhtml`?n?document.createElement(e,{is:n}):document.createElement(e):n?document.createElementNS(t,e,{is:n}):document.createElementNS(t,e)}function na(){return document.createDocumentFragment()}function ra(e=``){return document.createComment(e)}function ia(e,t,n=``){if(t.startsWith(`xlink:`))e.setAttributeNS(`http://www.w3.org/1999/xlink`,t,n);else return e.setAttribute(t,n)}function aa(e){if(e.nodeValue.length<65536)return;let t=e.nextSibling;for(;t!==null&&sa(t)===3;)t.remove(),e.nodeValue+=t.nodeValue,t=e.nextSibling}function oa(e){return e instanceof Comment}function sa(e){if(e!=null)return e.nodeType}function ca(e){return e.nodeName}function la(e){return e.lastChild}function ua(e){return e.parentNode}function da(e,t){return e.appendChild(t)}function fa(e,t){e.before(t)}function pa(e,t){e.after(t)}function ma(e){e.remove()}function ha(e,t){return e.removeChild(t)}function ga(e,t){e.nodeValue=t}function _a(e){return e.nodeValue}function va(e,t){e.value=t??``}function ya(e,t){e.checked=t}function ba(e,t){let n=e.value;e.defaultValue=t,e.value=n}function xa(e,t){let n=e.checked;e.defaultChecked=t,e.checked=n}function Sa(e,t){return e.getAttribute(t)}function Ca(e,t){e.removeAttribute(t)}function wa(e,t){return e.hasAttribute(t)}function Ta(e,t){e.innerHTML=t}function Ea(e,t){return document.importNode(e,t)}function eo(e,t,n,r){e.addEventListener(t,n,r)}function to(e,t,n,r){e.removeEventListener(t,n,r)}function no(e,t,n,r){e.style.setProperty(t,n,r)}function ro(e,t){e.style.removeProperty(t)}function io(e,t){e.style.cssText=t}function ao(e,t,n){e.classList.toggle(t,n)}function oo(e){var t=U;if(t===null)return e;if(!(t.f&32768)&&!(t.f&4))throw e;so(e,t)}function so(e,t){if(e===fe)throw e;if(!(t!==null&&t.f&16384)){for(;t!==null;){if(t.f&128&&!(t.f&33570816)){if(!(t.f&32768))throw e;try{t.b.error(e);return}catch(t){e=t}}t=t.parent}throw e}}function co(e){U===null&&(H===null&&ct({rune:e}),st()),gs&&ot({rune:e})}function lo(e,t){var n=t.last;n===null?t.last=t.first=e:(n.next=e,e.prev=n,t.last=e)}function uo(e,t){var n=U;n!==null&&n.f&8192&&(e|=x);var r={ctx:Tt,deps:null,dv:null,edges:null,nodes:null,f:e|y|512,first:null,fn:t,last:null,next:null,parent:n,b:n&&n.b,prev:null,teardown:null,wv:0,ac:null,r:ln},i=r;if(e&4)ir===null?hr.ensure().schedule(r,y):ir.push(r);else if(t!==null){try{ml(r)}catch(e){throw ts(r),e}i.edges===null&&i.teardown===null&&i.nodes===null&&i.first===i.last&&!(i.f&524288)&&(i=i.first,e&16&&e&65536&&i!==null&&(i.f|=T))}if(i!==null&&(i.parent=n,n!==null&&lo(i,n),H!==null&&H.f&2&&!(e&64))){var a=H;(a.effects??=[]).push(i)}return r}function fo(){return H!==null&&!xs}function po(e){let t=uo(0,null);return xt(t,0),t.teardown=e,t}function mo(e){co(`$effect`);var t=U.f;if(!H&&t&32&&Tt!==null&&!Tt.i){var n=Tt;(n.e??=[]).push(e)}else return ho(e)}function ho(e){return uo(4,e)}function go(e){return co(`$effect.pre`),uo(0,e)}var _o=!1;function vo(e){hr.ensure();let t=uo(64|ee,e);return(e={})=>new Promise(n=>{e.outro?is(t,()=>{ts(t),n(void 0)}):(ts(t),n(void 0))})}function yo(e){return uo(4,e)}function bo(e,t=0){return uo(t,e)}function V(e,t=[],n=[],r=[]){un(r,t,n,t=>{uo(0,()=>{e(...t.map(W))})})}function xo(e,t=0){return uo(16|t,e)}function So(e,t=0){return uo(v|t,e)}function Co(e){return uo(32|ee,e)}function wo(e){var t=e.teardown;if(t!==null){e.teardown=null;let n=gs,r=_s,i=Cn,a=H;vs(!0),Ss(null);try{t.call(null)}catch(t){so(t,e.parent)}finally{vs(n,r),wn(i),Ss(a)}}}function To(e,t=!1,n=null){var r=n===null?e.first:n.next;for(n===null&&(e.first=e.last=null);r!==null;){var i=r.next;r.f&64?(n!==null&&rs(r),es(r)):ts(r,t),r=i}}function Eo(e){for(var t=e.first;t!==null;){var n=t.next;t.f&64?(rs(t),es(t)):t.f&32||ts(t),t=n}}function es(e){e.parent=e.prev=e.next=null,mr(e)}function ts(e,t=!0){var n=!1;try{t&&e.nodes!==null&&e.nodes.end!==null&&(ns(e.nodes.start,e.nodes.end),n=!0),e.f|=w,To(e,t&&!n),pl(e);var r=e.nodes&&e.nodes.t;if(r!==null)for(let e of r)e.stop();wo(e)}finally{}e.f^=w,e.f|=S;var i=e.parent;i!==null&&i.first!==null&&rs(e),e.next=e.prev=e.teardown=e.ctx=e.deps=e.dv=e.edges=e.fn=e.nodes=e.ac=e.b=e.r=null}function ns(e,t){for(;e!==null;){var n=e===t?null:Ti(e);ma(e),e=n}}function rs(e){var t=e.parent,n=e.prev,r=e.next;n!==null&&(n.next=r),r!==null&&(r.prev=n),t!==null&&(t.first===e&&(t.first=r),t.last===e&&(t.last=n))}function is(e,t,n=!0){var r=[];e.f|=256,as(e,r,!0);var i=()=>{n&&ts(e),t&&t()},a=r.length;if(a>0){var o=Cn,s=()=>{if(!--a){var e=Cn;try{o&&(o.derived_cache?.clear(),wn(o)),i()}finally{o&&wn(e)}}};for(var c of r)c.out(s)}else i()}function as(e,t,n){if(!(e.f&8192)){e.f^=x;var r=e.nodes&&e.nodes.t;if(r!==null)for(let e of r)(e.is_global||n)&&t.push(e);for(var i=e.first;i!==null;){var a=i.next;if(!(i.f&268435520)){var o=!!(i.f&65536)||!!(i.f&32)&&!!(e.f&16);as(i,t,o?n:!1)}i=a}}}function os(e){if(e.f&8448){var t=(e.f&te)===0;t&&(e.f&=-257),ss(e,!0,t)}}function ss(e,t,n){e.f&=~x,e.f&6144&&hr.ensure().schedule(e,b);for(var r=e.first;r!==null;){var i=r.next,a=!!(r.f&65536)||!!(r.f&32);r.f&268435776||ss(r,a?t:!1,n),r=i}var o=e.nodes&&e.nodes.t;if(n&&o!==null)for(let e of o)(e.is_global||t)&&e.in()}function cs(e,t){if(e.nodes)try{for(var n=e.nodes.start,r=e.nodes.end;n!==null;){var i=n===r?null:Ti(n);da(t,n),n=i}}finally{}}var ls=null;function us(e,t){if(t){let t=document.body;e.autofocus=!0,vt(()=>{document.activeElement===t&&e.focus()})}}function ds(e){k&&wi(e)!==null&&Ei(e)}var fs=!1;function ps(){fs||(fs=!0,eo(document,`reset`,e=>{if(!(e.target instanceof HTMLFormElement))return;let t=e.target;Promise.resolve().then(function n(){if(e.eventPhase!==Event.NONE)setTimeout(n);else if(!e.defaultPrevented)for(let e of t.elements)e[de]?.()})},{capture:!0}))}function ms(e){var t=H,n=U;Ss(null),Cs(null);try{return e()}finally{Ss(t),Cs(n)}}function hs(e,t){return typeof t==`object`&&t?e.some(e=>e===t||gi(e)===t):e.includes(t)}var gs=!1,_s=0;function vs(e,t=rc){gs=e,_s=t}var ys={v:void 0,wv:0,e:!1,assigned:!1},H=null,bs=null,xs=!1;function Ss(e){H=e}var U=null;function Cs(e){U=e}var ws=null;function Ts(e){H!==null&&(H.f&2097152||H.f&2)&&(ws??=new Set).add(e)}var Es=null,ec=null,tc=null;function nc(e){bs!==null&&(tc??=[]).push(e)}var rc=1,ic=[],ac=1,oc=1;function sc(){return oc-ac-(Es===null?0:Es.length)}var cc=0,lc=0;function uc(e){lc=e}var dc=0,fc=null,pc=0;function mc(){(dc!==0||P!==null)&&(fc?.clear(),pc++)}function hc(){dc=0,fc=null}function gc(e=!1){return e||mc(),++rc}function _c(e){return P===null?(gn(e),e.wv):e.f&2?_n(e).wv:(P.get(e)??e).wv}function vc(e,t,n=null){if(e!==null){dc!==0&&P!==null&&(dc+=t.length)>1e5&&(fc??=new Map);for(var r=0;r<t.length;r++){var i=_c(e[r]);if(Sc(n))return!0;if(i!==t[r])return!1}}return!0}function yc(e,t,n=null,r=null){if(e!==null)for(var i=0;i<e.length;i++){if(Sc(n))return!1;var a=e[i];if(a.f&2){var o=a;if(P===null?gn(a):o=_n(a),Sc(n))return!1;if(o.wv>t){if(o===a?a.f&67108864:!(`dv`in o))return!0;if(r===null)r=new Set;else if(r.has(o))continue;if(yc(o.deps,t,n,r))return!0;r.add(o)}}else if(_c(a)>t)return!0}return!1}function bc(e){return!!(e.f&4194320)&&tr?.get_record(e)||e}function xc(e){var t=e.f&2?e.parent:e;return Sc(t)?null:t}function Sc(e){return e!==null&&!!(e.f&16384)}function Cc(e){var t=e.f;if(!(t&6144))return!1;if((t&67110912)==2048)return!0;var n=xc(e);if(t&67108864){if(yc(e.deps,e.wv,n))return!0}else{var r=bc(e),i=r.deps,a=r.dv;if(a===null)return!0;if(P===null){var o=dc!==0,s=pc;if(o&&(dc+=a.length)>1e5&&(fc??=new Map,!(t&512)&&fc.get(e)===null))return!1;if(!vc(i,a,n))return!0;o&&(t&514)==2&&s===pc&&!Sc(n)&&fc?.set(e,null)}else if(!vc(i,a,n))return!0}return Sc(n)||t&512&&xt(e,0),!1}function wc(e,t,n){var r=e.reactions;if(r!==null&&!(ws!==null&&ws.has(e)))for(var i=n===void 0?y:b,a=0;a<r.length;a++){var o=r[a];if(o.f&2){var s=o;if((n??=new Set).has(s))continue;n.add(s),wc(s,t,n)}else t===o&&hr.ensure().schedule(t,i)}}var Tc=null;function Ec(e,t){return e!==null&&!e.is_fork&&!t.is_fork&&t.id<e.id&&(P===null||t.previous.size===0||e.folded.includes(t))}function el(e){return!(e&4194304)&&(e&32784)!=32784?!1:tr!==null&&tr===N}function tl(e){var t=Es,n=ac,r=ec,i=tc,a=H,o=bs,s=ws,c=Tt,l=xs,u=lc,d=e.f,f=e.deps;ac=oc,tc=ec=Es=null,H=d&96?null:e,ws=null,bs=e,Et(e.ctx),xs=!1,lc=++cc;var p=Tc;Tc=null;try{e.f|=ne;var m=(0,e.fn)();if(e.f|=C,rl(e,d,m,!1),tc!==null&&cn()&&!xs&&oc>ac&&!(e.f&6146))for(var h=0;h<tc.length;h++)wc(tc[h],e);return tc!==null&&a!==null&&a===o&&a!==e&&(i===null?i=tc:i.push(...tc)),m}catch(t){var g=t;try{g=oo(t)}finally{rl(e,d,g,g===t)}return g}finally{Tc?.signal,Es!==null&&nl(Es,Es.length),f!==null&&nl(f,sc()),e.f^=ne,oc=ac,ac=n,Es=t,ec=r,tc=i,H=a,bs=o,ws=s,Et(c),xs=l,lc=u,Tc=p}}function nl(e,t){if(ac===1)for(let n=0;n<t;n++)e[n].rv=0;else for(let n=t-1;n>=0;n--)e[n].rv=ic.pop()}function rl(e,t,n,r){var i=e.deps,a=oc-ac,o=e.dv;if(!(e.f&16384)){if(t&2&&gs)vl(i,a,t,n,r);else if(t&2&&P===null&&bn!==null&&bn.next!==null&&ol(e,t),Es===null&&P===null&&o!==null&&a===i?.length&&e.edges===i&&!(t&4194320)){for(var s=0;s<a;s++)o[s]=i[s].wv;o.length!==a&&(o.length=a),t&2&&il(e,n,r)}else al(e,t,a,n,r)}}function il(e,t,n){var r=e.f&~E;(n||r&8388608||!e.equals(t))&&(e.v=t,e.wv=gc(!0),r=n?r|ie:r&~ie),e.f=r,St(e)}function al(e,t,n,r,a){var o=el(t),s=e.deps,c=s,l=sc();(Es!==null||l!==s?.length)&&(c=l===0?Es:s.slice(0,l).concat(Es??[]));var u=(!o&&P===null?e.dv:ec)??[];if(P===null)for(var d=0;d<n;d++)u[d]=c[d].wv;else for(d=0;d<n;d++){var f=c[d];f.f&2?u[d]??=-1:u[d]=(P.get(f)??f).wv}if(P!==null&&t&2){var p=e,m=P.get(p);for(o=m!==void 0&&m.wv!==p.wv,d=0;!o&&d<n;d++)f=c[d],o=u[d]!==f.wv||!!(f.f&6144);o||ol(p,t)}u.length!==n&&(u.length=n);var h=o||ll(e),g=fo()&&!!(e.f&512),_=e.edges;if(o&&_!==null){if(Es!==null){e.edges=_=_.slice();for(f of Es)i.call(_,f)||(_.push(f),g&&(f.reactions??=[]).push(e))}}else if(!h&&_===s){if(_!==null)for(d=l;d<_.length;d++)fl(e,_[d]);if(g&&Es!==null)for(f of Es)(f.reactions??=[]).push(e);e.edges=c}else{var v=new Set(c);if(h)for(var y=bn;y!==null;y=y.next)for(f of y.records?.get(e)?.deps??[])v.add(f);var b=h?Array.from(v):c;for(f of _??[])v.delete(f)||fl(e,f);if(g)for(f of v)(f.reactions??=[]).push(e);e.edges=b}if(o){var x=tr;(x.records??=new Map).set(e,t&2?{deps:c,dv:u,v:r,e:a,wv:sl(e,x,r,a),ac:Tc}:{deps:c,dv:u,ac:Tc})}else e.deps=c,e.dv=u,t&2&&(il(e,r,a),tr?.records?.delete(e))}function ol(e,t){var n=e.dv;if(!(n===null||n.length===0||t&67108864)){for(var r,i=null,a=i!==null&&N!==null&&N.is_fork&&!i.signal.aborted,o=bn;o!==null;o=o.next)o!==tr&&!o.records?.has(e)&&(i===null||a||Ec(N,o))&&(r??={deps:e.deps,dv:n.slice(),v:e.v,wv:e.wv,e:(t&ie)!==0},(o.records??=new Map).set(e,r));a&&r!==void 0&&(r.ac=i,e.ac=null)}}function sl(e,t,n,r){return e.wv}function cl(e,t){if(e.deps=t.deps,e.dv=e.f&2?t.dv.slice():t.dv,e.f&2){var n=e;n.v=t.v,n.wv=t.wv,n.f=(t.e?n.f|ie:n.f&~ie)&~E,St(n)}e.ac=t.ac??null,t.ac=null}function ll(e){for(var t=bn;t!==null;t=t.next)if(t.records?.has(e))return!0;return!1}function ul(e){var t=e.edges,n=e.deps;if(!(t===n||ll(e))){for(var r of t)n!==null&&i.call(n,r)||fl(e,r);e.edges=n}}function dl(e,t){var n=e.reactions??=[];i.call(n,t)||n.push(t)}function fl(e,t){let n=t.reactions;if(n!==null){var a=r.call(n,e);if(a!==-1){var o=n.length-1;o===0?n=t.reactions=null:(n[a]=n[o],n.pop())}}if(n===null&&t.f&2&&(Es===null||!i.call(Es,t))){var s=t;s.f&512&&(s.f^=512,er?.delete(s)),s.v!==pe&&St(s),vn(s),pl(s)}}function pl(e){var t=e.edges;if(t!==null)for(var n=0;n<t.length;n++)fl(e,t[n])}function ml(e){var t=e.f;if(!(t&16384)){xt(e,0);var n=U;U=e;try{if(t&16777232?Eo(e):To(e),wo(e),e.f&16384)return;var r=tl(e);e.teardown=typeof r==`function`?r:null,t&96||(e.wv=rc)}finally{U=n}}}async function hl(){await Promise.resolve(),gr()}function W(e){var t=e.f,n=!!(t&2),r=!1;ls?.add(e);var a=null,o=!1;if(H!==null&&!xs&&!(U!==null&&U.f&16384)&&(ws===null||!ws.has(e))){r=n&&!(e.f&512)&&!!(H.f&512);var s=H.deps;if(H.f&2097152)e.rv<ac&&(ac!==1&&ic.push(e.rv),e.rv=oc++,Es===null?(s===null||s[e.rv-ac]!==e)&&(Es=[e]):Es.push(e)),o=!0;else{a=H;var c=H.edges;c!==null&&i.call(c,e)||(H.edges=c===null?[e]:[...c,e]),dl(e,H)}}if(gs){var l=yl(e);if(l!==void 0){if(l.e)throw l.v;return l.v}}var u;if(n){var d=e,f=!(t&32768)&&d.edges===null;if(r&&(d.f|=512),!(t&512)&&!f){var p=dc===0;p&&(dc=1);try{P===null?gn(d):u=_n(d)}finally{p&&hc(),r&&(yn(d),_l(d))}}else P===null?gn(d):u=_n(d);if(u!==void 0&&o){var m=e.rv-ac,h=ec??=Array(m+1),g=h[m];g===void 0?h[m]=u.wv:g!==u.wv&&(h[m]=-1)}}else P!==null&&(u=P.get(e));if(a!==null&&gl(a,e,u===void 0?e.wv:u.wv),u!==void 0&&u!==e){if(u.e)throw u.v;return u.v}if(e.f&8388608)throw e.v;return e.v}function gl(e,t,n){var r=bc(e),a=r.deps;r.dv===null||a!==null&&i.call(a,t)||(r.deps=a===null?[t]:[...a,t],r.dv.push(n))}function _l(e){if(e.f|=512,e.edges!==null)for(let t of e.edges)dl(t,e),t.f&2&&!(t.f&512)&&(yn(t),_l(t))}function vl(e,t,n,r,i){for(var a=0,o=sc(),s=0;s<t;s++){var c=s<o?e[s]:Es[s-o];a=Math.max(a,bl(c))}ys={v:r,wv:a,e:i,assigned:(n&E)!==0}}function yl(e){var t=e.wv>_s?void 0:Cn?.reverted_values.get(e);if(!(e.f&2))return t;var n=e,r=(Cn??Tn()).derived_cache??=new Map,i=r.get(n);if(i!==void 0)return i;var a=t??P?.get(n),o=a===void 0?(n.f&E)!==0:a.assigned,s=a===void 0&&!o?n.dv:null,c=n.deps??[],l=o||s!==null,u=s?.length??c.length;a??={v:n.v,wv:n.wv,e:(n.f&ie)!==0,assigned:(n.f&E)!==0};for(var d=0;l&&d<u;d++){var f=bl(c[d]);l=s===null?f<=a.wv:f===s[d]}return l?i=a:(hn(n),i=ys,a.wv<i.wv&&!a.e&&!i.e&&n.equals.call(a,i.v)&&(i.wv=a.wv)),r.set(n,i),i}function bl(e){return(yl(e)??P?.get(e)??e).wv}function xl(e){var t=xs;try{return xs=!0,e()}finally{xs=t}}function Sl(){return Symbol(he)}function Cl(e){return e.endsWith(`capture`)&&e!==`gotpointercapture`&&e!==`lostpointercapture`}var wl=[`beforeinput`,`click`,`change`,`dblclick`,`contextmenu`,`focusin`,`focusout`,`input`,`keydown`,`keyup`,`mousedown`,`mousemove`,`mouseout`,`mouseover`,`mouseup`,`pointerdown`,`pointermove`,`pointerout`,`pointerover`,`pointerup`,`touchend`,`touchmove`,`touchstart`];function Tl(e){return wl.includes(e)}var El=`allowfullscreen.async.autofocus.autoplay.checked.controls.default.disabled.formnovalidate.indeterminate.inert.ismap.loop.multiple.muted.nomodule.novalidate.open.playsinline.readonly.required.reversed.seamless.selected.webkitdirectory.defer.disablepictureinpicture.disableremoteplayback`.split(`.`),eu={formnovalidate:`formNoValidate`,ismap:`isMap`,nomodule:`noModule`,playsinline:`playsInline`,readonly:`readOnly`,defaultvalue:`defaultValue`,defaultchecked:`defaultChecked`,srcobject:`srcObject`,novalidate:`noValidate`,allowfullscreen:`allowFullscreen`,disablepictureinpicture:`disablePictureInPicture`,disableremoteplayback:`disableRemotePlayback`};function tu(e){return e=e.toLowerCase(),eu[e]??e}[...El];var nu=[`touchstart`,`touchmove`];function ru(e){return nu.includes(e)}var iu=[`textarea`,`script`,`style`,`title`];function au(e){return iu.includes(e)}var ou=Symbol(`events`),su=Symbol(`propagation stopped at`),cu=new Set,lu=new Set;function uu(e,t,n,r={}){var i=ln!=null;function a(...e){if(i)return ms(()=>n?.apply(this,e));var a=e[0];if(r.capture||vu.call(t,a),r.capture||a[su]!==t)return ms(()=>n?.call(this,a))}return eo(t,e,a,r),a}function du(e,t,n,r={}){var i=uu(t,e,n,r);return()=>{to(e,t,i,r)}}function fu(e,t,n){(t[ou]??={})[e]=n}function pu(e){for(var t=0;t<e.length;t++)cu.add(e[t]);for(var n of lu)n(e)}var mu=new Map;function hu(e){var t=new Set,n=n=>{for(var r=0;r<n.length;r++){var i=n[r];if(!t.has(i)){t.add(i);var a=ru(i);for(let t of[e,document]){var o=mu.get(t);o===void 0&&(o=new Map,mu.set(t,o));var s=o.get(i);s===void 0?(t.addEventListener(i,vu,{passive:a}),o.set(i,1)):o.set(i,s+1)}}}};return n(a(cu)),lu.add(n),()=>{for(var r of t)for(let t of[e,document]){var i=mu.get(t),a=i.get(r);--a==0?(t.removeEventListener(r,vu),i.delete(r),i.size===0&&mu.delete(t)):i.set(r,a)}lu.delete(n)}}var gu=null,_u=!1;function vu(e){var t=this,n=e.cancelBubble;if(!(n&&e[su]===t)){n||delete e[su];var r=t.ownerDocument,i=e.type,a=e.composedPath?.()||[],s=a[0]||e.target;gu=e,_u||(_u=!0,setTimeout(()=>{_u=!1,gu=null}));var c=0,l=gu===e&&e[ou];if(l){var u=a.indexOf(l);if(u!==-1&&(t===document||t===window)){e[ou]=t;return}var d=a.indexOf(t);if(d===-1)return;u<=d&&(c=u)}if((s=a[c]||e.target)!==t){o(e,`currentTarget`,{configurable:!0,get(){return s||r}});var f=H,p=U;Ss(null),Cs(null);try{for(var m,h=[];s!==null&&s!==t;){try{var g=s[ou]?.[i];g==null||s.disabled&&e.target!==s||g.call(s,e)}catch(e){m?h.push(e):m=e}if(e.cancelBubble){n||(e[su]=t);break}c++,s=c<a.length?a[c]:null}if(m){for(let e of h)queueMicrotask(()=>{throw e});throw m}}finally{s=null,e[ou]=t,delete e.currentTarget,Ss(f),Cs(p)}}}}var yu=globalThis?.window?.trustedTypes&&globalThis.window.trustedTypes.createPolicy(`svelte-trusted-html`,{createHTML:e=>e});function bu(e){return yu?.createHTML(e)??e}function xu(e){var t=ta(`template`);return Ta(t,bu(e.replaceAll(`<!>`,`<!---->`))),t.content}function Su(e,t){var n=U;n.nodes===null&&(n.nodes={start:e,end:t,a:null,t:null})}function G(e,t){var n=!!(t&1),r,i=!e.startsWith(`<!>`);return()=>{if(k)return Su(A,null),A;r===void 0&&(r=xu(i?e:`<!>`+e),n||(r=wi(r)));var t=Ea(r,!0);return n?Su(wi(t),la(t)):Su(t,t),t}}function Cu(e=``){if(!k){var t=xi(e+``);return Su(t,t),t}var n=A;return sa(n)===3?aa(n):(fa(n,n=Si()),Ce(n)),Su(n,n),n}function K(){if(k)return Su(A,null),A;var e=na(),t=ra(``),n=Ci();return da(e,t),da(e,n),Su(t,n),e}function q(e,t){if(k){var n=U;n.f&32768&&n.nodes.end!==null||(n.nodes.end=A),we()}else e!==null&&fa(e,t)}function wu(){let e;if(k&&A&&sa(A)===8&&(e=_a(A))?.startsWith(`$`)){let t=e.substring(1);return we(),t}return(globalThis.__svelte??={}).uid??=1,`c${globalThis.__svelte.uid++}`}function Tu(e){let t=0,n=ai(0),r;return()=>{fo()&&(W(n),bo(()=>(t===0&&(r=xl(()=>e(()=>di(n)))),t+=1,()=>{vt(()=>{--t===0&&(r?.(),r=void 0,di(n))})})))}}var Eu=T|ee,ed=class{parent;is_pending=!1;transform_error;#e;#t=k?A:null;#n;#r;#i;#a=null;#o=null;#s=null;#c=null;local_pending_count=0;#l=[];effect_pending=null;effect_pending_subscriber=null;constructor(e,t,n,r){this.#e=e,this.#n=t,this.#r=e=>{var t=U;t.b=this,t.f|=128,n(e)},this.parent=U.b,this.transform_error=r??this.parent?.transform_error??(e=>e),this.#i=xo(()=>{if(k){let e=et(this.#t);if(we(),e.startsWith(`[?`)){let t=JSON.parse(e.slice(2));this.#d(t)}else this.#u()}else this.#m()},Eu),k&&(this.#e=A)}#u(){var e=k;try{this.#a=Co(()=>this.#r(this.#e))}catch(t){e&&be(!0),this.error(t)}}#d(e){let t=this.#n.failed,{reset:n,invoke_onerror:r}=this.#f(e);vt(r),t&&(this.#s=Co(()=>{t(this.#e,()=>e,()=>n)}))}#f(e){var t=!1,n=!1;let r=()=>{this.#p()||(t?ye():(t=!0,n&&ht(),this.#s!==null&&is(this.#s,()=>{this.#s=null}),this.#h(()=>{this.#m()})))};return{reset:r,invoke_onerror:()=>{if(!this.#p())try{n=!0,this.#n.onerror?.(e,r),n=!1}catch(e){so(e,this.#i&&this.#i.parent)}}}}#p(){return(this.#i.f&(S|w))!==0}#m(){try{this.local_pending_count=0,this.#a=Co(()=>{this.#r(this.#e)}),hr.ensure()}catch(e){this.error(e)}}defer_effect(e){this.#l.push(e)}#h(e){var t=U,n=H,r=Tt;Cs(this.#i),Ss(this.#i),Et(this.#i.ctx);try{return hr.ensure().with_view(e)}finally{Cs(t),Ss(n),Et(r)}}is_ready(e){return e.is_boundary_ready(this.#a)}reveal(){if(this.is_pending=!1,this.#o&&is(this.#o,()=>{this.#o=null}),this.#c)try{fa(this.#e,this.#c),this.#c=null}finally{}}queue_effects(e){for(let t of this.#l)xt(t,y),e.push(t);this.#l.length=0}update_effect_pending(e){}error(e){throw e}};function J(e,t){var n=t==null?``:typeof t==`object`?`${t}`:t;n!==(e[ue]??=_a(e))&&(e[ue]=n,ga(e,`${n}`))}function td(e,t){return nd(e,t)}function nd(e,t){var n=xe;Se(!1);try{return rd(e,t)}finally{Se(n)}}function rd(e,{target:t,anchor:n,props:r={},events:i,context:a,intro:o=!0,transformError:s,renderer:c}){var l=void 0,u=vo(()=>{var o=n??da(t,Ci());new ed(o,{pending:()=>{}},t=>{an({});var n=Tt;if(a&&(n.c=a),i&&(r.$$events=i),k&&Su(t,null),l=e(t,r)||sn(),k&&(U.nodes.end=A,A===null||sa(A)!==8||_a(A)!==`]`))throw _e(),fe;on()},s);var u=c?null:hu(t);return()=>{if(u?.(),o!==n){var e=ua(o);e&&ha(e,o)}}});return id.set(l,u),l}var id=new WeakMap;function ad(e,t){let n=id.get(e);return n?(id.delete(e),n(t)):Promise.resolve()}var od=class{anchor;#e=new Map;#t=new Map;#n=new Map;#r=new Set;#i=!0;#a=null;#o=null;constructor(e,t=!0){this.anchor=e,this.#i=t,this.#a=ln}#s(e,t){if(this.#e.has(t)){if(e&&t.is_skipped(e))xt(e,y),this.#c(t);else try{var n=this.#e.get(t),r=this.#t.get(n);if(r)os(r),this.#r.delete(n);else{var i=this.#n.get(n);i&&(this.#t.set(n,i.effect),this.#n.delete(n),ma(la(i.fragment)),fa(this.anchor,i.fragment),r=i.effect,r.f&=~te,os(r))}this.#c(t);for(let[e,t]of this.#t){if(e===n||this.#r.has(e))continue;let i=()=>{if(Array.from(this.#e.values()).includes(e)){var n=na();cs(t,n),t.f|=te,os(t),da(n,Ci()),this.#n.set(e,{effect:t,fragment:n})}else ts(t);this.#r.delete(e),this.#t.delete(e)};this.#i||!r?(this.#r.add(e),is(t,i,!1)):i()}}finally{}}}#c=e=>{for(let t of this.#e.keys())t!==e&&t.linked||this.#e.delete(t);let t=Array.from(this.#e.values());for(let[e,n]of this.#n)t.includes(e)||(ts(n.effect),this.#n.delete(e))};ensure(e,t){var n=N,r=ea();if(t&&!this.#t.has(e)&&!this.#n.has(e)){if(r){var i=na(),a=Ci();da(i,a);var o=Co(()=>t(a));o.f|=te,n.unskip_new_effect(o),this.#n.set(e,{effect:o,fragment:i})}else this.#t.set(e,Co(()=>t(this.anchor)))}if(this.#e.set(n,e),k&&(this.anchor=A),r){for(let[t,r]of this.#t)t===e?n.unskip_effect(r):n.skip_effect(r);for(let[t,r]of this.#n)t===e?n.unskip_effect(r.effect):n.skip_effect(r.effect);this.#o??=this.#s.bind(this,U),n.oncommit(this.#o),n.ondiscard(this.#c)}else if(this.#s(null,n),n!==null&&n.has_skipped_branches){var s=this.#t.get(e);s!==void 0&&n.unskip_effect(s)}}};function Y(e,t,n=!1){var r;k&&(r=A,we());var i=new od(e);function a(e,t){if(k){var n=et(r);if(e!==parseInt(n.substring(1))){var a=Ee();Ce(a),i.anchor=a,be(!1),i.ensure(e,t),be(!0);return}}i.ensure(e,t)}xo(()=>{var e=!1;t((t,n=0)=>{e=!0,a(n,t)}),e||a(-1,null)},n?T:0)}function sd(e){return typeof e==`object`?ld(e):e??``}var cd=/[ \\t\\n\\r\\f\\v\\u00a0\\ufeff]+/;function ld(e){var t=[],r=new Map;function i(e){var n=t.length;if(t.push(e),!cd.test(e)){var i=r.get(e);i?i.push(n):r.set(e,[n])}}function a(){for(t.pop();t[t.length-1]===``;)t.pop()}function o(e){if(e){if(typeof e==`string`||typeof e==`number`){t.length&&i(` `);for(var s of(``+e).match(/[^ \\t\\n\\r\\f\\v\\u00a0\\ufeff]+|[ \\t\\n\\r\\f\\v\\u00a0\\ufeff]/g)||[])i(s)}else if(n(e))for(var c=0;c<e.length;c++)o(e[c]);else if(typeof e==`object`)for(var l in e){var u=e[l];if(u&&l)o(l);else if(u===!1)for(var d of l.split(cd)){var f=r.get(d);if(f){r.delete(d);for(var p of f)p<t.length-2?t[p]=t[p+1]=``:(a(),a())}}}}}return o(e),t.join(``)}function ud(e,t){for(var n=0;(n=e.indexOf(t,n))>=0;){var r=n+t.length;if((n===0||cd.test(e[n-1]))&&(r===e.length||cd.test(e[r]))){if(r===e.length)return e.substring(0,n-1);e=e.substring(0,n)+e.substring(r+1)}else n=r}return e}function dd(e,t,n){var r=e==null?``:``+e;if(t&&(r=r?r+` `+t:t),n)for(var i of Object.keys(n))n[i]?r=r?r+` `+i:i:r.length&&(r=ud(r,i));return r===``?null:r}function fd(e,t=!1){var n=t?` !important;`:`;`,r=``;for(var i of Object.keys(e)){var a=e[i];a!=null&&a!==``&&(r+=` `+i+`: `+a+n)}return r}function pd(e){return e[0]!==`-`||e[1]!==`-`?e.toLowerCase():e}function md(e,t){if(t){var n=``,r,i;if(Array.isArray(t)?(r=t[0],i=t[1]):r=t,e){e=String(e).trim();var a=!1,o=0,s=[];r&&s.push(...Object.keys(r).map(pd)),i&&s.push(...Object.keys(i).map(pd));var c=0,l=``,u=null;let t=e.length;for(var d=0;d<=t;d++){var f=e[d];if(a)a===f&&(a=!1);else if(f===`/`&&e[d+1]===`*`){var p=e.indexOf(`*/`,d+2);if(p===-1)break;l+=e.slice(c,d),d=p+1,c=d+1}else f===`"`||f===`\'`?a=f:f===`(`?o++:f===`)`?o--:o===0&&(f===`:`&&u===null?u=pd((l+e.slice(c,d)).trim()):(f===`;`||d===t)&&(u!==null&&!s.includes(u)&&(l+=e.slice(c,d),n+=` `+l.trim()+`;`),c=d+1,l=``,u=null))}}return r&&(n+=fd(r)),i&&(n+=fd(i,!0)),(n=n.trim())===``?null:n}return e==null?null:String(e)}function hd(e,t){return t}function gd(e,t,n){for(var r=[],i=t.length,o,s=0;s<i;s++){let n=t[s];is(n,()=>{if(o){if(o.pending.delete(n),o.done.add(n),o.pending.size===0){var t=e.outrogroups;vd(e,a(o.done)),t.delete(o),t.size===0&&(e.outrogroups=null)}}else r.push(n)},!1)}if(r.length===i){var c=n!==null&&e.pending.size===0;if(c){var l=n,u=ua(l);Ei(u),da(u,l),e.items.clear()}vd(e,t,!c)}else{o={pending:new Set(t),done:new Set(r)};for(let e of r)o.pending.delete(e);(e.outrogroups??=new Set).add(o)}}function _d(e){var t=new Set;for(let n of e.pending.values())for(let r of n)t.add(e.items.get(r).e);return t}function vd(e,t,n=!0){for(var r=e.pending.size>0?_d(e):void 0,i=0;i<t.length;i++){var a=t[i];r?.has(a)?(a.f|=te,cs(a,na()),os(a),a!==e.effect.last&&(tf(e,a.prev,a.next),tf(e,e.effect.last,a),tf(e,a,null))):ts(t[i],n)}}function yd(e,t){if(e.outrogroups!==null){for(let n of e.outrogroups)if(n.pending.has(t)||n.done.has(t))return!0}return!1}var bd=new WeakMap,xd={};function Sd(){var e=bd.get(ln??xd);if(e)return e;var t=Ci();return bd.set(ln??xd,t),t}function Cd(e,t,r,i,o,s=null){var c=e,l=new Map;if(t&4){var u=e;c=k?Ce(wi(u)):da(u,Ci())}k&&we();var d=null,f=pn(()=>{var e=r();return n(e)?e:e==null?[]:a(e)}),p=new Map,m=0;function h(e){if(!(v.effect.f&16384)){try{if(v.pending.delete(e),m===1)return;var n=W(f);v.fallback=d,Td(v,n,c,t,i),d!==null&&(n.length===0?d.f&268435456?(d.f^=te,ef(d,null,c)):os(d):is(d,()=>{d=null}))}finally{}_()}}function g(e){v.pending.delete(e),v.effect.f&16384||_()}function _(){for(var e,t=v.effect.last;t!==null;){var n=t.prev;if(t.f&32&&t!==d){if(!(t.f&268435456))break;!(e??=_d(v)).has(t)&&!yd(v,t)&&ts(t)}t=n}}var v={effect:xo(()=>{var e=++m===1,n=W(f),a=n.length;let u=!1;k&&et(c)===`[!`!=(a===0)&&(c=Ee(),Ce(c),be(!1),u=!0);for(var _=new Set,v=N,y=ea()||!1,b=0;b<a;b+=1){k&&sa(A)===8&&_a(A)===`]`&&(c=A,u=!0,be(!1));var x=n[b],S=i(x,b),C=e?null:l.get(S);C?(C.v&&ui(C.v,x),C.i&&ui(C.i,b),y&&v.unskip_effect(C.e)):(C=Ed(l,e?c:Sd(),x,S,b,o,t,r),e||(C.e.f|=te),y&&v.unskip_new_effect(C.e),l.set(S,C)),_.add(S)}if(a===0&&s&&!d&&(e?d=Co(()=>s(c)):(d=Co(()=>s(Sd())),d.f|=te,y&&v.unskip_new_effect(d))),y&&d!==null&&(a===0?v.unskip_effect(d):v.skip_effect(d)),a>_.size&&at({a:``,b:``,value:``}),k&&a>0&&Ce(Ee()),!e||y){if(p.set(v,_),y){if(l.size!==_.size)for(let[e,t]of l)_.has(e)||v.skip_effect(t.e);v.oncommit(h),v.ondiscard(g)}else if(h(v),v!==null&&v.has_skipped_branches){for(let e of _){var w=l.get(e);w!==void 0&&v.unskip_effect(w.e)}a===0&&d!==null&&v.unskip_effect(d)}}u&&be(!0),W(f)}),flags:t,items:l,pending:p,outrogroups:null,fallback:d};k&&(c=A)}function wd(e){for(;e!==null&&!(e.f&32);)e=e.next;return e}function Td(e,t,n,r,i){var o=!!(r&8),s=t.length,c=e.items,l=wd(e.effect.first),u,d=null,f,p=[],m=[],h,g,_,v;if(o)for(v=0;v<s;v+=1)h=t[v],g=i(h,v),(_=c.get(g).e).f&268435456||(_.nodes?.a?.measure(),(f??=new Set).add(_));for(v=0;v<s;v+=1){if(h=t[v],g=i(h,v),_=c.get(g).e,e.outrogroups!==null)for(let t of e.outrogroups)t.pending.delete(_),t.done.delete(_);if(_.f&8192&&(os(_),o&&(_.nodes?.a?.unfix(),(f??=new Set).delete(_))),_.f&268435456){if(_.f^=te,o&&_.nodes?.a?.unfix(),_===l)ef(_,null,n),os(_);else{var y=d?d.next:l;_===e.effect.last&&(e.effect.last=_.prev),_.prev&&(_.prev.next=_.next),_.next&&(_.next.prev=_.prev),tf(e,d,_),tf(e,_,y),ef(_,y,n),os(_),d=_,p=[],m=[],l=wd(d.next);continue}}if(_!==l){if(u!==void 0&&u.has(_)){if(p.length<m.length){var b=m[0],x;d=b.prev;var S=p[0],C=p[p.length-1];for(x=0;x<p.length;x+=1)ef(p[x],b,n);for(x=0;x<m.length;x+=1)u.delete(m[x]);tf(e,S.prev,C.next),tf(e,d,S),tf(e,C,b),l=b,d=C,--v,p=[],m=[]}else u.delete(_),ef(_,l,n),tf(e,_.prev,_.next),tf(e,_,d===null?e.effect.first:d.next),tf(e,d,_),d=_;continue}for(p=[],m=[];l!==null&&l!==_;)(u??=new Set).add(l),m.push(l),l=wd(l.next);if(l===null)continue}_.f&268435456||p.push(_),d=_,l=wd(_.next)}if(e.outrogroups!==null){for(let t of e.outrogroups)t.pending.size===0&&(vd(e,a(t.done)),e.outrogroups?.delete(t));e.outrogroups.size===0&&(e.outrogroups=null)}if(l!==null||u!==void 0){var w=[];if(u!==void 0)for(_ of u)_.f&8192||w.push(_);for(;l!==null;)!(l.f&268443648)&&l!==e.fallback&&w.push(l),l=wd(l.next);var T=w.length;if(T>0){var ee=r&4&&s===0?n:null;if(o){for(v=0;v<T;v+=1){var ne=w[v].nodes?.a;ne?.measure(),ne?.capture_size()}for(v=0;v<T;v+=1)w[v].nodes?.a?.set_position();for(v=0;v<T;v+=1)w[v].nodes?.a?.set_transform()}gd(e,w,ee)}}o&&vt(()=>{if(f!==void 0)for(_ of f)_.nodes?.a?.apply()})}function Ed(e,t,n,r,i,a,o,s){var c=o&1?o&16?ai(n):oi(n,!1,!1):null,l=o&2?ai(i):null;return{v:c,i:l,e:Co(()=>(a(t,c??n,l??i,s),()=>{e.delete(r)}))}}function ef(e,t,n){if(e.nodes)for(var r=e.nodes.start,i=e.nodes.end,a=t&&!(t.f&268435456)?t.nodes.start:n;r!==null;){var o=Ti(r);if(fa(a,r),r===i)return;r=o}}function tf(e,t,n){t===null?e.effect.first=n:t.next=n,n===null?e.effect.last=t:n.prev=t}function nf(e,t,...n){var r=new od(e);xo(()=>{let e=t()??null;r.ensure(e,e&&(t=>e(t,...n)))},T)}function rf(e,t,n){var r;k&&(r=A,we());var i=new od(e);xo(()=>{var e=t()??null;if(k&&et(r)===`[`!=(e!==null)){var a=Ee();Ce(a),i.anchor=a,be(!1),i.ensure(e,e&&(t=>n(t,e))),be(!0)}else i.ensure(e,e&&(t=>n(t,e)))},T)}function af(e,t,n,r,i,a){let o=k;k&&we();var s=null;k&&sa(A)===1&&(s=A,we());var c=k?A:e,l=new od(c,!1);xo(()=>{let e=t()||null;var a=i?i():n||e===`svg`?me:void 0;if(e===null)l.ensure(null,null);else return l.ensure(e,t=>{if(e){var n=k;if(s=k?s:ta(e,a),Su(s,s),r){var i=null;k&&au(e)&&da(s,i=ra(``));var o=k?wi(s):da(s,Ci());k&&(o===null?be(!1):Ce(o)),r(s,o),i&&ma(i)}U.nodes.end=s,n||fa(t,s)}k&&Ce(t)}),()=>{}},T),po(()=>{}),o&&(be(!0),Ce(c))}function of(e,t){var n=void 0,r;So(()=>{n!==(n=t())&&(r&&=(ts(r),null),n&&(r=Co(()=>{yo(()=>n(e))})))})}function sf(e,t,n,r,i,a){var o=e[ce];if(k||o!==n||o===void 0){var s=dd(n,r,a);k&&s===Sa(e,`class`)||(s==null?Ca(e,`class`):t?e.className=s:ia(e,`class`,s)),e[ce]=n}else if(a&&i!==a)for(var c in a){var l=!!a[c];(i==null||l!==!!i[c])&&ao(e,c,l)}return a}function cf(e,t={},n,r){for(var i in n){var a=n[i];t[i]!==a&&(n[i]==null?ro(e,i):no(e,i,a,r))}}function lf(e,t,n,r){var i=e[le];if(k||i!==t){var a=md(t,r);k&&a===Sa(e,`style`)||(a==null?Ca(e,`style`):io(e,a)),e[le]=t}else r&&(Array.isArray(r)?(cf(e,n?.[0],r[0]),cf(e,n?.[1],r[1],`important`)):cf(e,n,r));return r}function uf(e,t){t?wa(e,`selected`)||ia(e,`selected`,``):Ca(e,`selected`)}function df(e,t){var n=!(`__defaultValue`in e);(n||e.__defaultValue!==t)&&(e.__defaultValue=t,ff(e,!n||`__value`in e))}function ff(e,t){var r=e.__defaultValue,i=e.multiple,a=i?r??[]:null;if(!i||n(a)){var o=e.selectedIndex,s=t&&i?new Set(e.selectedOptions):null;for(var c of e.options){var l=hf(c);uf(c,i?hs(a,l):_i(l,r))}if(t){if(s!==null)for(c of e.options){var u=s.has(c);c.selected!==u&&(c.selected=u)}else e.selectedIndex!==o&&(e.selectedIndex=o)}}}function pf(e,t,r=!1){if(e.multiple){if(t==null)return;if(!n(t))return ve();for(var i of e.options)i.selected=hs(t,hf(i))}else{for(i of e.options)if(_i(hf(i),t)){e.size>1&&!i.selected?e.selectedIndex=i.index:i.selected=!0;return}r&&t===void 0||(e.selectedIndex=-1)}}function mf(e){var t=new MutationObserver(t=>{t.every(gf)||(`__defaultValue`in e&&ff(e,!1),`__value`in e&&pf(e,e.__value))});t.observe(e,{childList:!0,subtree:!0,attributes:!0,attributeFilter:[`value`]}),po(()=>{t.disconnect()})}function hf(e){return`__value`in e?e.__value:e.value}function gf(e){if(e.target.closest(`selectedcontent`)!==null)return!0;if(e.type===`childList`){var t=[...e.addedNodes,...e.removedNodes];return t.length>0&&t.every(e=>e.nodeName===`SELECTEDCONTENT`)}return!1}var _f=Symbol(`class`),vf=Symbol(`style`),yf=Symbol(`is custom element`),bf=Symbol(`is html`),xf=O?`link`:`LINK`,Sf=O?`input`:`INPUT`,Cf=O?`option`:`OPTION`,wf=O?`select`:`SELECT`;function Tf(e){if(k){var t=!1,n=()=>{if(!t){if(t=!0,wa(e,`value`)){var n=e.value;X(e,`value`,null),e.value=n}if(wa(e,`checked`)){var r=e.checked;X(e,`checked`,null),e.checked=r}}};e[de]=n,vt(n),ps()}}function Ef(e,t){var n=typeof t==`string`||!!t,r=np(e);if(r.multiple!==n){var i=!k&&r.multiple===void 0;if(r.multiple=n,e.multiple!==n){var a=i&&!n?e.selectedOptions:null,o=a&&a.length>1?a[a.length-1]:null;e.multiple=n,o&&!o.selected&&(o.defaultSelected=!1,o.defaultSelected=!0)}}}function X(e,t,n,r){var i=np(e);if(!(k&&(i[t]=Sa(e,t),t===`src`||t===`srcset`||t===`href`&&ca(e)===xf))){var a=i[t];a!==(i[t]=n)&&(n==null?Ca(e,t):typeof n!=`string`&&ip(e).has(t)?e[t]=n:(!k||typeof n!=`number`&&typeof n!=`boolean`||a!==String(n))&&ia(e,t,n))}}function ep(e,t,n,r,i=!1,a=!1){k&&i&&ca(e)===Sf&&(`defaultValue`in n||`defaultChecked`in n||Tf(e));var o=np(e),s=o[yf],c=!o[bf];let l=k&&s;l&&be(!1);var u=t||{},d=ca(e)===Cf,f=ca(e)===wf;try{for(var p in t)!(p in n)&&p[0]+p[1]!==`$$`&&(n[p]=null);n.class?n.class=sd(n.class):(r||n[_f])&&(n.class=null),n[vf]&&(n.style??=null);var m=ip(e);if(ln==null&&ca(e)===Sf&&`type`in n&&(`value`in n||`__value`in n)){var h=n.type;(h!==u.type||h===void 0&&e.hasAttribute(`type`))&&(u.type=h,X(e,`type`,h,a))}var g;for(let i in n){let l=n[i];if(d&&i===`value`&&l==null)e.value=e.__value=``,u[i]=l;else if(f&&ln==null&&i.toLowerCase()===`multiple`)g=l;else if(i===`class`)sf(e,ln==null&&e.namespaceURI===`http://www.w3.org/1999/xhtml`,l,r,t?.[_f],n[_f]),u[i]=l,u[_f]=n[_f];else if(i===`style`)lf(e,l,t?.[vf],n[vf]),u[i]=l,u[vf]=n[vf];else{var _=u[i];if(l!==_||l===void 0&&wa(e,i)){u[i]=l;var v=i[0]+i[1];if(v!==`$$`&&!(v!==`on`&&i.length>2&&v.toLowerCase()===`on`)){if(v===`on`){let t={},n=`$$`+i,r=i.slice(2);var y=ln==null&&Tl(r);if(Cl(r)&&(r=r.slice(0,-7),t.capture=!0),!y&&_){if(l!=null)continue;to(e,r,u[n],t),u[n]=null}y?(fu(r,e,l),pu([r])):l!=null&&(u[n]=uu(r,e,function(...e){u[i].apply(this,e)},t))}else if(i===`style`)X(e,i,l);else if(i===`autofocus`)ln==null?us(e,!!l):l?ia(e,i,l):Ca(e,i);else if(!s&&(i===`__value`||i===`value`&&l!=null))e.__value=l,(_==null||ln!=null||typeof l!=`string`||e.value!==l)&&va(e,l);else if(i===`selected`&&d)uf(e,l);else{var b=i;c||(b=tu(b));var x=b===`defaultValue`||b===`defaultChecked`;if(f&&b===`defaultValue`)continue;if(l==null&&!s&&!x){if(o[i]=null,(b===`value`||b===`checked`)&&ln==null){let n=e,r=t===void 0;if(b===`value`){let e=n.defaultValue;Ca(n,b),ba(n,e),va(n,n.__value=r?e:null)}else{let e=n.defaultChecked;Ca(n,b),xa(n,e),ya(n,r?e:!1)}}else Ca(e,i),b===`value`&&(e.__value=null)}else x&&ln!=null?(b===`defaultValue`?ba(e,l):xa(e,l),b in o&&(o[b]=pe)):x||(s||typeof l!=`string`)&&m.has(b)?(e[b]=l,b in o&&(o[b]=pe)):(ln!=null||typeof l!=`function`)&&X(e,b,l,a)}}}}}f&&ln==null&&Ef(e,g)}finally{l&&be(!0)}return u}function tp(e,t,n=[],r=[],i=[],a,o=!1,s=!1){un(i,n,r,n=>{var r=void 0,i={},c=ca(e)===wf,l=!1;if(So(()=>{var u=t(...n.map(W)),d=ep(e,r,u,a,o,s);if(l&&c){var f=e;`defaultValue`in u&&df(f,u.defaultValue),`value`in u&&pf(f,u.value)}for(let e of Object.getOwnPropertySymbols(i))u[e]||ts(i[e]);for(let t of Object.getOwnPropertySymbols(u)){var p=u[t];t.description!==`@attach`||r&&p===r[t]||(i[t]&&ts(i[t]),i[t]=Co(()=>of(e,()=>p))),d[t]=p}r=d}),c){var u=e;yo(()=>{var e=r;`defaultValue`in e&&df(u,e.defaultValue),pf(u,e.value,!0),mf(u)})}l=!0})}function np(e){return e[se]??={[yf]:ca(e).includes(`-`),[bf]:ln==null&&e.namespaceURI===`http://www.w3.org/1999/xhtml`}}var rp=new Map;function ip(e){var t=Sa(e,`is`),n=t||ca(e),r=rp.get(n);if(r)return r;r=new Set,customElements&&(t||n.includes(`-`))&&!customElements.get(t||n.toLowerCase())||rp.set(n,r);for(var i,a=e,o=Element.prototype;o!==a;){for(var s in i=c(a))i[s].set&&s!==`innerHTML`&&s!==`textContent`&&s!==`innerText`&&r.add(s);a=d(a)}return r}var ap=new class e{#e=new WeakMap;#t;#n;static entries=new WeakMap;constructor(e){this.#n=e}observe(e,t){var n=this.#e.get(e)||new Set;return n.add(t),this.#e.set(e,n),this.#r().observe(e,this.#n),()=>{var n=this.#e.get(e);n.delete(t),n.size===0&&(this.#e.delete(e),this.#t.unobserve(e))}}#r(){return this.#t??=new ResizeObserver(t=>{for(var n of t){e.entries.set(n.target,n);for(var r of this.#e.get(n.target)||[])r(n)}})}}({box:`border-box`});function op(e,t,n){var r=ap.observe(e,()=>n(e[t]));yo(()=>(xl(()=>n(e[t])),r))}function sp(e,t){return e===t||e?.[D]===t}function cp(e=sn(),t,n,r){var i=Tt.r,a=U;return yo(()=>{var o,s;return bo(()=>{o=s,s=r?.()||[],xl(()=>{sp(n(...s),e)||(t(e,...s),o&&sp(n(...o),e)&&t(null,...o))})}),()=>{let r=a;for(;r!==i&&r.parent!==null&&r.parent.f&33554432;)r=r.parent;let o=()=>{s&&sp(n(...s),e)&&t(null,...s)},c=r.teardown;r.teardown=()=>{o(),c?.()}}}),e}var lp=!1;function up(e){var t=lp;try{return lp=!1,[e(),lp]}finally{lp=t}}var dp={get(e,t){if(!e.exclude.has(t))return e.props[t]},set(e,t){return!1},getOwnPropertyDescriptor(e,t){if(!e.exclude.has(t)&&t in e.props)return{enumerable:!0,configurable:!0,value:e.props[t]}},has(e,t){return!e.exclude.has(t)&&t in e.props},ownKeys(e){return Reflect.ownKeys(e.props).filter(t=>!e.exclude.has(t))}};function fp(e,t,n){return new Proxy({props:e,exclude:t},dp)}var pp={get(e,t){let n=e.props.length;for(;n--;){let r=e.props[n];if(p(r)&&(r=r()),typeof r==`object`&&r&&t in r)return r[t]}},set(e,t,n){let r=e.props.length;for(;r--;){let i=e.props[r];p(i)&&(i=i());let a=s(i,t);if(a&&a.set)return a.set(n),!0}return!1},getOwnPropertyDescriptor(e,t){let n=e.props.length;for(;n--;){let r=e.props[n];if(p(r)&&(r=r()),typeof r==`object`&&r&&t in r){let e=s(r,t);return e&&!e.configurable&&(e.configurable=!0),e}}},has(e,t){if(t===D||t===oe)return!1;for(let n of e.props)if(p(n)&&(n=n()),n!=null&&t in n)return!0;return!1},ownKeys(e){let t=[];for(let n of e.props)if(p(n)&&(n=n()),n){for(let e in n)t.includes(e)||t.push(e);for(let e of Object.getOwnPropertySymbols(n))t.includes(e)||t.push(e)}return t}};function mp(...e){return new Proxy({props:e},pp)}function hp(e,t,n,r){var i=!0,a=!!(n&8),o=!!(n&16),c=r,l=!0,u=void 0,d=()=>o&&i?(u??=fn(r),W(u)):(l&&(l=!1,c=o?xl(r):r),c);let f;if(a){var p=D in e||oe in e;f=s(e,t)?.set??(p&&t in e?n=>e[t]=n:void 0)}var m,h=!1;a?[m,h]=up(()=>e[t]):m=e[t],m===void 0&&r!==void 0&&(m=d(),f&&(i&&dt({key:t}),f(m)));var g=i?()=>{var n=e[t];return n===void 0?d():(l=!0,n)}:()=>{var n=e[t];return n!==void 0&&(c=void 0),n===void 0?c:n};if(i&&!(n&4))return g;if(f){var _=e.$$legacy;return(function(e,t){return arguments.length>0?((!i||!t||_||h)&&f(t?g():e),e):g()})}var v=(n&1?fn:pn)(g);a&&W(v);var y=U;return(function(e,t){if(arguments.length>0){let n=t?W(v):i&&a?hi(e):e;return I(v,n),c!==void 0&&(c=n),e}return y.f&16384?v.v:W(v)})}function gp(e){Tt===null&&it({name:`onMount`}),mo(()=>{let t=xl(e);if(typeof t==`function`)return t})}function _p(e){Tt===null&&it({name:`onDestroy`}),gp(()=>()=>xl(e))}(function(){if(vi===void 0){vi=window;var e=Element.prototype,t=Node.prototype,n=Text.prototype;yi=s(t,`firstChild`).get,bi=s(t,`nextSibling`).get,f(e)&&(e[ce]=void 0,e[se]=null,e[le]=void 0,e.__e=void 0),f(n)&&(n[ue]=void 0)}})(),typeof window<`u`&&((globalThis.__svelte??={}).v??=new Set).add(`5`);var vp=class{#e;#t;constructor(e,t){this.#e=e,this.#t=Tu(t)}get current(){return this.#t(),this.#e()}},yp=/\\(.+\\)/,bp=new Set([`all`,`print`,`screen`,`and`,`or`,`not`,`only`]),xp=class extends vp{constructor(e,t){let n=yp.test(e)||e.split(/[\\s,]+/).some(e=>bp.has(e.trim()))?e:`(${e})`,r=typeof window<`u`?window.matchMedia(n):null;super(()=>r===null?t??!1:r.matches,e=>{if(r!==null)return du(r,`change`,e)})}},Sp=/^he(?:-|$)/i.test(function(){try{return localStorage.getItem(`locale`)||document.documentElement.lang}catch{return document.documentElement.lang}}())?`he`:`en`,Z=e=>({state_running:{en:`Running`,he:`פועל`},state_queued:{en:`Queued`,he:`בתור`},state_completed:{en:`Done`,he:`הושלם`},state_failed:{en:`Failed`,he:`נכשל`},state_scheduled:{en:`Scheduled`,he:`מתוזמן`},state_stopped:{en:`Stopped`,he:`נעצר`},automation:{en:`Automation`,he:`אוטומציה`},command:{en:`Command`,he:`פקודה`},background:{en:`Background`,he:`ברקע`},stale:{en:`This section is out of date: open the dialog again to update it.`,he:`הנתונים אינם עדכניים. יש לפתוח את החלון מחדש.`},schedule_unavailable:{en:`Scheduled automations are unavailable on this Gateway.`,he:`משימות מתוזמנות לא זמינות בשער הזה.`},next:{en:`Next `,he:`הפעלה הבאה: `},by:{en:`by `,he:`על ידי `},now:{en:`now`,he:`עכשיו`},in:{en:`in `,he:`בעוד `},last_failed:{en:`Last run failed`,he:`ההרצה האחרונה נכשלה`},failure_count:{en:`Failed {n} times in a row`,he:`נכשל {n} פעמים ברצף`},scheduled:{en:`Scheduled`,he:`משימות מתוזמנות`},subagents:{en:`Subagents`,he:`עוזרים`},state_cancelled:{en:`Cancelled`,he:`בוטל`},state_timed_out:{en:`Timed out`,he:`תם הזמן`},state_ended:{en:`Ended`,he:`הסתיים`},state_skipped:{en:`Skipped`,he:`דולג`},state_cut_off:{en:`Cut off`,he:`נקטע`},state_done:{en:`Done`,he:`הושלם`},state_returned:{en:`Returned`,he:`החזיר תשובה`},state_launched:{en:`Background`,he:`ברקע`},agents_recent:{en:`Claude Code Agent calls in this chat\'s last {n} messages, as their tool cards show them.`,he:`קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות, לפי כרטיסי הכלים.`},agents_none_recent:{en:`No Claude Code Agent calls in this chat\'s last {n} messages.`,he:`לא נמצאו קריאות לעוזרי Claude Code ב־{n} ההודעות האחרונות.`},agents_note:{en:`Claude Code Agent calls in this chat, as their tool cards show them.`,he:`קריאות לעוזרי Claude Code בשיחה זו, לפי כרטיסי הכלים.`},agents:{en:`In-process agents`,he:`עוזרים פנימיים`},bg_empty:{en:`Nothing in the background for this chat.`,he:`אין משימות ברקע בשיחה הזו.`},scheduled_empty:{en:`Nothing scheduled for this chat.`,he:`אין משימות מתוזמנות בשיחה הזו.`},children_empty:{en:`No sub-agents in this chat.`,he:`אין עוזרים בשיחה הזו.`},agents_empty:{en:`No Claude Code Agent calls in this chat.`,he:`אין פעולות של עוזרי Claude Code בשיחה הזו.`},waiting:{en:`Still waiting for subagents.`,he:`עדיין מחכה לעוזרים.`},fetch_failed:{en:`Failed to fetch`,he:`הבקשה נכשלה`},children_error:{en:`Could not load the sub-agents.`,he:`לא הצלחתי לטעון את העוזרים.`},compact:{en:`Compact`,he:`צמצום ההקשר`},compacting:{en:`Compacting…`,he:`מצמצם…`},close:{en:`Close`,he:`סגירה`},retry:{en:`Retry`,he:`ניסיון נוסף`},loading_status:{en:`Loading status`,he:`טוען מצב`},week:{en:`Week`,he:`שבוע`},five_hours:{en:`5h`,he:`5 שעות`},context:{en:`Context`,he:`הקשר`},no_context:{en:`No context data`,he:`אין נתוני הקשר`},loading:{en:`Loading…`,he:`טוען…`},limits:{en:`Rate limits`,he:`מגבלות שימוש`},provider:{en:`This session has no provider yet.`,he:`עדיין אין ספק לשיחה הזו.`},used:{en:`used`,he:`בשימוש`},reset:{en:`resets in `,he:`איפוס בעוד `},response:{en:`No rate-limit data available right now (a response is in progress).`,he:`אין כרגע נתוני מגבלות שימוש (תשובה נכתבת).`},no_limits:{en:`No rate-limit data available right now.`,he:`אין כרגע נתוני מגבלות שימוש.`},unavailable:{en:`Unavailable`,he:`לא זמין`},error:{en:`Error`,he:`שגיאה`},tasks_error:{en:`Background commands and media jobs are not available on this Gateway.`,he:`משימות הרקע לא זמינות`},thinking:{en:`Thinking level`,he:`רמת חשיבה`},default:{en:`Model default (inherit)`,he:`ברירת המחדל של המודל`},saving:{en:`Saving...`,he:`שומר…`},open:{en:`Open in OpenClaw ↗`,he:`פתיחה ב־OpenClaw ↗`},refresh:{en:`Refresh`,he:`רענון`},details:{en:`Agent details`,he:`פרטי העוזר`},back:{en:`Back`,he:`חזרה`},from:{en:`from`,he:`מתוך`},from_standalone:{en:`From`,he:`מתוך`},task:{en:`Task`,he:`משימה`},task_error:{en:`Could not load task details.`,he:`לא הצלחתי לטעון את פרטי המשימה.`},less:{en:`Show less`,he:`הצג פחות`},more:{en:`Show more`,he:`הצג עוד`},gone:{en:`Its session was removed when it ended (spawned with cleanup "delete"), so its run is no longer kept.`,he:`השיחה של העוזר נמחקה אוטומטית בסיום העבודה, ולכן אין עוד תיעוד של השלבים.`},cli_running:{en:`Working… tool calls appear when this run ends`,he:`עובד… הפעלות הכלים יופיעו בסיום העבודה`},cli_stopped:{en:`Stopped: its tool calls were not saved. A claude-cli run saves them when it ends.`,he:`נעצר: הפעלות הכלים לא נשמרו. הן נשמרות רק בסיום העבודה.`},working_step:{en:`Working… (step {n})`,he:`עובד… (שלב {n})`},excluded:{en:`{n} earlier steps not shown`,he:`{n} שלבים קודמים לא מוצגים`},earlier:{en:`Show earlier steps`,he:`הצג שלבים קודמים`},output:{en:`Output`,he:`פלט`},result:{en:`No result.`,he:`אין תוצאה.`},messages:{en:`No messages.`,he:`אין הודעות.`},tokens:{en:`tokens`,he:`יחידות טקסט`},updated:{en:`Updated `,he:`עודכן בשעה `},via:{en:`via `,he:`דרך `},user:{en:`You`,he:`אתם`},saved:{en:`Saved: `,he:`נשמר: `},model:{en:`Model default`,he:`ברירת המחדל של המודל`},save_error:{en:`Could not save: `,he:`לא הצלחתי לשמור: `},changed:{en:`Status changed. Reload the page.`,he:`חלון המצב השתנה. יש לרענן את הדף.`},chat_model:{en:`this chat\'s model`,he:`המודל של השיחה`},ladder_advertised:{en:`The levels are the ones the Gateway offers for {model}.`,he:`אלו רמות החשיבה הזמינות עבור {model}.`},ladder_empty:{en:`The Gateway offers no thinking levels for {model}.`,he:`אין רמות חשיבה זמינות עבור {model}.`},ladder_unknown:{en:`The Gateway lists no thinking levels for {model}.`,he:`לא צוינו רמות חשיבה עבור {model}.`},ladder_unavailable:{en:`Could not read the thinking levels from the Gateway; only Model default can be saved now.`,he:`לא הצלחתי לבדוק אילו רמות חשיבה זמינות. כרגע אפשר לשמור רק את ברירת המחדל של המודל.`},not_offered:{en:` (not offered by {model})`,he:` (לא זמין עבור {model})`},unchecked:{en:` (saved, not checked)`,he:` (נשמר, לא נבדק)`},thinking_note:{en:`Your default for chats that set no level in Advanced Params (Reasoning Effort). Model default sends no level, so the model uses its own.`,he:`ברירת המחדל לשיחות שלא הוגדרה בהן רמת חשיבה בהגדרות המתקדמות. בחירה בברירת המחדל של המודל משאירה את ההחלטה למודל.`},retained_known:{en:`Your saved level {level} is kept, but {model} does not offer it, so it uses its own level.`,he:`הרמה {level} נשמרה, אך אינה זמינה עבור {model}. המודל ישתמש בברירת המחדל שלו.`},retained_unknown:{en:`Your saved level {level} is kept; the Gateway decides at send time.`,he:`הרמה {level} נשמרה. הרמה תיקבע בזמן השליחה.`},slow:{en:`Status is taking longer than expected.`,he:`טעינת חלון המצב נמשכת יותר מהצפוי.`},no_message:{en:`This chat has no OpenClaw message yet`,he:`עדיין אין בשיחה הזו הודעה של OpenClaw`},not_saved:{en:`Not saved`,he:`לא נשמר`},reload:{en:`Could not load Status. Reload the page.`,he:`לא הצלחתי לטעון את חלון המצב. יש לרענן את הדף.`}})[e][Sp],Cp=()=>crypto.randomUUID?.()??`10000000-1000-4000-8000-100000000000`.replace(/[018]/g,e=>(+e^crypto.getRandomValues(new Uint8Array(1))[0]&15>>e/4).toString(16)),wp=30,Tp=1e4,Ep=class{#e;get identity(){return W(this.#e)}set identity(e){I(this.#e,e,!0)}#t=F(hi({}));get sections(){return W(this.#t)}set sections(e){I(this.#t,e,!0)}#n=F();get detail(){return W(this.#n)}set detail(e){I(this.#n,e,!0)}#r=F();get selected(){return W(this.#r)}set selected(e){I(this.#r,e,!0)}#i=F(``);get message(){return W(this.#i)}set message(e){I(this.#i,e,!0)}#a=F(!1);get loading(){return W(this.#a)}set loading(e){I(this.#a,e,!0)}#o=F(!1);get fatal(){return W(this.#o)}set fatal(e){I(this.#o,e,!0)}retry;#s=F(!1);get busy(){return W(this.#s)}set busy(e){I(this.#s,e,!0)}#c=F(``);get stale(){return W(this.#c)}set stale(e){I(this.#c,e,!0)}#l=F(``);get source(){return W(this.#l)}set source(e){I(this.#l,e,!0)}#u=F(0);get fetched(){return W(this.#u)}set fetched(e){I(this.#u,e,!0)}detailRequest;savedLevel;calls=[];halted=!1;abort=new AbortController;constructor(e){this.#e=F(hi(e))}fill(e,t){let n=this.sections[e]?.fetchedAt;if(!(n&&t.fetchedAt&&n>t.fetchedAt)){if(e===`background`){let e=t,n=this.sections.background;if(e.refill&&e.errors?.length&&n?.rows){this.sections.background={...n,retryRead:!0};return}}if(e===`thinking`&&this.savedLevel!==void 0){let e=t;e.current=this.savedLevel,e.unsupported=!e.levels?.includes(this.savedLevel),e.retained=this.sections.thinking?.retained}this.sections[e]=t,t.fetchedAt&&t.fetchedAt>=this.fetched&&(this.source=t.source??``,this.fetched=t.fetchedAt),e===`scheduled`&&(this.stale=``)}}show(e){this.selected=e,this.detail=void 0}drawerError(e,t,n){n&&n!==this.detailRequest||this.selected&&(!e||e===this.selected.childSessionKey)&&(this.detail={...this.detail,task:this.detail?.task??this.selected,childSessionKey:this.selected.childSessionKey??``,error:t})}receive(e,t){t&&t!==this.detailRequest||e.childSessionKey===this.selected?.childSessionKey&&(this.detail={...e,parent:e.parent??this.detail?.parent})}async ask(e,t={}){let n=e===`status-closed`;if(!n){let e=Date.now();if(this.calls=this.calls.filter(t=>e-t<Tp),this.calls.length>=wp&&(this.halted=!0),this.halted)throw Error(`Too many requests. Reopen Status.`);this.calls.push(e)}let r=new Headers({"Content-Type":`application/json`});try{let e=localStorage.getItem(`token`);e&&r.set(`Authorization`,`Bearer `+e)}catch{}let i=this.identity,a=await fetch(`/api/chat/actions/openclaw_status_action`,{method:`POST`,headers:r,signal:n?void 0:this.abort.signal,body:JSON.stringify({model:i.owuiModel,chat_id:i.chatId,id:i.messageId,session_id:i.sessionId,dialogId:i.dialogId,page_id:i.pageId,mode:e,...t})});if(!a.ok)throw Error(`Action failed: `+a.status);return a.json()}fail(e){this.busy=!1,this.message=String(e)}reset(e){this.fatal=!1,this.identity.dialogId=e,this.savedLevel=void 0,this.sections={},this.fetched=0,this.source=this.stale=``,this.busy=!1,this.message=``}stop(){this.abort.abort(),this.ask(`status-closed`).catch(()=>{})}},em=new Set([`Avst`,`Arab`,`Armi`,`Syrc`,`Samr`,`Mand`,`Thaa`,`Mend`,`Nkoo`,`Adlm`,`Rohg`,`Hebr`]),tm=new Set([`ae`,`ar`,`arc`,`bcc`,`bqi`,`ckb`,`dv`,`fa`,`glk`,`he`,`ku`,`mzn`,`nqo`,`pnb`,`ps`,`sd`,`ug`,`ur`,`yi`]);function nm(e){if(Intl.Locale){let t=new Intl.Locale(e).maximize().script??``;return em.has(t)}let t=e.split(`-`)[0];return tm.has(t)}var rm=()=>void 0,im=e=>typeof e==`object`&&!!e,am=e=>e?``:void 0,om=/\\\\/g,sm=/"/g,cm=e=>globalThis.CSS?.escape?.(e)??e.replace(om,`\\\\\\\\`).replace(sm,`\\\\"`),lm=e=>`[data-ownedby~="${cm(String(e))}"]`,um=1,dm=9,fm=11,pm=e=>im(e)&&e.nodeType===um&&typeof e.nodeName==`string`,mm=e=>im(e)&&e.nodeType===um&&typeof e.nodeName==`string`,hm=e=>im(e)&&e.nodeType===dm,gm=e=>im(e)&&e===e.window,_m=e=>mm(e)?e.localName||``:`#document`;function vm(e){return[`html`,`body`,`#document`].includes(_m(e))}var ym=e=>im(e)&&e.nodeType!==void 0,bm=e=>ym(e)&&e.nodeType===fm&&`host`in e,xm=e=>mm(e)&&e.localName===`input`,Sm=e=>mm(e)?e.offsetWidth>0||e.offsetHeight>0||e.getClientRects().length>0:!1;function Cm(e){return e?rh(e.getRootNode())===e:!1}var wm=/(textarea|select)/;function Tm(e){if(e==null||!mm(e))return!1;try{return xm(e)&&e.selectionStart!=null||wm.test(e.localName)||e.isContentEditable||e.getAttribute(`contenteditable`)===`true`||e.getAttribute(`contenteditable`)===``}catch{return!1}}function Em(e,t){if(!e||!t||!mm(e)||!ym(t))return!1;if(mm(t)&&e===t||e.contains(t))return!0;let n=t.getRootNode?.();if(n&&bm(n)){let n=t;for(;n;){if(e===n)return!0;n=n.parentNode||n.host}}let r=t.ownerDocument?.defaultView?.frameElement;return r&&t.ownerDocument!==e.ownerDocument?Em(e,r):!1}function eh(e){return hm(e)?e:gm(e)?e.document:e?.ownerDocument??document}function th(e){return eh(e).documentElement}function nh(e){return bm(e)?nh(e.host):hm(e)?e.defaultView??window:mm(e)?e.ownerDocument?.defaultView??window:window}function rh(e){let t=e.activeElement;for(;t?.shadowRoot;){let e=t.shadowRoot.activeElement;if(!e||e===t)break;t=e}return t}function ih(e,t){return!e||e===eh(e).body?!1:!t.some(t=>Em(t,e))}function ah(e){if(_m(e)===`html`)return e;let t=e.assignedSlot||e.parentNode||bm(e)&&e.host||th(e);return bm(t)?t.host:t}function oh(e){let t;try{if(t=e.getRootNode({composed:!0}),hm(t)||bm(t))return t}catch{}return e.ownerDocument??document}var sh=new WeakMap;function ch(e){return sh.has(e)||sh.set(e,nh(e).getComputedStyle(e)),sh.get(e)}var lh=()=>typeof document<`u`;function uh(){return navigator.userAgentData?.platform??navigator.platform}var dh=e=>lh()&&e.test(uh()),fh=/^iPhone/i,ph=/^iPad/i,mh=/^Mac/i,hh=()=>lh()&&!!navigator.maxTouchPoints,gh=()=>dh(fh),_h=()=>dh(ph)||yh()&&navigator.maxTouchPoints>1,vh=()=>gh()||_h(),yh=()=>dh(mh),bh=new Set([`menu`,`listbox`,`dialog`,`grid`,`tree`,`region`,`application`]),xh=e=>bh.has(e),Sh=e=>e.getAttribute(`aria-controls`)?.split(` `)||[];function Ch(e,t){let n=new Set,r=oh(e),i=e=>{let a=e.querySelectorAll(`[aria-controls]`);for(let e of a){if(e.getAttribute(`aria-expanded`)!==`true`)continue;let a=Sh(e);for(let e of a){if(!e||n.has(e))continue;n.add(e);let a=r.getElementById(e);if(a){let e=a.getAttribute(`role`),n=a.getAttribute(`aria-modal`)===`true`;if(e&&xh(e)&&!n&&(a===t||a.contains(t)||i(a)))return!0}}}return!1};return i(e)}function wh(e,t){let n=oh(e),r=new Set,i=e=>{let a=e.querySelectorAll(`[aria-controls]`);for(let e of a){if(e.getAttribute(`aria-expanded`)!==`true`)continue;let a=Sh(e);for(let e of a){if(!e||r.has(e))continue;r.add(e);let a=n.getElementById(e);if(a){let e=a.getAttribute(`role`),n=a.getAttribute(`aria-modal`)===`true`;e&&bh.has(e)&&!n&&(t(a),i(a))}}}};i(e)}function Th(e){let t=new Set;return wh(e,n=>{e.contains(n)||t.add(n)}),Array.from(t)}function Eh(e){let t=e.getAttribute(`role`);return!!(t&&bh.has(t))}function eg(e){return e.hasAttribute(`aria-controls`)&&e.getAttribute(`aria-expanded`)===`true`}function tg(e){return eg(e)?!0:!!e.querySelector?.(`[aria-controls][aria-expanded="true"]`)}function ng(e){if(!e.id)return!1;let t=oh(e),n=CSS.escape(e.id),r=`[aria-controls~="${n}"][aria-expanded="true"], [aria-controls="${n}"][aria-expanded="true"]`;return!!(t.querySelector(r)&&Eh(e))}function rg(e){return e.composedPath?.()??e.nativeEvent?.composedPath?.()}function ig(e){return rg(e)?.[0]??e.target}var ag=e=>e.button===0,og=e=>e.button===2||yh()&&e.ctrlKey&&e.button===0,sg=e=>`touches`in e&&e.touches.length>0;function cg(e,t=`client`){let n=sg(e)?e.touches[0]||e.changedTouches[0]:e;return{x:n[`${t}X`],y:n[`${t}Y`]}}var Q=(e,t,n,r)=>{let i=typeof e==`function`?e():e;return i?.addEventListener(t,n,r),()=>{i?.removeEventListener(t,n,r)}},lg=e=>mm(e)&&e.tagName===`IFRAME`,ug=/^(audio|video|details)$/;function dg(e){let t=e.getAttribute(`tabindex`);return t?parseInt(t,10):NaN}var fg=e=>!Number.isNaN(dg(e)),pg=e=>dg(e)<0;function mg(e){return xm(e)&&e.type===`radio`}function hg(e){if(!mg(e)||!e.name||e.checked)return!0;let t=`input[type="radio"][name="${CSS.escape(e.name)}"]`,n=e.form??e.ownerDocument,r=Array.from(n.querySelectorAll(t)).filter(t=>t.form===e.form&&bg(t)),i=r.find(e=>e.checked);return i?i===e:r[0]===e}function gg(e,t){if(!t)return null;if(t===!0)return e.shadowRoot||null;let n=t(e);return(n===!0?e.shadowRoot:n)||null}function _g(e,t,n){let r=[...e],i=[...e],a=new Set,o=new Map;e.forEach((e,t)=>o.set(e,t));let s=0;for(;s<i.length;){let e=i[s++];if(!e||a.has(e))continue;a.add(e);let c=gg(e,t);if(c){let t=Array.from(c.querySelectorAll(vg)).filter(n),a=o.get(e);if(a!==void 0){let e=a+1;r.splice(e,0,...t),t.forEach((t,n)=>{o.set(t,e+n)});for(let n=e+t.length;n<r.length;n++)o.set(r[n],n)}else{let e=r.length;r.push(...t),t.forEach((t,n)=>{o.set(t,e+n)})}i.push(...t)}}return r}var vg=`input:not([type=\'hidden\']):not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], button:not([disabled]), [tabindex], iframe, object, embed, area[href], audio[controls], video[controls], [contenteditable]:not([contenteditable=\'false\']), details > summary:first-of-type`,yg=(e,t={})=>{if(!e)return[];let{includeContainer:n=!1,getShadowRoot:r}=t,i=Array.from(e.querySelectorAll(vg));(n==1||n==`if-empty`&&i.length===0)&&mm(e)&&bg(e)&&i.unshift(e);let a=[];for(let e of i)if(bg(e)){if(lg(e)&&e.contentDocument){let t=e.contentDocument.body;a.push(...yg(t,{getShadowRoot:r}))}else a.push(e)}return r?_g(a,r,bg):a};function bg(e){return!mm(e)||e.closest(`[inert]`)?!1:e.matches(vg)&&Sm(e)}function xg(e,t={}){if(!e)return[];let{includeContainer:n,getShadowRoot:r}=t,i=Array.from(e.querySelectorAll(vg));n&&Sg(e)&&i.unshift(e);let a=[];for(let e of i)if(Sg(e)){if(lg(e)&&e.contentDocument){let t=e.contentDocument.body;a.push(...xg(t,{getShadowRoot:r}))}else a.push(e)}if(r){let e=_g(a,r,Sg);return!e.length&&n?i:e}return!a.length&&n?i:a}function Sg(e){return mm(e)&&e.tabIndex>0?!0:!bg(e)||pg(e)?!1:hg(e)}function Cg(e){return e.tabIndex<0&&(ug.test(e.localName)||Tm(e))&&!fg(e)?0:e.tabIndex}function wg(e){let{root:t,getInitialEl:n,filter:r,enabled:i=!0}=e;if(!i)return!1;let a=typeof n==`function`?n():n;return a!==!1&&(a||=t?.matches(`[data-autofocus],[autofocus]`)?t:t?.querySelector(`[data-autofocus],[autofocus]`),(a||=xg(t).filter(e=>!r||r(e)).find(e=>!e.hasAttribute(`data-no-autofocus`)))||t||void 0)}function Tg(e){"@babel/helpers - typeof";return Tg=typeof Symbol==`function`&&typeof Symbol.iterator==`symbol`?function(e){return typeof e}:function(e){return e&&typeof Symbol==`function`&&e.constructor===Symbol&&e!==Symbol.prototype?`symbol`:typeof e},Tg(e)}function Eg(e,t){if(Tg(e)!=`object`||!e)return e;var n;if(typeof Symbol<`u`&&(n=e[Symbol.toPrimitive])!==void 0){var r=n.call(e,t||`default`);if(Tg(r)!=`object`)return r;throw TypeError(`@@toPrimitive must return a primitive value.`)}return(t===`string`?String:Number)(e)}function e_(e){var t=Eg(e,`string`);return Tg(t)==`symbol`?t:t+``}function t_(e,t,n){return(t=e_(t))in e?Object.defineProperty(e,t,{value:n,enumerable:!0,configurable:!0,writable:!0}):e[t]=n,e}var n_=class e{constructor(){t_(this,`id`,null),t_(this,`fn_cleanup`,void 0),t_(this,`cleanup`,()=>{this.cancel()})}static create(){return new e}request(e){this.cancel(),this.id=globalThis.requestAnimationFrame(()=>{this.id=null,this.fn_cleanup=e?.()})}cancel(){this.id!==null&&(globalThis.cancelAnimationFrame(this.id),this.id=null),this.fn_cleanup?.(),this.fn_cleanup=void 0}isActive(){return this.id!==null}};function r_(e){let t=n_.create();return t.request(e),t.cleanup}function i_(e){let t=new Set;function n(e){let n=globalThis.requestAnimationFrame(e);t.add(()=>globalThis.cancelAnimationFrame(n))}return n(()=>n(e)),function(){t.forEach(e=>e())}}var a_=new WeakMap;function o_(e){let t={childList:!!e.childList,subtree:!!e.subtree,attributes:e.attributes??(e.attributeOldValue!==void 0||e.attributeFilter!==void 0),characterData:e.characterData??e.characterDataOldValue!==void 0,attributeOldValue:!!e.attributeOldValue,characterDataOldValue:!!e.characterDataOldValue};return e.attributeFilter!==void 0&&(t.attributeFilter=[...new Set(e.attributeFilter)].sort()),t}function s_(e){let t=o_(e),n=JSON.stringify(t);return{observe(e,r){let i=nh(e);if(typeof i.MutationObserver!=`function`)return rm;let a=a_.get(e)??new Map,o=a.get(n);if(!o){let r=new Set,s=new i.MutationObserver(e=>{for(let t of[...r])if(r.has(t))try{t(e)}catch(e){i.queueMicrotask(()=>{throw e})}});s.observe(e,t),o={observer:s,listeners:r},a.set(n,o),a_.set(e,a)}let s=e=>r(e);return o.listeners.add(s),()=>{!o.listeners.delete(s)||o.listeners.size>0||(o.observer.disconnect(),a.delete(n),a.size===0&&a_.delete(e))}}}}function c_(e){let t=ah(e);return vm(t)?eh(t).body:mm(t)&&d_(t)?t:c_(t)}var l_=/auto|scroll|overlay|hidden|clip/,u_=new Set([`inline`,`contents`]);function d_(e){let{overflow:t,overflowX:n,overflowY:r,display:i}=nh(e).getComputedStyle(e);return l_.test(t+r+n)&&!u_.has(i)}var f_=`default`,p_=``,m_=new WeakMap;function h_(e={}){let{target:t,doc:n}=e,r=n??document,i=r.documentElement;return vh()?(f_==="default"&&(p_=i.style.webkitUserSelect,i.style.webkitUserSelect=`none`),f_=`disabled`):t&&(m_.set(t,t.style.userSelect),t.style.userSelect=`none`),()=>g_({target:t,doc:r})}function g_(e={}){let{target:t,doc:n}=e,r=(n??document).documentElement;if(vh()){if(f_!==`disabled`)return;f_=`restoring`,setTimeout(()=>{i_(()=>{f_===`restoring`&&(r.style.webkitUserSelect===`none`&&(r.style.webkitUserSelect=p_||``),p_=``,f_=`default`)})},300)}else if(t&&m_.has(t)){let e=m_.get(t);t.style.userSelect===`none`&&(t.style.userSelect=e??``),t.getAttribute(`style`)===``&&t.removeAttribute(`style`),m_.delete(t)}}function __(e={}){let{defer:t,target:n,...r}=e,i=t?r_:e=>e(),a=[];return a.push(i(()=>{let e=typeof n==`function`?n():n;a.push(h_({...r,target:e}))})),()=>{a.forEach(e=>e?.())}}function v_(e,t){return Array.from(e?.querySelectorAll(t)??[])}var y_=s_({childList:!0,subtree:!0});function b_(e){let{getContainerEl:t,getRootNode:n,parts:r,onChange:i}=e,a=Object.keys(r),o,s=()=>{let e={};for(let t of a)e[t]=!!r[t]();o&&a.every(t=>o[t]===e[t])||(o=e,i(e))},c,l=()=>{let e=t();return e?(c?.(),s(),c=y_.observe(e,s),!0):!1},u=r_(()=>{if(l())return;s();let e=n?.();e&&(c=y_.observe(e,l))});return()=>{u(),c?.()}}var x_=function(e){let t=new WeakMap,n,r=new WeakMap,i=e=>n||=new e.ResizeObserver(e=>{for(let n of e){r.set(n.target,n);let e=t.get(n.target);if(e)for(let t of e)t(n)}});return{observe:(n,r)=>{let a=nh(n);if(typeof a.ResizeObserver!=`function`)return rm;let o=t.get(n)||new Set;return o.add(r),t.set(n,o),i(a).observe(n,e),()=>{let e=t.get(n);e&&(e.delete(r),e.size===0&&(t.delete(n),i(a).unobserve(n)))}},unobserve:e=>{t.delete(e),n?.unobserve(e)}}}({box:`border-box`});function S_(e,t){if(!e)return rm;let n=Object.keys(t).reduce((t,n)=>(t[n]=e.style.getPropertyValue(n),t),{});return w_(n,t)?rm:(Object.assign(e.style,t),()=>{Object.assign(e.style,n),e.style.length===0&&e.removeAttribute(`style`)})}function C_(e,t,n){if(!e)return rm;let r=e.style.getPropertyValue(t);return r===n?rm:(e.style.setProperty(t,n),()=>{e.style.setProperty(t,r),e.style.length===0&&e.removeAttribute(`style`)})}function w_(e,t){return Object.keys(e).every(n=>e[n]===t[n])}function T_(e,t,n){let{signal:r}=t;return[new Promise((t,i)=>{let a=setTimeout(()=>{i(Error(`Timeout of ${n}ms exceeded`))},n);r.addEventListener(`abort`,()=>{clearTimeout(a),i(new DOMException(`Promise aborted`,`AbortError`))}),e.then(e=>{r.aborted||(clearTimeout(a),t(e))}).catch(e=>{r.aborted||(clearTimeout(a),i(e))})}),()=>t.abort()]}function E_(e,t){let{timeout:n,rootNode:r}=t,i=nh(r),a=eh(r),o=new i.AbortController,s,c=T_(new Promise(t=>{let n=e();n?t(n):(s=new i.MutationObserver(()=>{let n=e();n&&n.isConnected&&(s?.disconnect(),t(n))}),s.observe(a.body,{childList:!0,subtree:!0}))}),o,n),l=()=>s?.disconnect();return c[0].then(l,l),c}var e1=s_({childList:!0,subtree:!0});function t1(e,t,n={}){let{defer:r,onMissing:i,getRootNode:a}=n,o=()=>typeof e==`function`?e():e,s=[],c=e=>{if(!e)return i?.();s.push(t(e))};if(!r)c(o());else{let e=!1;s.push(()=>{e=!0}),queueMicrotask(()=>{if(e)return;let t=o();if(t){c(t);return}let n=!1,r=t=>{e||n||(n=!0,l(),u(),c(t))},i=a?.(),l=i?e1.observe(i,()=>{let e=o();e&&r(e)}):rm,u=r_(()=>r(o()));s.push(l,u)})}return()=>{s.forEach(e=>e?.())}}function n1(e,t){return`${e} returned \\`undefined\\`. Seems you forgot to wrap component within ${t}`}var r1=e=>{let{name:t,strict:n=!0,hookName:r=`useContext`,providerName:i=`Provider`,errorMessage:a,defaultValue:o}=e,s=Symbol(t);return[e=>tn(s,e),()=>{let e=nn(s);if(n&&!e)throw Error(a??n1(r,i));return e?en(s):o},s]},[i1,a1]=r1({name:`LocaleContext`,strict:!1,defaultValue:()=>({dir:`ltr`,locale:`en-US`})});function o1(e,t){an(t,!0);let n=M(()=>({locale:t.locale,dir:nm(t.locale)?`rtl`:`ltr`}));i1(()=>W(n));var r=K();nf(R(r),()=>t.children??m),q(e,r),on()}function s1(e){return e==null?[]:Array.isArray(e)?e:[e]}var c1=e=>e?.constructor.name===`Array`,l1=(e,t)=>{if(e.length!==t.length)return!1;for(let n=0;n<e.length;n++)if(!u1(e[n],t[n]))return!1;return!0},u1=(e,t)=>{if(Object.is(e,t))return!0;if(e==null&&t!=null||e!=null&&t==null)return!1;if(typeof e?.isEqual==`function`&&typeof t?.isEqual==`function`)return e.isEqual(t);if(typeof e==`function`&&typeof t==`function`)return e.toString()===t.toString();if(c1(e)&&c1(t))return l1(Array.from(e),Array.from(t));if(typeof e!=`object`||typeof t!=`object`)return!1;let n=Object.keys(t??Object.create(null)),r=n.length;if(Object.keys(e).length!==r)return!1;for(let t=0;t<r;t++)if(!Reflect.has(e,n[t]))return!1;for(let i=0;i<r;i++){let r=n[i];if(!u1(e[r],t[r]))return!1}return!0},d1=e=>typeof e==`object`&&!!e,f1=e=>typeof e==`string`,p1=e=>typeof e==`function`,m1=(e,t)=>Object.prototype.hasOwnProperty.call(e,t),h1=e=>Object.prototype.toString.call(e),g1=Function.prototype.toString,_1=g1.call(Object),v1=e=>{if(!d1(e)||h1(e)!=`[object Object]`||x1(e))return!1;let t=Object.getPrototypeOf(e);if(t===null)return!0;let n=m1(t,`constructor`)&&t.constructor;return typeof n==`function`&&n instanceof n&&g1.call(n)==_1},y1=e=>typeof e==`object`&&!!e&&`$$typeof`in e&&`props`in e,b1=e=>typeof e==`object`&&!!e&&`__v_isVNode`in e,x1=e=>y1(e)||b1(e),S1=(e,...t)=>(typeof e==`function`?e(...t):e)??void 0,C1=e=>e(),w1=()=>{},T1=(...e)=>(...t)=>{e.forEach(function(e){e?.(...t)})},{floor:E1,abs:e0,round:t0,min:n0,max:r0,pow:i0,sign:a0}=Math,o0=e=>Number.isNaN(e),s0=e=>o0(e)?0:e,c0=(e,t,n)=>n0(r0(s0(e),t),n),l0=e=>typeof e==`number`?`${e}px`:e;function u0(e){if(!v1(e)||e===void 0)return e;let t=Reflect.ownKeys(e).filter(e=>typeof e==`string`),n={};for(let r of t){let t=e[r];t!==void 0&&(n[r]=u0(t))}return n}function d0(...e){let t=e.length===1?e[0]:e[1];(e.length!==2||e[0])&&process.env.NODE_ENV!==`production`&&console.warn(t)}function f0(...e){let t=e.length===1?e[0]:e[1];if((e.length!==2||e[0])&&process.env.NODE_ENV!==`production`)throw Error(t)}function p0(e,t){if(e==null)throw Error(t())}var m0=()=>(e,t)=>t.reduce((e,t)=>{let[n,r]=e,i=t;return r[i]!==void 0&&(n[i]=r[i]),delete r[i],[n,r]},[{},{...e}]),[h0,g0]=r1({name:`RenderStrategyContext`,hookName:`useRenderStrategyContext`,providerName:`<RenderStrategyPropsProvider />`}),_0=m0(),v0=e=>_0(e,[`lazyMount`,`unmountOnExit`]),y0=(...e)=>e.map(e=>e?.trim?.()).filter(Boolean).join(` `),b0=(...e)=>Array.from(new Set(y0(...e).split(/\\s+/).filter(Boolean))).join(` `),x0=/((?:--)?(?:\\w+-?)+)\\s*:\\s*([\\s\\S]*)/,S0=e=>{let t={},n=e=>{let n=x0.exec(e);n&&(t[n[1]]=n[2])},r=0,i=0,a=``,o=!1;for(let t=0;t<e.length;t++){let s=e[t];o?s===`*`&&e[t+1]===`/`&&(o=!1,t++):a?(s===`\\\\`&&t++,s===a&&(a=``)):s===`\\\\`?t++:s===`/`&&e[t+1]===`*`?(o=!0,t++):s===`"`||s===`\'`?a=s:s===`(`?i++:s===`)`&&i?i--:s===`;`&&!i&&(n(e.slice(r,t)),r=t+1)}return n(e.slice(r)),t},C0=(e,t)=>{if(f1(e)){if(f1(t))return`${e};${t}`;e=S0(e)}else f1(t)&&(t=S0(t));return Object.assign({},e??{},t??{})};function w0(...e){let t={};for(let n of e){if(!n)continue;for(let e in t)t[e]=e.startsWith(`on`)&&typeof t[e]==`function`&&typeof n[e]==`function`?T1(n[e],t[e]):e===`className`||e===`class`?y0(t[e],n[e]):e===`style`?C0(t[e],n[e]):e===`data-ownedby`?b0(t[e],n[e]):n[e]===void 0?t[e]:n[e];for(let e in n)t[e]===void 0&&(t[e]=n[e]);let e=Object.getOwnPropertySymbols(n);for(let r of e)t[r]=n[r]}return t}var T0=`.`,E0=`#`,ev=new WeakMap,tv=new WeakMap;function nv(e){return e.join(T0)}function rv(e){return e.includes(T0)}function iv(e){return e.startsWith(E0)}function av(e){return e.startsWith(T0)}function ov(e){return iv(e)?e.slice(1):e}function sv(e,t){return e?`${e}${T0}${t}`:t}function cv(e){let t=new Map,n=new Map,r=(e,i)=>{t.set(e,i);let a=i.id;a&&(n.has(a)&&f0(`[zag-js] Duplicate state id: "${a}"`),n.set(a,e));let o=i.states;if(o){p0(i.initial,()=>`[zag-js] Compound state "${e}" has child states but no "initial" property`),i.initial in o||f0(`[zag-js] Compound state "${e}" has initial "${String(i.initial)}" which is not a child state`);for(let[t,n]of Object.entries(o)){if(!n)continue;let i=sv(e,t);r(i,n)}}};for(let[t,n]of Object.entries(e.states))n&&r(t,n);return{index:t,idIndex:n}}function lv(e){let t=ev.get(e);if(t)return t;let{index:n,idIndex:r}=cv(e);return ev.set(e,n),tv.set(e,r),n}function uv(e,t){return lv(e),tv.get(e)?.get(t)}function dv(e){return e?String(e).split(T0).filter(Boolean):[]}function fv(e,t){if(!t)return[];let n=lv(e),r=dv(t),i=[],a=[];for(let e of r){a.push(e);let t=nv(a),r=n.get(t);if(!r)break;i.push({path:t,state:r})}return i}function pv(e,t){let n=lv(e),r=dv(t);if(!r.length)return t;let i=[];for(let e of r){i.push(e);let r=nv(i);if(!n.has(r))return t}let a=nv(i),o=n.get(a);for(;o?.initial;){let e=`${a}${T0}${o.initial}`,t=n.get(e);if(!t)break;a=e,o=t}return a}function mv(e,t){return lv(e).has(t)}function hv(e,t,n){let r=String(t);if(iv(r)){let t=ov(r),n=uv(e,t);return p0(n,()=>`[zag-js] Unknown state id: "${t}"`),pv(e,n)}if(av(r)&&n)return pv(e,sv(n,r.slice(1)));if(!rv(r)&&n){let t=dv(n);for(let n=t.length-1;n>=1;n--){let i=sv(t.slice(0,n).join(T0),r);if(mv(e,i))return pv(e,i)}if(mv(e,r))return pv(e,r)}return pv(e,r)}function gv(e,t,n){let r=fv(e,t);for(let e=r.length-1;e>=0;e--){let t=r[e]?.state.on?.[n];if(t)return{transitions:t,source:r[e]?.path}}return{transitions:e.on?.[n],source:void 0}}function _v(e,t,n,r){let i=t?fv(e,t):[],a=fv(e,n),o=0;for(;o<i.length&&o<a.length&&i[o]?.path===a[o]?.path;)o+=1;let s=i.slice(o).reverse(),c=a.slice(o),l=i[i.length-1]?.path===a[a.length-1]?.path;return r&&l&&(s=i.slice().reverse(),c=a),{exiting:s,entering:c}}function vv(e,t){return e?e===t||e.startsWith(`${t}${T0}`):!1}function yv(e,t,n){return fv(e,t).some(e=>e.state.tags?.includes(n))}function bv(e){return lv(e),e}var xv=function(e){return e.NotStarted=`Not Started`,e.Started=`Started`,e.Stopped=`Stopped`,e}({}),Sv=`__init__`;function Cv(e){let t=()=>e.getRootNode?.()??document,n=()=>eh(t()),r=()=>n().defaultView??window,i=()=>rh(t()),a=e=>t().getElementById(e);return{...e,getRootNode:t,getDoc:n,getWin:r,getActiveElement:i,isActiveElement:Cm,getById:a}}var wv=Sl(),Tv=typeof document>`u`,Ev=Symbol(`styles`),ey=e=>e.startsWith(`--`)?e:e.replace(/[A-Z]/g,e=>`-${e.toLowerCase()}`);function ty(e){let t={};for(let n in e)t[ey(n)]=e[n];return t}function ny(e){let t=``;for(let n in e){let r=e[n];r!=null&&(t+=`${ey(n)}:${r};`)}return t}var ry=/((?:--)?(?:\\w+-?)+)\\s*:\\s*([\\s\\S]*)/;function iy(e){let t={},n=e=>{let n=ry.exec(e);n&&(t[n[1]]=n[2])},r=0,i=0,a=``,o=!1;for(let t=0;t<e.length;t++){let s=e[t];o?s===`*`&&e[t+1]===`/`&&(o=!1,t++):a?(s===`\\\\`&&t++,s===a&&(a=``)):s===`\\\\`?t++:s===`/`&&e[t+1]===`*`?(o=!0,t++):s===`"`||s===`\'`?a=s:s===`(`?i++:s===`)`&&i?i--:s===`;`&&!i&&(n(e.slice(r,t)),r=t+1)}return n(e.slice(r)),t}var ay=new WeakMap;function oy(e,t){let n=ay.get(e)??{},r={};for(let e in t){let n=t[e];n!=null&&(r[ey(e)]=String(n))}for(let t in n)t in r||e.style.removeProperty(t);for(let t in r)e.style.getPropertyValue(t)!==r[t]&&e.style.setProperty(t,r[t]);ay.set(e,r)}function sy(e){return Object.assign(t=>oy(t,e),{[Ev]:e})}var cy=e=>e?.[Ev];function ly(e){return Tv?{style:ny(e)}:{[wv]:sy(e)}}function uy(...e){let t=[];for(let n of e)n&&`class`in n&&n.class!=null&&t.push(n.class);let n=[];for(let t of e){if(!t)continue;let e=cy(t[wv]);e&&n.push(e),t.style!=null&&n.push(typeof t.style==`string`?iy(t.style):t.style)}let r=w0(...e);return t.length>0&&(r.class=t.length===1?t[0]:t),n.length>0&&(delete r.style,Object.assign(r,ly(Object.assign({},...n.map(ty))))),r}var dy={className:`class`,defaultChecked:`checked`,defaultValue:`value`,htmlFor:`for`,onBlur:`onfocusout`,onChange:`oninput`,onFocus:`onfocusin`,onDoubleClick:`ondblclick`},fy=new Set(`viewBox,className,preserveAspectRatio,fillRule,clipPath,clipRule,strokeWidth,strokeLinecap,strokeLinejoin,strokeDasharray,strokeDashoffset,strokeMiterlimit`.split(`,`));function py(e){return e in dy?dy[e]:fy.has(e)?e:e.toLowerCase()}var my=function(e){return new Proxy({},{get(t,n){return n===`style`?t=>e({style:t}).style:e}})}(e=>{let t={};for(let n in e){let r=e[n];n===`style`&&r&&typeof r==`object`?Object.assign(t,ly(r)):t[py(n)]=r}return t});function hy(e){let t=e().value??e().defaultValue,n=e().isEqual??Object.is,r=F(hi(t)),i=()=>e().value!==void 0,a={current:xl(()=>W(r))},o={current:void 0};go(()=>{let t=i()?e().value:W(r);a={current:t},o={current:t}});let s=t=>{let s=p1(t)?t(a.current):t,c=o.current;e().debug&&console.log(`[bindable > ${e().debug}] setValue`,{next:s,prev:c}),i()||I(r,s,!0),n(s,c)||e().onChange?.(s,c)};return{initial:t,ref:a,get:function(){return i()?e().value:W(r)},set(t){let n=e().sync?gr:C1;xl(()=>n(()=>s(t)))},invoke(t,n){e().onChange?.(t,n)},hash(t){return e().hash?.(t)??String(t)}}}hy.cleanup=e=>{_p(()=>e())},hy.ref=e=>{let t=e;return{get:()=>t,set:e=>{t=e}}};function gy(e){let t={current:e};return{get(e){return t.current[e]},set(e,n){t.current[e]=n}}}var _y=e=>typeof e==`function`?e():e,vy=(e,t)=>{let n=xl(()=>e.map(e=>_y(e)));mo(()=>{let r=e.map(e=>_y(e));r.some((e,t)=>!u1(n[t],e))&&(n=r,t())})};function yy(e){return p1(e)?e():e}function by(e,t){let n=xv.NotStarted,r=M(()=>{let{id:e,ids:n,getRootNode:r}=yy(t);return Cv({id:e,ids:n,getRootNode:r})}),i,a=()=>n===xv.Stopped?i:W(r),o=(...t)=>{e.debug&&console.log(...t)},s=M(()=>e.props?.({props:u0(yy(t)),scope:a()})??yy(t)),c,l=xy(()=>n===xv.Stopped?c:W(s)),u=e.context?.({prop:l,bindable:hy,get scope(){return a()},flush:Sy,getContext(){return d},getComputed(){return w},getRefs(){return v},getEvent(){return g()}}),d={get(e){return u?.[e].get()},set(e,t){u?.[e].set(t)},initial(e){return u?.[e].initial},hash(e){let t=u?.[e].get();return u?.[e].hash(t)}},f=new Map,p={current:null},m={current:null},h={current:{type:``}},g=()=>({...h.current,current(){return h.current},previous(){return m.current}}),_=()=>({...T,hasTag(t){return yv(e,T.get(),t)},matches(...e){let t=T.get();return e.some(e=>vv(t,e))}}),v=gy(e.refs?.({prop:l,context:d})??{}),y=()=>({state:_(),context:d,event:g(),prop:l,send:te,action:b,guard:x,track:vy,refs:v,computed:w,flush:Sy,scope:a(),choose:C}),b=t=>{let n=p1(t)?t(y()):t;if(!n)return;let r=n.map(t=>{let n=e.implementations?.actions?.[t];return n||d0(`[zag-js] No implementation found for action "${JSON.stringify(t)}"`),n});for(let e of r)e?.(y())},x=t=>{if(p1(t))return t(y());let n=e.implementations?.guards?.[t];return n||d0(`[zag-js] No implementation found for guard "${JSON.stringify(t)}"`),n?.(y())},S=t=>{let n=p1(t)?t(y()):t;if(!n)return;let r=n.map(t=>{let n=e.implementations?.effects?.[t];return n||d0(`[zag-js] No implementation found for effect "${JSON.stringify(t)}"`),n}),i=[];for(let e of r){let t=e?.(y());t&&i.push(t)}return()=>i.forEach(e=>e?.())},C=e=>s1(e).find(e=>{let t=!e.guard;return f1(e.guard)?t=!!x(e.guard):p1(e.guard)&&(t=e.guard(y())),t}),w=t=>(p0(e.computed,()=>`[zag-js] No computed object found on machine`),(0,e.computed[t])({context:d,event:g(),prop:l,refs:v,scope:a(),computed:w})),T=hy(()=>({defaultValue:hv(e,e.initialState({prop:l})),onChange(t,n){let{exiting:r,entering:i}=_v(e,n,t,p.current?.reenter);if(r.forEach(e=>{f.get(e.path)?.(),f.delete(e.path)}),r.forEach(e=>{b(e.state?.exit)}),b(p.current?.actions),i.forEach(e=>{let t=S(e.state?.effects);if(t){let n=f.get(e.path);f.set(e.path,n?T1(n,t):t)}}),n===`__init__`){b(e.entry);let t=S(e.effects);if(t){let e=f.get(Sv);f.set(Sv,e?T1(e,t):t)}}i.forEach(e=>{b(e.state?.entry)})}})),ee=[];gp(()=>{let e=n===xv.Started;n=xv.Started,o(e?`rehydrating...`:`initializing...`),T.invoke(T.initial,Sv);let t=ee;ee=null,t?.forEach(e=>te(e))}),_p(()=>{n===xv.Started&&(o(`unmounting...`),c=W(s),i=W(r),n=xv.Stopped,f.forEach(e=>e?.()),f=new Map,p.current=null,b(e.exit))});let te=t=>{if(n!==xv.Started){ee?.push(t);return}m.current=h.current,h.current=t;let r=T.get(),{transitions:i,source:a}=gv(e,r,t.type),s=C(i);if(!s)return;p.current=s;let c=hv(e,s.target??r,a);o(`transition`,t.type,s.target||r,`(${s.actions})`),c===r?s.reenter?T.invoke(r,r):b(s.actions):T.set(c)};return e.watch?.(y()),{get state(){return _()},send:te,context:d,prop:l,get scope(){return a()},refs:v,computed:w,get event(){return g()},getStatus:()=>n}}function xy(e){return function(t){return e()[t]}}function Sy(e){gr(()=>{queueMicrotask(()=>e())})}var Cy=[`path`,`rect`,`circle`,`ellipse`,`line`,`polygon`,`polyline`],wy=e=>typeof e==`string`&&Cy.includes(e),Ty=[`area`,`base`,`br`,`col`,`embed`,`hr`,`img`,`input`,`link`],Ey=e=>typeof e==`string`&&Ty.includes(e),e2=new Set([`$$slots`,`$$events`,`$$legacy`,`as`,`ref`]);function t2(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,e2);var i=K();af(R(i),()=>t.as,!0,(e,t)=>{cp(e,e=>n(e),()=>n()),tp(e,()=>({...r}))}),q(e,i),on()}var n2=new Set([`$$slots`,`$$events`,`$$legacy`,`asChild`,`children`,`as`,`ref`]),r2=G(`<textarea></textarea>`);function i2(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,n2),i=Sl(),a=e=>(n(e),()=>{n()===e&&n(null)}),o=e=>uy(r,e??{},{[i]:a});var s=K(),c=R(s),l=e=>{var n=K();nf(R(n),()=>t.asChild??m,()=>o),q(e,n)},u=e=>{t2(e,mp({get as(){return t.as}},()=>r,{get ref(){return n()},set ref(e){n(e)}}))},d=M(()=>wy(t.as)),f=e=>{var i=K();af(R(i),()=>t.as,!1,(e,t)=>{cp(e,e=>n(e),()=>n()),tp(e,()=>({...r}))}),q(e,i)},p=M(()=>Ey(t.as)),h=e=>{var t=r2();ds(t),tp(t,()=>({...r})),cp(t,e=>n(e),()=>n()),q(e,t)},g=e=>{var i=K();af(R(i),()=>t.as,!1,(e,i)=>{cp(e,e=>n(e),()=>n()),tp(e,()=>({...r}));var a=K();nf(R(a),()=>t.children??m),q(i,a)}),q(e,i)};Y(c,e=>{t.asChild?e(l):W(d)?e(u,1):W(p)?e(f,2):t.as===`textarea`?e(h,3):e(g,-1)}),q(e,s),on()}function a2(e,t){let{state:n,send:r,context:i}=e,a=n.matches(`mounted`,`unmountSuspended`);return{skip:!i.get(`initial`),present:a,setNode(e){e&&r({type:`NODE.SET`,node:e})},unmount(){r({type:`UNMOUNT`})}}}var o2=bv({props({props:e}){return{...e,present:!!e.present}},initialState({prop:e}){return e(`present`)?`mounted`:`unmounted`},refs(){return{node:null,styles:null}},context({bindable:e}){return{unmountAnimationName:e(()=>({defaultValue:null})),prevAnimationName:e(()=>({defaultValue:null})),present:e(()=>({defaultValue:!1})),initial:e(()=>({sync:!0,defaultValue:!1}))}},exit:[`cleanupNode`],watch({track:e,prop:t,send:n}){e([()=>t(`present`)],()=>{n({type:`PRESENCE.CHANGED`})})},on:{"NODE.SET":{actions:[`setupNode`]},"PRESENCE.CHANGED":{actions:[`setInitial`,`syncPresence`]}},states:{mounted:{effects:[`trackEnterAnimation`],on:{UNMOUNT:{target:`unmounted`,actions:[`clearPrevAnimationName`,`invokeOnExitComplete`]},"UNMOUNT.SUSPEND":{target:`unmountSuspended`}}},unmountSuspended:{effects:[`trackExitAnimation`],on:{MOUNT:{target:`mounted`,actions:[`setPrevAnimationName`]},UNMOUNT:{target:`unmounted`,actions:[`clearPrevAnimationName`,`invokeOnExitComplete`]}}},unmounted:{on:{MOUNT:{target:`mounted`,actions:[`setPrevAnimationName`]}}}},implementations:{actions:{setInitial:({context:e})=>{e.get(`initial`)||queueMicrotask(()=>{e.set(`initial`,!0)})},invokeOnExitComplete:({prop:e,refs:t})=>{e(`onExitComplete`)?.();let n=t.get(`node`);if(!n)return;let r=new(nh(n)).CustomEvent(`exitcomplete`,{bubbles:!1});n.dispatchEvent(r)},setupNode:({refs:e,event:t})=>{e.get(`node`)!==t.node&&(e.set(`node`,t.node),e.set(`styles`,ch(t.node)))},cleanupNode:({refs:e})=>{e.set(`node`,null),e.set(`styles`,null)},syncPresence:({context:e,refs:t,send:n,prop:r})=>{let i=r(`present`);if(i)return n({type:`MOUNT`,src:`presence.changed`});let a=t.get(`node`);if(!i&&a?.ownerDocument.visibilityState===`hidden`)return n({type:`UNMOUNT`,src:`visibilitychange`});r_(()=>{if(r(`present`))return;let i=s2(t.get(`styles`));e.set(`unmountAnimationName`,i),i===`none`||i===e.get(`prevAnimationName`)||t.get(`styles`)?.display===`none`||t.get(`styles`)?.animationDuration===`0s`||!l2(t.get(`node`),i)?n({type:`UNMOUNT`,src:`presence.changed`}):n({type:`UNMOUNT.SUSPEND`})})},setPrevAnimationName:({context:e,refs:t})=>{r_(()=>{e.set(`prevAnimationName`,s2(t.get(`styles`)))})},clearPrevAnimationName:({context:e})=>{e.set(`prevAnimationName`,null)}},effects:{trackEnterAnimation:({context:e,refs:t,prop:n})=>{if(!n(`onEnterComplete`)||!e.get(`initial`))return;let r,i=()=>{r=r_(()=>{let e=t.get(`node`);if(!e||!e.isConnected){i();return}let r=ch(e);if(s2(r)===`none`||r.display===`none`||r.animationDuration===`0s`){n(`onEnterComplete`)?.();return}let a=t=>{ig(t)===e&&n(`present`)&&(e.removeEventListener(`animationend`,a),n(`onEnterComplete`)?.())};return e.addEventListener(`animationend`,a),()=>{e.removeEventListener(`animationend`,a)}})};return i(),()=>r?.()},trackExitAnimation:({context:e,refs:t,send:n,prop:r})=>{let i=t.get(`node`);if(!i)return;let a=n=>{(n.composedPath?.()?.[0]??n.target)===i&&e.set(`prevAnimationName`,s2(t.get(`styles`)))},o=a=>{let o=s2(t.get(`styles`));ig(a)===i&&o===e.get(`unmountAnimationName`)&&!r(`present`)&&n({type:`UNMOUNT`,src:`animationend`})},s=e=>{ig(e)===i&&!r(`present`)&&!c2(i)&&n({type:`UNMOUNT`,src:`animationcancel`})};i.addEventListener(`animationstart`,a),i.addEventListener(`animationcancel`,s),i.addEventListener(`animationend`,o);let c=S_(i,{animationFillMode:`forwards`});return()=>{i.removeEventListener(`animationstart`,a),i.removeEventListener(`animationcancel`,s),i.removeEventListener(`animationend`,o),i_(()=>c())}}}}});function s2(e){return e?.animationName||`none`}function c2(e){return typeof e.getAnimations==`function`&&e.getAnimations().some(e=>`animationName`in e&&e.playState===`running`)}function l2(e,t){if(!e||typeof e.getAnimations!=`function`)return!0;let n=t.split(`,`).map(e=>e.trim());return e.getAnimations().some(e=>{let t=e.animationName;return e.playState===`running`&&(t==null||n.includes(t))})}var u2=e=>{let t=M(()=>S1(e)),n=M(()=>v0(W(t))),r=M(()=>_(W(n),2)),i=M(()=>W(r)[0]),a=M(()=>W(r)[1]),o=by(o2,()=>W(a)),s=M(()=>a2(o,my)),c=F(!1);mo(()=>{W(s).present&&I(c,!0)});let l=e=>{e&&o.send({type:`NODE.SET`,node:e})},u=M(()=>!W(s).present&&!W(c)&&W(i).lazyMount||W(i).unmountOnExit&&!W(s).present&&W(c)),d=M(()=>({getPresenceProps:()=>({"data-state":W(s).skip&&W(t).skipAnimationOnMount?void 0:W(t).present?`open`:`closed`,hidden:!W(s).present}),present:W(s).present,setNode:l,unmounted:W(u)}));return()=>W(d)},d2=e=>m0()(e,[`immediate`,`lazyMount`,`onEnterComplete`,`onExitComplete`,`present`,`skipAnimationOnMount`,`unmountOnExit`]),[f2,p2]=r1({name:`PresenceContext`}),[m2,h2]=r1({name:`DialogContext`}),g2=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function _2(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,g2),i=h2(),a=g0(),o=u2(()=>({...a(),present:i().open})),s=M(()=>uy(i().getBackdropProps(),o().getPresenceProps(),r));function c(e){o().setNode(e)}var l=K(),u=R(l),d=e=>{i2(e,mp({as:`div`},()=>W(s),{[Sl()]:c,get ref(){return n()},set ref(e){n(e)}}))},f=M(()=>!o().unmounted);Y(u,e=>{W(f)&&e(d)}),q(e,l),on()}var v2=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function y2(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,v2),i=h2(),a=p2(),o=M(()=>uy(i().getContentProps(),a().getPresenceProps(),r));function s(e){a().setNode(e)}var c=K(),l=R(c),u=e=>{i2(e,mp({as:`div`},()=>W(o),{[Sl()]:s,get ref(){return n()},set ref(e){n(e)}}))},d=M(()=>!a().unmounted);Y(l,e=>{W(d)&&e(u)}),q(e,c),on()}var b2=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function x2(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,b2),i=h2(),a=p2(),o=M(()=>uy(i().getPositionerProps(),r));var s=K(),c=R(s),l=e=>{i2(e,mp({as:`div`},()=>W(o),{get ref(){return n()},set ref(e){n(e)}}))},u=M(()=>!a().unmounted);Y(c,e=>{W(u)&&e(l)}),q(e,s),on()}var[S2,C2]=r1({name:`EnvironmentContext`,strict:!1,defaultValue:()=>({getRootNode:()=>document,getDocument:()=>document,getWindow:()=>window})}),w2=(e,t=[])=>({parts:(...n)=>{if(E2(t))return w2(e,n);throw Error(`createAnatomy().parts(...) should only be called once. Did you mean to use .extendWith(...) ?`)},extendWith:(...n)=>w2(e,[...t,...n]),omit:(...n)=>w2(e,t.filter(e=>!n.includes(e))),rename:e=>w2(e,t),keys:()=>t,build:()=>[...new Set(t)].reduce((t,n)=>Object.assign(t,{[n]:{selector:[`&[data-scope="${T2(e)}"][data-part="${T2(n)}"]`,`& [data-scope="${T2(e)}"][data-part="${T2(n)}"]`].join(`, `),attrs:{"data-scope":T2(e),"data-part":T2(n)}}}),{})}),T2=e=>e.replace(/([A-Z])([A-Z])/g,`$1-$2`).replace(/([a-z])([A-Z])/g,`$1-$2`).replace(/[\\s_]+/g,`-`).toLowerCase(),E2=e=>e.length===0,e4=w2(`dialog`).parts(`trigger`,`backdrop`,`positioner`,`content`,`title`,`description`,`closeTrigger`).build(),t4=e=>e.ids?.positioner??`dialog:${e.id}:positioner`,n4=e=>e.ids?.backdrop??`dialog:${e.id}:backdrop`,r4=e=>e.ids?.content??`dialog:${e.id}:content`,i4=(e,t)=>{let n=e.ids?.trigger;return n==null?t?`dialog:${e.id}:trigger:${t}`:`dialog:${e.id}:trigger`:p1(n)?n(t):n},a4=e=>e.ids?.title??`dialog:${e.id}:title`,o4=e=>e.ids?.description??`dialog:${e.id}:description`,s4=e=>e.ids?.closeTrigger??`dialog:${e.id}:close`,c4=e=>e.getById(r4(e)),l4=e=>e.getById(t4(e)),u4=e=>e.getById(n4(e)),d4=e=>e.getById(i4(e)),f4=e=>e.getById(a4(e)),p4=e=>e.getById(o4(e)),m4=e=>e.getById(s4(e)),h4=e=>v_(e.getRootNode(),`[data-scope="dialog"][data-part="trigger"]${lm(e.id)}`),g4=(e,t)=>t==null?d4(e)??h4(e)[0]:e.getById(i4(e,t)),_4=(e,t)=>{let n=t.finalFocusEl?.();if(n)return n;if(t.triggerValue){let n=g4(e,t.triggerValue);if(n)return n}return h4(e)[0]??null};function v4(e,t){let{state:n,send:r,context:i,prop:a,scope:o}=e,s=a(`aria-label`),c=n.matches(`open`),l=i.get(`triggerValue`);return{open:c,modal:!!a(`modal`),setOpen(e){r({type:e?`OPEN`:`CLOSE`,replaces:`open`})},triggerValue:l,setTriggerValue(e){r({type:`TRIGGER_VALUE.SET`,value:e})},getTriggerProps(e={}){let{value:n}=e,i=n!=null&&l===n;return t.button({...e4.trigger.attrs,dir:a(`dir`),id:i4(o,n),"data-ownedby":o.id,"data-value":n,"aria-haspopup":`dialog`,type:`button`,"aria-expanded":n==null?c:c&&i,"data-state":c?`open`:`closed`,"aria-controls":r4(o),"data-current":am(i),onClick(e){e.defaultPrevented||r({type:c&&n!=null&&!i?`TRIGGER_VALUE.SET`:`TOGGLE`,value:n})}})},getBackdropProps(){return t.element({...e4.backdrop.attrs,dir:a(`dir`),hidden:!c,id:n4(o),"data-state":c?`open`:`closed`})},getPositionerProps(){return t.element({...e4.positioner.attrs,dir:a(`dir`),id:t4(o),style:u0({pointerEvents:!c||!a(`modal`)?`none`:void 0})})},getContentProps(){let e=i.get(`rendered`);return t.element({...e4.content.attrs,dir:a(`dir`),role:a(`role`),hidden:!c,id:r4(o),tabIndex:-1,"data-state":c?`open`:`closed`,"aria-modal":a(`modal`),"aria-label":s||void 0,"aria-labelledby":s||!e.title?void 0:a4(o),"aria-describedby":e.description?o4(o):void 0,style:u0({pointerEvents:a(`modal`)?void 0:`auto`})})},getTitleProps(){return t.element({...e4.title.attrs,dir:a(`dir`),id:a4(o)})},getDescriptionProps(){return t.element({...e4.description.attrs,dir:a(`dir`),id:o4(o)})},getCloseTriggerProps(){return t.button({...e4.closeTrigger.attrs,dir:a(`dir`),id:s4(o),type:`button`,onClick(e){e.defaultPrevented||(e.stopPropagation(),r({type:`CLOSE`}))}})}}}var y4=new WeakMap,b4=new WeakMap,x4={},S4=0,C4=e=>e&&(e.host||C4(e.parentNode)),w4=(e,t)=>t.map(t=>{if(e.contains(t))return t;let n=C4(t);return n&&e.contains(n)?n:(console.error(`[zag-js > ariaHidden] target`,t,`in not contained inside`,e,`. Doing nothing`),null)}).filter(e=>!!e),T4=new Set([`script`,`output`,`status`,`next-route-announcer`]),E4=e=>T4.has(e.localName)||e.role===`status`||e.hasAttribute(`aria-live`)?!0:e.matches(`[data-live-announcer]`),e3=(e,t)=>{var n;let{parentNode:r,markerName:i,attribute:a,followControlledElements:o=!0}=t,s=a===`aria-hidden`?`true`:``,c=e.filter(e=>r.contains(e));if(!c.length)return()=>{};(n=x4)[i]||(n[i]=new WeakMap);let l=x4[i],u=[],d=new Set,f=new Set(c),p=e=>{e&&!d.has(e)&&(d.add(e),p(e.parentNode))};c.forEach(e=>{p(e),o&&mm(e)&&wh(e,e=>{p(e),f.add(e)})});let m=e=>{e&&!f.has(e)&&Array.prototype.forEach.call(e.children,e=>{if(d.has(e))m(e);else try{if(E4(e))return;let t=a===`aria-hidden`?e.getAttribute(a)===`true`:e.hasAttribute(a),n=(y4.get(e)||0)+1,r=(l.get(e)||0)+1;y4.set(e,n),l.set(e,r),u.push(e),n===1&&t&&b4.set(e,!0),r===1&&e.setAttribute(i,``),t||e.setAttribute(a,s)}catch(t){console.error(`[zag-js > ariaHidden] cannot operate on `,e,t)}})};return m(r),d.clear(),S4++,()=>{u.forEach(e=>{let t=y4.get(e)-1,n=l.get(e)-1;y4.set(e,t),l.set(e,n),t||(b4.has(e)||e.removeAttribute(a),b4.delete(e)),n||e.removeAttribute(i)}),--S4||(y4=new WeakMap,b4=new WeakMap,x4={})}};function t3(){let e=[];return{add(t){e[e.length-1]?.pause(),e.push(t),t.resume()},remove(t){let n=e.indexOf(t);if(n===-1)return;let r=n===e.length-1;e.splice(n,1),r&&(t.pause(),e[e.length-1]?.resume())}}}var n3=new WeakMap,r3=e=>{let t=n3.get(e);return t||(t=t3(),n3.set(e,t)),t},i3=(e,t)=>{let{parentNode:n,attribute:r,followControlledElements:i=!0}=t,a=w4(n,Array.isArray(e)?e:[e]);if(!a.length)return()=>{};let o=r===`aria-hidden`?`[aria-hidden="true"]`:`[inert]`,s,c,l=()=>{let e=s;s=e3(a,t),e?.()},u=()=>{s?.(),s=void 0},d={pause(){c?.disconnect(),c=void 0,u()},resume(){l(),i&&(c=new(nh(n)).MutationObserver(e=>{e.some(({target:e})=>pm(e)&&!e.closest(o))&&l()}),c.observe(n,{attributes:!0,attributeFilter:[`aria-expanded`],subtree:!0}))}},f=r3(n.ownerDocument);return f.add(d),()=>f.remove(d)},a3=e=>(Array.isArray(e)?e[0]:e).ownerDocument.body,o3=(e,t=a3(e),n=`data-aria-hidden`,r=!0)=>{if(t)return i3(e,{parentNode:t,markerName:n,attribute:`aria-hidden`,followControlledElements:r})},s3=e=>{let t=requestAnimationFrame(()=>e());return()=>cancelAnimationFrame(t)};function c3(e,t={}){let{defer:n=!0}=t,r=n?s3:e=>e(),i=[];return i.push(r(()=>{let t=(typeof e==`function`?e():e).filter(Boolean);t.length!==0&&i.push(o3(t))})),()=>{i.forEach(e=>e?.())}}function l3(e){let t={each(t){for(let n=0;n<e.frames?.length;n+=1){let r=e.frames[n];r&&t(r)}},addEventListener(e,n,r){return t.each(t=>{try{t.document.addEventListener(e,n,r)}catch{}}),()=>{try{t.removeEventListener(e,n,r)}catch{}}},removeEventListener(e,n,r){t.each(t=>{try{t.document.removeEventListener(e,n,r)}catch{}})}};return t}function u3(e){let t=e.frameElement==null?null:e.parent.document;return{addEventListener:(e,n,r)=>{try{t?.addEventListener(e,n,r)}catch{}return()=>{try{t?.removeEventListener(e,n,r)}catch{}}},removeEventListener:(e,n,r)=>{try{t?.removeEventListener(e,n,r)}catch{}}}}var d3=`pointerdown.outside`,f3=`focus.outside`;function p3(e){for(let t of e)if(mm(t)&&bg(t))return!0;return!1}var m3=e=>`clientY`in e;function h3(e,t){if(!m3(t)||!e)return!1;let n=e.getBoundingClientRect();return n.width===0||n.height===0?!1:n.top<=t.clientY&&t.clientY<=n.top+n.height&&n.left<=t.clientX&&t.clientX<=n.left+n.width}function g3(e,t){return e.y<=t.y&&t.y<=e.y+e.height&&e.x<=t.x&&t.x<=e.x+e.width}function _3(e,t){if(!t||!m3(e))return!1;let n=t.scrollHeight>t.clientHeight,r=n&&e.clientX>t.offsetLeft+t.clientWidth,i=t.scrollWidth>t.clientWidth,a=i&&e.clientY>t.offsetTop+t.clientHeight;return g3({x:t.offsetLeft,y:t.offsetTop,width:t.clientWidth+(n?16:0),height:t.clientHeight+(i?16:0)},{x:e.clientX,y:e.clientY})?r||a:!1}function v3(e,t){let{exclude:n,onFocusOutside:r,onPointerDownOutside:i,onInteractOutside:a,defer:o,followControlledElements:s=!0}=t;if(!e)return;let c=eh(e),l=nh(e),u=l3(l),d=u3(l);function f(t,r){if(!mm(r)||!r.isConnected||Em(e,r)||h3(e,t)||s&&Ch(e,r))return!1;let i=c.querySelector(`[aria-controls="${e.id}"]`);return i&&_3(t,c_(i))||_3(t,c_(e))?!1:!n?.(r)}let p=new Set,m=bm(e?.getRootNode()),h=!1;function g(t){h=!0;let n=()=>{h=!1};c.addEventListener(`pointerup`,n,{once:!0}),l.addEventListener(`pointerup`,n,{once:!0});function r(n){let r=o&&!hh()?r_:e=>e(),s=n??t,c=s?.composedPath?.()??[s?.target];r(()=>{let n=m?c[0]:ig(t);if(e&&f(t,n)){if(i||a){let t=T1(i,a);e.addEventListener(d3,t,{once:!0})}b3(e,d3,{bubbles:!1,cancelable:!0,detail:{originalEvent:s,contextmenu:og(s),focusable:p3(c),target:n}})}})}t.pointerType===`touch`?(p.forEach(e=>e()),p.add(Q(c,`click`,r,{once:!0})),p.add(d.addEventListener(`click`,r,{once:!0})),p.add(u.addEventListener(`click`,r,{once:!0}))):r()}let _=new Set,v=setTimeout(()=>{_.add(Q(c,`pointerdown`,g,!0)),_.add(d.addEventListener(`pointerdown`,g,!0)),_.add(u.addEventListener(`pointerdown`,g,!0))},0),y=n_.create();function b(t){h||(o?e=>y.request(e):e=>e())(()=>{let n=t?.composedPath?.()??[t?.target],i=m?n[0]:ig(t);if(e&&f(t,i)){if(r||a){let t=T1(r,a);e.addEventListener(f3,t,{once:!0})}b3(e,f3,{bubbles:!1,cancelable:!0,detail:{originalEvent:t,contextmenu:!1,focusable:bg(i),target:i}})}})}return hh()||(_.add(Q(c,`focusin`,b,!0)),_.add(d.addEventListener(`focusin`,b,!0)),_.add(u.addEventListener(`focusin`,b,!0))),()=>{clearTimeout(v),y.cancel(),p.forEach(e=>e()),_.forEach(e=>e())}}function y3(e,t){let{defer:n}=t,r=n?r_:e=>e(),i=[];return i.push(r(()=>{let n=typeof e==`function`?e():e;i.push(v3(n,t))})),()=>{i.forEach(e=>e?.())}}function b3(e,t,n){let r=new(e.ownerDocument.defaultView||window).CustomEvent(t,n);return e.dispatchEvent(r)}function x3(e,t){return Q(eh(e),`keydown`,e=>{e.key===`Escape`&&(e.isComposing||t?.(e))},{capture:!0})}var S3=`layer:request-dismiss`,C3={layers:[],branches:[],recentlyRemoved:new Set,count(){return this.layers.length},pointerBlockingLayers(){return this.layers.filter(e=>e.pointerBlocking)},topMostPointerBlockingLayer(){return[...this.pointerBlockingLayers()].slice(-1)[0]},hasPointerBlockingLayer(){return this.pointerBlockingLayers().length>0},isBelowPointerBlockingLayer(e){return this.indexOf(e)<(this.topMostPointerBlockingLayer()?this.indexOf(this.topMostPointerBlockingLayer()?.node):-1)},isTopMost(e){return this.layers[this.count()-1]?.node===e},getNestedLayers(e){let t=new Set([e]);return this.layers.slice(this.indexOf(e)+1).filter(e=>!e.parent||!t.has(e.parent)?!1:(t.add(e.node),!0))},getLayersByType(e){return this.layers.filter(t=>t.type===e)},getNestedLayersByType(e,t){return this.indexOf(e)===-1?[]:this.getNestedLayers(e).filter(e=>e.type===t)},getParentLayerOfType(e,t){let n=this.layers[this.indexOf(e)]?.parent;for(;n;){let e=this.layers[this.indexOf(n)];if(e?.type===t)return e;n=e?.parent}},countNestedLayersOfType(e,t){return this.getNestedLayersByType(e,t).length},isInNestedLayer(e,t){return!!(this.getNestedLayers(e).some(e=>Em(e.node,t))||this.recentlyRemoved.size>0)},isInBranch(e){return Array.from(this.branches).some(t=>Em(t,e))},add(e){let t=this.indexOf(e.node);t===-1?(e.parent=this.getParentNode(e),this.layers.push(e)):(e.parent=this.layers[t].parent,this.layers[t]=e),this.syncLayers()},getParentNode(e){let t=e.origins?.filter(e=>e?.isConnected);return t?.length?[...this.layers].reverse().find(({node:e})=>t.some(t=>Em(e,t)))?.node:this.layers[this.count()-1]?.node},addBranch(e){this.branches.push(e)},remove(e){let t=this.indexOf(e);if(t<0)return;let n=this.layers[t];n.styleTargets?.forEach(e=>{let t=e();t&&T3(t)}),this.recentlyRemoved.add(e),i_(()=>this.recentlyRemoved.delete(e)),t<this.count()-1&&this.getNestedLayers(e).forEach(t=>C3.dismiss(t.node,e)),this.layers.forEach(t=>{t.parent===e&&(t.parent=n.parent)}),this.layers.splice(t,1),this.syncLayers()},removeBranch(e){let t=this.branches.indexOf(e);t>=0&&this.branches.splice(t,1)},syncLayers(){this.layers.forEach((e,t)=>{w3(e,t,e.node),e.styleTargets?.forEach(n=>{let r=n();if(!r||r===e.node)return;w3(e,t,r);let{zIndex:i}=ch(e.node);r.style.setProperty(`--z-index`,i)})})},indexOf(e){return this.layers.findIndex(t=>t.node===e)},dismiss(e,t){let n=this.indexOf(e);if(n===-1)return;let r=this.layers[n];e6(e,S3,e=>{r.requestDismiss?.(e),e.defaultPrevented||r?.dismiss()}),E3(e,S3,{originalLayer:e,targetLayer:t,originalIndex:n,targetIndex:t?this.indexOf(t):-1}),this.syncLayers()},clear(){this.remove(this.layers[0].node)}};function w3(e,t,n){n.style.setProperty(`--layer-index`,`${t}`),n.removeAttribute(`data-nested`),n.removeAttribute(`data-has-nested`),C3.getParentLayerOfType(e.node,e.type)&&n.setAttribute(`data-nested`,e.type);let r=C3.countNestedLayersOfType(e.node,e.type);r>0&&n.setAttribute(`data-has-nested`,e.type),n.style.setProperty(`--nested-layer-count`,`${r}`)}function T3(e){e.style.removeProperty(`--layer-index`),e.style.removeProperty(`--nested-layer-count`),e.removeAttribute(`data-nested`),e.removeAttribute(`data-has-nested`)}function E3(e,t,n){let r=new(e.ownerDocument.defaultView||window).CustomEvent(t,{cancelable:!0,bubbles:!0,detail:n});return e.dispatchEvent(r)}function e6(e,t,n){e.addEventListener(t,n,{once:!0})}var t6=new WeakMap,n6=new WeakMap;function r6(e){return C3.isBelowPointerBlockingLayer(e)?`none`:`auto`}function i6(e){let t=r6(e);e.style.pointerEvents!==t&&(e.style.pointerEvents=t)}function a6(e){if(n6.has(e))return;let t=nh(e);if(t.MutationObserver===void 0)return;let n=new t.MutationObserver(()=>{n6.has(e)&&i6(e)});n.observe(e,{attributes:!0,attributeFilter:[`style`]}),n6.set(e,n)}function o6(){C3.layers.forEach(({node:e})=>{i6(e),a6(e)})}function s6(e){let t=n6.get(e);t&&(t.disconnect(),n6.delete(e)),e.style.pointerEvents=``}function c6(e,t){let n=eh(e),r=[];return C3.hasPointerBlockingLayer()&&!n.body.hasAttribute(`data-inert`)&&(t6.set(n.body,n.body.style.pointerEvents),queueMicrotask(()=>{let e=n.body;e&&(e.style.pointerEvents=`none`,e.setAttribute(`data-inert`,``))})),t?.forEach(e=>{let[t,n]=E_(()=>{let t=e();return mm(t)?t:null},{timeout:1e3});t.then(e=>r.push(S_(e,{pointerEvents:`auto`}))),r.push(n)}),()=>{C3.hasPointerBlockingLayer()||(queueMicrotask(()=>{let e=n.body;if(!e)return;let t=t6.get(e);t!==void 0&&(e.style.pointerEvents=t,t6.delete(e)),e.removeAttribute(`data-inert`),e.style.length===0&&e.removeAttribute(`style`)}),r.forEach(e=>e()))}}function l6(e,t){let{onDismiss:n,onRequestDismiss:r,pointerBlocking:i,exclude:a,debug:o,type:s=`dialog`,layerStyleTargets:c}=t,l=()=>{let e=typeof a==`function`?a():a;return Array.isArray(e)?e:[e]},u=l().filter(Boolean),d={dismiss:n,origins:u.length?[e,...u]:void 0,node:e,type:s,pointerBlocking:i,requestDismiss:r,styleTargets:c};C3.add(d),o6();let f=[i?c6(e,t.persistentElements):void 0,x3(e,function(r){C3.isTopMost(e)&&(t.onEscapeKeyDown?.(r),!r.defaultPrevented&&n&&(r.preventDefault(),n(r)))}),y3(e,{exclude:function(n){let r=l(),i=t.persistentElements?.map(e=>e()).filter(mm);return i&&r.push(...i),r.some(e=>Em(e,n))||C3.isInNestedLayer(e,n)},onFocusOutside:function(e){let r=ig(e.detail.originalEvent);C3.isInBranch(r)||(t.onFocusOutside?.(e),t.onInteractOutside?.(e),e.defaultPrevented||(o&&console.log(`onFocusOutside:`,e.detail.originalEvent),n?.(e)))},onPointerDownOutside:function(r){let i=ig(r.detail.originalEvent);C3.isBelowPointerBlockingLayer(e)||C3.isInBranch(i)||(t.onPointerDownOutside?.(r),t.onInteractOutside?.(r),r.defaultPrevented||(o&&console.log(`onPointerDownOutside:`,r.detail.originalEvent),n?.(r)))},defer:t.defer})];return()=>{C3.remove(e),o6(),s6(e),f.forEach(e=>e?.())}}function u6(e,t){let{warnOnMissingNode:n=!0}=t;return t1(e,e=>l6(e,t),{defer:t.defer,getRootNode:t.getRootNode,onMissing:n?()=>d0("[@zag-js/dismissable] node is `null` or `undefined`"):void 0})}function d6(e){"@babel/helpers - typeof";return d6=typeof Symbol==`function`&&typeof Symbol.iterator==`symbol`?function(e){return typeof e}:function(e){return e&&typeof Symbol==`function`&&e.constructor===Symbol&&e!==Symbol.prototype?`symbol`:typeof e},d6(e)}function f6(e,t){if(d6(e)!=`object`||!e)return e;var n;if(typeof Symbol<`u`&&(n=e[Symbol.toPrimitive])!==void 0){var r=n.call(e,t||`default`);if(d6(r)!=`object`)return r;throw TypeError(`@@toPrimitive must return a primitive value.`)}return(t===`string`?String:Number)(e)}function p6(e){var t=f6(e,`string`);return d6(t)==`symbol`?t:t+``}function $(e,t,n){return(t=p6(t))in e?Object.defineProperty(e,t,{value:n,enumerable:!0,configurable:!0,writable:!0}):e[t]=n,e}var m6={activateTrap(e,t){if(e.length>0){let n=e[e.length-1];n!==t&&n.pause()}let n=e.indexOf(t);n===-1||e.splice(n,1),e.push(t)},deactivateTrap(e,t){let n=e.indexOf(t);n!==-1&&e.splice(n,1),e.length>0&&e[e.length-1].unpause()}},h6=[],g6=class{addPortalContainer(e){let t=e.parentElement;t&&!this.portalContainers.has(t)&&(this.portalContainers.add(t),this.state.active&&!this.state.paused&&this.observePortalContainer(t))}observePortalContainer(e){this._mutationObserver?.observe(e,{subtree:!0,childList:!0,attributes:!0,attributeFilter:[`aria-controls`,`aria-expanded`]})}updatePortalContainers(){this.config.followControlledElements&&this.state.containers.forEach(e=>{Th(e).forEach(e=>{this.addPortalContainer(e)})})}get active(){return this.state.active}get paused(){return this.state.paused}constructor(e,t){$(this,`trapStack`,void 0),$(this,`config`,void 0),$(this,`doc`,void 0),$(this,`state`,{containers:[],containerGroups:[],tabbableGroups:[],nodeFocusedBeforeActivation:null,mostRecentlyFocusedNode:null,active:!1,paused:!1,delayInitialFocusTimer:void 0,recentNavEvent:void 0}),$(this,`lastInteractionType`,`keyboard`),$(this,`portalContainers`,new Set),$(this,`listenerCleanups`,[]),$(this,`handleFocus`,e=>{let t=ig(e),n=this.findContainerIndex(t,e)>=0;if(n||hm(t))n&&(this.state.mostRecentlyFocusedNode=t);else{e.stopImmediatePropagation();let t,n=!0;if(this.state.mostRecentlyFocusedNode){if(Cg(this.state.mostRecentlyFocusedNode)>0){let e=this.findContainerIndex(this.state.mostRecentlyFocusedNode),{tabbableNodes:r}=this.state.containerGroups[e];if(r.length>0){let e=r.findIndex(e=>e===this.state.mostRecentlyFocusedNode);e>=0&&(this.config.isKeyForward(this.state.recentNavEvent)?e+1<r.length&&(t=r[e+1],n=!1):e-1>=0&&(t=r[e-1],n=!1))}}else this.state.containerGroups.some(e=>e.tabbableNodes.some(e=>Cg(e)>0))||(n=!1)}else n=!1;n&&(t=this.findNextNavNode({target:this.state.mostRecentlyFocusedNode,isBackward:this.config.isKeyBackward(this.state.recentNavEvent)})),t?this.tryFocus(t):this.tryFocus(this.state.mostRecentlyFocusedNode||this.getInitialFocusNode())}this.state.recentNavEvent=void 0}),$(this,`handlePointerDown`,e=>{this.lastInteractionType=`pointer`;let t=ig(e);this.findContainerIndex(t,e)>=0||(x6(this.config.clickOutsideDeactivates,e)?this.deactivate({returnFocus:this.config.returnFocusOnDeactivate}):x6(this.config.allowOutsideClick,e)||e.preventDefault())}),$(this,`handleClick`,e=>{let t=ig(e);this.findContainerIndex(t,e)>=0||x6(this.config.clickOutsideDeactivates,e)||x6(this.config.allowOutsideClick,e)||(e.preventDefault(),e.stopImmediatePropagation())}),$(this,`handleTabKey`,e=>{if(this.lastInteractionType=`keyboard`,this.config.isKeyForward(e)||this.config.isKeyBackward(e)){this.state.recentNavEvent=e;let t=this.config.isKeyBackward(e),n=this.findNextNavNode({event:e,isBackward:t});if(!n)return;v6(e)&&e.preventDefault(),this.tryFocus(n)}}),$(this,`handleEscapeKey`,e=>{S6(e)&&x6(this.config.escapeDeactivates,e)!==!1&&(e.preventDefault(),this.deactivate())}),$(this,`_mutationObserver`,void 0),$(this,`setupMutationObserver`,()=>{let e=this.doc.defaultView||window;this._mutationObserver=new e.MutationObserver(e=>{e.some(e=>Array.from(e.removedNodes).some(e=>e===this.state.mostRecentlyFocusedNode))&&this.tryFocus(this.getInitialFocusNode()),e.some(e=>e.type===`attributes`&&(e.attributeName===`aria-controls`||e.attributeName===`aria-expanded`)||e.type===`childList`&&e.addedNodes.length>0&&Array.from(e.addedNodes).some(e=>{if(e.nodeType!==Node.ELEMENT_NODE)return!1;let t=e;return tg(t)?!0:t.id&&!this.state.containers.some(e=>e.contains(t))?ng(t):!1}))&&this.state.active&&!this.state.paused&&(this.updateTabbableNodes(),this.updatePortalContainers())})}),$(this,`updateObservedNodes`,()=>{this._mutationObserver?.disconnect(),this.state.active&&!this.state.paused&&(this.state.containers.map(e=>{this._mutationObserver?.observe(e,{subtree:!0,childList:!0,attributes:!0,attributeFilter:[`aria-controls`,`aria-expanded`]})}),this.portalContainers.forEach(e=>{this.observePortalContainer(e)}))}),$(this,`getInitialFocusNode`,()=>{let e=this.getNodeForOption(`initialFocus`,{hasFallback:!0});if(e===!1)return!1;if(e===void 0||e&&!bg(e)){let t=rh(this.doc);if(t&&this.findContainerIndex(t)>=0)e=t;else{let t=this.state.tabbableGroups[0];e=t&&t.firstTabbableNode||this.getNodeForOption(`fallbackFocus`)}}else e===null&&(e=this.getNodeForOption(`fallbackFocus`));if(!e||(e.isConnected||(e=this.getNodeForOption(`fallbackFocus`)),!e||!e.isConnected))throw Error(`Your focus-trap needs to have at least one focusable element`);return e}),$(this,`tryFocus`,(e,t)=>{e!==!1&&e!==rh(this.doc)&&(!e||!e.focus?this.tryFocus(this.getInitialFocusNode()):(e.focus({preventScroll:!!this.config.preventScroll,...t}),this.state.mostRecentlyFocusedNode=e,w6(e)&&e.select()))}),$(this,`deactivate`,e=>{if(!this.state.active)return this;let t={onDeactivate:this.config.onDeactivate,onPostDeactivate:this.config.onPostDeactivate,checkCanReturnFocus:this.config.checkCanReturnFocus,...e};clearTimeout(this.state.delayInitialFocusTimer),this.state.delayInitialFocusTimer=void 0,this.removeListeners(),this.state.active=!1,this.state.paused=!1,this.updateObservedNodes(),m6.deactivateTrap(this.trapStack,this),this.portalContainers.clear();let n=this.getOption(t,`onDeactivate`),r=this.getOption(t,`onPostDeactivate`),i=this.getOption(t,`checkCanReturnFocus`),a=this.getOption(t,`returnFocus`,`returnFocusOnDeactivate`);n?.();let o=()=>{C6(()=>{if(a&&this.isSafeToOverrideFocus()){let e=this.getReturnFocusNode(this.state.nodeFocusedBeforeActivation),t=this.lastInteractionType===`keyboard`?{focusVisible:!0}:void 0;this.tryFocus(e,t)}r?.()})};return a&&i?(i(this.getReturnFocusNode(this.state.nodeFocusedBeforeActivation)).then(o,o),this):(o(),this)}),$(this,`pause`,e=>{if(this.state.paused||!this.state.active)return this;let t=this.getOption(e,`onPause`),n=this.getOption(e,`onPostPause`);return this.state.paused=!0,t?.(),this.removeListeners(),this.updateObservedNodes(),n?.(),this}),$(this,`unpause`,e=>{if(!this.state.paused||!this.state.active)return this;let t=this.getOption(e,`onUnpause`),n=this.getOption(e,`onPostUnpause`);this.state.paused=!1,t?.();try{this.updateTabbableNodes()}catch{}this.attachListeners();try{this.commitInitialFocus()}catch{}return this.updateObservedNodes(),n?.(),this}),$(this,`updateContainerElements`,e=>(this.state.containers=Array.isArray(e)?e.filter(Boolean):[e].filter(Boolean),this.state.active&&this.updateTabbableNodes(),this.updateObservedNodes(),this)),$(this,`getReturnFocusNode`,e=>{let t=this.getNodeForOption(`setReturnFocus`,{params:[e]});return t||t!==!1&&e}),$(this,`getOption`,(e,t,n)=>e&&e[t]!==void 0?e[t]:this.config[n||t]),$(this,`getNodeForOption`,(e,{hasFallback:t=!1,params:n=[]}={})=>{let r=this.config[e];if(typeof r==`function`&&(r=r(...n)),r===!0&&(r=void 0),!r){if(r===void 0||r===!1)return r;throw Error(`\\`${e}\\` was specified but was not a node, or did not return a node`)}let i=r;if(typeof r==`string`){try{i=this.doc.querySelector(r)}catch(t){throw Error(`\\`${e}\\` appears to be an invalid selector; error="${t.message}"`)}if(!i&&!t)throw Error(`\\`${e}\\` as selector refers to no known node`)}return i}),$(this,`findNextNavNode`,e=>{let{event:t,isBackward:n=!1}=e,r=e.target||ig(t);this.updateTabbableNodes();let i=null;if(this.state.tabbableGroups.length>0){let e=this.findContainerIndex(r,t),a=e>=0?this.state.containerGroups[e]:void 0;if(e<0)i=n?this.state.tabbableGroups[this.state.tabbableGroups.length-1].lastTabbableNode:this.state.tabbableGroups[0].firstTabbableNode;else if(n){let n=this.state.tabbableGroups.findIndex(({firstTabbableNode:e})=>r===e);if(n<0&&(a?.container===r||bg(r)&&!Sg(r)&&!a?.nextTabbableNode(r,!1))&&(n=e),n>=0){let e=n===0?this.state.tabbableGroups.length-1:n-1,t=this.state.tabbableGroups[e];i=Cg(r)>=0?t.lastTabbableNode:t.lastDomTabbableNode}else v6(t)||(i=a?.nextTabbableNode(r,!1))}else{let n=this.state.tabbableGroups.findIndex(({lastTabbableNode:e})=>r===e);if(n<0&&(a?.container===r||bg(r)&&!Sg(r)&&!a?.nextTabbableNode(r))&&(n=e),n>=0){let e=n===this.state.tabbableGroups.length-1?0:n+1,t=this.state.tabbableGroups[e];i=Cg(r)>=0?t.firstTabbableNode:t.firstDomTabbableNode}else v6(t)||(i=a?.nextTabbableNode(r))}}else i=this.getNodeForOption(`fallbackFocus`);return i}),this.trapStack=t.trapStack||h6;let n={returnFocusOnDeactivate:!0,escapeDeactivates:!0,delayInitialFocus:!0,followControlledElements:!0,isKeyForward:y6,isKeyBackward:b6,...t};this.doc=n.document||eh(Array.isArray(e)?e[0]:e),this.config=n,this.updateContainerElements(e),this.setupMutationObserver()}findContainerIndex(e,t){let n=typeof t?.composedPath==`function`?t.composedPath():void 0;return this.state.containerGroups.findIndex(({container:r,tabbableNodes:i})=>r.contains(e)||n?.includes(r)||i.find(t=>t===e)||this.isControlledElement(r,e)||this.isPersistentElement(e,t))}isControlledElement(e,t){return this.config.followControlledElements?Ch(e,t):!1}isPersistentElement(e,t){let n=this.config.persistentElements;if(!n||n.length===0)return!1;let r=typeof t?.composedPath==`function`?t.composedPath():void 0;return n.some(t=>{let n=t();return Em(n,e)||n!=null&&r?.includes(n)})}updateTabbableNodes(){if(this.state.containerGroups=this.state.containers.map(e=>{let t=xg(e,{getShadowRoot:this.config.getShadowRoot}),n=yg(e,{getShadowRoot:this.config.getShadowRoot}),r=t[0],i=t[t.length-1],a=r,o=i,s=!1;for(let e=0;e<t.length;e++)if(Cg(t[e])>0){s=!0;break}return{container:e,tabbableNodes:t,focusableNodes:n,posTabIndexesFound:s,firstTabbableNode:r,lastTabbableNode:i,firstDomTabbableNode:a,lastDomTabbableNode:o,nextTabbableNode:function(e,r=!0){let i=t.indexOf(e);if(i>=0)return t[i+(r?1:-1)];let a=n.indexOf(e);if(!(a<0)){if(r){for(let e=a+1;e<n.length;e++)if(Sg(n[e]))return n[e]}else for(let e=a-1;e>=0;e--)if(Sg(n[e]))return n[e]}}}}),this.state.tabbableGroups=this.state.containerGroups.filter(e=>e.tabbableNodes.length>0),this.state.tabbableGroups.length<=0&&!this.getNodeForOption(`fallbackFocus`))throw Error(`Your focus-trap must have at least one container with at least one tabbable node in it at all times`);if(this.state.containerGroups.find(e=>e.posTabIndexesFound)&&this.state.containerGroups.length>1)throw Error(`At least one node with a positive tabindex was found in one of your focus-trap\'s multiple containers. Positive tabindexes are only supported in single-container focus-traps.`)}attachListeners(){if(this.state.active)return m6.activateTrap(this.trapStack,this),this.listenerCleanups.push(Q(this.doc,`focusin`,this.handleFocus,!0),Q(this.doc,`mousedown`,this.handlePointerDown,{capture:!0,passive:!1}),Q(this.doc,`touchstart`,this.handlePointerDown,{capture:!0,passive:!1}),Q(this.doc,`click`,this.handleClick,{capture:!0,passive:!1}),Q(this.doc,`keydown`,this.handleTabKey,{capture:!0,passive:!1}),Q(this.doc,`keydown`,this.handleEscapeKey)),this}commitInitialFocus(){return this.state.delayInitialFocusTimer=this.config.delayInitialFocus?C6(()=>{this.tryFocus(this.getInitialFocusNode())}):this.tryFocus(this.getInitialFocusNode()),this}addListeners(){if(this.state.active)return this.attachListeners(),this.commitInitialFocus(),this}removeListeners(){if(this.state.active)return this.listenerCleanups.forEach(e=>e()),this.listenerCleanups=[],this}containsElement(e){return this.state.containers.some(t=>Em(t,e))}isSafeToOverrideFocus(){let e=rh(this.doc);return!e||e===this.doc.body||this.containsElement(e)?!0:this.trapStack.some(t=>t!==this&&t.containsElement(e))}activate(e){if(this.state.active)return this;let t=this.getOption(e,`onActivate`),n=this.getOption(e,`onPostActivate`),r=this.getOption(e,`checkCanFocusTrap`);r||this.updateTabbableNodes(),this.state.active=!0,this.state.paused=!1,this.state.nodeFocusedBeforeActivation=rh(this.doc),t?.();let i=()=>{r&&this.updateTabbableNodes(),this.addListeners(),this.updateObservedNodes(),n?.()};return r?(r(this.state.containers.concat()).then(i,i),this):(i(),this)}},_6=e=>e?.type===`keydown`,v6=e=>_6(e)&&e?.key===`Tab`,y6=e=>_6(e)&&e.key===`Tab`&&!e?.shiftKey,b6=e=>_6(e)&&e.key===`Tab`&&e?.shiftKey,x6=(e,...t)=>typeof e==`function`?e(...t):e,S6=e=>!e.isComposing&&e.key===`Escape`,C6=e=>setTimeout(e,0),w6=e=>e.localName===`input`&&`select`in e&&typeof e.select==`function`;function T6(e,t={}){let{getRootNode:n,...r}=t,i=Array.isArray(e)?e:[e],a=e=>typeof e==`function`?e():e,o,s=()=>{if(o)return;let e=i.map(a).filter(e=>e!=null);if(e.length===0)return;let t=e[0];o=new g6(e,{escapeDeactivates:!1,allowOutsideClick:!0,preventScroll:!0,returnFocusOnDeactivate:!0,delayInitialFocus:!1,fallbackFocus:t,...r,document:eh(t)});try{o.activate()}catch{}},c=r_(s),l=t1(()=>a(i[0]),e=>{Sm(e)&&s()},{defer:!0,getRootNode:n});return function(){o?.deactivate(),c(),l()}}var E6=`data-scroll-lock`,eb=new WeakMap;function tb(e){let t=e.getBoundingClientRect().left;return Math.round(t)+e.scrollLeft?`paddingLeft`:`paddingRight`}function nb(e){let t=ch(e)?.scrollbarGutter;return t===`stable`||t?.startsWith(`stable `)===!0}function rb(e){let{documentElement:t,body:n}=e;return d_(t)?t:n}function ib(e){let t=e.defaultView??window,{documentElement:n,body:r}=e,i=rb(e),a=nb(n)||nb(r),o=t.innerWidth-n.clientWidth;r.setAttribute(E6,``);let s=()=>C_(n,`--scrollbar-width`,`${o}px`),c=tb(n),l=[s(),vh()?(()=>{let{scrollX:e,scrollY:n,visualViewport:i}=t,s=i?.offsetLeft??0,l=i?.offsetTop??0,u={position:`fixed`,overflow:`hidden`,top:`${-(n-Math.floor(l))}px`,left:`${-(e-Math.floor(s))}px`,right:`0`};!a&&o>0&&(u[c]=`${o}px`);let d=S_(r,u);return()=>{d?.(),t.scrollTo({left:e,top:n,behavior:`instant`})}})():(()=>{let e={overflow:`hidden`};return!a&&o>0&&(e[c]=`${o}px`),S_(i,e)})()];return()=>{l.forEach(e=>e?.()),r.removeAttribute(E6)}}function ab(e){let t=e??document,n=eb.get(t);n||(n={count:0,cleanup:ib(t)},eb.set(t,n)),n.count++;let r=n,i=!1;return()=>{i||(i=!0,r.count--,r.count===0&&(r.cleanup(),eb.delete(t)))}}var ob=bv({props({props:e,scope:t}){let n=e.role===`alertdialog`,r=n?()=>m4(t):void 0,i=typeof e.modal!=`boolean`||e.modal;return{role:`dialog`,modal:i,trapFocus:i,preventScroll:i,closeOnInteractOutside:i&&!n,closeOnEscape:!0,restoreFocus:!0,initialFocusEl:r,...e}},initialState({prop:e}){return e(`open`)||e(`defaultOpen`)?`open`:`closed`},context({bindable:e,prop:t,scope:n}){return{rendered:e(()=>({defaultValue:{title:!0,description:!0}})),triggerValue:e(()=>({defaultValue:t(`defaultTriggerValue`)??null,value:t(`triggerValue`),onChange(e){let r=t(`onTriggerValueChange`);r&&r({value:e,triggerElement:g4(n,e)})}}))}},refs(){return{returnFocusEl:null}},watch({track:e,action:t,prop:n}){e([()=>n(`open`)],()=>{t([`toggleVisibility`])})},states:{open:{entry:[`setReturnFocusEl`,`setInitialFocus`],effects:[`trackRenderedElements`,`trackDismissableElement`,`trapFocus`,`preventScroll`,`hideContentBelow`],on:{"CONTROLLED.CLOSE":{target:`closed`,actions:[`setFinalFocus`]},CLOSE:[{guard:`isOpenControlled`,actions:[`invokeOnClose`]},{target:`closed`,actions:[`invokeOnClose`,`setFinalFocus`]}],TOGGLE:[{guard:`isOpenControlled`,actions:[`invokeOnClose`]},{target:`closed`,actions:[`invokeOnClose`,`setFinalFocus`]}],"TRIGGER_VALUE.SET":{actions:[`setTriggerValue`]}}},closed:{on:{"CONTROLLED.OPEN":{target:`open`},OPEN:[{guard:`isOpenControlled`,actions:[`invokeOnOpen`,`setTriggerValue`]},{target:`open`,actions:[`invokeOnOpen`,`setTriggerValue`]}],TOGGLE:[{guard:`isOpenControlled`,actions:[`invokeOnOpen`,`setTriggerValue`]},{target:`open`,actions:[`invokeOnOpen`,`setTriggerValue`]}],"TRIGGER_VALUE.SET":{actions:[`setTriggerValue`]}}}},implementations:{guards:{isOpenControlled:({prop:e})=>e(`open`)!=null},effects:{trackRenderedElements({context:e,scope:t}){return b_({getContainerEl:()=>c4(t),getRootNode:()=>t.getRootNode(),parts:{title:()=>f4(t),description:()=>p4(t)},onChange:t=>e.set(`rendered`,t)})},trackDismissableElement({scope:e,send:t,prop:n}){let r=()=>c4(e),i=!0;return u6(r,{type:`dialog`,defer:!0,getRootNode:e.getRootNode,pointerBlocking:n(`modal`),layerStyleTargets:[()=>u4(e),()=>l4(e)],exclude:[d4(e),...h4(e)].filter(Boolean),onInteractOutside(e){n(`onInteractOutside`)?.(e),n(`closeOnInteractOutside`)||e.preventDefault(),i=!(e.detail.focusable||e.detail.contextmenu)},persistentElements:n(`persistentElements`),onFocusOutside:n(`onFocusOutside`),onPointerDownOutside:n(`onPointerDownOutside`),onRequestDismiss:n(`onRequestDismiss`),onEscapeKeyDown(e){n(`onEscapeKeyDown`)?.(e),n(`closeOnEscape`)||e.preventDefault()},onDismiss(){t({type:`CLOSE`,src:`interact-outside`,restoreFocus:i})}})},preventScroll({scope:e,prop:t}){if(t(`preventScroll`))return ab(e.getDoc())},trapFocus({scope:e,prop:t,context:n}){return t(`trapFocus`)?T6(()=>c4(e),{preventScroll:!0,returnFocusOnDeactivate:!!t(`restoreFocus`),initialFocus:()=>wg({root:c4(e),getInitialEl:t(`initialFocusEl`)}),setReturnFocus:r=>_4(e,{finalFocusEl:t(`finalFocusEl`),triggerValue:n.get(`triggerValue`)})??r,getShadowRoot:!0,getRootNode:e.getRootNode}):void 0},hideContentBelow({scope:e,prop:t}){return t(`modal`)?c3(()=>[c4(e)],{defer:!0}):void 0}},actions:{setReturnFocusEl({refs:e,scope:t}){r_(()=>e.set(`returnFocusEl`,t.getActiveElement()))},setFinalFocus({event:e,prop:t,refs:n,scope:r,context:i}){if(t(`trapFocus`)||!t(`restoreFocus`)||(e.restoreFocus??e.previousEvent?.restoreFocus)===!1)return;let a=c4(r),o=_4(r,{finalFocusEl:t(`finalFocusEl`),triggerValue:i.get(`triggerValue`)})??n.get(`returnFocusEl`);r_(()=>{ih(r.getActiveElement(),[a])||o?.focus({preventScroll:!0})})},setInitialFocus({prop:e,scope:t}){e(`trapFocus`)||r_(()=>{let n=wg({root:c4(t),getInitialEl:e(`initialFocusEl`)});n&&n.focus({preventScroll:!0})})},invokeOnClose({prop:e}){e(`onOpenChange`)?.({open:!1})},invokeOnOpen({prop:e}){e(`onOpenChange`)?.({open:!0})},setTriggerValue({context:e,event:t}){t.value!==void 0&&e.set(`triggerValue`,t.value)},toggleVisibility({prop:e,send:t,event:n}){t({type:e(`open`)?`CONTROLLED.OPEN`:`CONTROLLED.CLOSE`,previousEvent:n})}}}}),sb=e=>{let t=C2(),n=a1(),r=M(()=>{let r=S1(e)||{};return{getRootNode:t().getRootNode,dir:n().dir,...r}}),i=by(ob,()=>W(r)),a=M(()=>v4(i,my));return()=>W(a)},cb=new Set([`$$slots`,`$$events`,`$$legacy`,`open`,`triggerValue`,`children`]);function lb(e,t){let n=wu();an(t,!0);let r=hp(t,`open`,15),i=hp(t,`triggerValue`,15),a=fp(t,cb),o=M(()=>d2(a)),s=M(()=>_(W(o),2)),c=M(()=>W(s)[0]),l=M(()=>W(s)[1]),u=M(()=>v0(W(c))),d=M(()=>_(W(u),1)),f=M(()=>W(d)[0]),p=M(()=>({...W(l),id:W(l).id??n,open:r(),triggerValue:i(),onOpenChange(e){W(l).onOpenChange?.(e),r()!==void 0&&r(e.open)},onTriggerValueChange(e){W(l).onTriggerValueChange?.(e),i()!==void 0&&i(e.value)}})),h=sb(()=>W(p)),g=M(()=>({...W(c),present:h().open})),v=u2(()=>W(g));m2(h),h0(()=>W(f)),f2(v);var y=K();nf(R(y),()=>t.children??m),q(e,y),on()}var ub=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function db(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,ub),i=h2(),a=M(()=>uy(i().getTitleProps(),r));i2(e,mp({as:`h2`},()=>W(a),{get ref(){return n()},set ref(e){n(e)}})),on()}var[fb,pb]=r1({name:`DrawerContext`}),mb=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function hb(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,mb),i=pb(),a=g0(),o=u2(()=>({...a(),present:i().open})),s=M(()=>uy(i().getBackdropProps(),o().getPresenceProps(),r));function c(e){o().setNode(e)}var l=K(),u=R(l),d=e=>{i2(e,mp({as:`div`},()=>W(s),{[Sl()]:c,get ref(){return n()},set ref(e){n(e)}}))},f=M(()=>!o().unmounted);Y(u,e=>{W(f)&&e(d)}),q(e,l),on()}var gb=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function _b(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,gb),i=M(()=>m0()(r,[`draggable`])),a=M(()=>_(W(i),2)),o=M(()=>W(a)[0]),s=M(()=>W(a)[1]),c=pb(),l=p2(),u=M(()=>uy(c().getContentProps({draggable:!0,...W(o)}),l().getPresenceProps(),W(s)));function d(e){l().setNode(e)}var f=K(),p=R(f),m=e=>{i2(e,mp({as:`div`},()=>W(u),{[Sl()]:d,get ref(){return n()},set ref(e){n(e)}}))},h=M(()=>!l().unmounted);Y(p,e=>{W(h)&&e(m)}),q(e,f),on()}var vb=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function yb(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,vb),i=pb(),a=p2(),o=M(()=>uy(i().getPositionerProps(),r));var s=K(),c=R(s),l=e=>{i2(e,mp({as:`div`},()=>W(o),{get ref(){return n()},set ref(e){n(e)}}))},u=M(()=>!a().unmounted);Y(c,e=>{W(u)&&e(l)}),q(e,s),on()}var bb=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function xb(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,bb),i=pb(),a=M(()=>uy(i().getGrabberProps(),r));i2(e,mp({as:`div`},()=>W(a),{get ref(){return n()},set ref(e){n(e)}})),on()}var Sb=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function Cb(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,Sb),i=pb(),a=M(()=>uy(i().getGrabberIndicatorProps(),r));i2(e,mp({as:`div`},()=>W(a),{get ref(){return n()},set ref(e){n(e)}})),on()}var wb=w2(`drawer`).parts(`positioner`,`content`,`title`,`description`,`trigger`,`backdrop`,`grabber`,`grabberIndicator`,`closeTrigger`,`swipeArea`).build(),Tb=e=>e.ids?.content??`drawer:${e.id}:content`,Eb=e=>e.ids?.positioner??`drawer:${e.id}:positioner`,e8=e=>e.ids?.title??`drawer:${e.id}:title`,t8=e=>e.ids?.description??`drawer:${e.id}:description`,n8=(e,t)=>{let n=e.ids?.trigger;return n==null?t?`drawer:${e.id}:trigger:${t}`:`drawer:${e.id}:trigger`:p1(n)?n(t):n},r8=e=>v_(e.getRootNode(),`[data-scope="drawer"][data-part="trigger"]${lm(e.id)}`),i8=(e,t)=>t==null?h8(e)??r8(e)[0]:e.getById(n8(e,t)),a8=(e,t)=>{let n=t.finalFocusEl?.();if(n)return n;if(t.triggerValue){let n=i8(e,t.triggerValue);if(n)return n}return r8(e)[0]??null},o8=e=>e.ids?.backdrop??`drawer:${e.id}:backdrop`,s8=e=>e.ids?.grabber??`drawer:${e.id}:grabber`,c8=e=>e.ids?.grabberIndicator??`drawer:${e.id}:grabber-indicator`,l8=e=>e.ids?.closeTrigger??`drawer:${e.id}:close-trigger`,u8=e=>e.ids?.swipeArea??`drawer:${e.id}:swipe-area`,d8=e=>e.getById(Tb(e)),f8=e=>e.getById(Eb(e)),p8=e=>e.getById(e8(e)),m8=e=>e.getById(t8(e)),h8=e=>e.getById(n8(e)),g8=e=>e.getById(o8(e)),_8=e=>e.getById(l8(e)),v8=e=>e.getById(u8(e));function y8(e,t,n){if(!Number.isFinite(t)||t<=0)return null;if(typeof e==`number`)return Number.isFinite(e)?e<=1?c0(e,0,1)*t:e:null;let r=e.trim();if(r.endsWith(`px`)){let e=Number.parseFloat(r);return Number.isFinite(e)?e:null}if(r.endsWith(`rem`)){let e=Number.parseFloat(r);return Number.isFinite(e)?e*n:null}return null}function b8(e,t){let{contentSize:n,viewportSize:r,rootFontSize:i}=t,a=Math.min(n,r);if(!Number.isFinite(a)||a<=0)return null;let o=y8(e,r,i);if(o===null||!Number.isFinite(o))return null;let s=c0(o,0,a);return{value:e,height:s,offset:Math.max(0,n-s)}}var x8=1;function S8(e){if(e.length<=1)return e;let t=[],n=[];for(let r=e.length-1;r>=0;--r){let i=e[r];n.some(e=>Math.abs(e-i.height)<=x8)||(n.push(i.height),t.push(i))}return t.reverse(),t}function C8(e,t){return t.length===0?null:t.reduce((t,n)=>{let r=Math.abs(e-t.offset);return Math.abs(e-n.offset)<r?n:t})}function w8(e){"@babel/helpers - typeof";return w8=typeof Symbol==`function`&&typeof Symbol.iterator==`symbol`?function(e){return typeof e}:function(e){return e&&typeof Symbol==`function`&&e.constructor===Symbol&&e!==Symbol.prototype?`symbol`:typeof e},w8(e)}function T8(e,t){if(w8(e)!=`object`||!e)return e;var n;if(typeof Symbol<`u`&&(n=e[Symbol.toPrimitive])!==void 0){var r=n.call(e,t||`default`);if(w8(r)!=`object`)return r;throw TypeError(`@@toPrimitive must return a primitive value.`)}return(t===`string`?String:Number)(e)}function E8(e){var t=T8(e,`string`);return w8(t)==`symbol`?t:t+``}function ex(e,t,n){return(t=E8(t))in e?Object.defineProperty(e,t,{value:n,enumerable:!0,configurable:!0,writable:!0}):e[t]=n,e}var tx=100,nx=80,rx=50,ix=2,ax=8,ox=6,sx=1.35;function cx(e){return e===`down`||e===`up`}function lx(e){return e===`up`||e===`left`}var ux=class{constructor(){ex(this,`startPoint`,null),ex(this,`startTarget`,null),ex(this,`velocity`,null),ex(this,`samples`,[]),ex(this,`sampleStartIndex`,0),ex(this,`gestureStartAxis`,null),ex(this,`gestureStartTime`,null),ex(this,`gestureSign`,1),ex(this,`pendingSwipe`,null)}setStartPoint(e,t=null){this.startPoint=e,this.startTarget=t}clearStartPoint(){this.startPoint=null,this.startTarget=null}getStartPoint(){return this.startPoint}getStartTarget(){return this.startTarget}getGestureAxis(e){return e===`left`||e===`right`?`x`:`y`}getGestureSign(e){return lx(e)?-1:1}getAxisValue(e,t){return e[t]}getMainAxisDisplacement(e,t,n){return this.startPoint?(this.getAxisValue(this.startPoint,t)-this.getAxisValue(e,t))*n:0}getCrossAxisDisplacement(e,t){if(!this.startPoint)return 0;let n=t===`x`?`y`:`x`,r=this.getAxisValue(this.startPoint,n);return this.getAxisValue(e,n)-r}track(e,t,n){let r=this.getAxisValue(e,t),i=performance.now();this.gestureStartAxis===null&&(this.gestureStartAxis=r,this.gestureStartTime=i,this.gestureSign=n),this.samples.push({axis:r,time:i});let a=i-tx;for(;this.sampleStartIndex<this.samples.length&&this.samples[this.sampleStartIndex].time<a;)this.sampleStartIndex+=1;if(this.sampleStartIndex>=ax&&(this.samples=this.samples.slice(this.sampleStartIndex),this.sampleStartIndex=0),this.samples.length-this.sampleStartIndex<ix){this.velocity=0;return}let o=this.samples[this.sampleStartIndex],s=this.samples[this.samples.length-1],c=s.time-o.time;if(c<=0){this.velocity=0;return}let l=(s.axis-o.axis)*n/c*1e3;this.velocity=Number.isFinite(l)?l:0}getReleaseVelocity(){let e=performance.now();if(this.samples.length-this.sampleStartIndex>=ix&&e-this.samples[this.samples.length-1].time<=nx)return this.velocity??0;if(this.gestureStartAxis!==null&&this.gestureStartTime!==null){let e=this.samples[this.samples.length-1];if(e){let t=Math.max(e.time-this.gestureStartTime,rx),n=(e.axis-this.gestureStartAxis)*this.gestureSign/t*1e3;return Number.isFinite(n)?n:0}}return this.velocity??0}clearVelocityTracking(){this.samples=[],this.sampleStartIndex=0,this.velocity=null,this.gestureStartAxis=null,this.gestureStartTime=null,this.gestureSign=1}clear(){this.cancelDeferredSwipe(),this.clearStartPoint(),this.clearVelocityTracking()}startDeferredSwipe(e){let{getWin:t,pointerId:n,startPoint:r,swipeDirection:i,onCommit:a,canCommit:o,onCancel:s}=e;this.cancelDeferredSwipe();let c=t(),l=cx(i),u=e=>{if(e.pointerId!==n)return;let t=e.clientX-r.x,i=e.clientY-r.y,s=l?i:t,c=l?t:i,u=Math.abs(s);u>=ox&&u>=Math.abs(c)*sx&&((!o||o())&&a(r),this.cancelDeferredSwipe())},d=e=>{e.pointerId===n&&(s?.(),this.cancelDeferredSwipe())},f=[Q(c,`pointermove`,u,{capture:!0}),Q(c,`pointerup`,d,{capture:!0}),Q(c,`pointercancel`,d,{capture:!0}),Q(c,`lostpointercapture`,d,{capture:!0})];this.pendingSwipe={pointerId:n,startPoint:r,cleanups:f}}cancelDeferredSwipe(){this.pendingSwipe&&=(this.pendingSwipe.cleanups.forEach(e=>e()),null)}bind(e){let{getDoc:t,getSelectionTarget:n,swipeDirection:r,onStart:i,onMove:a,onEnd:o,onCancel:s,preventDefault:c,cancelOnInterrupt:l}=e,u=t(),d=!1,f,p=this.getGestureAxis(r),m=this.getGestureSign(r),h=e=>{this.track(e,p,m)},g=()=>{f??=__({doc:u,target:n?.()})},_=()=>{f?.(),f=void 0},v=()=>this.startPoint!==null,y=[Q(u,`pointermove`,function(e){if(e.pointerType===`touch`&&d)return;let t=cg(e),n=ig(e);v()&&g(),h(t),a({point:t,target:n,event:e,pointerType:e.pointerType,axis:p,swipeDirection:r})}),Q(u,`pointerup`,function(e){e.pointerType===`touch`&&d?d=!1:(_(),o({point:cg(e),swipeDirection:r}))}),Q(u,`pointercancel`,function(e){e.pointerType===`touch`&&d?d=!1:(_(),s())}),Q(u,`touchstart`,function(e){if(!e.touches[0])return;d=!0;let t=cg(e),n=ig(e);i?.({point:t,target:n,event:e,pointerType:`touch`,axis:p,swipeDirection:r})},{capture:!0,passive:!1}),Q(u,`touchmove`,function(e){if(!e.touches[0])return;d=!0;let t=cg(e),n={point:t,target:ig(e),event:e,pointerType:`touch`,axis:p,swipeDirection:r};c?.(n)&&e.cancelable&&e.preventDefault(),g(),h(t),a(n)},{capture:!0,passive:!1}),Q(u,`touchend`,function(e){e.touches.length===0&&(_(),o({point:cg(e),swipeDirection:r}))},{capture:!0}),Q(u,`touchcancel`,function(){_(),s()},{capture:!0}),Q(u,`visibilitychange`,function(){u.visibilityState===`hidden`&&l?.({reason:`visibility-hidden`,event:u,target:null,pointerType:null})!==!1&&(_(),s())}),Q(u,`lostpointercapture`,function(e){if(e.pointerType===`touch`)return;let t=ig(e);l?.({reason:`lost-pointer-capture`,event:e,target:t,pointerType:e.pointerType})!==!1&&s()},!0)];return()=>{_(),y.forEach(e=>e())}}},dx=24,fx=.22,px=1.25,mx=.5,hx=650,gx=.3,_x=.58,vx=.5,yx=1,bx=24,xx=400,Sx=.4,Cx=4e3,wx=360,Tx=.1,Ex=1,e5=5,t5=`data-no-drag`,n5=`[${t5}]`,r5=class{constructor(e){ex(this,`session`,new ux),ex(this,`dragOffset`,null),ex(this,`preventDragOnScroll`,void 0),this.preventDragOnScroll=e.preventDragOnScroll}contentPointerDown(e){let{event:t,getDoc:n,getContentEl:r,getWin:i,swipeDirection:a,canCommit:o,onCommit:s}=e;if(x5(t,this.session.getGestureAxis(a))||y5(n(),r())||!o())return;let c=cg(t);t.pointerType!==`mouse`&&t.pointerType!==`pen`?s(c):this.session.startDeferredSwipe({getWin:i,pointerId:t.pointerId,startPoint:c,swipeDirection:a,onCommit:s,canCommit:o})}grabberPointerDown(e){let{event:t,point:n,swipeDirection:r,canCommit:i,onCommit:a}=e;x5(t,this.session.getGestureAxis(r))||(this.session.cancelDeferredSwipe(),i()&&a(n))}adjustReleaseVelocityAgainstDisplacement(e,t){let n=Math.sign(t),r=Math.sign(e);return n!==0&&Math.abs(t)>=dx&&r!==0&&r!==n?0:e}adjustReleaseVelocityForOpenSwipe(e,t,n){return t<fx&&e<0&&Math.abs(e)<n*px||t>mx&&e>0&&Math.abs(e)<hx?0:e}beginSwipe(e,t){this.session.setStartPoint(e,t)}clearSwipeStart(){this.session.clearStartPoint()}getSwipeStart(){return this.session.getStartPoint()}getDragOffset(){return this.dragOffset}resetDragOffset(){this.dragOffset=null}resetVelocity(){this.session.clearVelocityTracking()}reset(){this.dragOffset=null,this.session.clear()}setDragOffset(e,t,n){if(!this.session.getStartPoint()){this.dragOffset=null;return}let r=this.session.getGestureAxis(n),i=this.session.getGestureSign(n),a=this.session.getMainAxisDisplacement(e,r,i)-t;a>0&&(a=Math.sqrt(a)),this.dragOffset=-a}setSwipeOpenOffset(e,t,n){if(!this.session.getStartPoint()){this.dragOffset=null;return}let r=this.session.getGestureAxis(n),i=this.session.getGestureSign(n),a=this.session.getMainAxisDisplacement(e,r,i),o=t-Math.max(0,a);o<0&&(o=-Math.sqrt(Math.abs(o))),this.dragOffset=o}canStartDrag(e,t,n,r,i){t=this.session.getStartTarget()??t;let a=this.session.getGestureAxis(i);if(!mm(t)||v5(t,a)||!this.session.getStartPoint()||!n)return!1;if(!r)return!0;let o=this.session.getGestureSign(i),s=this.session.getMainAxisDisplacement(e,a,o);if(Math.abs(s)<gx)return!1;if(Math.abs(this.session.getCrossAxisDisplacement(e,a))>Math.abs(s)*_x){let e=cx(i)?`right`:`down`,r=h5(t,n,e);if(r.availableForwardScroll>vx||r.availableBackwardScroll>vx)return!1}let{availableForwardScroll:c,availableBackwardScroll:l}=h5(t,n,i);return!(s>0&&c>vx||s<0&&l>vx)}resolveSnapPointOnRelease(e,t,n,r){let i=this.dragOffset;if(i===null)return e[0]?.value??1;let a=this.session.getReleaseVelocity();if(n&&t){let n=[...e].sort((e,t)=>e.offset-t.offset),o=0,s=Math.abs(t.offset-n[0].offset);for(let e=1;e<n.length;e++){let r=Math.abs(t.offset-n[e].offset);r<s&&(s=r,o=e)}let c=n[o],l=i-c.offset,u=Math.sign(l),d=this.adjustReleaseVelocityAgainstDisplacement(a,l),f=Math.sign(d),p=c,m=i;if(u!==0&&f===u&&Math.abs(d)>=xx){let e=Math.min(Math.max(o+u,0),n.length-1);if(e!==o)p=n[e],m=p.offset;else if(u>0)return null}else if(l>bx){let e=n[Math.min(o+1,n.length-1)];e&&(p=e,m=e.offset)}else if(l<-24){let e=n[Math.max(o-1,0)];e&&(p=e,m=e.offset)}return Math.abs(m-r)<Math.abs(m-p.offset)?null:p.value}let o=t?.offset??0,s=this.adjustReleaseVelocityAgainstDisplacement(a,i-o),c=i;if(Math.abs(s)>=xx){let e=c0(s,-4e3,Cx);c+=e*Sx,c=Math.max(0,c)}return C8(c,e)?.value??null}shouldOpenOnRelease(e,t,n){let r=this.dragOffset;if(r===null||e===null)return!1;let i=e-r,a=i/e,o=this.adjustReleaseVelocityForOpenSwipe(this.session.getReleaseVelocity(),a,t);return o<0&&Math.abs(o)>=t||i>=e*n}shouldDismissOnRelease(e,t,n){let r=this.dragOffset;if(r===null||e===null)return!1;let i=this.adjustReleaseVelocityAgainstDisplacement(this.session.getReleaseVelocity(),r-n);if(e-r<=0)return!0;let a=r;if(Math.abs(i)>=xx){let e=c0(i,-4e3,Cx);a+=e*Sx,a=Math.max(0,a)}let o=C8(a,t);return o?Math.abs(a-e)<Math.abs(a-o.offset):!1}getSwipeStrength(e,t=null){let n=this.dragOffset;if(n===null)return Ex;let r=this.session.getReleaseVelocity();t!=null&&(r=this.adjustReleaseVelocityAgainstDisplacement(r,n-t));let i=Math.abs(n-e),a=Math.abs(r);return a<=0||i<=0?Ex:Tx+c0(i/a*1e3/wx,0,1)*.9}bindDragTracking(e){let{getDoc:t,getContentEl:n,getSwipeAreaEl:r,swipeDirection:i,onMove:a,onEnd:o,onCancel:s}=e,c=this.preventDragOnScroll,l=cx(i),u=0;return this.session.bind({getDoc:t,getSelectionTarget:n,swipeDirection:i,onMove:a,onEnd:o,onCancel:s,cancelOnInterrupt:({reason:e,target:t})=>e!==`lost-pointer-capture`||i5(t,n(),r()),onStart({pointerType:e,point:t}){e===`touch`&&(u=l?t.y:t.x)},preventDefault({event:e,pointerType:t,point:r,target:a}){if(t!==`touch`)return!1;let o=n(),s=a??e.target;if(!c()||!o||!s||v5(s,l?`y`:`x`))return!1;let d=m5(s,o,i);if(d){let e=l?r.y:r.x,t=g5({scrollParent:d,swipeDirection:i,lastMainAxis:u,currentMainAxis:e});return u=e,t}return u=l?r.y:r.x,!1}})}bindSwipeOpenTracking(e){let{getDoc:t,getContentEl:n,getSwipeAreaEl:r,swipeDirection:i,onMove:a,onEnd:o,onCancel:s}=e;return this.session.bind({getDoc:t,getSelectionTarget:r,swipeDirection:i,onMove({point:e}){a({point:e})},onEnd:o,onCancel:s,cancelOnInterrupt:({reason:e,target:t})=>e!==`lost-pointer-capture`||i5(t,n(),r())})}};function i5(e,t,n){return e?Em(t,e)||Em(n,e):!1}var a5={up:`down`,down:`up`,start:`end`,end:`start`};function o5(e,t){return e===`start`?t===`rtl`?`right`:`left`:e===`end`?t===`rtl`?`left`:`right`:e}function s5(e,t){return cx(t)?e.height:e.width}function c5(e,t,n){return!e||e<=0?0:c0((t??n)/e,0,1)}function l5(e,t,n){let r=cx(n)?`y`:`x`,i=lx(n)?-1:1;return(e[r]-t[r])*i>e5}function u5(e){return e===`auto`||e===`scroll`||e===`overlay`}function d5(e){return u5(ch(e).overflowY)?e.scrollHeight>e.clientHeight+yx:!1}function f5(e){return u5(ch(e).overflowX)?e.scrollWidth>e.clientWidth+yx:!1}function p5(e,t){return cx(t)?d5(e):f5(e)}function m5(e,t,n){if(!t)return null;let r=e;for(;r&&r!==t;){if(p5(r,n))return r;r=r.parentElement}return null}function h5(e,t,n){let r=0,i=0;if(!t)return{availableForwardScroll:r,availableBackwardScroll:i};let a=cx(n),o=e;for(;o;){if(a?d5(o):f5(o)){let e=a?o.clientHeight:o.clientWidth,t=a?o.scrollTop:o.scrollLeft,n=(a?o.scrollHeight:o.scrollWidth)-t-e;r+=n,i+=t}if(o===t||o===o.ownerDocument.documentElement)break;o=o.parentElement}return{availableForwardScroll:r,availableBackwardScroll:i}}function g5(e){let{scrollParent:t,swipeDirection:n,lastMainAxis:r,currentMainAxis:i}=e,a=cx(n),o=i>r;if(a){let e=t.scrollTop,r=Math.max(0,t.scrollHeight-t.clientHeight);if(n===`down`)return e<=yx&&o;if(n===`up`)return e>=r-yx&&!o}else{let e=t.scrollLeft,r=Math.max(0,t.scrollWidth-t.clientWidth);if(n===`right`)return e<=yx&&o;if(n===`left`)return e>=r-yx&&!o}return!1}function _5(e,t){let n=e.closest(n5);for(;n;){let e=n.getAttribute(t5);if(e!==`x`&&e!==`y`||!t||e===t)return!0;n=n.parentElement?.closest(n5)??null}return!1}function v5(e,t){if(!mm(e))return!1;if(_5(e,t))return!0;let n=e;for(;n;){if(Tm(n))return!0;n=n.parentElement}let r=e.closest(`input`);if(xm(r)){let e=r.type;if(e===`range`||e===`file`)return!0}return!1}function y5(e,t){if(!t)return!1;let n=e.getSelection();if(!n||n.rangeCount===0||n.isCollapsed)return!1;try{let e=n.getRangeAt(0);if(Em(t,e.commonAncestorContainer)||Em(t,n.anchorNode)||Em(t,n.focusNode)||typeof e.intersectsNode==`function`&&e.intersectsNode(t))return!0}catch{}return!1}function b5(e,t){let n=typeof e.composedPath==`function`?e.composedPath():[];for(let e of n)if(v5(e,t))return!0;return v5(e.target,t)}function x5(e,t){return!ag(e)||b5(e,t)}var S5=9999;function C5(e,t,n){return!e||t!==null?null:n??S5}function w5(e,t){let{state:n,send:r,context:i,scope:a,prop:o,refs:s}=e,c=n.hasTag(`open`),l=n.matches(`closed`),u=n.matches(`closing`),d=n.matches(`swiping-open`),f=i.get(`dragOffset`),p=f!==null,m=i.get(`triggerValue`),h=i.get(`snapPoint`),g=o(`swipeDirection`),_=o5(g,o(`dir`)),v=i.get(`contentSize`),y=i.get(`swipeStrength`),b=i.get(`resolvedActiveSnapPoint`),x=b?.offset??0,S=i.get(`nestedMetrics`),C=C5(d,f,v)??f??x,w=lx(_)?-x:x,T=p||d,ee=p||d?C-x:0,te=lx(_)?-ee:ee,ne=T&&v&&v>0?c0(Math.abs(te)/v,0,1):+!!d,re=lx(_)?-C:C,ie=cx(_)?0:re,E=cx(_)?re:0;function D(e){s.get(`swipeSession`).contentPointerDown({event:e,getDoc:()=>a.getDoc(),getContentEl:()=>d8(a),getWin:()=>a.getWin(),swipeDirection:_,canCommit:()=>n.hasTag(`open`)&&!n.matches(`closing`),onCommit(t){r({type:`POINTER_DOWN`,point:t,target:ig(e)})}})}function ae(e){s.get(`swipeSession`).grabberPointerDown({event:e,point:cg(e),swipeDirection:_,canCommit:()=>n.hasTag(`open`)&&!n.matches(`closing`),onCommit(t){r({type:`POINTER_DOWN`,point:t,target:ig(e)})}})}return{open:c,modal:!!o(`modal`),dragging:p,setOpen(e){r({type:e?`OPEN`:`CLOSE`,replaces:`open`})},snapPoints:o(`snapPoints`),swipeDirection:g,snapPoint:h,setSnapPoint(e){r({type:`SNAP_POINT.SET`,snapPoint:e,replaces:`snapPoint`})},getOpenPercentage(){return!c||!v?0:c0(1-C/v,0,1)},getSnapPointIndex(){return h===null?-1:o(`snapPoints`).indexOf(h)},getContentSize(){return v},getPositionerProps(){return t.element({...wb.positioner.attrs,id:Eb(a),dir:o(`dir`),hidden:l,"data-state":c?`open`:`closed`,"data-swipe-direction":_,style:u0({pointerEvents:u||!o(`modal`)?`none`:void 0})})},getContentProps(e={draggable:!0}){let n=cx(_)?0:te,r=cx(_)?te:0,s=i.get(`rendered`);return t.element({...wb.content.attrs,dir:o(`dir`),id:Tb(a),tabIndex:-1,role:o(`role`),"aria-modal":o(`modal`),"aria-labelledby":s.title?e8(a):void 0,"aria-describedby":s.description?t8(a):void 0,hidden:!c,"data-state":c?`open`:`closed`,"data-expanded":b?.offset===0?``:void 0,"data-swipe-direction":_,"data-swiping":p||d?``:void 0,"data-dragging":p?``:void 0,"data-nested-drawer-open":S.open?``:void 0,"data-nested-drawer-swiping":S.swiping?``:void 0,style:u0({pointerEvents:o(`modal`)?void 0:`auto`,visibility:d&&f===null?`hidden`:void 0,transform:`translate3d(var(--drawer-translate-x, 0px), var(--drawer-translate-y, 0px), 0)`,transitionDuration:p||d?`0s`:void 0,"--drawer-translate":l0(E),"--drawer-translate-x":l0(ie),"--drawer-translate-y":l0(E),"--drawer-snap-point-offset-x":cx(_)?`0px`:l0(w),"--drawer-snap-point-offset-y":cx(_)?l0(w):`0px`,"--drawer-swipe-movement-x":l0(n),"--drawer-swipe-movement-y":l0(r),"--drawer-swipe-strength":`${y}`,"--nested-drawers":`${S.count}`,"--drawer-height":S.height>0?l0(S.height):void 0,"--drawer-frontmost-height":S.frontmostHeight>0?l0(S.frontmostHeight):void 0,willChange:p||d?`transform`:`auto`}),onPointerDown(t){e.draggable&&D(t)}})},getTitleProps(){return t.element({...wb.title.attrs,id:e8(a),dir:o(`dir`)})},getDescriptionProps(){return t.element({...wb.description.attrs,id:t8(a),dir:o(`dir`)})},triggerValue:m,setTriggerValue(e){r({type:`OPEN`,value:e??void 0})},getTriggerProps(e={}){let{value:n}=e,i=n!=null&&m===n;return t.button({...wb.trigger.attrs,dir:o(`dir`),id:n8(a,n),"data-ownedby":a.id,"data-value":n,"aria-haspopup":`dialog`,type:`button`,"aria-expanded":n==null?c:c&&i,"data-state":c?`open`:`closed`,"aria-controls":Tb(a),"data-current":am(i),onClick(e){e.defaultPrevented||r({type:c&&n!=null&&!i?`TRIGGER_VALUE.SET`:c?`CLOSE`:`OPEN`,value:n})}})},getBackdropProps(){return t.element({...wb.backdrop.attrs,id:o8(a),hidden:!c||d&&f===null,"data-state":c?`open`:`closed`,"data-swiping":p||d?``:void 0,style:{willChange:p||d?`opacity`:`auto`,pointerEvents:u?`none`:void 0,"--drawer-swipe-progress":`${ne}`,"--drawer-swipe-strength":`${y}`}})},getGrabberProps(){return t.element({...wb.grabber.attrs,id:s8(a),onPointerDown(e){ae(e)},style:{touchAction:`none`}})},getGrabberIndicatorProps(){return t.element({...wb.grabberIndicator.attrs,id:c8(a)})},getCloseTriggerProps(){return t.button({...wb.closeTrigger.attrs,id:l8(a),type:`button`,onClick(){r({type:`CLOSE`})}})},getSwipeAreaProps(e={}){let n=e.disabled??!1,i=o5(e.swipeDirection??a5[g],o(`dir`));return t.element({...wb.swipeArea.attrs,id:u8(a),role:`presentation`,"aria-hidden":!0,"data-state":c?`open`:`closed`,"data-swiping":d?``:void 0,"data-swipe-direction":i,"data-disabled":n?``:void 0,style:{touchAction:cx(i)?`pan-x`:`pan-y`,pointerEvents:n||c&&!d?`none`:void 0},onPointerDown(e){n||ag(e)&&e.pointerType!==`touch`&&(!c||d)&&(r({type:`SWIPE_AREA.START`,point:cg(e)}),e.cancelable&&e.preventDefault())},onTouchStart(e){if(n||c&&!d)return;let t=e.touches[0];t&&r({type:`SWIPE_AREA.START`,point:{x:t.clientX,y:t.clientY}})}})}}}var T5=new class{constructor(){ex(this,`elements`,new Map),ex(this,`swipingIds`,new Set),ex(this,`swipeProgress`,new Map),ex(this,`listeners`,new Set)}notify(){this.listeners.forEach(e=>e())}register(e,t){this.elements.set(e,t),this.notify()}unregister(e){this.swipingIds.delete(e),this.swipeProgress.delete(e),this.elements.delete(e)&&this.notify()}setSwiping(e,t){((t?!this.swipingIds.has(e):this.swipingIds.has(e))||!t)&&(t?this.swipingIds.add(e):(this.swipingIds.delete(e),this.swipeProgress.delete(e)),this.notify())}setSwipeProgress(e,t){this.swipeProgress.set(e,t),this.notify()}getSwipeProgressAfter(e){let t=[...this.elements.keys()],n=t.indexOf(e);if(n===-1)return 0;for(let e=t.length-1;e>n;--e)if(this.swipingIds.has(t[e]))return this.swipeProgress.get(t[e])??0;return 0}hasSwipingAfter(e){let t=[...this.elements.keys()],n=t.indexOf(e);return n!==-1&&t.slice(n+1).some(e=>this.swipingIds.has(e))}getEntries(){return this.elements}subscribe(e){return this.listeners.add(e),()=>{this.listeners.delete(e)}}},{and:E5}={and:(...e)=>function(t){return e.every(e=>t.guard(e))},or:(...e)=>function(t){return e.some(e=>t.guard(e))},not:e=>function(t){return!t.guard(e)}},e7=e=>e.get(`resolvedActiveSnapPoint`)?.offset??0,t7=e=>e.some(e=>typeof e==`string`&&e.trim().endsWith(`rem`)),n7=[1],r7=bv({props({props:e,scope:t}){let n=e.role===`alertdialog`?()=>_8(t):void 0,r=typeof e.modal!=`boolean`||e.modal,i=e.snapPoints??n7;return{modal:r,trapFocus:r,preventScroll:r,closeOnInteractOutside:!0,closeOnEscape:!0,restoreFocus:!0,role:`dialog`,initialFocusEl:n,snapPoints:i,defaultSnapPoint:e.defaultSnapPoint??i[0]??null,swipeDirection:`down`,snapToSequentialPoints:!1,swipeVelocityThreshold:500,closeThreshold:.5,preventDragOnScroll:!0,...e}},context({bindable:e,prop:t,scope:n}){return{triggerValue:e(()=>({defaultValue:t(`defaultTriggerValue`)??null,value:t(`triggerValue`),onChange(e){let r=t(`onTriggerValueChange`);r&&r({value:e,triggerElement:i8(n,e)})}})),dragOffset:e(()=>({defaultValue:null})),snapPoint:e(()=>({defaultValue:t(`defaultSnapPoint`),value:t(`snapPoint`),onChange(e){return t(`onSnapPointChange`)?.({snapPoint:e})}})),resolvedActiveSnapPoint:e(()=>({defaultValue:null})),contentSize:e(()=>({defaultValue:null})),viewportSize:e(()=>({defaultValue:0})),rootFontSize:e(()=>({defaultValue:16})),swipeStrength:e(()=>({defaultValue:1})),rendered:e(()=>({defaultValue:{title:!0,description:!0}})),nestedMetrics:e(()=>({defaultValue:{count:0,height:0,frontmostHeight:0,open:!1,swiping:!1},isEqual:u1}))}},refs({prop:e}){return{swipeSession:new r5({preventDragOnScroll:()=>e(`preventDragOnScroll`)}),snapBackFrame:n_.create(),returnFocusEl:null}},computed:{drawerId({prop:e,scope:t}){return String(e(`id`)??t.id)},physicalSwipeDirection({prop:e}){return o5(e(`swipeDirection`),e(`dir`))},resolvedSnapPoints({context:e,prop:t}){let n=e.get(`contentSize`),r=e.get(`viewportSize`),i=e.get(`rootFontSize`);return n===null?[]:S8(t(`snapPoints`).map(e=>b8(e,{contentSize:n,viewportSize:r,rootFontSize:i})).filter(e=>e!==null))}},watch({track:e,context:t,prop:n,action:r,computed:i}){e([()=>t.get(`snapPoint`),()=>t.get(`contentSize`),()=>t.get(`viewportSize`),()=>t.get(`rootFontSize`),()=>n(`snapPoints`).join(`|`)],()=>{let e=t.get(`snapPoint`),n=t.get(`contentSize`),r=t.get(`viewportSize`),a=t.get(`rootFontSize`);if(e===null||n===null){t.set(`resolvedActiveSnapPoint`,null);return}let o=i(`resolvedSnapPoints`),s=o.find(t=>Object.is(t.value,e));if(s){t.set(`resolvedActiveSnapPoint`,s);return}let c=b8(e,{contentSize:n,viewportSize:r,rootFontSize:a});if(c){t.set(`resolvedActiveSnapPoint`,c);return}let l=o[0];l?(t.set(`snapPoint`,l.value),t.set(`resolvedActiveSnapPoint`,l)):t.set(`resolvedActiveSnapPoint`,null)}),e([()=>n(`open`)],()=>{r([`toggleVisibility`])}),e([()=>t.get(`dragOffset`),()=>t.get(`contentSize`),()=>e7(t)],()=>{r([`syncDrawerStack`])})},initialState({prop:e}){return e(`open`)||e(`defaultOpen`)?`open`:`closed`},on:{"SNAP_POINT.SET":{actions:[`setSnapPoint`]}},states:{open:{tags:[`open`],entry:[`setReturnFocusEl`,`setInitialFocus`,`deferClearDragOffset`],effects:[`trackRenderedElements`,`trackDismissableElement`,`preventScroll`,`trapFocus`,`hideContentBelow`,`trackPointerMove`,`trackSizeMeasurements`,`trackNestedDrawerMetrics`,`trackDrawerStack`],on:{"TRIGGER_VALUE.SET":{actions:[`setTriggerValue`]},"CONTROLLED.CLOSE":{target:`closing`,actions:[`clearSwipeOpenAnimation`,`cancelSnapBack`,`setFinalFocus`]},POINTER_DOWN:{actions:[`setPointerStart`,`cancelSnapBack`]},POINTER_MOVE:[{guard:`isDragging`,actions:[`setDragOffset`]},{guard:`shouldStartDragging`,actions:[`setRegistrySwiping`,`setDragOffset`]}],SNAP_BACK:{guard:`isDragging`,actions:[`deferClearDragOffset`,`resetSwipeStrength`]},POINTER_UP:[{guard:E5(`shouldCloseOnSwipe`,`isOpenControlled`),actions:[`clearRegistrySwiping`,`clearPointerStart`,`setDismissSwipeStrength`,`invokeOnClose`,`scheduleSnapBack`]},{guard:`shouldCloseOnSwipe`,target:`closing`,actions:[`clearSwipeOpenAnimation`,`clearRegistrySwiping`,`setDismissSwipeStrength`,`setFinalFocus`]},{guard:`isDragging`,actions:[`clearRegistrySwiping`,`suppressBackdropAnimation`,`setSnapSwipeStrength`,`setClosestSnapPoint`,`clearPointerStart`,`clearDragOffset`,`clearVelocityTracking`]},{actions:[`clearRegistrySwiping`,`clearPointerStart`,`clearDragOffset`,`clearVelocityTracking`]}],POINTER_CANCEL:[{guard:`isDragging`,actions:[`clearRegistrySwiping`,`clearPointerStart`,`clearDragOffset`,`clearVelocityTracking`]},{actions:[`clearRegistrySwiping`,`clearPointerStart`,`clearVelocityTracking`]}],CLOSE:[{guard:`isOpenControlled`,actions:[`invokeOnClose`]},{target:`closing`,actions:[`clearSwipeOpenAnimation`,`resetSwipeStrength`,`invokeOnClose`,`setFinalFocus`]}]}},closing:{entry:[`cancelSnapBack`],effects:[`trackExitAnimation`],on:{"CONTROLLED.OPEN":{target:`open`},OPEN:[{guard:`isOpenControlled`,actions:[`setTriggerValue`,`invokeOnOpen`]},{target:`open`,actions:[`setTriggerValue`,`invokeOnOpen`]}],"TRIGGER_VALUE.SET":{target:`open`,actions:[`setTriggerValue`,`invokeOnOpen`]},ANIMATION_END:{target:`closed`,actions:[`invokeOnClose`,`clearPointerStart`,`clearDragOffset`,`clearActiveSnapPoint`,`clearResolvedActiveSnapPoint`,`clearSizeMeasurements`,`clearVelocityTracking`]}}},"swipe-area-dragging":{tags:[`closed`],effects:[`trackSwipeOpenPointerMove`],on:{POINTER_MOVE:{guard:`hasSwipeIntent`,target:`swiping-open`},POINTER_UP:{target:`closed`,actions:[`clearPointerStart`,`clearVelocityTracking`]},POINTER_CANCEL:{target:`closed`,actions:[`clearPointerStart`,`clearVelocityTracking`]}}},"swiping-open":{tags:[`open`],effects:[`trackSwipeOpenPointerMove`,`trackSizeMeasurements`],on:{POINTER_MOVE:{actions:[`setSwipeOpenDragOffset`]},POINTER_UP:[{guard:E5(`shouldOpenOnSwipe`,`isOpenControlled`),actions:[`clearPointerStart`,`invokeOnOpen`]},{guard:`shouldOpenOnSwipe`,target:`open`,actions:[`clearPointerStart`,`invokeOnOpen`]},{target:`closed`,actions:[`clearPointerStart`,`clearDragOffset`,`clearSizeMeasurements`]}],POINTER_CANCEL:{target:`closed`,actions:[`clearPointerStart`,`clearDragOffset`,`clearSizeMeasurements`,`clearVelocityTracking`]},"CONTROLLED.OPEN":{target:`open`},CLOSE:{target:`closed`,actions:[`clearPointerStart`,`clearDragOffset`,`clearSizeMeasurements`]}}},closed:{tags:[`closed`],on:{"CONTROLLED.OPEN":{target:`open`},OPEN:[{guard:`isOpenControlled`,actions:[`setTriggerValue`,`invokeOnOpen`]},{target:`open`,actions:[`setTriggerValue`,`invokeOnOpen`]}],"SWIPE_AREA.START":{target:`swipe-area-dragging`,actions:[`setPointerStart`]}}}},implementations:{guards:{isOpenControlled:({prop:e})=>e(`open`)!==void 0,isDragging({context:e}){return e.get(`dragOffset`)!==null},shouldStartDragging({computed:e,prop:t,refs:n,event:r,scope:i}){return n.get(`swipeSession`).canStartDrag(r.point,r.target,d8(i),t(`preventDragOnScroll`),e(`physicalSwipeDirection`))},shouldCloseOnSwipe({prop:e,context:t,computed:n,refs:r}){return!e(`snapToSequentialPoints`)&&r.get(`swipeSession`).shouldDismissOnRelease(t.get(`contentSize`),n(`resolvedSnapPoints`),e7(t))},hasSwipeIntent({refs:e,computed:t,event:n}){let r=e.get(`swipeSession`).getSwipeStart();return!r||!n.point?!1:l5(r,n.point,t(`physicalSwipeDirection`))},shouldOpenOnSwipe({context:e,refs:t,prop:n}){return t.get(`swipeSession`).shouldOpenOnRelease(e.get(`contentSize`),n(`swipeVelocityThreshold`),n(`closeThreshold`))}},actions:{setReturnFocusEl({refs:e,scope:t}){r_(()=>e.set(`returnFocusEl`,t.getActiveElement()))},setFinalFocus({event:e,prop:t,refs:n,scope:r,context:i}){if(t(`trapFocus`)||!t(`restoreFocus`)||(e.restoreFocus??e.previousEvent?.restoreFocus)===!1)return;let a=d8(r),o=a8(r,{finalFocusEl:t(`finalFocusEl`),triggerValue:i.get(`triggerValue`)})??n.get(`returnFocusEl`);r_(()=>{ih(r.getActiveElement(),[a])||o?.focus({preventScroll:!0})})},setInitialFocus({prop:e,scope:t}){e(`trapFocus`)||r_(()=>{let n=wg({root:d8(t),getInitialEl:e(`initialFocusEl`)});n&&n.focus({preventScroll:!0})})},deferClearDragOffset({context:e,refs:t,scope:n}){if(e.get(`dragOffset`)===null)return;let r=d8(n),i=g8(n);r&&r.style.setProperty(`animation`,`none`,`important`),i&&i.style.setProperty(`animation`,`none`,`important`),r_(()=>{t.get(`swipeSession`).resetDragOffset(),e.set(`dragOffset`,null)})},suppressBackdropAnimation({scope:e}){let t=g8(e);t&&t.style.setProperty(`animation`,`none`,`important`)},clearSwipeOpenAnimation({scope:e}){let t=d8(e),n=g8(e);t&&t.style.removeProperty(`animation`),n&&n.style.removeProperty(`animation`)},setTriggerValue({context:e,event:t}){t.value!==void 0&&e.set(`triggerValue`,t.value)},invokeOnOpen({prop:e}){e(`onOpenChange`)?.({open:!0})},invokeOnClose({prop:e}){e(`onOpenChange`)?.({open:!1})},setSnapPoint({context:e,event:t}){e.set(`snapPoint`,t.snapPoint)},setPointerStart({event:e,refs:t}){t.get(`swipeSession`).beginSwipe(e.point,e.target)},setDragOffset({context:e,event:t,refs:n,computed:r}){let i=n.get(`swipeSession`),a=t.swipeDirection??r(`physicalSwipeDirection`);i.setDragOffset(t.point,e7(e),a),e.set(`dragOffset`,i.getDragOffset())},setSwipeOpenDragOffset({context:e,event:t,refs:n,computed:r}){let i=n.get(`swipeSession`),a=e.get(`contentSize`);a&&(i.setSwipeOpenOffset(t.point,a,r(`physicalSwipeDirection`)),e.set(`dragOffset`,i.getDragOffset()))},setClosestSnapPoint({computed:e,context:t,refs:n,prop:r,send:i}){let a=e(`resolvedSnapPoints`),o=t.get(`contentSize`),s=t.get(`viewportSize`),c=t.get(`rootFontSize`);if(!a.length||o===null)return;let l=n.get(`swipeSession`).resolveSnapPointOnRelease(a,t.get(`resolvedActiveSnapPoint`),r(`snapToSequentialPoints`),o);if(l===null){i({type:`CLOSE`});return}t.set(`snapPoint`,l);let u=b8(l,{contentSize:o,viewportSize:s,rootFontSize:c});t.set(`resolvedActiveSnapPoint`,u)},clearDragOffset({context:e,refs:t}){t.get(`swipeSession`).resetDragOffset(),e.set(`dragOffset`,null)},clearActiveSnapPoint({context:e}){e.set(`snapPoint`,e.initial(`snapPoint`))},clearSizeMeasurements({context:e}){e.set(`contentSize`,null),e.set(`viewportSize`,0),e.set(`rootFontSize`,16)},clearResolvedActiveSnapPoint({context:e}){e.set(`resolvedActiveSnapPoint`,null)},clearPointerStart({refs:e}){e.get(`swipeSession`).clearSwipeStart()},clearVelocityTracking({refs:e}){e.get(`swipeSession`).resetVelocity()},setSnapSwipeStrength({context:e,refs:t,computed:n,prop:r}){let i=t.get(`swipeSession`),a=n(`resolvedSnapPoints`),o=e.get(`contentSize`),s=i.resolveSnapPointOnRelease(a,e.get(`resolvedActiveSnapPoint`),r(`snapToSequentialPoints`),o??0);if(s===null)return;let c=e.get(`viewportSize`),l=e.get(`rootFontSize`),u=b8(s,{contentSize:o??0,viewportSize:c,rootFontSize:l}),d=e7(e);e.set(`swipeStrength`,i.getSwipeStrength(u?.offset??0,d))},setDismissSwipeStrength({context:e,refs:t}){let n=t.get(`swipeSession`),r=e.get(`contentSize`),i=e7(e);e.set(`swipeStrength`,n.getSwipeStrength(r??0,i))},resetSwipeStrength({context:e}){e.set(`swipeStrength`,1)},scheduleSnapBack({refs:e,send:t,prop:n}){n(`onOpenChange`)??e.get(`snapBackFrame`).request(()=>{t({type:`SNAP_BACK`})})},cancelSnapBack({refs:e}){e.get(`snapBackFrame`).cancel()},setRegistrySwiping({computed:e}){T5.setSwiping(e(`drawerId`),!0)},clearRegistrySwiping({computed:e}){T5.setSwiping(e(`drawerId`),!1)},toggleVisibility({event:e,send:t,prop:n}){t({type:n(`open`)?`CONTROLLED.OPEN`:`CONTROLLED.CLOSE`,previousEvent:e})},syncDrawerStack({context:e,prop:t,computed:n}){let r=e.get(`contentSize`);if(r===null)return;let i=e.get(`dragOffset`),a=c5(r,i,e7(e)),o=n(`drawerId`);i!==null&&T5.setSwipeProgress(o,a);let s=t(`stack`);s&&(s.setHeight(o,r),s.setSwipe(o,i!==null,a))}},effects:{trackRenderedElements({context:e,scope:t}){return b_({getContainerEl:()=>d8(t),getRootNode:()=>t.getRootNode(),parts:{title:()=>p8(t),description:()=>m8(t)},onChange:t=>e.set(`rendered`,t)})},trackDrawerStack({context:e,prop:t,computed:n}){let r=t(`stack`);if(!r)return;let i=n(`drawerId`);return r.register(i),r.setOpen(i,!0),(()=>{let t=e.get(`contentSize`),n=e.get(`dragOffset`),a=e7(e);r.setHeight(i,t??0),r.setSwipe(i,n!==null,c5(t,n,a))})(),()=>{r.setSwipe(i,!1,0),r.setOpen(i,!1),r.unregister(i)}},trackDismissableElement({scope:e,prop:t,send:n}){let r=()=>d8(e),i=!0;return u6(r,{type:`drawer`,defer:!0,getRootNode:e.getRootNode,pointerBlocking:t(`modal`),layerStyleTargets:[()=>g8(e),()=>f8(e)],exclude:[h8(e),...r8(e)].filter(Boolean),onInteractOutside(e){t(`onInteractOutside`)?.(e),t(`closeOnInteractOutside`)||e.preventDefault(),i=!(e.detail.focusable||e.detail.contextmenu)},onFocusOutside:t(`onFocusOutside`),onEscapeKeyDown(e){t(`onEscapeKeyDown`)?.(e),t(`closeOnEscape`)||e.preventDefault()},onPointerDownOutside:t(`onPointerDownOutside`),onRequestDismiss:t(`onRequestDismiss`),onDismiss(){n({type:`CLOSE`,src:`interact-outside`,restoreFocus:i})}})},preventScroll({scope:e,prop:t}){if(t(`preventScroll`))return ab(e.getDoc())},trapFocus({scope:e,prop:t,context:n}){return t(`trapFocus`)?T6(()=>d8(e),{preventScroll:!0,returnFocusOnDeactivate:!!t(`restoreFocus`),initialFocus:()=>wg({root:d8(e),getInitialEl:t(`initialFocusEl`)}),setReturnFocus:r=>a8(e,{finalFocusEl:t(`finalFocusEl`),triggerValue:n.get(`triggerValue`)})??r,getShadowRoot:!0,getRootNode:e.getRootNode}):void 0},hideContentBelow({scope:e,prop:t}){return t(`modal`)?c3(()=>[d8(e)],{defer:!0}):void 0},trackPointerMove({scope:e,send:t,refs:n,computed:r}){return n.get(`swipeSession`).bindDragTracking({getDoc:()=>e.getDoc(),getContentEl:()=>d8(e),getSwipeAreaEl:()=>v8(e),swipeDirection:r(`physicalSwipeDirection`),onMove(e){t({type:`POINTER_MOVE`,...e})},onEnd(e){t({type:`POINTER_UP`,...e})},onCancel(){t({type:`POINTER_CANCEL`})}})},trackSizeMeasurements({context:e,scope:t,computed:n,prop:r}){let i=t.getDoc().documentElement,a=t7(r(`snapPoints`));return i7(t,r=>{let o=()=>{let t=n(`physicalSwipeDirection`),o=r.getBoundingClientRect(),s=cx(t)?i.clientHeight:i.clientWidth;if(e.set(`contentSize`,s5(o,t)),e.set(`viewportSize`,s),a){let t=Number.parseFloat(ch(i).fontSize);Number.isFinite(t)&&e.set(`rootFontSize`,t)}};o();let s=[x_.observe(r,o),Q(t.getWin(),`resize`,o)];return()=>s.forEach(e=>e?.())})},trackNestedDrawerMetrics({scope:e,computed:t,context:n}){return i7(e,r=>{let i=t(`drawerId`);T5.register(i,r);let a=()=>{let e=[...T5.getEntries().entries()],t=e.findIndex(([e])=>e===i);if(t===-1)return;let a=e.length-1-t,o=(e[e.length-1]?.[1])?.getBoundingClientRect().height??0,s=r.getBoundingClientRect().height;n.set(`nestedMetrics`,{count:a,height:s,frontmostHeight:o,open:a>0&&o>0,swiping:T5.hasSwipingAfter(i)})};a();let o=[T5.subscribe(a),x_.observe(r,()=>T5.notify()),Q(e.getWin(),`resize`,()=>T5.notify())];return()=>{o.forEach(e=>e?.()),T5.unregister(i)}})},trackSwipeOpenPointerMove({scope:e,send:t,refs:n,computed:r}){return n.get(`swipeSession`).bindSwipeOpenTracking({getDoc:()=>e.getDoc(),getContentEl:()=>d8(e),getSwipeAreaEl:()=>v8(e),swipeDirection:r(`physicalSwipeDirection`),onMove(e){t({type:`POINTER_MOVE`,...e})},onEnd(e){t({type:`POINTER_UP`,...e})},onCancel(){t({type:`POINTER_CANCEL`})}})},trackExitAnimation({send:e,scope:t}){let n=d8(t);if(n)return Q(n,`exitcomplete`,()=>{e({type:`ANIMATION_END`})})}}}});function i7(e,t){let n=d8(e),r=n?t(n):void 0,i,a=!1;if(!r){let[n,o]=E_(()=>d8(e),{timeout:1e3,rootNode:e.getDoc()});i=o,n.then(e=>{a||(r=t(e))}).catch(w1)}return()=>{a=!0,i?.(),r?.()}}var a7=Symbol(`DrawerStackStore`),o7=()=>nn(a7)?en(a7):void 0,s7=e=>{let t=C2(),n=a1(),r=o7(),i=M(()=>{let i=S1(e);return{dir:n().dir,getRootNode:t().getRootNode,stack:r,...i}}),a=by(r7,()=>W(i)),o=M(()=>w5(a,my));return()=>W(o)},c7=new Set([`$$slots`,`$$events`,`$$legacy`,`open`,`triggerValue`,`snapPoint`,`children`]);function l7(e,t){let n=wu();an(t,!0);let r=hp(t,`open`,15),i=hp(t,`triggerValue`,15),a=hp(t,`snapPoint`,15),o=fp(t,c7),s=M(()=>d2(o)),c=M(()=>_(W(s),2)),l=M(()=>W(c)[0]),u=M(()=>W(c)[1]),d=M(()=>v0(W(l))),f=M(()=>_(W(d),1)),p=M(()=>W(f)[0]),h=M(()=>({...W(u),id:W(u).id??n,open:r(),triggerValue:i(),snapPoint:a(),onOpenChange(e){W(u).onOpenChange?.(e),r()!==void 0&&r(e.open)},onTriggerValueChange(e){W(u).onTriggerValueChange?.(e),i()!==void 0&&i(e.value)},onSnapPointChange(e){W(u).onSnapPointChange?.(e),a()!==void 0&&a(e.snapPoint)}})),g=s7(()=>W(h)),v=M(()=>({...W(l),present:g().open})),y=u2(()=>W(v));fb(g),h0(()=>W(p)),f2(y);var b=K();nf(R(b),()=>t.children??m),q(e,b),on()}var u7=new Set([`$$slots`,`$$events`,`$$legacy`,`ref`]);function d7(e,t){an(t,!0);let n=hp(t,`ref`,15,null),r=fp(t,u7),i=pb(),a=M(()=>uy(i().getTitleProps(),r));i2(e,mp({as:`h2`},()=>W(a),{get ref(){return n()},set ref(e){n(e)}})),on()}function f7(e,t){an(t,!0);let n=hp(t,`container`,19,()=>globalThis.document?.body),r=hp(t,`disabled`,3,!1),i=rn();mo(()=>{if(r())return;let e=n(),a=!1,o=null;return hl().then(()=>{a||(o=td(t.children,{target:e,context:i}))}),()=>{a=!0,o&&=(ad(o),null)}});var a=K(),o=R(a),s=e=>{var n=K();nf(R(n),()=>t.children??m),q(e,n)};Y(o,e=>{r()&&e(s)}),q(e,a),on()}var p7=G(`<!> <!> <div class="claw-sheet-region"><!></div>`,1),m7=G(`<!> <!>`,1);function h7(e,t){an(t,!0);let n=hp(t,`nested`,3,!1),r=M(()=>n()?`openclaw-drawer-root`:`openclaw-status-modal-root`),i=M(()=>`claw-window `+(n()?`claw-detail`:``)),a=F(null),o=.68,s=.96,c=[o,s],l=F(o),u=F(0);mo(()=>{if(!t.mobile||n()||W(l)!==s)return;let e=`[data-sonner-toast]`;function r(){let t=0;for(let n of document.querySelectorAll(e)){if(n.dataset.visible===`false`||n.dataset.removed===`true`)continue;let e=n.getBoundingClientRect();e.top<innerHeight/2&&e.width&&(t=Math.max(t,e.bottom))}I(u,t,!0)}let i=new ResizeObserver(r);function a(){i.disconnect(),document.querySelectorAll(e).forEach(e=>i.observe(e)),r()}let o=new MutationObserver(t=>{t.some(t=>t.target instanceof Element&&t.target.closest(`[data-sonner-toaster]`)||[...t.addedNodes,...t.removedNodes].some(t=>t instanceof Element&&(t.matches(e)||t.querySelector(e))))&&a()});return o.observe(document.body,{subtree:!0,childList:!0,attributes:!0,attributeFilter:[`data-visible`,`data-removed`,`data-expanded`]}),a(),window.addEventListener(`resize`,r),document.addEventListener(`transitionend`,r,!0),()=>{i.disconnect(),o.disconnect(),window.removeEventListener(`resize`,r),document.removeEventListener(`transitionend`,r,!0),I(u,0)}});let d=M(()=>n()?`claw-scrim claw-child-scrim`:`claw-scrim`);function f({open:e}){e||t.close()}o1(e,{get locale(){return Sp},children:(e,p)=>{var m=K(),h=R(m),g=e=>{var p=K(),m=R(p);{let e=M(()=>n()?void 0:c),p=M(()=>n()?void 0:o);rf(m,()=>l7,(o,c)=>{c(o,{initialFocusEl:()=>W(a),defaultOpen:!0,onOpenChange:f,get snapPoints(){return W(e)},get defaultSnapPoint(){return W(p)},snapToSequentialPoints:!0,onSnapPointChange:({snapPoint:e})=>I(l,e,!0),children:(e,o)=>{f7(e,{children:(e,o)=>{var c=m7(),f=R(c);rf(f,()=>hb,(e,t)=>{t(e,{get class(){return W(d)}})}),rf(B(f,2),()=>yb,(e,o)=>{o(e,{children:(e,o)=>{var c=K(),d=R(c);{let e=M(()=>Sp===`he`||document.documentElement.dir===`rtl`?`rtl`:`ltr`);rf(d,()=>_b,(o,c)=>{c(o,{get"data-testid"(){return W(r)},get class(){return W(i)},get dir(){return W(e)},draggable:!1,get ref(){return W(a)},set ref(e){I(a,e,!0)},children:(e,r)=>{var i=p7(),a=R(i);rf(a,()=>d7,(e,n)=>{n(e,{class:`claw-sr`,children:(e,n)=>{Te();var r=Cu();V(()=>J(r,t.title)),q(e,r)},$$slots:{default:!0}})});var o=B(a,2);{let e=M(()=>W(l)===s&&W(u)?`margin-top:max(11px, calc(`+W(u)+`px - 4dvh + 11px))`:void 0);rf(o,()=>xb,(t,n)=>{n(t,{class:`claw-grab`,get style(){return W(e)},children:(e,t)=>{var n=K();rf(R(n),()=>Cb,(e,t)=>{t(e,{})}),q(e,n)},$$slots:{default:!0}})})}var c=B(o,2);let d;nf(L(c),()=>t.children),j(c),V(()=>d=lf(c,``,d,{"margin-bottom":n()?void 0:`var(--drawer-snap-point-offset-y)`})),q(e,i)},$$slots:{default:!0}})})}q(e,c)},$$slots:{default:!0}})}),q(e,c)},$$slots:{default:!0}})},$$slots:{default:!0}})})}q(e,p)},_=e=>{var n=K();rf(R(n),()=>lb,(e,n)=>{n(e,{defaultOpen:!0,onOpenChange:f,children:(e,n)=>{f7(e,{children:(e,n)=>{var a=m7(),o=R(a);rf(o,()=>_2,(e,t)=>{t(e,{get class(){return W(d)}})}),rf(B(o,2),()=>x2,(e,n)=>{n(e,{children:(e,n)=>{var a=K(),o=R(a);{let e=M(()=>Sp===`he`||document.documentElement.dir===`rtl`?`rtl`:`ltr`);rf(o,()=>y2,(n,a)=>{a(n,{get"data-testid"(){return W(r)},get class(){return W(i)},get dir(){return W(e)},children:(e,n)=>{var r=m7(),i=R(r);rf(i,()=>db,(e,n)=>{n(e,{class:`claw-sr`,children:(e,n)=>{Te();var r=Cu();V(()=>J(r,t.title)),q(e,r)},$$slots:{default:!0}})}),nf(B(i,2),()=>t.children),q(e,r)},$$slots:{default:!0}})})}q(e,a)},$$slots:{default:!0}})}),q(e,a)},$$slots:{default:!0}})},$$slots:{default:!0}})}),q(e,n)};Y(h,e=>{t.mobile?e(g):e(_,-1)}),q(e,m)},$$slots:{default:!0}}),on()}var g7=(e,t=m)=>{var n=K();Cd(R(n),17,()=>t().split(/(```[\\s\\S]*?(?:```|$)|`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\[[^\\]\\n]+\\]\\(https?:\\/\\/[^\\s)]+\\))/),hd,(e,t,n)=>{var r=K(),i=R(r),a=e=>{var n=Cu();V(()=>J(n,W(t))),q(e,n)},o=e=>{var n=b7(),r=z(n,!0);V((e,t)=>{X(n,`href`,e),J(r,t)},[()=>W(t).slice(W(t).indexOf(`](`)+2,-1),()=>W(t).slice(1,W(t).indexOf(`](`))]),q(e,n)},s=M(()=>W(t).startsWith(`[`)),c=e=>{var n=x7(),r=z(n,!0);V(e=>J(r,e),[()=>W(t).slice(2,-2)]),q(e,n)},l=M(()=>W(t).startsWith(`**`)),u=e=>{var n=S7(),r=z(n,!0);V(e=>J(r,e),[()=>W(t).slice(3).replace(/```$/,``)]),q(e,n)},d=M(()=>W(t).startsWith("```")),f=e=>{var n=S7(),r=z(n,!0);V(e=>J(r,e),[()=>W(t).slice(1,-1)]),q(e,n)};Y(i,e=>{n%2==0?e(a):W(s)?e(o,1):W(l)?e(c,2):W(d)?e(u,3):e(f,-1)}),q(e,r)}),q(e,n)},_7=new Map;function v7(e){let t=e.state?.clawRoot,n=_7.get(t);n&&n.url===location.href&&(_7.delete(t),_7.size||window.removeEventListener(`popstate`,v7),history.go(n.detail&&e.state.clawDetail===n.detail?-2:-1))}function y7(e,t,n){_7.set(e,{url:t,detail:n}),window.addEventListener(`popstate`,v7)}var b7=G(`<a target="_blank" rel="noopener noreferrer"> </a>`),x7=G(`<strong> </strong>`),S7=G(`<code> </code>`),C7=G(`<div class="claw-meter"><i></i></div>`),w7=G(`<small> </small>`),T7=G(`<!> <small data-openclaw-meta=""> </small>`,1),E7=G(`<p role="alert"> </p>`),e9=G(`<button> </button>`),t9=G(`<i></i>`),n9=G(`<section aria-hidden="true"></section>`),r9=G(`<!> <div role="status" class="claw-skeleton"><span class="claw-sr"> </span> <!></div>`,1),i9=G(`<span hidden="" data-openclaw-loading=""></span>`),a9=G(`<div class="numbers"><strong> </strong> <small> </small></div> <!>`,1),o9=G(`<p> </p>`),s9=G(`<p> </p> <!>`,1),c9=G(`<div class="limit"><span> </span><!><b> </b><small> <!></small></div>`),l9=G(`<!> <!>`,1),u9=G(`<p role="alert"> </p> <button> </button>`,1),d9=G(`<small data-openclaw-meta=""> </small>`),f9=G(`<!> <!> <!> <!>`,1),p9=G(`<div class="line"><b> </b><small> </small> <!></div> <!>`,1),m9=G(`<button class="claw-row"><!></button>`),h9=G(`<details><summary class="claw-row"><!></summary> <pre data-openclaw-command="" dir="auto"> </pre></details>`),g9=G(`<div class="claw-row"><!></div>`),_9=G(`<!> <!> <!> <!> <!> <!> <!> <!>`,1),v9=G(`<section><!> <button class="line fold"><b> </b><small> </small><span> </span></button> <!></section>`),y9=G(`<option> </option>`),b9=G(`<option disabled=""> </option>`),x9=G(` <!>`,1),S9=G(`<section id="openclaw-status-section-context"><!> <div class="line"><b> </b><small> </small></div> <!> <!> <!></section> <section id="openclaw-status-section-limits"><!> <div class="line"><b> </b><small> </small></div> <!></section> <!> <section id="openclaw-status-section-thinking"><!> <label class="line"> <select id="openclaw-thinking-default" aria-describedby="claw-thinking-note"><!><!></select></label> <small id="claw-thinking-note" role="status"><!></small></section>`,1),C9=G(`<a data-openclaw-parent="1" class="underline"> </a>`),w9=G(`<button type="button" data-openclaw-parent="1" class="underline"> </button>`),T9=G(`<button data-openclaw-more="task"> </button>`),E9=G(`<div data-openclaw-block-text=""><div><!></div></div> <!>`,1),eS=G(`<section id="openclaw-drawer-task"><b> </b> <!> <!></section>`),tS=G(`<blockquote data-kind="user" dir="auto"><b> </b> <span><!></span></blockquote>`),nS=G(`<p data-kind="text" dir="auto"><!></p>`),rS=G(`<div data-kind="earlier"> <button> </button></div>`),iS=G(`<b> </b><pre dir="auto"> </pre>`,1),aS=G(`<details data-kind="tool" data-openclaw-card=""><summary data-openclaw-card-button=""> </summary> <pre dir="auto"> </pre> <!></details>`),oS=G(`<li><!></li>`),sS=G(`<ul></ul>`),cS=G(`<p dir="auto"><!></p>`),lS=G(`<div data-kind="text" dir="auto"></div>`),uS=G(`<p data-kind="error" role="alert"> </p>`),dS=G(`<p data-kind="note" data-note="working" data-openclaw-note="working"> <!></p>`),fS=G(`<p data-kind="note" data-note="stopped"> </p>`),pS=G(`<p data-kind="note" data-note="working" data-openclaw-note="working"> </p>`),mS=G(`<small data-kind="note"> </small>`),hS=G(`<header><button> </button><strong> </strong></header> <div class="claw-body"><small id="openclaw-drawer-chip" data-task-state=""> </small> <div id="openclaw-drawer-meta"><small data-openclaw-meta-info=""> <!></small> <!></div> <!> <div data-run="" id="openclaw-drawer-stream"><!> <!> <!> <!> <!> <!> <!></div> <!></div>`,1),gS=G(`<header><strong>Claw</strong><button class="compact"> </button><button class="close">×</button></header> <div class="claw-body" id="openclaw-status-sections"><!> <!></div> <footer><small> </small> <!> <button>↻</button></footer> <!>`,1);function _S(e,t){an(t,!0);let n=(e,t=m)=>{var n=C7(),r=L(n);let i;j(n),V(e=>i=lf(r,``,i,{width:e,background:t()>=p?`#f43f5e`:t()>=f?`#f59e0b`:`#10b981`}),[()=>Math.min(h,Math.max(0,t()))+`%`]),q(e,n)},r=(e,t=m)=>{var n=T7(),r=R(n),i=e=>{var n=w7(),r=z(n,!0);V(e=>J(r,e),[()=>t().nextRunAtMs<=W(C)?Z(`now`):Z(`in`)+ie(W(C),t().nextRunAtMs)]),q(e,n)};Y(r,e=>{t().nextRunAtMs&&t().status!==`running`&&e(i)});var a=z(B(r,2),!0);V(e=>J(a,e),[()=>[t().nextRunAtMs&&t().status!==`running`?Z(`next`)+new Date(t().nextRunAtMs).toLocaleString(Sp===`en`?`en-US`:`he-IL`,{weekday:`short`,month:`short`,day:`numeric`,hour:`2-digit`,minute:`2-digit`}):``,t().createdBy?Z(`by`)+t().createdBy:``].filter(Boolean).join(` · `)]),q(e,n)},i=hp(t,`session`,7),a=new xp(`(max-width: 639px)`),o={background:Z(`background`),scheduled:Z(`scheduled`),subagents:Z(`subagents`),agents:Z(`agents`)},s={background:Z(`bg_empty`),scheduled:Z(`scheduled_empty`),subagents:Z(`children_empty`),agents:Z(`agents_empty`)},c=Object.keys(o),l=e=>[`running`,`queued`].includes(e.status??e.state??``);function u(e=``){return[`running`,`queued`,`failed`,`completed`,`scheduled`,`stopped`,`launched`,`returned`,`done`,`cancelled`,`timed_out`,`ended`,`skipped`,`cut off`].includes(e)?Z(`state_`+e.replace(` `,`_`)):e}function d(e){let t=e.error||e.preview;return e.job&&e.status===`failed`&&(e.failedInARow??0)>1?t=Z(`failure_count`).replace(`{n}`,String(e.failedInARow)).toLowerCase()+`: `+(e.error||``):e.job&&e.nextRunAtMs&&!l(e)&&!e.error&&(t=Z(`next`)+new Date(e.nextRunAtMs).toLocaleString()),[e.kind===`Automation`?Z(`automation`):e.kind===`Command`?Z(`command`):e.kind,t].filter(Boolean).join(` · `)}let f=60,p=85,h=100,g=1e3,_=hi({});mo(()=>{for(let{key:e,source:t,rows:n}of W(v))t&&_[e]===void 0&&(_[e]=n.some(l))});let v=M(()=>c.map(e=>{let t=i().sections[e],n=t?.rows??t?.tasks??t?.agents??[];return{key:e,source:t,rows:n,shown:_[e]??n.some(l)}})),y,b=F(!1),x=F(0),S=F(0),C=F(hi(Date.now())),w=F(!1),T=F(``),ee=F(void 0),te;mo(()=>{let e=i().sections.subagents;_.subagents?e?.pending&&te!==e&&(te=e,re()):W(ne)&&(te=void 0)});let ne=F(``);async function re(){let e=i().sections.subagents;I(ne,``);try{await i().ask(`subagent-rows`),e?.pending&&e===i().sections.subagents&&I(ne,Z(`waiting`),!0)}catch(t){if(e===i().sections.subagents){let e=t instanceof Error&&t.message.match(/Action failed: (\\d{3})$/);I(ne,Z(`children_error`)+` `+(e?`HTTP `+e[1]:Z(`fetch_failed`)))}}}function ie(e,t){let n=e=>typeof e==`string`?Date.parse(e):e,r=Math.max(0,Math.floor((n(t)-n(e))/g)),i=Math.floor(r/60),a=Math.floor(i/60),o=e=>String(e).padStart(2,`0`);return a>=24?Math.floor(a/24)+`d`+o(a%24)+`h`:a?a+`h`+o(i%60)+`m`:i?i+`m`:r+`s`}let E=M(()=>i().sections.context),D=M(()=>i().sections.thinking),ae=M(()=>W(D)?.model||Z(`chat_model`)),oe=M(()=>W(D)?.state===`advertised`||W(D)?.state===`empty`),se=M(()=>W(D)?.state&&[`advertised`,`empty`,`unknown`,`unavailable`].includes(W(D).state)?Z(`ladder_`+W(D).state).replace(`{model}`,W(ae)):``),ce=M(()=>i().sections.limits),le=M(()=>W(ce)?.windows?.length?void 0:W(ce)?.entry),ue=M(()=>[...new Set([W(le)?.name,W(le)?.plan,W(le)?.summary].filter(Boolean))].join(` · `)),de=M(()=>W(D)?.unsupported?W(D).current:W(D)?.retained),O=M(()=>i().detail?.task??i().selected),fe=M(()=>!W(O)?.childSessionKey&&!!W(O)?.state),pe=e=>new Date(e).toLocaleTimeString(`en-GB`);gp(()=>{let e=setInterval(()=>I(C,Date.now(),!0),g),n=location.href,r=(i().loading||i().identity.initialTask)&&a.current?Cp():void 0;r&&history.pushState({...history.state,clawRoot:r,clawUrl:n},``),i().identity.initialTask&&Ce(i().identity.initialTask);function o(){r&&history.state?.clawRoot!==r&&t.closeDialog()}return window.addEventListener(`popstate`,o),window.addEventListener(`popstate`,A),()=>{if(clearInterval(e),window.removeEventListener(`popstate`,o),window.removeEventListener(`popstate`,A),!r)return Se();let t=k&&history.state?.clawDetail===k?2:1;!be&&history.state?.clawRoot===r&&location.href===n?history.go(-t):y7(r,n,k)}});function me(e,t={}){return i().ask(e,t).catch(e=>{i().busy||(i().message=String(e))})}async function he(){let e=i().identity.dialogId;i().message=``,i().busy=!0;try{let t=await i().ask(`compact`);if(e!==i().identity.dialogId||!i().busy)return;t.status===`error`?i().fail(t.detail===`timeout`?`Compact timed out. It may still finish in the background.`:t.detail||`Compact failed.`):(i().busy=!1,await me(`status`))}catch(t){e===i().identity.dialogId&&i().busy&&i().fail(t)}}async function ge(e){let t=e.value,n=W(D);I(ee,n,!0),I(w,!0);try{let e=await i().ask(`thinking-default`,{level:t});if(e.status!==`ok`)throw Error(e.detail||Z(`not_saved`));i().savedLevel=t,I(T,Z(`saved`)+(t===n?.unset?Z(`model`):t)+`.`),W(D)&&(I(ee,W(D),!0),W(D).unsupported?W(D).retained=W(D).current:n?.unsupported&&(W(D).retained=n.current),W(D).current=t,W(D).unsupported=!W(D).levels?.includes(t))}catch(t){I(ee,W(D),!0),I(T,Z(`save_error`)+(t instanceof Error?t.message:String(t))),e.value=W(D)?.current??``}finally{I(w,!1)}}let _e,ve=F(!1);async function ye(e=!1){let t=i().selected;if(e&&(_e=t),t?.childSessionKey){let e=Cp();i().detailRequest=e;try{await i().ask(`subagent-detail`,{detailRequest:e,opened:!0,first:!i().detail,taskId:t.childSessionKey,earlier:_e===t})}catch(t){if(i().detailRequest!==e)return;i().detail?i().busy||(i().message=String(t)):I(ve,!0)}}}let k,be=!1;function xe(e){e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.defaultPrevented||(be=!0)}function Se(){let e=k&&history.state?.clawDetail===k;k=void 0,e&&!be&&history.back(),be=!1}function A(){k&&history.state?.clawDetail!==k&&(k=void 0,i().selected&&nt())}function Ce(e,t){a.current&&!k&&(be=!1,k=Cp(),history.pushState({...history.state,clawDetail:k},``)),y=t,tt(e)}let we=F(void 0),Te;go(()=>{let e=W(we),t=i().detail;if(!t||!e){Te=void 0;return}let n=Te!==t.childSessionKey||e.scrollHeight-e.clientHeight-e.scrollTop<32;Te=t.childSessionKey,n&&hl().then(()=>{e.isConnected&&(e.scrollTop=e.scrollHeight)})});let Ee=M(()=>i().detail?.parent);function et(){let e=W(Ee)?.childKey;e&&tt({id:e,childSessionKey:e,title:W(Ee).title})}function tt(e){_e=void 0,I(ve,!1),i().detail=void 0,i().selected=e.agent??e,I(b,!1),ye()}async function nt(){Se(),i().detailRequest=void 0,_e=void 0,i().selected=void 0,i().detail=void 0,await hl(),y?.focus({preventScroll:!0})}function rt(e,t){let n=!1;async function r(){await t(),n||(i=setTimeout(r,e))}let i=setTimeout(r,e);return()=>{n=!0,clearTimeout(i)}}mo(()=>{let e=i().selected;if(e?.childSessionKey&&l(i().detail?.task??e))return rt(i().identity.subagentPollMs,()=>ye())}),mo(()=>{let e=i().sections.background;if(e?.retryRead||e?.errors?.length||e?.rows?.some(l))return rt(i().identity.backgroundPollMs,()=>me(`background-rows`))}),mo(()=>{let e=i().sections.scheduled?.revision,t=i().sections.scheduled;e!=null&&i().ask(`scheduled-rows`,{revision:e}).catch(()=>{t===i().sections.scheduled&&(i().stale=Z(`stale`))})}),h7(e,{get mobile(){return a.current},get close(){return t.closeDialog},title:`Claw`,children:(e,c)=>{var f=gS(),p=R(f),m=B(L(p)),h=z(m,!0),g=B(m);j(p);var y=B(p,2),te=L(y),_e=e=>{var t=E7(),n=z(t,!0);V(()=>J(n,i().message)),q(e,t)};Y(te,e=>{i().message&&e(_e)});var k=B(te,2),be=e=>{var t=r9(),n=R(t),r=e=>{var t=e9(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`retry`)]),fu(`click`,t,function(...e){i().retry?.apply(this,e)}),q(e,t)};Y(n,e=>{i().message&&e(r)});var a=B(n,2),o=L(a),s=z(o,!0);Cd(B(o,2),16,()=>[3,2,1,1,1,1],hd,(e,t)=>{var n=n9();Cd(n,21,()=>Array(t),hd,(e,t)=>{q(e,t9())}),j(n),q(e,n)}),j(a),V(e=>J(s,e),[()=>Z(`loading_status`)]),q(e,t)},Se=e=>{var t=S9(),a=R(t),c=L(a),f=e=>{q(e,i9())};Y(c,e=>{W(E)||e(f)});var p=B(c,2),m=L(p),h=z(m,!0),g=z(B(m));j(p);var y=B(p,2),b=e=>{var t=a9(),r=R(t),i=L(r),a=z(i),o=z(B(i,2));j(r);var s=B(r,2);n(s,()=>W(E).context.pct),V(e=>{J(a,`${W(E).context.pct??``}%`),J(o,`${W(E).context.usedTokens??``} / ${W(E).context.totalTokens??``} ${e??``}`)},[()=>Z(`tokens`)]),q(e,t)},x=e=>{var t=o9(),n=z(t,!0);V(e=>J(n,e),[()=>W(E)?.error??(W(E)?Z(`no_context`):Z(`loading`))]),q(e,t)};Y(y,e=>{W(E)?.context?e(b):e(x,-1)});var S=B(y,2),te=e=>{var t=s9(),r=R(t),i=z(r,!0),a=B(r,2),o=e=>{n(e,()=>W(E).goal.pct)};Y(a,e=>{W(E).goal.pct!=null&&e(o)}),V(()=>J(i,W(E).goal.line)),q(e,t)};Y(S,e=>{W(E)?.goal&&e(te)});var O=B(S,2),fe=e=>{var t=E7(),n=z(t,!0);V(()=>J(n,W(E).notice)),q(e,t)};Y(O,e=>{W(E)?.notice&&e(fe)}),j(a);var pe=B(a,2),me=L(pe),he=e=>{q(e,i9())};Y(me,e=>{W(ce)||e(he)});var _e=B(me,2),ve=L(_e),ye=z(ve,!0),k=z(B(ve),!0);j(_e);var be=B(_e,2),xe=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`provider`)]),q(e,t)},Se=e=>{var t=l9(),r=R(t);Cd(r,17,()=>W(ce)?.windows??[],hd,(e,t)=>{var r=c9(),i=L(r),a=z(i,!0),o=B(i);n(o,()=>W(t).usedPercent);var s=B(o),c=z(s),l=B(s),u=L(l,!0),d=B(u),f=e=>{var n=Cu();V(e=>J(n,` · ${e??``}`),[()=>new Date(W(t).resetAtMs).toLocaleTimeString(`en-GB`,{hour:`2-digit`,minute:`2-digit`})]),q(e,n)};Y(d,e=>{W(t).resetAtMs&&e(f)}),j(l),j(r),V((e,t,n,r,i)=>{J(a,e),J(c,`${t??``}% ${n??``}`),X(l,`title`,r),J(u,i)},[()=>W(t).label===`Week`?Z(`week`):W(t).label===`5h`?Z(`five_hours`):W(t).label,()=>Math.round(W(t).usedPercent),()=>Z(`used`),()=>W(t).resetAtMs?new Date(W(t).resetAtMs).toLocaleString():void 0,()=>W(t).resetIn?Z(`reset`)+W(t).resetIn:``]),q(e,r)},e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>W(ce)?.error??(W(le)?``:void 0)??(W(ce)?.sessionActive?Z(`response`):W(ce)?Z(`no_limits`):Z(`loading`))]),q(e,t)}),Cd(B(r,2),17,()=>W(le)?.billing??[],hd,(e,t)=>{var n=o9(),r=z(n);V(()=>J(r,`${W(t).label??``} · ${W(t).value??``}`)),q(e,n)}),q(e,t)};Y(be,e=>{W(ce)&&!W(ce).error&&(!W(ce).provider||W(ce).provider===`?`)?e(xe):e(Se,-1)}),j(pe);var A=B(pe,2);Cd(A,17,()=>W(v),({key:e,source:t,rows:n,shown:r})=>e,(e,t)=>{let n=()=>W(t).key,a=()=>W(t).source,c=()=>W(t).rows,f=()=>W(t).shown;var p=v9(),m=L(p),h=e=>{q(e,i9())};Y(m,e=>{(!a()||a().pending)&&e(h)});var g=B(m,2),v=L(g),y=z(v,!0),b=B(v),x=z(b,!0),S=z(B(b),!0);j(g);var w=B(g,2),T=e=>{var t=_9(),o=R(t),f=e=>{var t=K(),n=R(t),r=e=>{var t=u9(),n=R(t),r=z(n,!0),i=B(n,2),a=z(i,!0);V(e=>{J(r,W(ne)),J(a,e)},[()=>Z(`retry`)]),fu(`click`,i,re),q(e,t)},i=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`loading`)]),q(e,t)};Y(n,e=>{W(ne)?e(r):e(i,-1)}),q(e,t)};Y(o,e=>{a()?.pending&&e(f)});var p=B(o,2),m=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>a()?.recent?Z(`agents_recent`).replace(`{n}`,String(a().recent)):Z(`agents_note`)]),q(e,t)};Y(p,e=>{n()===`agents`&&c().length&&e(m)});var h=B(p,2);Cd(h,17,()=>a()?.errors??[],hd,(e,t)=>{var n=E7(),r=z(n,!0);V(()=>J(r,W(t))),q(e,n)});var g=B(h,2),_=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`tasks_error`)]),q(e,t)};Y(g,e=>{a()?.tasksAvailable===!1&&e(_)});var v=B(g,2),y=e=>{var t=E7(),n=z(t,!0);V(()=>J(n,a().error)),q(e,t)};Y(v,e=>{a()?.error&&e(y)});var b=B(v,2),x=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`schedule_unavailable`)]),q(e,t)};Y(b,e=>{n()===`scheduled`&&a()?.available===!1&&!a().error&&e(x)});var S=B(b,2),w=e=>{var t=w7(),n=z(t,!0);V(()=>J(n,i().stale)),q(e,t)};Y(S,e=>{n()===`scheduled`&&i().stale&&e(w)}),Cd(B(S,2),17,()=>a()?.pending?[]:c(),e=>e.id,(e,t)=>{let i=e=>{var i=p9(),a=R(i),o=L(a),s=z(o,!0),c=B(o),f=z(c,!0),p=B(c,2),m=e=>{var n=w7(),r=z(n,!0);V(e=>J(r,e),[()=>ie(W(t).startedAt,W(t).endedAt??W(C))]),q(e,n)},h=M(()=>W(t).startedAt&&(W(t).endedAt||l(W(t))));Y(p,e=>{W(h)&&e(m)}),j(a);var g=B(a,2),_=e=>{var n=f9(),i=R(n),a=e=>{var n=w7(),r=z(n,!0);V(()=>J(r,W(t).message)),q(e,n)};Y(i,e=>{W(t).message&&e(a)});var o=B(i,2);r(o,()=>W(t));var s=B(o,2),c=e=>{var n=d9(),r=z(n,!0);V(()=>J(r,W(t).cadence)),q(e,n)};Y(s,e=>{W(t).cadence&&e(c)});var l=B(s,2),u=e=>{var n=d9(),r=z(n);V(e=>J(r,`${e??``}${W(t).error?`: `+W(t).error:``}`),[()=>(W(t).failedInARow??0)>1?Z(`failure_count`).replace(`{n}`,String(W(t).failedInARow)):Z(`last_failed`)]),q(e,n)};Y(l,e=>{W(t).status===`failed`&&e(u)}),q(e,n)},v=e=>{var n=w7(),r=z(n,!0);V(e=>J(r,e),[()=>d(W(t))]),q(e,n)},y=e=>{var n=w7(),r=z(n,!0);V(()=>J(r,W(t).error||W(t).progressSummary||W(t).terminalSummary||W(t).preview||W(t).message||``)),q(e,n)};Y(g,e=>{n()===`scheduled`?e(_):n()===`background`?e(v,1):e(y,-1)}),V(e=>{J(s,W(t).title),J(f,e)},[()=>u(W(t).status??W(t).state)]),q(e,i)};var a=K(),o=R(a),s=e=>{var r=m9(),a=L(r);i(a),j(r),V(()=>{X(r,`data-openclaw-row`,W(t).id),X(r,`data-openclaw-bg-row`,n()===`background`?W(t).id:void 0)}),fu(`click`,r,e=>Ce(W(t),e.currentTarget)),q(e,r)},c=e=>{var n=h9(),r=L(n),a=L(r);i(a),j(r);var o=B(r,2),s=z(o,!0);j(n),V(()=>{X(n,`data-openclaw-bg-row`,W(t).id),X(r,`title`,W(t).command),J(s,W(t).command),o.dir=o.dir}),q(e,n)},f=e=>{var r=g9(),a=L(r);i(a),j(r),V(()=>X(r,`data-openclaw-bg-row`,n()===`background`?W(t).id:void 0)),q(e,r)};Y(o,e=>{W(t).childSessionKey||W(t).agent||n()===`agents`?e(s):W(t).command?e(c,1):e(f,-1)}),q(e,a)},e=>{var t=K(),r=R(t),i=e=>{var t=w7(),r=z(t,!0);V(e=>J(r,e),[()=>a()?n()===`agents`&&a().recent?Z(`agents_none_recent`).replace(`{n}`,String(a().recent)):s[n()]:Z(`loading`)]),q(e,t)};Y(r,e=>{!a()?.pending&&!a()?.error&&a()?.available!==!1&&e(i)}),q(e,t)}),q(e,t)};Y(w,e=>{f()&&e(T)}),j(p),V((e,t)=>{X(p,`id`,`openclaw-status-section-`+n()),X(g,`data-openclaw-fold`,n()),X(g,`data-open`,e),X(g,`aria-expanded`,f()),X(v,`data-openclaw-fold-head`,n()),J(y,o[n()]),J(x,t),J(S,f()?`−`:`+`)},[()=>String(f()),()=>a()?.available===!1?Z(`unavailable`):a()?.error?Z(`error`):a()?a().total&&a().total>c().length?c().length+` of `+a().total:a().total??c().length:Z(`loading`)]),fu(`click`,g,()=>{_[n()]=!f()}),q(e,p)});var we=B(A,2),Te=L(we),Ee=e=>{q(e,i9())};Y(Te,e=>{W(D)||e(Ee)});var et=B(Te,2),tt=L(et,!0),nt=B(tt),rt=L(nt);Cd(rt,17,()=>W(D)?.levels??[],hd,(e,t)=>{var n=y9(),r=z(n,!0),i={};V(e=>{J(r,e),i!==(i=W(t))&&(n.value=(n.__value=i)??``)},[()=>W(t)===W(D)?.unset?Z(`default`):W(t)]),q(e,n)});var it=B(rt),at=e=>{var t=b9(),n=z(t),r={};V(e=>{J(n,`${W(de)??``}${e??``}`),r!==(r=W(de))&&(t.value=(t.__value=r)??``)},[()=>W(oe)?Z(`not_offered`).replace(`{model}`,W(ae)):Z(`unchecked`)]),q(e,t)},ot=M(()=>W(de)&&!W(D)?.levels?.includes(W(de)));Y(it,e=>{W(ot)&&e(at)}),j(nt);var st;mf(nt),j(et);var ct=B(et,2),lt=L(ct),ut=e=>{var t=Cu();V(()=>J(t,W(D).error)),q(e,t)},dt=e=>{var t=Cu();V(e=>J(t,e),[()=>Z(`saving`)]),q(e,t)},ft=e=>{var t=Cu();V(()=>J(t,W(T))),q(e,t)},pt=e=>{var t=x9(),n=R(t),r=B(n),i=e=>{var t=Cu();V(e=>J(t,e),[()=>Z(W(oe)?`retained_known`:`retained_unknown`).replace(`{model}`,W(ae)).replace(`{level}`,W(D).current??``)]),q(e,t)};Y(r,e=>{W(D).unsupported&&e(i)}),V(e=>J(n,`${e??``}\n            ${W(se)??``} `),[()=>Z(`thinking_note`)]),q(e,t)};Y(lt,e=>{W(D)?.error?e(ut):W(w)?e(dt,1):W(T)&&(W(ee)===W(D)||i().savedLevel===W(D)?.current&&i().savedLevel!==void 0)?e(ft,2):W(D)&&e(pt,3)}),j(ct),j(we),V((e,t,n)=>{J(h,e),J(g,`${W(E)?.provider??``??``}\n            ${W(E)?.model??``??``}`),J(ye,t),J(k,W(ue)),J(tt,n),nt.disabled=W(w)||!W(D)?.levels,st!==(st=W(D)?.current)&&(nt.value=(nt.__value=st)??``,pf(nt,st))},[()=>Z(`context`),()=>Z(`limits`),()=>Z(`thinking`)]),fu(`change`,nt,e=>ge(e.currentTarget)),q(e,t)};Y(k,e=>{i().loading?e(be):i().fatal||e(Se,1)}),j(y);var A=B(y,2),Te=L(A),tt=z(Te),rt=B(Te,2),it=e=>{var t=b7(),n=z(t,!0);V(e=>{X(t,`href`,i().identity.controlUiUrl),J(n,e)},[()=>Z(`open`)]),q(e,t)};Y(rt,e=>{i().identity.controlUiUrl&&e(it)});var at=B(rt,2);j(A);var ot=B(A,2),st=e=>{{let t=M(()=>Z(`details`));h7(e,{get mobile(){return a.current},nested:!0,close:nt,get title(){return W(t)},children:(e,t)=>{var n=hS(),r=R(n),a=L(r),o=z(a,!0),s=z(B(a),!0);j(r);var c=B(r,2),d=L(c),f=z(d,!0),p=B(d,2),m=L(p),h=L(m),g=B(h),_=e=>{var t=x9(),n=R(t),r=B(n),i=e=>{var t=C9(),n=z(t,!0);V(e=>{X(t,`href`,e),J(n,W(Ee).title)},[()=>`/c/`+encodeURIComponent(W(Ee).chatId)]),fu(`click`,t,xe),q(e,t)},a=e=>{var t=w9(),n=z(t,!0);V(()=>J(n,W(Ee).title)),fu(`click`,t,et),q(e,t)},o=e=>{var t=Cu();V(()=>J(t,W(Ee).title)),q(e,t)};Y(r,e=>{W(Ee).chatId?e(i):W(Ee).childKey?e(a,1):e(o,-1)}),V(e=>J(n,`${e??``} `),[()=>Z(W(O)?.model?`from`:`from_standalone`)]),q(e,t)};Y(g,e=>{W(Ee)&&e(_)}),j(m);var v=B(m,2),y=e=>{var t=b7(),n=z(t,!0);V(e=>{X(t,`href`,i().selected.controlUiUrl),J(n,e)},[()=>Z(`open`)]),q(e,t)};Y(v,e=>{i().selected?.controlUiUrl&&e(y)}),j(p);var C=B(p,2),w=e=>{var t=eS(),n=L(t),r=z(n,!0),a=B(n,2),o=e=>{var t=u9(),n=R(t),r=z(n,!0),i=B(n,2),a=z(i,!0);V((e,t)=>{J(r,e),J(a,t)},[()=>Z(`task_error`),()=>Z(`retry`)]),fu(`click`,i,()=>void ye()),q(e,t)};Y(a,e=>{W(ve)&&!i().detail&&e(o)});var s=B(a,2),c=e=>{var t=E9(),n=R(t),r=L(n),i=L(r);{let e=M(()=>W(O)?.task??Z(`loading`));g7(i,()=>W(e))}j(r),j(n);var a=B(n,2),o=e=>{var t=T9(),n=z(t,!0);V(e=>J(n,e),[()=>W(b)?Z(`less`):Z(`more`)]),fu(`click`,t,e=>{W(b)&&e.currentTarget.previousElementSibling?.scrollTo(0,0),I(b,!W(b))}),q(e,t)};Y(a,e=>{(W(b)||W(S)>W(x))&&e(o)}),V(()=>sf(n,1,sd({more:W(b)}))),op(r,`offsetHeight`,e=>I(S,e)),op(n,`clientHeight`,e=>I(x,e)),q(e,t)};Y(s,e=>{(W(O)?.task||!W(ve)||i().detail)&&e(c)}),j(t),V(e=>J(r,e),[()=>Z(`task`)]),q(e,t)};Y(C,e=>{W(fe)||e(w)});var T=B(C,2),ee=L(T),te=e=>{var t=tS(),n=L(t),r=z(n,!0),i=B(n,2);g7(L(i),()=>W(O).task),j(i),j(t),V(e=>{J(r,e),t.dir=t.dir},[()=>Z(`task`)]),q(e,t)};Y(ee,e=>{W(fe)&&W(O).task&&e(te)});var ne=B(ee,2),re=e=>{var t=nS();g7(L(t),()=>W(O)?.result??``),j(t),V(()=>t.dir=t.dir),q(e,t)};Y(ne,e=>{W(O)?.result&&e(re)});var ie=B(ne,2),E=e=>{var t=rS(),n=L(t,!0),r=B(n),a=z(r,!0);j(t),V((e,t)=>{J(n,e),J(a,t)},[()=>Z(`excluded`).replace(`{n}`,String(i().detail.earlier.count)),()=>Z(`earlier`)]),fu(`click`,r,()=>ye(!0)),q(e,t)};Y(ie,e=>{i().detail?.earlier&&e(E)});var D=B(ie,2);Cd(D,19,()=>i().detail?.items??[],(e,t)=>e.id?`call:`+e.id:`step:`+t,(e,t)=>{var n=K(),r=R(n),i=e=>{var n=aS(),r=L(n),i=z(r,!0),a=B(r,2),o=z(a,!0),s=B(a,2),c=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`result`)]),q(e,t)},l=e=>{var n=iS(),r=R(n),i=z(r,!0),a=B(r),o=z(a,!0);V(e=>{J(i,e),J(o,W(t).result),a.dir=a.dir},[()=>Z(`output`)]),q(e,n)};Y(s,e=>{W(t).result==null?e(c):e(l,-1)}),j(n),V(()=>{J(i,W(t).name),J(o,W(t).args),a.dir=a.dir}),q(e,n)},a=e=>{var n=tS(),r=L(n),i=z(r,!0),a=B(r,2);g7(L(a),()=>W(t).text??``),j(a),j(n),V(e=>{J(i,e),n.dir=n.dir},[()=>Z(`user`)]),q(e,n)},o=e=>{var n=lS();Cd(n,21,()=>(W(t).text??``).split(`\n\n`),hd,(e,t)=>{var n=K(),r=R(n),i=e=>{var n=sS();Cd(n,21,()=>W(t).split(`\n`),hd,(e,t)=>{var n=oS(),r=L(n);{let e=M(()=>W(t).replace(/^- /,``));g7(r,()=>W(e))}j(n),q(e,n)}),j(n),q(e,n)},a=M(()=>W(t).startsWith(`- `)),o=e=>{var n=cS();g7(L(n),()=>W(t)),j(n),V(()=>n.dir=n.dir),q(e,n)};Y(r,e=>{W(a)?e(i):e(o,-1)}),q(e,n)}),j(n),V(()=>n.dir=n.dir),q(e,n)};Y(r,e=>{W(t).kind===`tool`?e(i):W(t).kind===`user`?e(a,1):e(o,-1)}),q(e,n)});var ae=B(D,2),oe=e=>{var t=w7(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`messages`)]),q(e,t)},se=M(()=>i().detail&&!i().detail.items?.length&&!i().detail.noteText&&!i().detail.error&&!W(O)?.error&&!W(O)?.result&&W(O)&&!l(W(O)));Y(ae,e=>{W(se)&&e(oe)});var ce=B(ae,2),le=e=>{var t=uS(),n=z(t,!0);V(()=>J(n,W(O)?.error||i().detail?.error)),q(e,t)},ue=e=>{var t=dS(),n=L(t,!0),r=B(n),a=e=>{var t=w7(),n=z(t,!0);V(()=>J(n,i().detail.latest)),q(e,t)};Y(r,e=>{i().detail.latest&&e(a)}),j(t),V(e=>J(n,e),[()=>Z(`cli_running`)]),q(e,t)},de=e=>{var t=fS(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`cli_stopped`)]),q(e,t)},me=e=>{var t=pS(),n=z(t,!0);V(e=>J(n,e),[()=>Z(`working_step`).replace(`{n}`,String(1+(i().detail.items??[]).filter(e=>e.kind===`tool`).length))]),q(e,t)},he=M(()=>i().detail&&W(O)&&l(W(O)));Y(ce,e=>{W(O)?.error||i().detail?.error?e(le):i().detail?.note===`cli-running`?e(ue,1):i().detail?.note===`cli-stopped`?e(de,2):W(he)&&e(me,3)});var ge=B(ce,2),_e=e=>{var t=mS(),n=z(t,!0);V(e=>{X(t,`data-note`,i().detail.note),J(n,e)},[()=>i().detail.note===`gone`?Z(`gone`):i().detail.noteText]),q(e,t)};Y(ge,e=>{i().detail?.noteText&&e(_e)}),j(T);var k=B(T,2),be=e=>{var t=w7(),n=z(t);V((e,t,r)=>J(n,`${e??``}${t??``}${r??``}`),[()=>Z(`updated`),()=>pe(i().detail.fetchedAt),()=>i().detail.source?` `+Z(`via`)+i().detail.source:``]),q(e,t)};Y(k,e=>{i().detail?.fetchedAt&&e(be)}),j(c),cp(c,e=>I(we,e),()=>W(we)),V((e,t,n)=>{J(o,e),J(s,t),J(f,n),J(h,`${W(O)?.model??``??``}${W(O)?.model&&W(Ee)?` · `:``} `)},[()=>Z(`back`),()=>W(O)?.title??Z(`details`),()=>u(W(O)?.status??W(O)?.state)]),fu(`click`,a,nt),q(e,n)},$$slots:{default:!0}})}};Y(ot,e=>{W(O)&&e(st)}),V((e,t,n,r,a)=>{m.disabled=i().busy||i().loading||!i().identity.chatId||!i().identity.messageId||!i().identity.sessionId||!W(E)?.context,J(h,e),X(g,`aria-label`,t),J(tt,`${n??``}\n      ${r??``}`),at.disabled=i().loading,X(at,`aria-label`,a)},[()=>i().busy?Z(`compacting`):Z(`compact`),()=>Z(`close`),()=>i().fetched?Z(`updated`)+pe(i().fetched):Z(`loading`),()=>i().source?Z(`via`)+i().source:``,()=>Z(`refresh`)]),fu(`click`,m,he),fu(`click`,g,function(...e){t.closeDialog?.apply(this,e)}),fu(`click`,at,()=>void me(`status`)),q(e,f)},$$slots:{default:!0}}),on()}pu([`click`,`change`]);function vS(e,n=document.createElement(`div`),r,i,a){window.__openclawStatus?.closeDialog();let o=document.activeElement;n.isConnected||document.body.append(n);let s=document.createElement(`style`);s.textContent=t,n.append(s);let c=new Ep(e);e=c.identity,c.loading=!!i,c.retry=i;let l=()=>window.__openclawStatus?.identity===e&&n.isConnected;function u(){l()&&(window.__openclawStatus=void 0,e.dialogId&&c.stop(),r?.(),ad(d).then(()=>{n.remove();let e=a?a():o;!window.__openclawStatus&&e instanceof HTMLElement&&e.focus({preventScroll:!0})}))}let d=td(_S,{target:n,props:{session:c,closeDialog:u}});return window.__openclawStatus={identity:e,current:l,session:c,closeDialog:u},c}return e.loading=function(e,t,n,r,i){return vS({chatId:t,dialogId:``,messageId:``,sessionId:``,owuiModel:``,subagentPollMs:0,backgroundPollMs:0},e,n,r,i)},e.open=function(e){if(e.pageId&&e.pageId!==window.__openclawPageId)return;let t=e.openId?window.__openclawComposerBtn?.opening():void 0,n=t?.accept(e);if(e.openId&&!n)window.__openclawStatus?.identity.dialogId!==e.dialogId&&new Ep(e).stop();else{if(n&&t){let t=window.__openclawStatus;if(t&&t.session.loading&&t.current()){Object.assign(t.identity,e),t.session.message=``,t.session.loading=!1;return}}vS(e)}},e})({});'
+_MODAL_OPEN_JS_TEMPLATE = '(() => {\n      const id = __OPENCLAW_IDENTITY__;\n      if (id.pageId && id.pageId !== window.__openclawPageId) return;\n      const build = window.__clawPreviewBuild;\n      const digest = "b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629";\n      if (build?.protocol === 1 && build.digest === digest) {\n        build.ready.then(ui => ui.open(id, digest));\n        return;\n      }\n      const pending = window.__openclawComposerBtn?.opening?.();\n      if (id.openId && (!pending?.valid() || pending.id !== id.openId)) return;\n      pending?.close();\n      const note = document.createElement("div");\n      note.setAttribute("role", "alert");\n      let lang = document.documentElement.lang; try { lang = localStorage.getItem("locale") || lang; } catch {} note.textContent = __STATUS_CHANGED__[/^he(?:-|$)/i.test(lang) ? "he" : "en"];\n      note.style.cssText = "position:fixed;top:1rem;left:1rem;padding:1rem;background:Canvas;color:CanvasText;z-index:2147483647";\n      document.body.append(note);\n      setTimeout(() => note.remove(), 6000);\n    })()'
+_RESET_SECTIONS_JS = 'window.__openclawStatus?.session?.reset(__OPENCLAW_DIALOG_ID__);'
+_MODAL_COMPACTING_JS = 'if(window.__openclawStatus)window.__openclawStatus.session.busy=true;'
+_SECTIONS_ERROR_JS_TEMPLATE = 'if(window.__openclawStatus){window.__openclawStatus.session.fatal=true;}window.__openclawStatus?.session?.fail(__OPENCLAW_ERROR_MESSAGE__);'
+_CONTEXT_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('context',__OPENCLAW_STATUS_DATA__);"
+_LIMITS_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('limits',__OPENCLAW_STATUS_DATA__);"
+_SUBAGENTS_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('subagents',__OPENCLAW_STATUS_DATA__);"
+_AGENTS_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('agents',__OPENCLAW_STATUS_DATA__);"
+_THINKING_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('thinking',__OPENCLAW_STATUS_DATA__);"
+_BACKGROUND_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('background',__OPENCLAW_STATUS_DATA__);"
+_SCHEDULED_FILL_JS_TEMPLATE = "window.__openclawStatus?.session?.fill('scheduled',__OPENCLAW_STATUS_DATA__);"
+_SECTION_ERROR_JS_TEMPLATE = 'window.__openclawStatus?.session?.fill(__OPENCLAW_SECTION__,{error:__OPENCLAW_ERROR_MESSAGE__});'
+_DRAWER_OPEN_JS_TEMPLATE = 'window.__openclawStatus?.session?.show(__OPENCLAW_TASK__);'
+_DRAWER_ERROR_JS_TEMPLATE = 'window.__openclawStatus?.session?.drawerError(__OPENCLAW_TASK_KEY__,__OPENCLAW_ERROR_MESSAGE__,requestId);'
+_DRAWER_FILL_JS_TEMPLATE = 'window.__openclawStatus?.session?.receive(__OPENCLAW_STATUS_DATA__,requestId);'
 
 
 def _json_for_js(data) -> str:
@@ -10108,8 +8632,19 @@ def _json_for_js(data) -> str:
 
 
 def _render_modal_open_js(identity: dict) -> str:
-    return (_MODAL_OPEN_JS_TEMPLATE.replace("__OPENCLAW_IDENTITY__", _json_for_js(identity))
-            .replace("__OPENCLAW_SECTIONS__", _json_for_js([list(s) for s in _DIALOG_SECTIONS])))
+    if not identity.get("openId"):
+        # The native message action can be the first interaction on a page.
+        # Mount synchronously before the first section execute event arrives.
+        return ("(()=>{const id=" + _json_for_js(identity) + ";"
+                "if(id.pageId&&id.pageId!==window.__openclawPageId)return;\n"
+                + _STATUS_BUNDLE + "\nClawPreview.open(id);})();")
+    return (_MODAL_OPEN_JS_TEMPLATE.replace("__STATUS_CHANGED__", _json_for_js(UI_TEXT["status_changed"]))
+            .replace("__OPENCLAW_IDENTITY__", _json_for_js(identity)))
+
+
+def _render_compact_error_js(message: str) -> str:
+    """Compact is a mutation, not a failed initial read. Keep the current sections."""
+    return "window.__openclawStatus?.session?.fail(" + _json_for_js(message) + ");"
 
 
 def _render_sections_error_js(message: str) -> str:
@@ -10601,12 +9136,7 @@ def _render_scheduled_fill_js(data: dict) -> str:
 
 # The Scheduled rows are kept but may be old: the Gateway is unreachable.
 _SCHEDULED_STALE_TEXT = "Out of date: the Gateway is unreachable. This updates when it is back."
-_SCHEDULED_STALE_JS = r"""
-(function() {
-  const S = window.__openclawStatus;
-  if (S && S.schedStale) S.schedStale(__OPENCLAW_TEXT__);
-})();
-"""
+_SCHEDULED_STALE_JS = 'if(window.__openclawStatus)window.__openclawStatus.session.stale=__OPENCLAW_TEXT__;'
 
 
 def _render_scheduled_stale_js() -> str:
@@ -11612,6 +10142,8 @@ ICON_URL = (
 
 
 _STATUS_OPEN_MODE = "status"
+_STATUS_BUNDLE_MODE = "preview-ui"
+_STATUS_EXECUTE_EVENT = "execute"
 
 
 class Action:
@@ -11666,13 +10198,25 @@ class Action:
         A mode-less click carrying `<!-- openclaw:taskId=... -->` (pre-ELI-100
         sub-agent messages) opens the sub-agent drawer instead."""
         mode = body.get("mode")
+        if mode == _STATUS_BUNDLE_MODE:
+            return {"code": _STATUS_BUNDLE, "digest": "b66dac0722055c052858a188a4ef7c5235ddcf45d7c8c80ca073c35d65615629"}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)
         if mode == "subagent-detail":
-            return await self._run_subagent_detail(body, __user__, __event_emitter__)
+            token = body.get("detailRequest")
+            if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f-]{36}", token):
+                token = None
+
+            async def tagged(event):
+                if event.get("type") == _STATUS_EXECUTE_EVENT:
+                    data = event["data"]
+                    data["code"] = "(()=>{const requestId=" + json.dumps(token) + ";" + data["code"] + "})();"
+                return await __event_emitter__(event)
+
+            return await self._run_subagent_detail(body, __user__, tagged)
         if mode == "status-closed":
             # The page's dialog was dismissed: its open request stops following.
             dialog = _dialog_of(body, (__user__ or {}).get("id") or "unknown")
@@ -11693,8 +10237,18 @@ class Action:
         if mode is None:
             marker = _SUBAGENT_TASK_ID_MARKER_RE.search(body.get("content") or "")
             if marker:
+                async def marker_event(event):
+                    # No dialog exists yet for a refused marker. Do not route
+                    # its error to an unrelated drawer on the same page.
+                    if event.get("type") == _STATUS_EXECUTE_EVENT and event["data"]["code"].startswith(
+                            "window.__openclawStatus?.session?.drawerError("):
+                        event = {"type": "notification", "data": {
+                            "type": "error", "content": ui_text("status_task_error", ui_lang_of((__user__ or {}).get("id"))),
+                        }}
+                    return await __event_emitter__(event)
+
                 return await self._run_subagent_detail(
-                    {**body, "taskId": marker.group(1)}, __user__, __event_emitter__,
+                    {**body, "taskId": marker.group(1)}, __user__, marker_event,
                 )
         try:
             return await self._run_status(body, __user__, __event_emitter__)
@@ -11794,7 +10348,7 @@ class Action:
             pipe_log(f"[status-action] thinking level failed: {ex}")
             await emit(_render_section_error_js("thinking", f"Could not read your thinking level: {ex}"))
 
-    async def _run_status(self, body: dict, __user__, __event_emitter__, *, show_loading=True, notice=None):
+    async def _run_status(self, body: dict, __user__, __event_emitter__, *, show_loading=True, notice=None, initial_task=None):
         """Open the dialog with every section's title, then fill each section
         when its own data is in (ELI-163). All sources are requested at once;
         sub-agent transcripts wait for the section to open."""
@@ -11834,6 +10388,11 @@ class Action:
                 "subagentPollMs": int(_SUBAGENT_POLL_INTERVAL_S * 1000),
                 "backgroundPollMs": int(_BACKGROUND_POLL_INTERVAL_S * 1000),
             }
+            if initial_task:
+                identity["initialTask"] = {
+                    "id": initial_task, "childSessionKey": initial_task,
+                    "controlUiUrl": _control_ui_session_url(self.valves.CONTROL_UI_URL, initial_task),
+                }
             await emit_raw(_render_modal_open_js(identity))
         else:
             # Post-compact refresh: put the sections back first (named by the
@@ -12327,11 +10886,9 @@ class Action:
         chat_id = body.get("chat_id")
         user_id = (__user__ or {}).get("id") or "unknown"
 
+        emit = _dialog_emitter(__event_emitter__, body.get("dialogId"))
         if not chat_id:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js("Missing chat_id")},
-            })
+            await emit(_render_compact_error_js("Missing chat_id"))
             return {"status": "error", "detail": "missing chat_id"}
 
         session_key = _owui_session_key(self.valves.AGENT_ID, user_id, chat_id)
@@ -12339,26 +10896,19 @@ class Action:
         try:
             conn, source = await _get_action_connection(lambda: self.valves)
         except Exception as ex:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Could not connect: {ex}")},
-            })
+            await emit(_render_compact_error_js(f"Could not connect: {ex}"))
             return {"status": "error", "detail": str(ex)}
 
         if conn.active_run_id_for_session(session_key):
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js(
-                    "A response is currently in progress -- wait for it to "
-                    "finish before compacting."
-                )},
-            })
+            await emit(_render_compact_error_js(
+                "A response is currently in progress -- wait for it to "
+                "finish before compacting."
+            ))
             return {"status": "error", "detail": "session busy"}
 
         # Only the page showing the dialog Compact was pressed in: another
         # page's dialog of the same chat is not reset, so it must not be cleared.
-        await __event_emitter__({"type": "execute", "data": {
-            "code": _for_dialog(_MODAL_COMPACTING_JS, body.get("dialogId"))}})
+        await emit(_MODAL_COMPACTING_JS)
 
         idempotency_key = f"{ACTION_RUN_PREFIX}compact-{chat_id}-{time.time()}"
         try:
@@ -12375,10 +10925,7 @@ class Action:
             send_resp = await _run_request(conn, RUN_SEND, compact_params, timeout=30)
         except Exception as ex:
             pipe_log(f"[status-action] compact chat.send failed: {ex}")
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Could not start compact: {ex}")},
-            })
+            await emit(_render_compact_error_js(f"Could not start compact: {ex}"))
             return {"status": "error", "detail": str(ex)}
 
         pipe_log(f"[status-action] compact started, runId={send_resp.get('runId')}")
@@ -12406,19 +10953,13 @@ class Action:
                     break
 
         if status not in _COMPACT_ENDED_STATUSES:
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js(
-                    "Compact timed out -- it may still finish in the background."
-                )},
-            })
+            await emit(_render_compact_error_js(
+                "Compact timed out -- it may still finish in the background."
+            ))
             return {"status": "error", "detail": "timeout"}
 
         if status != "done":
-            await __event_emitter__({
-                "type": "execute",
-                "data": {"code": _render_sections_error_js(f"Compact {status}.")},
-            })
+            await emit(_render_compact_error_js(f"Compact {status}."))
             return {"status": "error", "detail": status}
 
         # The run is done either way; its reply says whether it compacted (ELI-209).
@@ -12451,7 +10992,7 @@ class Action:
             }})
             return {"status": "error", "detail": "missing taskId"}
 
-        if not body.get("opened"):
+        if body.get("mode") and not body.get("opened"):
             await __event_emitter__({"type": "execute", "data": {"code": _render_drawer_open_js({
                 "id": task_id, "childSessionKey": task_id, "title": body.get("taskTitle"),
                 "status": body.get("taskStatus"),
@@ -12478,6 +11019,11 @@ class Action:
         session_row = await _own_session_row(conn, task_id, user_id)
         if session_row is None:
             return await self._subagent_not_found(task_id, __event_emitter__)
+        if body.get("mode") is None:
+            # A message marker has no host dialog. Its mounted detail layer
+            # issues the same request-scoped read as a tap on a child row.
+            return await self._run_status(body, __user__, __event_emitter__, initial_task=task_id)
+
         return await self._fill_subagent_detail(
             conn, source, task_id, session_row, __event_emitter__,
             # The header's "from" link is read once, with the drawer's first fill.

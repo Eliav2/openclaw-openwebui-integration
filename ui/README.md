@@ -1,6 +1,6 @@
-# Claw Status integration preview
+# Claw Status release integration
 
-Review only. This is not a second production renderer or a release installer.
+The normal Pipe and Action artifacts use a single Svelte renderer.
 Start with [the isolated browser recipe](../e2e/stock_baseline.md). There is
 no stand-alone page, developer server or synthetic client API. The stock chat
 and real Pipe inject the Claw trigger. The browser signs into a disposable
@@ -8,11 +8,9 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
 
 ## Boundaries and lifecycle
 
-* The existing Action owns identity, checks and reads, not Svelte. The sandbox
-  installer replaces the Python renderer **constants in memory**, by identifier,
-  and fails if one is missing. It compiles the result before any upload. The
-  browser receives an IIFE on open and section data via the existing JSON
-  substitution, execute events and dialog guards. The frontend uses the same
+* The existing Action owns identity, checks and reads, not Svelte. The
+  generated Action embeds the checked bundle. No runtime text substitution
+  or second renderer is needed. The frontend uses the same
   Action POST endpoint. No new server route, host plugin, CDN or auth mechanism.
   The TypeScript contract is compile-time, not a runtime schema validator.
 * The composer owns the opening node. Its valid() checks isConnected, so removing
@@ -27,7 +25,7 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
   [Ark Drawer](https://ark-ui.com/docs/components/drawer) from @ark-ui/svelte
   5.25.4 own modality, portals, focus scope and Escape. Leave part IDs to
   Zag: overriding them breaks element lookup. Use data-testid for probes.
-  The locale provider follows the page direction; UI copy stays English.
+  Window direction follows the page or Hebrew locale. UI_TEXT supplies localized labels.
   Drawer.Content draggable=false limits swiping to the grabber;
   native scrolling stays with the body. Restore the external composer
   trigger explicitly because it is not a child of the Svelte component.
@@ -38,9 +36,8 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
 
 ## Evidence and cutover gates
 
-Before cutover the production Action must echo detailRequest on both
-success and error. Only the isolated stock adapter does so today; without
-it a late response can replace a newer snapshot of the same child.
+The production Action echoes detailRequest on success and error. The adapter
+rejects stale reads even when the user reopens the same child.
 
 The original UI failed initial focus, keeping Status open on child Escape,
 returning focus to the child row and then returning it to the composer in all
@@ -54,7 +51,7 @@ single-layer dismissal and phone handle drag. On mobile, Ark owns sequential
 snaps at 68% and 96% of the viewport. The probe drags up, down and then
 dismisses, checking footer visibility at both stops with a stationary mouse
 over the moving list. Only synthetic QA images belong
-on the review PR. CI checks compilation and renderer substitution, not this
+on the review PR. CI checks compilation and source-to-artifact consistency, not this
 private stock matrix.
 
 Thinking uses the Action's ordered model-specific levels, not a local ladder.
@@ -106,28 +103,47 @@ checks both child runs reached the model and disappeared from sessions.list
 before opening the retained success and failure drawers. No synthetic
 fills are used for these checks.
 
-No cutover until the following have independent parity evidence:
+## Release parity map
 
-- Owner and restricted users, cross-tab and stale events, old task markers,
-  navigation and toolbar opens, session recovery and slow or failed sources.
-- Compact refusal, timeout, refresh, Thinking preference save and rollback,
-  provider-specific billing, scheduled invalidation, command expansion,
-  child refresh, pagination, failure and deleted child states. Exercise actual server refusals and timeouts
-  separately from browser-injected failures.
-- Physical-device scroll/drag conflicts, snap and dismissal behavior,
-  assistive technologies and reduced motion. The stock probe exercises Chromium touch
-  emulation, not physical devices.
-- Review runtime validation, the prerelease drawer dependency, bundle transfer
-  per open, and the production packaging path. A later single cutover must
-  remove the old templates, not leave two live paths. No production artifact,
-  dependency pin or stock application has been replaced by this experiment.
+See [the migration ledger](test-port.md) for retained test IDs. The unit
+browser helper requires Chromium; it does not skip on a missing browser.
 
-### Loading the isolated preview
+| Action operation | Surface | Verification |
+|---|---|---|
+| Chat identity, native toolbar and composer | Shared frame, owner-scoped reads | test_composer_unit, stock_baseline (owner, two ordinary accounts, two tabs) |
+| Status and follow-up reads | Context, goal, rate limits, billing | test_status_action_unit, stock context and controlled no-provider fills |
+| Compact | Header control, progress and errors | test_status_compact_unit, stock success, busy refusal and accelerated server timeout |
+| Thinking reads and saves | Model-specific select and source note | test_eli652_thinking, test_thinking_pref_unit, stock unsupported and inherit, injected refused save |
+| Background and schedule | Expandable command and scheduled rows | test_status_background_unit, test_status_scheduled_unit, real scheduled add/remove, controlled refill failures |
+| Subagent rows and in-process agents | Folds, Retry, task details | test_status_subagents_unit, test_status_subagent_view_unit, stock child paging and deletion |
+| Detail requests and legacy markers | Task, latest CLI progress, steps, cards, rich text, parent links | test_drawer_scope_unit, test_status_release_unit, test_status_action_unit, preview_races, preview_back |
+| Status close, reload and recovery | Focus, history, source refresh | stock_baseline, preview_reload, preview_phone, mixed-version and blocked-execution tests in test_status_release_unit |
 
-Use **both** stock_ui.preview_pipe(pipe_source, bundle) for the sandbox Pipe
-and stock_ui.preview(action_source, bundle) for its Action. Swap both on
-the same build. The Action also emits the composer on each status run;
-both snippets use the bundle digest in their version guard.
+The stock 0.14.3 / Gateway 2026.12.16 run passed eight combinations and
+25 follow-up checks, including a phone reload with both layers open and a
+single Back to the previous URL. Separate Android emulator evidence uses
+Chrome 159 at 411 CSS px and a local synthetic page with the release bundle.
+Back closed one layer at a time. Reload returned history index 3 to 1;
+Back reached the preceding page at index 0. A calibrated native 300 px
+swipe in 252 ms dismissed the sheet. Slow streamed touch gestures snapped
+back. This is not physical handset, screen-reader, OEM gesture, or mobile
+network evidence. Scroll conflicts and reduced motion were checked in
+desktop Chromium touch emulation.
+
+## Packaging and loading
+
+From the repository root, run:
+
+```sh
+(cd ui && bun install --frozen-lockfile && bun run check && bun run build && cp dist/claw.js claw.js)
+python3 build.py --all
+python3 e2e/stock_ui.py --check-bundle
+python3 build.py --check-all
+```
+
+The standard installers consume those generated artifacts. No source
+transformer runs on installation. Keep the reviewed lockfile and verify the
+bundle digest on every build. See the PR for transfer and latency measurements.
 
 The idle callback issues one authenticated POST (preview-ui mode on the
 existing Action endpoint, not a new route). The response holds code only,
@@ -135,8 +151,12 @@ never a chat message. The browser verifies SHA-256 before importing a
 temporary Blob URL and revokes it after import. A shared page promise
 coalesces taps and composer deliveries. This is memory-only, not a durable
 browser cache. A reload, changed digest or failed fetch requires a new
-request. A cold early tap waits for preload. Requires a secure context
-and CSP allowing Blob module imports; validate the target before cutover.
+request. A cold early tap waits for preload. The idle path waits for page load and two animation
+frames without a forced idle deadline. A failed download is retried on tap.
+The digest requires a secure context. A blocked Blob import can fall back
+to the host execution mechanism when allowed; otherwise the page shows a
+plain reload instruction. Mixed-version tests use the previous generated
+Action and composer in both directions and retain an unsent draft.
 No separate frame: the Action attaches to the mounted session. Until
 ownership is known an intercepted toolbar click does not mount anything.
 

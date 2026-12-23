@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import RecordingEmitter, action_gateway, run_page
-from test_status_action_unit import _FAKE_DOM_JS
+from _test_helpers import RecordingEmitter, action_gateway
+from _status_browser import render
 
 import openclaw_status_action as action
 
@@ -230,8 +230,11 @@ class DialogTests(_Case):
         o = self.owui(settings={KEY: {"thinking_default": "high"}})
         self.assertIn(("thinking", "Thinking level"), action._DIALOG_SECTIONS)
         code = action._render_thinking_fill_js({"levels": ["default", "off", "low", "high"], "current": "high"})
-        self.assertIn("openclaw-status-section-thinking", code)
-        self.assertIn('"current": "high"', code)
+        observed = render("""
+const select=section('thinking').querySelector('select');
+return [select.value,Array.from(select.options,o=>o.value)];
+""", {"open": action._render_modal_open_js({"chatId":"c1"}), "fills":[code]})
+        self.assertEqual(observed, ["high", ["default", "off", "low", "high"]])
         self.assertNotIn("__OPENCLAW", code)
         self.assertEqual(o.writes, [])
 
@@ -285,22 +288,16 @@ class DialogTests(_Case):
         self.assertIn("save", res["detail"])
 
 
-_ROLLBACK_PAGE_JS = _FAKE_DOM_JS + r"""
-const answers = [...input.answers];
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = () => Promise.resolve({ json: () => Promise.resolve(answers.shift()) });
-run(input.open);
-run(input.fill);
-const select = document.getElementById('openclaw-thinking-default');
-(async () => {
-  const seen = [];
-  for (const level of input.picks) {
-    select.value = level;
-    await select.onchange();
-    seen.push(select.value);
-  }
-  console.log(JSON.stringify(seen));
-})();
+_ROLLBACK_PAGE_JS = r"""
+await run(input.fill);
+const select=el('openclaw-thinking-default'),seen=[];
+for(const level of input.picks) {
+  select.value=level;
+  select.dispatchEvent(new Event('change',{bubbles:true}));
+  await new Promise(r=>later(r,30));
+  seen.push(select.value);
+}
+return seen;
 """
 
 
@@ -310,7 +307,7 @@ class DialogRollbackTests(unittest.TestCase):
         fill = action._render_thinking_fill_js({"levels": ["default", "low", "medium", "high"], "current": "low"})
         open_js = action._render_modal_open_js(
             {"chatId": "c1", "messageId": "m1", "sessionId": "s1", "owuiModel": "openclaw_gateway.default"})
-        seen = run_page(_ROLLBACK_PAGE_JS, {
+        seen = render(_ROLLBACK_PAGE_JS, {
             "open": open_js, "fill": fill, "picks": ["medium", "high"],
             "answers": [{"status": "ok", "level": "medium"}, {"status": "error", "detail": "could not save it"}]})
         self.assertEqual(seen, ["medium", "medium"])

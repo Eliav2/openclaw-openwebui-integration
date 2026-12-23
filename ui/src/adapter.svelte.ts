@@ -1,4 +1,6 @@
+export const uid = () => crypto.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16));
 export type Identity = {
+  initialTask?: Task;
   chatId: string;
   messageId: string;
   sessionId: string;
@@ -16,11 +18,12 @@ export type Task = {
   status?: string;
   state?: string;
   kind?: string;
+  job?: boolean;
   command?: string;
   failedInARow?: number;
   task?: string;
-  startedAt?: number;
-  endedAt?: number;
+  startedAt?: number | string;
+  endedAt?: number | string;
   model?: string;
   error?: string;
   childSessionKey?: string;
@@ -39,6 +42,7 @@ type Source = { error?: string; source?: string; fetchedAt?: number };
 type Group = Source & {
   recent?: number;
   refill?: boolean;
+  retryRead?: boolean;
   errors?: string[];
   tasksAvailable?: boolean;
   tasks?: Task[];
@@ -92,12 +96,15 @@ export type Detail = Source & {
   task: Task;
   parent?: null | { title: string; chatId?: string; childKey?: string };
   items?: {
+    id?: string;
     kind: string;
     name?: string;
     text?: string;
     args?: string;
     result?: string | null;
   }[];
+  note?: string;
+  latest?: string;
   noteText?: string;
   earlier?: { count: number; more: boolean };
 };
@@ -110,6 +117,7 @@ export class Session {
   selected = $state<Task>();
   message = $state("");
   loading = $state(false);
+  fatal = $state(false);
   retry?: () => void;
   busy = $state(false);
   stale = $state("");
@@ -126,11 +134,13 @@ export class Session {
     this.identity = $state(identity);
   }
   fill<K extends keyof Sections>(key: K, data: Sections[K]) {
+    const previousAt = this.sections[key]?.fetchedAt;
+    if (previousAt && data.fetchedAt && previousAt > data.fetchedAt) return;
     if (key === "background") {
       const next = data as Group;
       const previous = this.sections.background;
       if (next.refill && next.errors?.length && previous?.rows) {
-        this.sections.background = { ...previous, errors: next.errors };
+        this.sections.background = { ...previous, retryRead: true };
         return;
       }
     }
@@ -141,8 +151,10 @@ export class Session {
       next.retained = this.sections.thinking?.retained;
     }
     this.sections[key] = data;
-    if (data.source) this.source = data.source;
-    if (data.fetchedAt) this.fetched = data.fetchedAt;
+    if (data.fetchedAt && data.fetchedAt >= this.fetched) {
+      this.source = data.source ?? "";
+      this.fetched = data.fetchedAt;
+    }
     if (key === "scheduled") this.stale = "";
   }
   show(task: Task) {
@@ -204,9 +216,12 @@ export class Session {
     this.message = String(error);
   }
   reset(dialogId: string) {
+    this.fatal = false;
     this.identity.dialogId = dialogId;
     this.savedLevel = undefined;
     this.sections = {};
+    this.fetched = 0;
+    this.source = this.stale = "";
     this.busy = false;
     this.message = "";
   }

@@ -5,6 +5,7 @@
   z-index: 10000;
 }
 .claw-window {
+  box-sizing: border-box;
   --line: #e7e7e7;
   --muted: #626262;
   --soft: #f5f5f5;
@@ -95,6 +96,10 @@
 .claw-window button:hover {
   background: var(--soft);
 }
+.claw-window[data-part="content"]:focus:not(:focus-visible) {
+  outline: none;
+}
+.claw-window[data-part="content"]:focus-visible,
 .claw-window :focus-visible {
   outline: 2px solid #3491ff;
   outline-offset: -2px;
@@ -183,7 +188,8 @@
   font-size: 13px;
 }
 .claw-body [data-openclaw-block-text] {
-  max-height: 5rem;
+  line-height: 20px;
+  max-height: 2lh;
   overflow: hidden;
 }
 .claw-body [data-openclaw-block-text].more {
@@ -289,4 +295,27 @@
   .claw-window:not(.claw-detail) .claw-body {
     flex: 1;
   }
+}
+
+.claw-window [data-openclaw-meta] {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+}
+
+.claw-window #openclaw-drawer-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.claw-window #openclaw-drawer-meta > a {
+  flex-shrink: 0;
+}
+.claw-window [data-openclaw-meta-info],
+.claw-window header strong {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

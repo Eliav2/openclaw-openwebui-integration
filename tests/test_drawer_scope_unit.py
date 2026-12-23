@@ -55,10 +55,23 @@ class DrawerScopeTests(unittest.IsolatedAsyncioTestCase):
         conn.send_request = mock.AsyncMock(side_effect=send_request)
         emitted = []
         with action_gateway(conn, keep_index=True):
-            result = await Action()._run_subagent_detail(
+            result = await Action().action(
                 {"mode": "subagent-detail", "taskId": key, "opened": True, "first": True, **(body or {})},
-                user if user is None or isinstance(user, dict) else {"id": user}, RecordingEmitter(emitted))
+                __user__=user if user is None or isinstance(user, dict) else {"id": user},
+                __event_emitter__=RecordingEmitter(emitted))
         return result, _emitted_codes(emitted), calls
+
+    async def test_release_action_tags_success_and_error_for_the_same_detail_request(self):
+        token = "12345678-1234-1234-1234-123456789012"
+        for tree, status in (({CHILD: MY_CHAT}, "ok"), ({}, "error")):
+            with self.subTest(status=status):
+                fresh_child_index()
+                result, codes, _ = await self.ask(CHILD, tree, body={"detailRequest": token})
+                self.assertEqual(result["status"], status)
+                self.assertTrue(codes)
+                for code in codes:
+                    self.assertIn("const requestId=" + json.dumps(token), code)
+                    self.assertIn("requestId);", code)
 
     async def shown(self, *args, **kw):
         result, codes, _ = await self.ask(*args, **kw)

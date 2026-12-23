@@ -45,11 +45,18 @@ User-facing problems are in [Troubleshooting](./troubleshooting.md).
 
 ### Running the tests
 
+Use a full Git clone: the upgrade and rollback tests load the previous Action
+from Git history. The Status unit tests require Chromium. Install it once
+and again after changing the Playwright pin in `requirements-browser.txt`.
+On a minimal Linux system, add `--with-deps` before `chromium` to install
+system libraries as well.
+
 ```bash
+uv run --with-requirements requirements-dev.txt python -m playwright install chromium
 uv run --with-requirements requirements-dev.txt pytest -q
 ```
 
-This is green on a fresh clone with no setup. `requirements-dev.txt` pins
+`requirements-dev.txt` pins
 pydantic, cryptography and websockets to the versions Open WebUI itself locks,
 because the artifacts run inside Open WebUI's interpreter.
 
@@ -268,3 +275,12 @@ curl -s -X POST http://localhost:8080/api/chat/completions \
 
 This triggers the full pipeline (pipe function, Gateway, agent, response)
 and the conversation is saved to OWUI chat history automatically.
+
+### Manual media review for the Status window
+
+The automatic captures use the scripted model. The following four pre-existing manual assets were reviewed, not re-recorded or marked fresh. They show the browser feature, not the Status dialog. The media check will continue to flag them as notes until a manual recording is made.
+
+- `live-view-light.png`: the live browser view appears in the reply above the composer; the Status sheet is closed.
+- `demos/live-browser.gif`: the animation shows the prompt and the browser preview loading, without opening Status.
+- `demos/live-browser.mp4`: the desktop recording shows the browser results and the reply; the composer remains visible.
+- `demos/live-browser.webm`: the browser preview and selected result appear in the chat, not a Status overlay.

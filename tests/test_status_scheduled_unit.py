@@ -11,8 +11,9 @@ import unittest
 from unittest import mock
 
 import test_status_action_unit  # noqa: F401  (installs the module stubs)
-from _test_helpers import action_gateway, RecordingEmitter, run_page
-from test_status_action_unit import _FAKE_DOM_JS, _emitted_codes, _open_dialog, _render_modal_open_js
+from _test_helpers import action_gateway, RecordingEmitter
+from _status_browser import render
+from test_status_action_unit import _emitted_codes, _open_dialog, _render_modal_open_js
 from test_status_background_unit import CHAT, KEY, NOW, USER, _gateway, _owui
 
 import openclaw_pipe
@@ -239,8 +240,8 @@ class GatewayCloseTests(unittest.IsolatedAsyncioTestCase):
 
 def _fill(emitted, name="scheduled"):
     for code in reversed(_emitted_codes(emitted)):
-        if f"getElementById('openclaw-status-section-{name}')" in code and "const DATA = " in code:
-            return json.loads(code.split("const DATA = ", 1)[1].split(";\n", 1)[0])
+        if f"session?.fill('{name}'," in code:
+            return json.JSONDecoder().raw_decode(code.split(f"session?.fill('{name}',", 1)[1])[0]
     return None
 
 
@@ -374,11 +375,11 @@ class FollowTests(unittest.IsolatedAsyncioTestCase):
         task, emitted = await self.ask(conn, dialog_id, "fake:old")
         await asyncio.wait_for(task, 5)
         (code,) = _emitted_codes(emitted)
-        self.assertIn(json.dumps(dialog_id), code.split("openclaw-status-section-scheduled")[0])
+        self.assertIn(json.dumps(dialog_id), code.split("session?.fill(")[0])
         shown = {}
         for page, shows in (("mine", dialog_id), ("other", "d-other"), ("none", None)):
             opener = _render_modal_open_js({**IDENTITY, "dialogId": shows}) if shows else ""
-            seen = run_page(_GUARD_PAGE_JS, {"now": NOW, "open": opener, "fill": code})
+            seen = render(_GUARD_PAGE_JS, {"now": NOW, "open": opener, "fill": code})
             shown[page] = "mine" in seen["scheduled"]
         self.assertEqual(shown, {"mine": True, "other": False, "none": False})
 
@@ -413,56 +414,34 @@ class OpenTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("gw-heartbeat", json.dumps(_emitted_codes(emitted)))
 
 
-_SCHED_PAGE_JS = _FAKE_DOM_JS + r"""
-const fetches = [];
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = (url, opts) => { fetches.push(JSON.parse(opts.body)); return Promise.resolve({}); };
-run(input.open);
-input.fills.forEach(run);
-const section = () => document.getElementById('openclaw-status-section-scheduled');
-const leaves = () => section().walk().filter((e) => e.children.length === 0 && e.text).map((e) => e.text);
-const out = { before: leaves() };
-for (let s = 0; s < (input.advance || 0); s++) { now += 1000; [...timers.values()].forEach((f) => f()); }
-out.after = leaves();
-out.fetches = fetches;
-console.log(JSON.stringify(out));
+_SCHED_PAGE_JS = """
+await unfold("scheduled");
+const rows=()=>[...section("scheduled").querySelectorAll("b,small,[role=alert]")].map(text);
+const before=rows();
+await tick(input.advance||0);
+return {before,after:rows(),fetches:fetches.map(r=>r.body)};
 """
 
-_SCHED_META_JS = _FAKE_DOM_JS + r"""
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = () => new Promise(() => {});
-run(input.open);
-input.fills.forEach(run);
-const section = document.getElementById('openclaw-status-section-scheduled');
-console.log(JSON.stringify(section.querySelectorAll('[data-openclaw-meta]').map((e) => ({
-  text: e.textContent, className: e.className, whiteSpace: e.style.whiteSpace || '',
-  textOverflow: e.style.textOverflow || '' }))));
+_SCHED_META_JS = """
+await unfold("scheduled");
+return [...section("scheduled").querySelectorAll("[data-openclaw-meta]")].map(e=>({
+ text:text(e),whiteSpace:getComputedStyle(e).whiteSpace,textOverflow:getComputedStyle(e).textOverflow,
+ fits:e.scrollWidth<=e.clientWidth+1
+}));
 """
 
-# A follow request that never reaches the Action (Open WebUI down).
-_SCHED_FAILED_ASK_JS = _FAKE_DOM_JS + r"""
-let asks = 0;
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = () => { asks++; return Promise.reject(new Error('net')); };
-run(input.open);
-input.fills.forEach(run);
-setTimeout(() => {
-  const section = document.getElementById('openclaw-status-section-scheduled');
-  const texts = section.walk().filter((e) => e.children.length === 0 && e.text).map((e) => e.text);
-  console.log(JSON.stringify({ asks, texts }));
-}, 50);
+_SCHED_FAILED_ASK_JS = """
+await unfold("scheduled");
+await new Promise(resolve=>setTimeout(resolve,50));
+return {asks:fetches.length,texts:[...section("scheduled").querySelectorAll("small,b")].map(text)};
 """
 
 IDENTITY = {"chatId": "c", "messageId": "m", "sessionId": "s", "owuiModel": "x", "dialogId": "d1"}
 
-# One page: its dialog (if it shows one), then a fill emitted for dialog X.
-_GUARD_PAGE_JS = _FAKE_DOM_JS + r"""
-global.localStorage = { getItem: () => 'tok' };
-global.fetch = () => Promise.resolve({});
-if (input.open) run(input.open);
-run(input.fill);
-const el = document.getElementById('openclaw-status-section-scheduled');
-console.log(JSON.stringify({ scheduled: el ? el.textContent : '' }));
+_GUARD_PAGE_JS = """
+await run(input.fill);
+await unfold("scheduled");
+return {scheduled:text(section("scheduled"))||""};
 """
 
 
@@ -471,14 +450,15 @@ class PageTests(unittest.TestCase):
     def page(self, data, advance=0):
         fill = action._render_scheduled_fill_js({"source": "pipe", "fetchedAt": NOW, "error": None,
                                                  "revision": 4, **data})
-        return run_page(_SCHED_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY),
+        return render(_SCHED_PAGE_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY),
                                          "fills": [fill], "advance": advance}, tz="UTC")
 
     def test_a_row_counts_down_to_its_exact_time(self):
         row = action._scheduled_rows([{**_job("nightly", owner={"agentId": "main", "sessionKey": KEY}),
                                        "nextRunAtMs": NOW + 2 * H + 5 * 60_000}], KEY, USER)
         seen = self.page(row, advance=60)
-        self.assertIn("Scheduled (1)", seen["before"])
+        self.assertIn("Scheduled", seen["before"])
+        self.assertIn("1", seen["before"])
         self.assertIn("in 2h05m", seen["before"])
         self.assertIn("in 2h04m", seen["after"])
         self.assertIn("Every 1 h", seen["before"])
@@ -492,7 +472,8 @@ class PageTests(unittest.TestCase):
                                             "id": "m", "session_id": "s", "dialogId": "d1",
                                             "mode": "scheduled-rows", "revision": 4}])
         self.assertIn("Nothing scheduled for this chat.", seen["before"])
-        self.assertIn("Scheduled (0)", seen["before"])
+        self.assertIn("Scheduled", seen["before"])
+        self.assertIn("0", seen["before"])
 
     def test_unavailable_or_failed_never_says_zero(self):
         for data, note in (({"available": False, "rows": [], "total": 0},
@@ -502,7 +483,7 @@ class PageTests(unittest.TestCase):
             with self.subTest(note=note):
                 seen = self.page(data)
                 self.assertIn("Scheduled", seen["before"])
-                self.assertFalse(any("(0)" in t for t in seen["before"]), seen["before"])
+                self.assertNotIn("0", seen["before"])
                 self.assertTrue(any(note in t for t in seen["before"]), seen["before"])
 
     def test_a_meta_line_wraps_and_is_never_cut(self):
@@ -513,20 +494,20 @@ class PageTests(unittest.TestCase):
         row["rows"][0].update(status="failed", error="x" * 300, failedInARow=1)
         fill = action._render_scheduled_fill_js({"source": "pipe", "fetchedAt": NOW, "error": None,
                                                  "revision": 4, **row})
-        metas = run_page(_SCHED_META_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": [fill]},
-                         tz="UTC")
+        metas = render(_SCHED_META_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": [fill]},
+                         tz="UTC", width=390)
         self.assertTrue(any(m["text"].endswith("by another chat of yours") for m in metas), metas)
         self.assertIn("Last run failed: " + "x" * 300, [m["text"] for m in metas])
         for m in metas:
             self.assertNotEqual(m["whiteSpace"], "nowrap", m)
             self.assertNotEqual(m["textOverflow"], "ellipsis", m)
-            self.assertIn("break-words", m["className"], m)
+            self.assertTrue(m["fits"], m)
 
     def test_a_follow_request_that_never_arrives_marks_the_rows_out_of_date(self):
         row = action._scheduled_rows([{**_job("nightly"), "nextRunAtMs": NOW + H}], KEY, USER)
         fill = action._render_scheduled_fill_js({"source": "pipe", "fetchedAt": NOW, "error": None,
                                                  "revision": 4, **row})
-        seen = run_page(_SCHED_FAILED_ASK_JS, {"now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": [fill]})
+        seen = render(_SCHED_FAILED_ASK_JS, {"offline": True, "now": NOW, "open": _render_modal_open_js(IDENTITY), "fills": [fill]})
         self.assertEqual(seen["asks"], 1)            # asked once; no retry, no timer
         self.assertIn("nightly", seen["texts"])      # the rows stay
         self.assertTrue(any("out of date" in t for t in seen["texts"]), seen["texts"])

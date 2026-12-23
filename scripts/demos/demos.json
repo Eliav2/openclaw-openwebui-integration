@@ -432,7 +432,7 @@
         },
         {
           "do": "wait",
-          "js": "() => { const r = document.querySelector('#openclaw-status-modal-root'); return r && /subagents \\(2\\)/i.test(r.innerText) && r.innerText.includes('Fly.io'); }"
+          "js": "() => { const r = document.querySelector('[data-testid=openclaw-status-modal-root]'); return r && /subagents\\s*2\\b/i.test(r.innerText) && r.innerText.includes('Fly.io'); }"
         },
         {
           "do": "pause",
@@ -440,7 +440,7 @@
         },
         {
           "do": "click",
-          "selector": "#openclaw-status-modal-root button:has-text(\"Fly.io\") >> nth=0"
+          "selector": "[data-testid=openclaw-status-modal-root] button:has-text(\"Fly.io\") >> nth=0"
         },
         {
           "do": "wait",

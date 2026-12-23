@@ -40,7 +40,7 @@ jobs:
       - name: No new magic numbers or strings (JS and TS, baseline in scripts/lint-js)
         run: scripts/lint-js/run.sh
 
-      - name: Check isolated Status UI and its Action rendering contract
+      - name: Check release Status bundle against source
         working-directory: ui
         run: |
           bun install --frozen-lockfile
@@ -73,6 +73,8 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
+      - name: Fetch the pinned pre-cutover Action for mixed-version tests
+        run: git fetch --no-tags --depth=1 origin 0db26f2a32a8b1309d7c509f3d63839a397d11aa
 
       # 3.10 is not in the runner image: from the Actions cache, not a download per run.
       - uses: ./.github/actions/python
@@ -86,7 +88,9 @@ jobs:
           bun: "true"
 
       - name: Install dependencies
-        run: uv pip install --system -r requirements-dev.txt
+        run: |
+          uv pip install --system -r requirements-dev.txt -r requirements-browser.txt
+          python -m playwright install chromium
 
       - name: Drift guard (every distributed artifact)
         # The artifacts are committed because Open WebUI installs a single
