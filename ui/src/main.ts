@@ -1,0 +1,99 @@
+import css from "./style.css?inline";
+import { mount, unmount } from "svelte";
+import App from "./App.svelte";
+import { Session, type Identity } from "./adapter.svelte";
+type Pending = {
+  accept: (identity: Identity) => HTMLElement | null;
+  dismiss?: () => void;
+};
+type Active = {
+  identity: Identity;
+  current: () => boolean;
+  closeDialog: () => void;
+  session: Session;
+};
+declare global {
+  interface Window {
+    __openclawPageId?: string;
+    __openclawComposerBtn?: { opening: () => Pending | undefined };
+    __openclawStatus?: Active;
+  }
+}
+export function open(identity: Identity) {
+  if (identity.pageId && identity.pageId !== window.__openclawPageId) return;
+  const pending = identity.openId
+    ? window.__openclawComposerBtn?.opening()
+    : undefined;
+  const shell = pending?.accept(identity);
+  if (identity.openId && !shell) {
+    if (window.__openclawStatus?.identity.dialogId !== identity.dialogId)
+      new Session(identity).stop();
+    return;
+  }
+  if (shell && pending) {
+    const active = window.__openclawStatus;
+    if (active && active.session.loading && active.current()) {
+      Object.assign(active.identity, identity);
+      active.session.message = "";
+      active.session.loading = false;
+      return;
+    }
+  }
+  mountFrame(identity);
+}
+
+export function loading(
+  host: HTMLElement,
+  chatId: string,
+  dismiss: () => void,
+  retry: () => void,
+) {
+  return mountFrame(
+    {
+      chatId,
+      dialogId: "",
+      messageId: "",
+      sessionId: "",
+      owuiModel: "",
+      subagentPollMs: 0,
+      backgroundPollMs: 0,
+    },
+    host,
+    dismiss,
+    retry,
+  );
+}
+
+function mountFrame(
+  identity: Identity,
+  host: HTMLElement = document.createElement("div"),
+  dismiss?: () => void,
+  retry?: () => void,
+) {
+  window.__openclawStatus?.closeDialog();
+  const opener = document.activeElement;
+  if (!host.isConnected) document.body.append(host);
+  const style = document.createElement("style");
+  style.textContent = css;
+  host.append(style);
+  const session = new Session(identity);
+  identity = session.identity;
+  session.loading = !!retry;
+  session.retry = retry;
+  const current = () =>
+    window.__openclawStatus?.identity === identity && host.isConnected;
+  function closeDialog() {
+    if (!current()) return;
+    window.__openclawStatus = undefined;
+    if (identity.dialogId) session.stop();
+    dismiss?.();
+    void unmount(app).then(() => {
+      host.remove();
+      if (!window.__openclawStatus && opener instanceof HTMLElement)
+        opener.focus({ preventScroll: true });
+    });
+  }
+  const app = mount(App, { target: host, props: { session, closeDialog } });
+  window.__openclawStatus = { identity, current, session, closeDialog };
+  return session;
+}
