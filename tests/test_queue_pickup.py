@@ -371,6 +371,118 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(self.rows["a"]["meta"]["status"], "pending")
 
     async def test_actual_pipe_consumes_commit_and_continues_without_a_second_request(self):
+        await self._stream_commit()
+
+    async def test_two_early_items_saved_before_settlement(self):
+        import asyncio
+        self.t.steer_task = asyncio.current_task()
+        from unittest.mock import AsyncMock
+        t = self.t
+        self.mod.has_pending_tool_approval = lambda output: False  # normal text, no approval
+        second = self.rows.pop("b")
+        t._persist_queue_reply = AsyncMock()
+        history = [{"role": "user", "__openclaw": {"idempotencyKey": "run:user"}}]
+        t.conn.session_history = AsyncMock(return_value={"messages": history})
+        t.visible_message_text = ""
+
+        def write(item, text):
+            for chunk in t._feed_queue_frame({"runId": "run", "stream": "assistant",
+                                             "data": {"itemId": item, "delta": text}}):
+                t.record_visible_chunk(chunk)
+                if t.queue_output is not None:
+                    t.queue_text += chunk
+                    oc._pending_fold(t.queue_output, chunk)
+
+        write("one", "Host")
+        for index, (old, item, fresh) in enumerate([("Host", "two", "A"), ("A", "three", "B")]):
+            await t._pickup_queue()
+            idem = t.queue_claim[0]
+            previous = t.owui_message_id
+            write(item, fresh)
+            self.assertIn(fresh, t.visible_message_text)
+            history.extend([{"role": "assistant", "content": old},
+                            {"role": "user", "__openclaw": {"idempotencyKey": idem + ":user",
+                                                             "steerTargetRunId": "run"}}])
+            if not index:
+                self.rows["b"] = second
+            await t._queue_boundary({"idem": idem, "into": "run"})
+            saved = copy.deepcopy(self.rows)
+            self.assertEqual(saved[previous]["content"], old)
+            self.assertEqual(saved[t.owui_message_id]["content"], fresh)
+            self.assertEqual(t.renderer.text, fresh)
+            self.assertEqual(t.queue_text, fresh)
+            self.assertEqual(saved[t.owui_message_id]["output"][0]["content"][0]["text"], fresh)
+
+    async def test_post_tool_item_stays_live_without_proven_boundary(self):
+        from unittest.mock import AsyncMock
+        t = self.t
+        await t._pickup_queue()
+        idem = t.queue_claim[0]
+        for stream, data in [
+                ("assistant", {"itemId": "one", "delta": "First"}),
+                ("tool", {"phase": "start", "name": "read", "toolCallId": "x", "args": {}}),
+                ("tool", {"phase": "result", "name": "read", "toolCallId": "x", "result": "ok"}),
+                ("assistant", {"itemId": "two", "delta": "Still host"})]:
+            visible = t._feed_queue_frame({"runId": "run", "stream": stream, "data": data})
+        self.assertIn("Still host", str(visible))
+        t.visible_message_text = t.renderer.text
+        t.conn.session_history = AsyncMock(return_value={"messages": [
+            {"role": "user", "__openclaw": {"idempotencyKey": "run:user"}},
+            {"role": "assistant", "content": "Other"},
+            {"role": "user", "__openclaw": {"idempotencyKey": idem + ":user", "steerTargetRunId": "run"}}]})
+        self.assertIsNone(await t._early_queue_split("run", idem))
+        self.assertIn("Still host", t.renderer.text)
+        self.consume.assert_not_awaited()
+
+    async def test_embedded_item_before_commit_belongs_only_to_continuation(self):
+        await self._stream_commit(early="embedded")
+
+    async def test_stop_survives_unsplit_save_failure(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        t = self.t
+        await t._pickup_queue()
+        reading = asyncio.Event()
+
+        async def hold(*args):
+            reading.set()
+            await asyncio.Event().wait()
+
+        t._early_queue_split = hold
+        t._write_queue_boundary = AsyncMock(side_effect=RuntimeError("save failed"))
+        task = asyncio.create_task(t._queue_boundary({"idem": t.queue_claim[0], "into": "run"}))
+        await reading.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        t._write_queue_boundary.assert_awaited_once()
+
+    async def test_post_tool_repair_corrects_extra_newline_only_on_stale_output(self):
+        def item(text):
+            return {"type": "message", "content": [{"type": "output_text", "text": text}]}
+
+        self.rows["p"] = {"parentId": "r"}
+        self.rows["n"] = {"parentId": "p"}
+        self.rows["r"].update(childrenIds=["p"], content="first\n\n\nlast\n\nmoved",
+                              output=[item("first"), {"type": "function_call"}, item("last\n\nmoved")])
+        correction = {"content": "first\n\nlast", "output": [item("first"), {"type": "function_call"}, item("last")]}
+        await oc._repair_queue_buffer("chat", "u", "r", "p", "n", "first\n\nlast\n\nmoved", correction)
+        self.assertEqual(self.rows["r"]["output"], correction["output"])
+        self.assertEqual(self.rows["r"]["content"], correction["content"])
+
+    async def test_slow_history_cannot_stall_commit(self):
+        await self._stream_commit("slow")
+
+    async def test_stop_interrupts_history(self):
+        await self._stream_commit("stop-read")
+
+    async def test_stop_after_split_repairs_last_middleware_save(self):
+        await self._stream_commit("stop-commit")
+
+    async def test_old_save_failure_still_corrects_stream(self):
+        await self._stream_commit("save-error")
+
+    async def _stream_commit(self, early=None):
         import asyncio
         from unittest.mock import AsyncMock, patch
         import test_pipe_unit as support
@@ -384,8 +496,32 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.t._close_steering()
         continuation = AsyncMock()
         terminal = AsyncMock()
+        out = []
+        reading, release, saved = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        request = asyncio.get_running_loop().create_future()
+
+        interrupted = asyncio.Event()
+
+        async def block(*args, **kwargs):
+            reading.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                interrupted.set()
+                raise
+
+        async def persist(chat, mid, fields):
+            if mid == "r":
+                saved.set()
+                if early == "stop-commit":
+                    await release.wait()
+                if early == "save-error":
+                    raise RuntimeError("old save failed")
+            return True
+
+        terminal.side_effect = persist
+
         async def read():
-            out = []
             async for item in harness._reply("question", "r", user_settings={"lang": "en"}):
                 out.append(item)
             return out
@@ -396,6 +532,10 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                     return
                 await asyncio.sleep(0)
             self.fail(f"expected state not reached: {harness.sent}, {harness.rpc[-4:]}")
+        if early == "stop-commit":
+            lookup = patch.object(oc, "_owui_request_task", return_value=request)
+            lookup.start()
+            self.addCleanup(lookup.stop)
         with patch.object(oc, "_pending_emitter", AsyncMock(return_value=continuation)), \
                 patch.object(oc, "_owui_upsert_message", terminal), \
                 patch.object(oc, "_settle_steered_replies", AsyncMock()):
@@ -408,13 +548,59 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 c = harness.conn._consumers[f"{harness.SK}:run-1"]
                 c.started = True
                 q = harness._queue("run-1")
-                q.put_nowait(harness._delta("run-1", "before\n"))
+                def frame(text, item):
+                    event = harness._delta("run-1", text)
+                    event["payload"]["data"]["itemId"] = item
+                    return event
+                q.put_nowait(frame("before\n", "stream:1"))
                 await until(lambda: len(harness.sent) == 2 or task.done())
                 if task.done():
                     task.result()
                 self.consume.assert_not_awaited()
+                if early:
+                    q.put_nowait(frame("host tail", "stream:1"))
+                    q.put_nowait(frame("new opening", "stream:2"))
+                    await until(q.empty)
+                    harness.conn.session_history = AsyncMock(return_value={"messages": [
+                        {"role": "user", "__openclaw": {"idempotencyKey": "run-1:user"}},
+                        {"role": "assistant", "content": "before\nhost tail"},
+                        {"role": "user", "__openclaw": {"idempotencyKey": harness.keys[-1]+":user",
+                                                         "steerTargetRunId": "run-1"}},
+                    ]})
+                    if early in ("slow", "stop-read"):
+                        harness.conn.session_history.side_effect = block
                 harness.conn._on_user_message_committed(harness.SK, {"role": "user", "__openclaw": {
                     "idempotencyKey": harness.keys[-1]+":user", "steerTargetRunId": "run-1"}})
+                if early in ("slow", "stop-read"):
+                    await until(reading.is_set)
+                    if early == "stop-read":
+                        task.cancel()
+                        await until(interrupted.is_set)
+                        await until(lambda: self.row.current_message_id != "r")
+                        self.assertFalse(release.is_set())
+                        return
+                    await asyncio.wait_for(saved.wait(), 0.8)
+                    self.assertEqual(harness.conn.session_history.await_count, 1)
+                    q.put_nowait(frame("still writing", "stream:2"))
+                    await until(lambda: "still writing" in str(continuation.await_args_list))
+                    return
+                if early == "stop-commit":
+                    await until(saved.is_set)
+                    task.cancel()
+                    release.set()
+                    await asyncio.gather(task, return_exceptions=True)
+                    stale = "before\nhost tail\n\nnew opening"
+                    self.rows["r"].update(content=stale, output=[{"type": "message",
+                        "content": [{"type": "output_text", "text": stale}]}])
+                    request.set_result(None)
+                    await until(lambda: self.rows["r"]["content"] == "before\nhost tail")
+                    self.assertEqual(oc._output_reply_text(self.rows["r"]["output"]), "before\nhost tail")
+                    self.assertEqual(self.rows[self.row.current_message_id]["content"], "new opening")
+                    return
+                if early:
+                    await until(lambda: self.row.current_message_id != "r")
+                    self.assertEqual(self.rows["r"].get("content"), "before\nhost tail")
+                    self.assertEqual(self.rows[self.row.current_message_id]["content"], "new opening")
                 q.put_nowait(harness._delta("run-1", "after\n"))
                 q.put_nowait(harness._final("run-1"))
                 harness.active = False
@@ -422,12 +608,20 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 self.consume.assert_awaited_once()
                 self.assertIn("before", str(chunks))
                 self.assertNotIn("after", str(chunks))
+                if early:
+                    self.assertIn("host tail", str(chunks))
+                    self.assertIn("new opening", str(chunks))
+                    fixes = [x for x in chunks if isinstance(x, dict) and x.get("type") == "response.output_item.done"]
+                    self.assertEqual([x["item"]["content"][0]["text"] for x in fixes], ["before\nhost tail"])
+                    self.assertEqual(terminal.await_args.args[2]["content"].count("new opening"), 1)
+                    self.assertNotIn("host tail", terminal.await_args.args[2]["content"])
                 self.assertEqual(len(harness.sent), 2)
                 self.assertNotIn("abort", harness.rpc)
                 self.assertEqual(terminal.await_args.args[:2], ("chat-1", self.row.current_message_id))
                 self.assertIn("after", terminal.await_args.args[2]["content"])
                 self.assertNotIn("before", terminal.await_args.args[2]["content"])
             finally:
+                release.set()
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
