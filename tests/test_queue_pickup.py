@@ -508,6 +508,8 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
                 if early:
                     self.assertIn("host tail", str(chunks))
                     self.assertIn("new opening", str(chunks))
+                    fixes = [x for x in chunks if isinstance(x, dict) and x.get("type") == "response.output_item.done"]
+                    self.assertEqual([x["item"]["content"][0]["text"] for x in fixes], ["before\nhost tail"])
                     self.assertEqual(terminal.await_args.args[2]["content"].count("new opening"), 1)
                     self.assertNotIn("host tail", terminal.await_args.args[2]["content"])
                 self.assertEqual(len(harness.sent), 2)
