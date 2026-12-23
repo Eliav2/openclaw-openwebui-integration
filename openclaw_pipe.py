@@ -21507,6 +21507,7 @@ class _PipeTurn:
         transcript span ending at an observed item edge proves ownership."""
         edges = getattr(self, "_queue_edges", None)
         live = self.renderer
+        pipe_log(f"TEST711 {edges} {live.text!r} {self.visible_message_text!r} {live._assistant_item_id}")
         if not edges or live.text != self.visible_message_text:
             return None
         try:
@@ -21518,6 +21519,7 @@ class _PipeTurn:
             left, right = keys.index(prior), keys.index(idem)
             span = rows[left + 1:right]
             boundary = _history_renderer(span, self.lang).text
+            pipe_log(f"TEST711 {boundary!r} {[(x.get('role'),bool((x.get('__openclaw') or {}).get('steerTargetRunId'))) for x in rows]}")
             end = len(boundary)
             if (end not in edges or (rows[right].get("__openclaw") or {}).get("steerTargetRunId") != run
                     or any(row.get("role") == _USER_ROLE for row in span)
