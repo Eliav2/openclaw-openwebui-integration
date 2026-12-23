@@ -8619,6 +8619,11 @@ class _GatewayConnection:
                 pass
         if not consumer.queues or queue is None:
             del self._consumers[key]
+            late = getattr(self, "_held714", None)
+            if late and late[:2] == (session_key, run_id):
+                self._held714 = None
+                pipe_log("D714 delivered after end")
+                self._on_user_message_committed(session_key, late[2])
             for other in [k for k, c in self._consumers.items()
                           if c.session_key == session_key and c.steered and c.steered_into == run_id]:
                 del self._consumers[other]
@@ -8882,6 +8887,10 @@ class _GatewayConnection:
         # A queued (not steered) message is committed with no target.
         into = (message.get("__openclaw") or {}).get("steerTargetRunId")
         if not into:
+            return
+        if f"{session_key}:{into}" in self._consumers:
+            self._held714 = session_key, into, message
+            pipe_log("D714 held")
             return
         run_id = idem[:-len(":user")]
         pickup = getattr(self, "_queue_commits", {}).get((session_key, run_id))
@@ -12442,6 +12451,11 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
                  for r in refs]
         texts = [(m.get("content") or "") for m in saved]
         shown, truth = [_settle_shown(t) for t in texts], [_settle_text(p.text) for p in parts]
+        import difflib
+        pipe_log(f"D714 lens {[len(t) for t in shown]} {[len(t) for t in truth]} ops {difflib.SequenceMatcher(None,''.join(shown),''.join(truth),autojunk=False).get_opcodes()[:12]}")
+        for row in hist["messages"]:
+            t = (_history_item(row) or {}).get("text","")
+            pipe_log(f"D714 {row.get('role')} {len(_settle_text(t))} {list((row.get('__openclaw') or {}).keys())} {[k for k in ['E2E_LATE_PART_1','E2E_LATE_PART_2','E2E_CLI_STEERED','tomato','blue','E2E_CLI_REPLY'] if k in t]}")
         if not _settle_misplaced(shown, truth):
             if shown != truth:
                 pipe_log(f"  replies around a steer left as they are: {len(refs)} replies hold more "

@@ -1002,6 +1002,11 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
                  for r in refs]
         texts = [(m.get("content") or "") for m in saved]
         shown, truth = [_settle_shown(t) for t in texts], [_settle_text(p.text) for p in parts]
+        import difflib
+        pipe_log(f"D714 lens {[len(t) for t in shown]} {[len(t) for t in truth]} ops {difflib.SequenceMatcher(None,''.join(shown),''.join(truth),autojunk=False).get_opcodes()[:12]}")
+        for row in hist["messages"]:
+            t = (_history_item(row) or {}).get("text","")
+            pipe_log(f"D714 {row.get('role')} {len(_settle_text(t))} {list((row.get('__openclaw') or {}).keys())} {[k for k in ['E2E_LATE_PART_1','E2E_LATE_PART_2','E2E_CLI_STEERED','tomato','blue','E2E_CLI_REPLY'] if k in t]}")
         if not _settle_misplaced(shown, truth):
             if shown != truth:
                 pipe_log(f"  replies around a steer left as they are: {len(refs)} replies hold more "
