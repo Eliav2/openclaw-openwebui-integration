@@ -9350,13 +9350,16 @@ class _GatewayConnection:
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
 
-    async def abort(self, session_key: str, run_id: str):
-        """Send chat.abort for an active run."""
+    async def abort(self, session_key: str, run_id: str, *, wait: bool = False, owner: bool | None = None):
+        """Ordinary cancellation is best effort. A thread needs the receipt before reporting Stop."""
         try:
-            await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
-                               wait=False)
+            result = await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
+                                        wait=wait, owner=owner)
             pipe_log(f"  sent chat.abort for run {run_id[:20]}...")
+            return result
         except Exception as e:
+            if wait:
+                raise
             pipe_log(f"  abort send failed: {e}")
 
     async def _abort_cancelled_run(self, session_key: str, run_id: str,
@@ -20483,9 +20486,8 @@ async def _thread_mirror(root, link, reply, conn, queue):
             break
     except asyncio.CancelledError:
         await verify()
-        result = await _run_request(conn, RUN_ABORT, {"sessionKey": link.key, "runId": link.run},
-                                    owner=await _sender_is_owner(conn, root.key))
-        if result.get("aborted"):
+        result = await conn.abort(link.key, link.run, wait=True, owner=await _sender_is_owner(conn, root.key))
+        if result.get("aborted") and link.run in (result.get("runIds") or []):
             reason = "thread_stopped"
         raise
     except Exception as ex:

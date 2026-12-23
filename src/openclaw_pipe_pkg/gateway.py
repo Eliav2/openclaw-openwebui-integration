@@ -3497,13 +3497,16 @@ class _GatewayConnection:
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
 
-    async def abort(self, session_key: str, run_id: str):
-        """Send chat.abort for an active run."""
+    async def abort(self, session_key: str, run_id: str, *, wait: bool = False, owner: bool | None = None):
+        """Ordinary cancellation is best effort. A thread needs the receipt before reporting Stop."""
         try:
-            await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
-                               wait=False)
+            result = await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
+                                        wait=wait, owner=owner)
             pipe_log(f"  sent chat.abort for run {run_id[:20]}...")
+            return result
         except Exception as e:
+            if wait:
+                raise
             pipe_log(f"  abort send failed: {e}")
 
     async def _abort_cancelled_run(self, session_key: str, run_id: str,

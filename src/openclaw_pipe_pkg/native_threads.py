@@ -305,9 +305,8 @@ async def _thread_mirror(root, link, reply, conn, queue):
             break
     except asyncio.CancelledError:
         await verify()
-        result = await _run_request(conn, RUN_ABORT, {"sessionKey": link.key, "runId": link.run},
-                                    owner=await _sender_is_owner(conn, root.key))
-        if result.get("aborted"):
+        result = await conn.abort(link.key, link.run, wait=True, owner=await _sender_is_owner(conn, root.key))
+        if result.get("aborted") and link.run in (result.get("runIds") or []):
             reason = "thread_stopped"
         raise
     except Exception as ex:

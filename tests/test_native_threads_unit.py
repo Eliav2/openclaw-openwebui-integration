@@ -117,3 +117,13 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["status"], "error")
         action._run_status.assert_not_awaited()
         action._run_compact.assert_not_awaited()
+
+    async def test_stop_waits_for_exact_child_and_preserves_restricted_route(self):
+        from unittest.mock import AsyncMock, patch
+        conn = SimpleNamespace()
+        ack = {"aborted": True, "runIds": [self.b.run]}
+        with patch.object(pipe, "_run_request", AsyncMock(return_value=ack)) as route:
+            result = await pipe._GatewayConnection.abort(conn, self.b.key, self.b.run, wait=True, owner=False)
+        self.assertEqual(result, ack)
+        route.assert_awaited_once_with(conn, pipe.RUN_ABORT, {"sessionKey": self.b.key, "runId": self.b.run},
+                                       wait=True, owner=False)
