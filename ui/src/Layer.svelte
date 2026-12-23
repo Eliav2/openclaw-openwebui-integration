@@ -2,30 +2,26 @@
   import { direction, locale } from "./locale";
   import { LocaleProvider } from "@ark-ui/svelte/locale";
   import { Dialog } from "@ark-ui/svelte/dialog";
-  import { Drawer } from "@ark-ui/svelte/drawer";
+  import Drawer from "./Drawer.svelte";
   import { Portal } from "@ark-ui/svelte/portal";
   import type { Snippet } from "svelte";
   let {
     mobile,
-    nested = false,
+    detail = false,
     close,
     children,
     title,
   }: {
     mobile: boolean;
-    nested?: boolean;
+    detail?: boolean;
     close: () => void;
     children: Snippet;
     title: string;
   } = $props();
   const testId = $derived(
-    nested ? "openclaw-drawer-root" : "openclaw-status-modal-root",
+    detail ? "openclaw-drawer-root" : "openclaw-status-modal-root",
   );
-  const cls = $derived("claw-window " + (nested ? "claw-detail" : ""));
-  // Focus the sheet itself: focusing its first input can open the mobile keyboard.
-  // No opening keyframe to restart on swipe release. Closed layers unmount;
-  // the positioner never overrides the host's hidden styles.
-  let content = $state<HTMLElement | null>(null);
+  const cls = $derived("claw-window " + (detail ? "claw-detail" : ""));
   const MID = 0.68;
   const EXPANDED = 0.96;
   const snaps = [MID, EXPANDED];
@@ -34,7 +30,7 @@
   // Observe only while expanded; never intercept or dismiss a stock toast.
   let toastBottom = $state(0);
   $effect(() => {
-    if (!mobile || nested || snap !== EXPANDED) return;
+    if (!mobile || detail || snap !== EXPANDED) return;
     const selector = "[data-sonner-toast]";
     function measure() {
       let bottom = 0;
@@ -90,57 +86,39 @@
       toastBottom = 0;
     };
   });
-  const shade = $derived(nested ? "claw-scrim claw-child-scrim" : "claw-scrim");
+  const shade = $derived(detail ? "claw-scrim claw-child-scrim" : "claw-scrim");
   function change({ open }: { open: boolean }) {
     if (!open) close();
   }
 </script>
 
-<LocaleProvider
-  {locale}
->
+<LocaleProvider {locale}>
   {#if mobile}
-    <Drawer.Root
-      initialFocusEl={() => content}
-      defaultOpen
-      onOpenChange={change}
-      snapPoints={nested ? undefined : snaps}
-      defaultSnapPoint={nested ? undefined : MID}
+    {#snippet titleText()}{title}{/snippet}
+    <Drawer
+      title={titleText}
+      bind:open={() => true, (open) => change({ open })}
+      snapPoints={detail ? undefined : snaps}
+      bind:snapPoint={
+        () => (detail ? undefined : snap),
+        (value) => {
+          if (!detail) snap = value ?? MID;
+        }
+      }
       snapToSequentialPoints
-      onSnapPointChange={({ snapPoint }) => (snap = snapPoint)}
+      data-testid={testId}
+      class={cls}
+      draggable={false}
+      grabber={{
+        class: "claw-grab",
+        style:
+          snap === EXPANDED && toastBottom
+            ? "margin-top:max(11px, calc(" + toastBottom + "px - 4dvh + 11px))"
+            : undefined,
+      }}
     >
-      <Portal>
-        <Drawer.Backdrop class={shade} />
-        <Drawer.Positioner>
-          <Drawer.Content
-            bind:ref={content}
-            data-testid={testId}
-            class={cls} dir={direction()}
-            draggable={false}
-          >
-            <Drawer.Title class="claw-sr">{title}</Drawer.Title>
-            <Drawer.Grabber
-              class="claw-grab"
-              style={snap === EXPANDED && toastBottom
-                ? "margin-top:max(11px, calc(" +
-                  toastBottom +
-                  "px - 4dvh + 11px))"
-                : undefined}
-            >
-              <Drawer.GrabberIndicator />
-            </Drawer.Grabber>
-            <div
-              class="claw-sheet-region"
-              style:margin-bottom={nested
-                ? undefined
-                : "var(--drawer-snap-point-offset-y)"}
-            >
-              {@render children()}
-            </div>
-          </Drawer.Content>
-        </Drawer.Positioner>
-      </Portal>
-    </Drawer.Root>
+      <div class="claw-sheet-region">{@render children()}</div>
+    </Drawer>
   {:else}
     <Dialog.Root defaultOpen onOpenChange={change}>
       <Portal>

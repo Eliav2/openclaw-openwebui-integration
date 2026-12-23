@@ -134,7 +134,7 @@ Each row is one line: the sub-agent's spawn label (else the first sentence of it
 
 <img src="../img/subagent-drawer-light.png" alt="A running sub-agent's drawer on a phone: its name, status, model and the chat it came from, the head of its task, then its run so far with a tool card opened and the step it is on" width="320">
 
-Select a sub-agent to see its details in a sheet on mobile or a centered dialog on desktop. **Back** returns to Status on both. Escape or the phone’s Back button closes one layer at a time. The details show the task name, status, model and parent when available. The parent link opens the chat or the parent task. **Show more** expands a long task into its own scrollable box. **Show less** returns to the first two lines.
+Select a sub-agent to see its details in a sheet on mobile or a centered dialog on desktop. On a phone, Status stays behind the details and follows the drag. Pull the handle down to dismiss the details. Scrolling the run or touching a section heading does not drag the sheet. **Back** returns to Status at the height you left it. Escape or the phone’s Back button closes one layer at a time. The details show the task name, status, model and parent when available. The parent link opens the chat or the parent task. **Show more** expands a long task into its own scrollable box. **Show less** returns to the first two lines.
 
 <img src="../img/demos/status-dialog.gif" alt="The Status dialog opened from the composer, two sub-agents running in it; a click on one opens its drawer with its task and its run so far" width="800">
 

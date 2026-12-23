@@ -749,7 +749,7 @@
     </button>
   </footer>
   {#if task}
-    <Layer mobile={phone.current} nested close={back} title={t("details")}>
+    <Layer mobile={phone.current} detail close={back} title={t("details")}>
       <header>
         <button onclick={back}>{t("back")}</button><strong>
           {task?.title ?? t("details")}

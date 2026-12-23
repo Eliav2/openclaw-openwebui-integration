@@ -92,6 +92,14 @@ jobs:
           uv pip install --system -r requirements-dev.txt -r requirements-browser.txt
           python -m playwright install chromium
 
+      - name: Mobile drawer motion and open-tab replacement
+        if: matrix.python-version == '3.12'
+        run: |
+          git fetch --no-tags --depth=1 origin d5c8ff62007c4cf61e03ba0f97902926d52c42d7
+          git show d5c8ff62007c4cf61e03ba0f97902926d52c42d7:ui/claw.js > "$RUNNER_TEMP/previous.js"
+          (cd ui && bun install --frozen-lockfile && bun run build && bun test/build.js)
+          python e2e/drawer_motion.py "$RUNNER_TEMP/previous.js"
+
       - name: Drift guard (every distributed artifact)
         # The artifacts are committed because Open WebUI installs a single
         # flat file, so they must never fall behind src/. A shared fragment

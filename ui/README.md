@@ -2,7 +2,7 @@
 
 The normal Pipe and Action artifacts use a single Svelte renderer.
 Start with [the isolated browser recipe](../e2e/stock_baseline.md). There is
-no stand-alone page, developer server or synthetic client API. The stock chat
+no shipped stand-alone page, developer server or synthetic client API. The stock chat
 and real Pipe inject the Claw trigger. The browser signs into a disposable
 Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
 
@@ -169,3 +169,28 @@ Run `uv run --with-requirements requirements-browser.txt python e2e/preview_load
 after the UI build. It uses loopback HTTP with gzip and synthetic responses.
 Phone measurements use Chromium 4x CPU throttling and a second rAF after
 visible geometry, an upper-bound estimate rather than physical display time.
+
+## Mobile drawer stack
+
+[Ark’s nested example](https://github.com/chakra-ui/ark/blob/8ba3f39d38cc5dfcd9b0b7c0f0135911d0e8e215/packages/svelte/src/lib/components/drawer/examples/nested.svelte#L13-L45)
+keeps the swipe transform on Content and the visual stack on its inner popup.
+Drawer.svelte shares one Ark stack through context, with a portal per layer
+and a backdrop only on the first. Indent carries swipe progress to the
+rear popups. Only rear popups use it. The caller owns navigation and labels.
+
+[Zag resolves a snap](https://github.com/chakra-ui/zag/blob/3d6be5864508d45c06b7ce3a82a4d63ade490590/packages/machines/drawer/src/utils/snap-point.ts#L34-L47)
+to a translation, not a change to its measured content height. Keep the
+parent mounted. Its rear popup subtracts this translation while following
+the frontmost height. The host has a stable viewport height; lazy data and
+collapsing sections change the scroll area, not the stack's measurements.
+No JS height observer, CSS round(), global hidden override or entry keyframe.
+
+From the repo root, with the pinned browser installed:
+
+```bash
+(cd ui && bun run build && bun test/build.js)
+uv run --with-requirements requirements-browser.txt python e2e/drawer_motion.py
+```
+
+An optional argument points to a previous claw.js for the open-tab test.
+The recursive fixture is built separately in dist/test, never into claw.js.

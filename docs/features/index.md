@@ -55,7 +55,7 @@ Everything here works as soon as the Pipe is installed, except entries marked:
 
 - [**Status dialog**](./status.md#the-status-dialog) _(separate function)_: context, rate limits, background work and sub-agents, fetched live on demand, each section on its own, from the message toolbar or the composer
 - [**Compact from the dialog**](./status.md#compact): run `/compact` on the session and watch the numbers change
-- [**Sub-agent drawer**](./status.md#sub-agent-drawer): each sub-agent's run as a read-only chat, its tool calls as cards, growing while it runs
+- [**Sub-agent drawer**](./status.md#sub-agent-drawer): a read-only run with tool cards, stacked above Status on phones
 - [**Backend diagnostics**](../troubleshooting.md): prefixed logs for every reply, save decision and tool call
 
 ## Replies the agent starts
