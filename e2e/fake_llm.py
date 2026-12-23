@@ -44,8 +44,8 @@ whole):
   of its own, `MEDIA:/abs/file.png`: a file named by path, which the Gateway
   takes out of the text and stores as an image block of the run's message.
 * `E2E_TOOL_CALL`                      -> first answers with a call to the
-  `session_status` tool (any harmless tool the agent offers, if that one is
-  missing), then, once the tool result is in the transcript, replies
+  `session_status` tool (directly or via the deferred dispatcher), then,
+  once the tool result is in the transcript, replies
   `E2E_TOOL_DONE`. Exercises tool cards end to end.
 * `E2E_TOOL_SAID`                      -> says `E2E_TOOL_SAID_START` and calls a
   harmless tool, then replies `E2E_TOOL_SAID_END`: a short reply with text on
@@ -561,10 +561,9 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
     if "E2E_TOOL_CALL" in user_text:
         if tool_results:
             return {"text": "E2E_TOOL_DONE"}
-        for name in PREFERRED_TOOLS:
-            if name in offered:
-                return {"tool": name}
-        call = _call(PREFERRED_TOOLS[0], offered)
+        # The card test asserts this exact tool. A directly offered
+        # memory_search is not a substitute and requires a query.
+        call = _call(STATUS_TOOL, offered)
         if call:
             return call
         return {"text": f"E2E_NO_TOOL_OFFERED: {sorted(n for n in offered if n)}"}
