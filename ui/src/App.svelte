@@ -759,7 +759,7 @@
           <small data-openclaw-meta-info>
             {task?.model ?? ""}{task?.model && parent ? " · " : ""}
             {#if parent}
-              {t("from")}
+              {t(task?.model ? "from" : "from_standalone")}
               {#if parent.chatId}
                 <a
                   data-openclaw-parent="1"

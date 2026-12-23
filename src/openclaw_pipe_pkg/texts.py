@@ -81,6 +81,7 @@ UI_TEXT = {
     "status_details": {"en": "Agent details", "he": "פרטי העוזר"},
     "status_back": {"en": "Back", "he": "חזרה"},
     "status_from": {"en": "from", "he": "מתוך"},
+    "status_from_standalone": {"en": "From", "he": "מתוך"},
     "status_task": {"en": "Task", "he": "משימה"},
     "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
     "status_less": {"en": "Show less", "he": "הצג פחות"},

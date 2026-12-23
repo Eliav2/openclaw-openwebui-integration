@@ -261,6 +261,7 @@ UI_TEXT = {
     "status_details": {"en": "Agent details", "he": "פרטי העוזר"},
     "status_back": {"en": "Back", "he": "חזרה"},
     "status_from": {"en": "from", "he": "מתוך"},
+    "status_from_standalone": {"en": "From", "he": "מתוך"},
     "status_task": {"en": "Task", "he": "משימה"},
     "status_task_error": {"en": "Could not load task details.", "he": "לא הצלחתי לטעון את פרטי המשימה."},
     "status_less": {"en": "Show less", "he": "הצג פחות"},
@@ -3197,7 +3198,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-38ae45381529a05fd1ac890d054213973618e0e98cca688cf87c4822f6c1b434';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-667f93ef8c9ac077a80313381ef95abfe3888cecbb0f410cb1efdd3e71c3522a';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3481,7 +3482,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "38ae45381529a05fd1ac890d054213973618e0e98cca688cf87c4822f6c1b434";
+const digest = "667f93ef8c9ac077a80313381ef95abfe3888cecbb0f410cb1efdd3e71c3522a";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
