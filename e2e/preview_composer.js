@@ -61,8 +61,19 @@ if (document.readyState === "loading")
   document.addEventListener("DOMContentLoaded", preload, { once: true });
 else preload();
 
-function beginOpen(chatId) {
+function beginOpen(chatId, button) {
   state.opening?.close();
+  const opacity = button?.style.opacity;
+  function markBusy() {
+    if (!button) return;
+    button.setAttribute("aria-busy", "true");
+    button.style.opacity = "0.5";
+  }
+  function clearBusy() {
+    if (!button) return;
+    button.removeAttribute("aria-busy");
+    button.style.opacity = opacity;
+  }
   const root = document.createElement("div");
   document.body.append(root);
   let timer;
@@ -77,6 +88,7 @@ function beginOpen(chatId) {
   function close() {
     if (state.opening !== opening) return;
     clearTimeout(timer);
+    clearBusy();
     state.opening = null;
     if (opening.dismiss) opening.dismiss();
     else root.remove();
@@ -95,6 +107,7 @@ function beginOpen(chatId) {
   }
   opening.send = async (body) => {
     if (!valid()) return;
+    markBusy();
     const ui = await ensureUI();
     if (!valid()) return;
     function attempt() {
@@ -112,6 +125,7 @@ function beginOpen(chatId) {
         if (id === opening.id) failedOpen(opening, err);
       });
     }
+    clearBusy();
     opening.session = ui.loading(root, chatId, close, attempt);
     opening.dismiss = window.__openclawStatus.closeDialog;
     attempt();

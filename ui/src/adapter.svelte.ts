@@ -123,7 +123,7 @@ export class Session {
   private halted = false;
   private abort = new AbortController();
   constructor(identity: Identity) {
-    this.identity = identity;
+    this.identity = $state(identity);
   }
   fill<K extends keyof Sections>(key: K, data: Sections[K]) {
     if (key === "background") {

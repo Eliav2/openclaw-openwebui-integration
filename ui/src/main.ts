@@ -77,6 +77,7 @@ function mountFrame(
   style.textContent = css;
   host.append(style);
   const session = new Session(identity);
+  identity = session.identity;
   session.loading = !!retry;
   session.retry = retry;
   const current = () =>

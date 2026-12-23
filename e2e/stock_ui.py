@@ -24,7 +24,9 @@ def preview_pipe(source, bundle):
     glue = Path(__file__).with_name("preview_composer.js").read_text().replace("__PREVIEW_DIGEST__", digest)
     start = source.index("  // Paint a fresh shell synchronously.")
     end = source.index("  function openStatus()", start)
-    source = source[:start] + glue + "\n" + source[end:]
+    handlers = source[end:].replace("function openStatus()", "function openStatus(btn)")
+    handlers = handlers.replace("beginOpen(chatId);", "beginOpen(chatId, btn);")
+    source = source[:start] + glue + "\n" + handlers
     source = source.replace("const CFG = __OPENCLAW_COMPOSER_CONFIG__;",
                             f"const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-{digest}';")
     compile(source, "<isolated composer>", "exec")

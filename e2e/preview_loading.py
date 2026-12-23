@@ -53,7 +53,10 @@ def case(browser, width, dark, output):
       const real=window.fetch;
       window.fetch=async (url,init)=>{
         const body=JSON.parse(init.body);
-        if(body.mode==='preview-ui') return real(url,init);
+        if(body.mode==='preview-ui') {
+          await new Promise(resolve=>window.releaseBundle=resolve);
+          return real(url,init);
+        }
         if(body.mode) return Response.json({status:'ok',models:['other']});
         return new Promise(resolve=>opens.push({body, resolve}));
       };
@@ -72,6 +75,11 @@ def case(browser, width, dark, output):
         content=template.replace("__OPENCLAW_COMPOSER_CONFIG__", json.dumps(cfg))
     )
     p.wait_for_function("!!window.__clawPreviewBuild")
+    p.wait_for_function("!!window.releaseBundle")
+    p.evaluate("document.querySelector('button').click()")
+    p.locator('button[aria-busy=true]').wait_for()
+    assert not p.locator(root).count()
+    p.evaluate("releaseBundle()")
     p.evaluate(
         "() => window.__clawPreviewBuild?.ready.then(ui=>{ window.ClawPreview=ui; })"
     )
@@ -82,12 +90,29 @@ def case(browser, width, dark, output):
         window.firstColor=getComputedStyle(el).backgroundColor;
         requestAnimationFrame(()=>window.paint=performance.now()-started);
       })};
+      window.identity={chatId:'test',messageId:'msg',sessionId:'socket',owuiModel:'claw.test',
+        controlUiUrl:'https://example.invalid/session',subagentPollMs:30000,backgroundPollMs:30000};
+      window.populate=()=>{
+        const s=window.__openclawStatus.session;
+        s.fill('context',{model:'QA Ready',provider:'Example'});
+        s.fill('thinking',{model:'Example Model',state:'advertised',levels:['off','high'],current:'high'});
+        s.fill('subagents',{rows:[{id:'run',childSessionKey:'run',title:'Research',status:'running'}]});
+      };
+      window.snapshot=el=>[el.innerText,...Array.from(el.querySelectorAll('button,a,select,option,input'),
+        node=>[node.tagName,node.innerText,node.ariaLabel,node.disabled,node.value,node.href])];
       window.answer=i=>{const {body,resolve}=opens[i];
-        ClawPreview.open({chatId:'test',pageId:body.page_id,openId:body.open_id,dialogId:'answer'+i});
+        ClawPreview.open({...identity,pageId:body.page_id,openId:body.open_id,dialogId:'answer'+i});
         if(window.__openclawStatus?.identity.dialogId==='answer'+i)
-          window.__openclawStatus.session.fill('context',{model:'QA Ready'});
+          populate();
         resolve(Response.json({}));};
-      begin()}""")
+    }""")
+    p.wait_for_function("opens.length===1")
+    p.locator(root).wait_for()
+    assert not p.locator('button[aria-busy=true]').count()
+    p.keyboard.press("Escape")
+    p.locator(root).wait_for(state="hidden")
+    p.wait_for_function("!history.state?.clawRoot")
+    p.evaluate("answer(0);opens.length=0;begin()")
     p.wait_for_function("opens.length===1")
     p.wait_for_function("document.querySelector('.claw-window')")
     p.wait_for_function("window.paint>0")
@@ -107,6 +132,8 @@ def case(browser, width, dark, output):
         ),
         flush=True,
     )
+    assert not p.locator('button[aria-busy=true]').count()
+    assert modal.locator(".claw-skeleton[role=status]").text_content().strip() == "Loading status"
     assert modal.evaluate(
         """(el,dark)=>{
       window.frame=el;window.box=el.getBoundingClientRect();window.focused=document.activeElement;
@@ -126,6 +153,21 @@ def case(browser, width, dark, output):
       Math.abs(el.getBoundingClientRect().height-box.height)<2""")
     if output and dark and mobile:
         p.wait_for_timeout(800)
+    assert p.evaluate("""() => Object.entries(identity).every(([k,v])=>
+        window.__openclawStatus.session.identity[k]===v)""")
+    assert modal.locator("select").input_value() == "high"
+    assert modal.get_by_role("button", name="Compact", exact=True).is_enabled()
+    filled = modal.evaluate("el=>snapshot(el)")
+    if mobile:
+        modal.get_by_role("button", name="Research").tap()
+        p.wait_for_function("history.state?.clawDetail")
+    p.evaluate("window.__openclawStatus.closeDialog()")
+    modal.wait_for(state="hidden")
+    p.wait_for_function("!history.state?.clawRoot")
+    p.evaluate("ClawPreview.open({...identity,dialogId:'direct'});populate()")
+    modal.get_by_text("QA Ready", exact=False).wait_for()
+    assert modal.get_by_role("link", name="Open in OpenClaw").count() == 1
+    assert modal.evaluate("el=>snapshot(el)") == filled
     modal.locator("button.close").click()
     modal.wait_for(state="hidden")
     p.wait_for_function("!history.state?.clawRoot")
@@ -171,6 +213,16 @@ def case(browser, width, dark, output):
         modal.get_by_text("QA Ready", exact=False).wait_for()
         modal.locator("button.close").click()
         p.wait_for_function("!history.state?.clawRoot")
+    if mobile:
+        p.evaluate("begin()")
+        modal.wait_for()
+        p.evaluate("history.pushState({},'', '/c/next');document.body.append(document.createElement('div'))")
+        modal.wait_for(state="hidden")
+        assert p.url.endswith("/c/next")
+        p.go_back()
+        p.wait_for_function("location.pathname==='/c/test' && !history.state?.clawRoot")
+        p.evaluate("answer(opens.length-1)")
+        assert not modal.count()
     p.evaluate("""() => {
       history.pushState({},'', '/c/other');
       new MutationObserver(()=>{if(document.querySelector('.claw-window')) window.flashed=true})

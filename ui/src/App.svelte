@@ -1,3 +1,23 @@
+<script module lang="ts">
+  // Only the keys, not the unmounted sessions. Host navigation may have
+  // pushed a new chat above a still-loading frame before we can pop it.
+  const closed = new Map<string, { url: string; detail?: string }>();
+  function skipClosed(event: PopStateEvent) {
+    const key = event.state?.clawRoot;
+    const layer = closed.get(key);
+    if (!layer || layer.url !== location.href) return;
+    closed.delete(key);
+    if (!closed.size) window.removeEventListener("popstate", skipClosed);
+    history.go(
+      layer.detail && event.state.clawDetail === layer.detail ? -2 : -1,
+    );
+  }
+  function rememberClosed(key: string, url: string, detail?: string) {
+    closed.set(key, { url, detail });
+    window.addEventListener("popstate", skipClosed);
+  }
+</script>
+
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
   import { tick, onMount } from "svelte";
@@ -107,6 +127,7 @@
     Math.max(0, Math.floor((now - date) / second)) + "s";
   onMount(() => {
     const clock = setInterval(() => (now = Date.now()), second);
+    const openedAt = location.href;
     const rootEntry =
       s.loading && phone.current ? crypto.randomUUID() : undefined;
     if (rootEntry)
@@ -120,9 +141,19 @@
       clearInterval(clock);
       window.removeEventListener("popstate", rootBack);
       window.removeEventListener("popstate", onHistory);
-      if (rootEntry && history.state?.clawRoot === rootEntry && !entry)
-        history.back();
-      releaseEntry();
+      if (!rootEntry) return releaseEntry();
+      // Never rewind a router navigation. If the router already pushed
+      // another chat, skip our stranded layers when Back reaches them.
+      const depth = entry && history.state?.clawDetail === entry ? 2 : 1;
+      if (
+        !handedOff &&
+        history.state?.clawRoot === rootEntry &&
+        location.href === openedAt
+      ) {
+        history.go(-depth);
+      } else {
+        rememberClosed(rootEntry, openedAt, entry);
+      }
     };
   });
   function request(mode: string, opts: Record<string, unknown> = {}) {
@@ -332,7 +363,8 @@
     {#if s.message}<p role="alert">{s.message}</p>{/if}
     {#if s.loading}
       {#if s.message}<button onclick={s.retry}>Retry</button>{/if}
-      <div role="status" aria-label="Loading status" class="claw-skeleton">
+      <div role="status" class="claw-skeleton">
+        <span class="claw-sr">Loading status</span>
         {#each [3, 2, 1, 1, 1, 1] as lines}
           <section aria-hidden="true">
             {#each Array(lines) as _}<i></i>{/each}
