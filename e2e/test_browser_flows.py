@@ -2017,11 +2017,16 @@ TASK_SHOWS_FIRST_LINE = """() => {
   const body = document.querySelector('#openclaw-drawer-task [data-openclaw-block-text]');
   if (!body) return 'no task text';
   if (body.scrollTop !== 0) return 'task box scrolled to ' + body.scrollTop;
-  const node = body.firstChild;
+  // The task can start with a wrapper or a Svelte marker. Measure actual text.
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.data.trim()) node = walker.nextNode();
+  if (!node) return 'no task characters';
   const range = document.createRange();
   range.setStart(node, 0);
   range.setEnd(node, Math.min(10, node.length));
   const r = range.getBoundingClientRect(), b = body.getBoundingClientRect();
+  if (!r.width || !r.height) return 'empty text bounds';
   if (r.top < b.top - 1 || r.bottom > b.bottom + 1) return 'first line outside the box: ' + r.top + '..' + r.bottom + ' vs ' + b.top + '..' + b.bottom;
   if (b.top < 0 || b.bottom > innerHeight) return 'task box off screen: ' + b.top + '..' + b.bottom;
   return 'ok';
