@@ -373,6 +373,17 @@ while True:
         init()
     first = False
     take_in(msg)
+    if "E2E_HOLD_WRITE reloadcli" in text_of(msg):
+        say("E2E_HOLD_START_HOST")
+        for expected, answer in (("first", "E2E_HOLD_START_ASIDE"), ("RELOAD_SECOND", "RELOAD_SECOND")):
+            follow = inputs.get(timeout=120)
+            assert expected in text_of(follow)
+            take_in(follow)
+            say(answer)
+            lifecycle("completed", follow.get("uuid"))
+        lifecycle("completed", msg.get("uuid"))
+        result(answer)
+        continue
     abort_hold = ABORT_TOOL.search(text_of(msg))
     if abort_hold:
         abort_tool(abort_hold.group(1))

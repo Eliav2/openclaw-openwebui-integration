@@ -1630,11 +1630,16 @@ class _PipeTurn:
             proof = self.queue_proof = asyncio.get_running_loop().create_future()
 
             def confirmed(into):
+                pipe_log(f"DIAG659 confirm {time.time()} {reply} {idem} {into}")
                 if into != run or proof.done():
                     return
                 proof.set_result(into)
                 if not self.steer_closed.is_set():
-                    self.queue.put_control({"type": _QUEUE_NOTICE, "idem": idem, "into": into})
+                    notice = {"type": _QUEUE_NOTICE, "idem": idem, "into": into}
+                    if "reloadlate" in queued[0]["content"]:
+                        self.diag_notice = notice
+                    else:
+                        self.queue.put_control(notice)
 
             if not hasattr(conn, "_queue_commits"):
                 conn._queue_commits = {}
@@ -1834,6 +1839,7 @@ class _PipeTurn:
         if not pair:
             return
         prompt, new = pair
+        pipe_log(f"DIAG659 switch {time.time()} {reply} -> {new}")
         if getattr(self, "queue_watch", None):
             self.queue_watch.committed(uid, chat, idem, new)
         self._clear_claim()
@@ -2919,6 +2925,12 @@ class _PipeTurn:
                         if stream == COMPACTION_STREAM:
                             pipe_log(f"  Compaction: phase={phase} completed={data.get('completed')}")
                         if stream in ("assistant", "item", "tool", PIPE_NOTE_STREAM, COMPACTION_STREAM, THINKING_STREAM):
+                            if stream == "assistant":
+                                piece = data.get("delta") or ""
+                                pipe_log(f"DIAG659 frame {time.time()} {self.owui_message_id} {evt_run_id} {data.get('itemId')} {[x for x in ('HOST', 'ASIDE', 'RELOAD_SECOND') if x in piece]} {len(piece)}")
+                                if getattr(self, "diag_notice", None) and "ASIDE" in piece:
+                                    self.queue.put_control(self.diag_notice)
+                                    self.diag_notice = None
                             added = self.renderer.feed(payload)
                             # The thinking block, as a Responses item OWUI folds into its output list (ELI-588).
                             for event in (a for a in added if _is_reasoning_event(a)):

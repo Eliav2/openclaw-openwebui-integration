@@ -654,7 +654,8 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
         return {"text": "E2E_TAKEOVER_END"}
     m = _HOLD_WRITE.search(user_text)
     if m:
-        return {"text": "E2E_HOLD_START E2E_HOLD_END", "hold": hold_file(m.group(1))}
+        tag = ("_ASIDE" if m.group(1).endswith("first") else "_HOST") if m.group(1).startswith("reload") else ""
+        return {"text": f"E2E_HOLD_START{tag} E2E_HOLD_END{tag}", "hold": hold_file(m.group(1))}
     m = _HOLD_QUIET.search(user_text)
     if m:
         # E2E_HOLD with no text before the command: a stop leaves a reply with

@@ -1065,16 +1065,29 @@ def _reload_claim(messages, chat, prompt):
 
 
 @pytest.mark.usefixtures("saved_queue")
-def test_reload_across_queue_commit(page, token):
+@pytest.mark.parametrize("mode", ["plain", "late", "cli"])
+def test_reload_across_queue_commit(page, token, mode):
     """Replay a GET captured before commit into a page that missed the settlement event."""
-    capture.new_chat(page)
-    hold = f"reload{os.getpid()}_{len(_fake_llm_requests())}"
+    if mode == "cli":
+        capture.new_chat(page, capture.CLI_MODEL)
+    else:
+        capture.new_chat(page)
+    hold = f"reload{mode}{os.getpid()}_{len(_fake_llm_requests())}"
     directory = os.path.dirname(os.environ["E2E_FAKE_LLM_LOG"])
     gate = os.path.join(directory, f"hold-{hold}")
     first_gate = gate + "first"
     chat = capture.send(page, f"E2E_HOLD_WRITE {hold}")
     path = "/api/v1/chats/" + chat
 
+    page.evaluate("""() => {
+      window.changes = [];
+      const observe = () => {
+        const value = JSON.stringify((""" + REPLIES + """)());
+        if (window.changes.at(-1)?.[1] !== value) window.changes.push([Date.now(),value]);
+      };
+      window.trace659 = new MutationObserver(observe);
+      window.trace659.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true});
+    }""")
     def queue_and_claim(prompt):
         _queue_text(page, prompt)
 
@@ -1093,6 +1106,9 @@ def test_reload_across_queue_commit(page, token):
         _wait(page, _reply_js(1, "r.text.includes('E2E_HOLD_START') && !r.done"), "first reply held")
         pending = queue_and_claim("E2E_ECHO: RELOAD_SECOND")
     finally:
+        page.evaluate("window.trace659.disconnect()")
+        with open(os.path.join(directory, f"dom-{mode}.json"), "w") as trace:
+            json.dump(page.evaluate("window.changes"), trace)
         for release in (gate, first_gate):
             open(release, "w").close()
     _wait(page, _reply_js(-1, "all.length === 3 && r.done && r.text.includes('RELOAD_SECOND')"),
