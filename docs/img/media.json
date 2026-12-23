@@ -179,21 +179,21 @@
       }
     },
     "demos/status-dialog.gif": {
-      "sha": "fdfab4f50935f001",
+      "sha": "4d30e0a3b05667db",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "demos/status-dialog.mp4": {
-      "sha": "e8cd07618215fda3",
+      "sha": "ff077ca1126f1cb9",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "demos/status-dialog.webm": {
-      "sha": "85c7390a1a534a75",
+      "sha": "86d33143b04c649d",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
@@ -397,56 +397,56 @@
       }
     },
     "status-dialog-background-light.png": {
-      "sha": "0b2ded0f966ea3c7",
+      "sha": "ff8522109d227c82",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-dialog-folded-light.png": {
-      "sha": "35350149c30ca40c",
+      "sha": "e8cbc755361b6636",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-dialog-light.png": {
-      "sha": "41d635b69770d167",
+      "sha": "7df46faa55636f9d",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-dialog-loading-light.png": {
-      "sha": "25aef9c5e2b3a799",
+      "sha": "43686672b3b5b7ea",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-dialog-scheduled-light.png": {
-      "sha": "7a8b1a6b856cb097",
+      "sha": "ffab1ff9e48b87dd",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-dialog-scrolled-light.png": {
-      "sha": "2b2cdf4afde1ea17",
+      "sha": "b4bd87475846ddca",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "status-subagents-retry-light.png": {
-      "sha": "591060f6a4f3c120",
+      "sha": "ee87b61d8be92ba7",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
       }
     },
     "subagent-drawer-light.png": {
-      "sha": "d0e0b999642befbb",
+      "sha": "f7ab2dff8e1f8f4f",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"
@@ -477,7 +477,7 @@
       }
     },
     "tile-status-dialog.jpg": {
-      "sha": "286fe60d1cbb5e14",
+      "sha": "bfc9f2e3dfd4413c",
       "groups": {
         "chrome": "ecc19390e9636bf2",
         "status": "d4563f456fcba370"

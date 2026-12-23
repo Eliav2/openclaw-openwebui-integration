@@ -6,18 +6,19 @@ _browser = None
 _driver = None
 
 
-def _run(script, data, timezone, width):
+def _run(script, data, timezone, width, reduced_motion, act):
     global _browser, _driver
     if _browser is None:
         from playwright.sync_api import sync_playwright
         _driver = sync_playwright().start()
         _browser = _driver.chromium.launch()
-    page = _browser.new_page(timezone_id=timezone, viewport={"width": width, "height": 844})
+    page = _browser.new_page(timezone_id=timezone, viewport={"width": width, "height": 844},
+                             reduced_motion=reduced_motion)
     try:
         page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<!doctype html><body></body>"))
         page.goto("http://localhost/c/test")
         page.set_default_timeout(4000)
-        return page.evaluate("""async input=>{
+        seen = page.evaluate("""async input=>{
           let now=input.now??Date.now();
           const intervals=new Map();
           window.Date.now=()=>now;
@@ -29,10 +30,12 @@ def _run(script, data, timezone, width):
             await Promise.resolve();
           };
           const unfold=async n=>{
-            const btn=section(n)?.querySelector('button[aria-expanded=false]');
-            if(btn){btn.click();await Promise.resolve()}
+            const btn=section(n)?.querySelector('button.fold[aria-expanded=false]');
+            if(btn){btn.click();await drawn()}
           };
-          const run = async js=>{new Function(js)(); await Promise.resolve(); await Promise.resolve()};
+          // Ark's state machines settle over several microtasks: one task later all of them are done.
+          const drawn=()=>new Promise(resolve=>later(resolve,0));
+          const run = async js=>{new Function(js)(); await drawn()};
           const el=id=>document.getElementById(id);
           const section=n=>el('openclaw-status-section-'+n);
           const text=node=>node?.innerText.replace(/\\s+/g,' ').trim() ?? null;
@@ -60,12 +63,14 @@ def _run(script, data, timezone, width):
           if(input.open) await run(input.open);
           for(const js of (input.fills||[]).filter((_,i)=>!(input.steps||[]).some(step=>step.refill===i)))await run(js);
         """ + script + "}", data)
+        return act(page) if act else seen
     finally:
         page.close()
 
 
-def render(script, data, tz="UTC", width=1200):
-    return _executor.submit(_run, script, data, tz, width).result(timeout=30)
+def render(script, data, tz="UTC", width=1200, reduced_motion="no-preference", act=None):
+    """What `script` returns; or, with `act`, what `act(page)` does after it with real keys and touches."""
+    return _executor.submit(_run, script, data, tz, width, reduced_motion, act).result(timeout=30)
 
 
 def shutdown():

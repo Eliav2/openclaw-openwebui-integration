@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { locale } from "./locale";
+  import { direction, locale } from "./locale";
   import { LocaleProvider } from "@ark-ui/svelte/locale";
   import { Dialog } from "@ark-ui/svelte/dialog";
   import { Drawer } from "@ark-ui/svelte/drawer";
@@ -115,7 +115,7 @@
           <Drawer.Content
             bind:ref={content}
             data-testid={testId}
-            class={cls} dir={locale === "he" || document.documentElement.dir === "rtl" ? "rtl" : "ltr"}
+            class={cls} dir={direction()}
             draggable={false}
           >
             <Drawer.Title class="claw-sr">{title}</Drawer.Title>
@@ -146,7 +146,7 @@
       <Portal>
         <Dialog.Backdrop class={shade} />
         <Dialog.Positioner>
-          <Dialog.Content data-testid={testId} class={cls} dir={locale === "he" || document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
+          <Dialog.Content data-testid={testId} class={cls} dir={direction()}>
             <Dialog.Title class="claw-sr">{title}</Dialog.Title>
             {@render children()}
           </Dialog.Content>

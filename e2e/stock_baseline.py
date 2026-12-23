@@ -98,7 +98,7 @@ def copy_checks(page):
     page.evaluate("""() => {
       window.__openclawStatus.session.detail.items = [{kind:'tool',name:'Read',result:null}];
     }""")
-    drawer.locator("summary").tap()
+    drawer.locator("[data-openclaw-card-button]").tap()
     expect(drawer.get_by_text("No result.")).to_be_visible()
     page.keyboard.press("Escape")
     drawer.wait_for(state="hidden")
@@ -300,8 +300,8 @@ def group_checks(page):
     }""")
     schedule = page.locator("#openclaw-status-section-scheduled")
     expect(schedule).to_contain_text("Daily")
-    command = page.locator("#openclaw-status-section-background details")
-    command.locator("summary").tap()
+    command = page.locator("#openclaw-status-section-background [data-openclaw-bg-row]")
+    command.locator("button").tap()
     expect(command.locator("pre")).to_be_visible()
     page.evaluate("""() => {
       const s = window.__openclawStatus.session;
@@ -333,7 +333,7 @@ def group_checks(page):
 
     page.route(endpoint, rows)
     try:
-        toggle = page.locator("button[aria-expanded]").filter(has_text="Subagents")
+        toggle = page.locator("button.fold").filter(has_text="Subagents")
         if toggle.get_attribute("aria-expanded") == "false":
             toggle.tap()
         page.evaluate("() => window.__openclawStatus.session.fill('subagents', {pending:true})")

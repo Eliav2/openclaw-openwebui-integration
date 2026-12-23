@@ -90,14 +90,16 @@ return seen;
 
 _DRAWER_CARDS_PAGE_JS = """
 await run(input.drawer);
-const cards=()=>[...document.querySelectorAll('[data-testid=openclaw-drawer-root] details')];
-const name=c=>text(c.querySelector('summary'));
+const cards=()=>[...document.querySelectorAll('[data-testid=openclaw-drawer-root] [data-openclaw-card]')];
+const button=c=>c.querySelector('[data-openclaw-card-button]');
+const name=c=>text(button(c));
 const seen=[];
 for(const step of input.steps){
  if(step.fill)await run('const requestId=null;'+step.fill);
  await new Promise(resolve=>later(resolve,20));
- if(step.toggle)cards().find(c=>name(c)===step.toggle).querySelector('summary').click();
- seen.push(cards().map(c=>[name(c),c.open]));
+ if(step.toggle)button(cards().find(c=>name(c)===step.toggle)).click();
+ await new Promise(resolve=>later(resolve,0));
+ seen.push(cards().map(c=>[name(c),button(c).ariaExpanded==='true']));
 }
 return seen;
 """

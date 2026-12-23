@@ -203,7 +203,7 @@ const drawer = ()=>document.querySelector('[data-testid=openclaw-drawer-root]');
 const stream = ()=>drawer().querySelector('[data-run]');
 const shown=()=>Array.from(stream().children,e=>{
  const k=e.dataset.kind;
- if(k==='tool')return [k,text(e.querySelector('summary'))];
+ if(k==='tool')return [k,text(e.querySelector('[data-openclaw-card-button]'))];
  if(k==='note')return [k,e.dataset.note,e.textContent.trim()];
  if(k==='user')return [k,text(e.querySelector('span'))];
  return [k,e.textContent.trim()];
