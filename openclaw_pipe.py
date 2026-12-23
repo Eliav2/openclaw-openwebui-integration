@@ -12204,12 +12204,17 @@ def _settle_misplaced(saved: list, parts: list) -> bool:
     if saved == parts or len(saved) != len(parts):
         return False
     whole, end = "".join(parts), 0  # `end`: how far the replies so far reach
-    for was in saved:
+    for position, was in enumerate(saved, 1):
         start = whole.rfind(was, 0, end + len(was))  # the latest start at or before `end`
         if start < 0:
+            pipe_log(f"  steer settlement: no matching slice reply={position} offset={end} "
+                     f"saved_len={len(was)} transcript_len={len(whole)}")
             return False
         end = max(end, start + len(was))
-    return end == len(whole)
+    if end != len(whole):
+        pipe_log(f"  steer settlement: uncovered tail offset={end} transcript_len={len(whole)}")
+        return False
+    return True
 
 
 def _steer_chain(history: dict, refs: list) -> list:
@@ -12242,6 +12247,10 @@ _STEER_NOTES = (*ui_texts("sent_with_next"), *ui_texts("send_failed"))
 
 def _settle_shown(content: str) -> str:
     """A saved reply's text as the settle compares it: no steer notes."""
+    # A target committed after host completion can leave this standalone
+    # placeholder. A model quoting the notice is still real text.
+    if (content or "").strip() in ui_texts("steered_into_running"):
+        return ""
     for note in _STEER_NOTES:
         content = (content or "").replace(note, "")
     return _settle_text(content)
@@ -12451,15 +12460,10 @@ async def _settle_steered_replies(conn: "_GatewayConnection", session_key: str, 
                  for r in refs]
         texts = [(m.get("content") or "") for m in saved]
         shown, truth = [_settle_shown(t) for t in texts], [_settle_text(p.text) for p in parts]
-        import difflib
-        pipe_log(f"D714 lens {[len(t) for t in shown]} {[len(t) for t in truth]} ops {difflib.SequenceMatcher(None,''.join(shown),''.join(truth),autojunk=False).get_opcodes()[:12]}")
-        for row in hist["messages"]:
-            t = (_history_item(row) or {}).get("text","")
-            pipe_log(f"D714 {row.get('role')} {len(_settle_text(t))} {list((row.get('__openclaw') or {}).keys())} {[k for k in ['E2E_LATE_PART_1','E2E_LATE_PART_2','E2E_CLI_STEERED','tomato','blue','E2E_CLI_REPLY'] if k in t]}")
         if not _settle_misplaced(shown, truth):
             if shown != truth:
-                pipe_log(f"  replies around a steer left as they are: {len(refs)} replies hold more "
-                         "than the transcript's text of the run")
+                pipe_log(f"  replies around a steer left as they are: saved lengths={list(map(len, shown))} "
+                         f"transcript lengths={list(map(len, truth))}")
             return
         lost = set().union(*(_tool_card_ids(m.get("output")) for m in saved)) - set().union(
             *(_tool_card_ids(p.finished_output()) for p in parts))
