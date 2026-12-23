@@ -1,6 +1,6 @@
 """ELI-512 #417 re-check (report d2de3011).
 
-1. In 1 of 4 Hebrew stop runs (chat cb7b779f) the open tab never showed "נעצר", though a reload did.
+1. In 1 of 4 Hebrew stop runs (chat e5eb72ec) the open tab never showed "נעצר", though a reload did.
    A stop after text spawns `show_stopped` and `_close_unsent_reply` side by side
    (`_PipeTurn.on_parked_stop`). Open WebUI's emitter sends a status line to the tab, then writes it
    to the DB; the close read the message in between and pushed it whole (`chat:messages`), and Open
@@ -34,7 +34,7 @@ class StoppedTabTests(_WriterCase):
         return self.owui.events("chat:messages")[-1]["data"]["messages"]["m4"]
 
     async def test_the_push_keeps_the_tabs_stopped_line(self):
-        """The ordering of cb7b779f: the tab has "נעצר", the saved row not yet."""
+        """The ordering of e5eb72ec: the tab has "נעצר", the saved row not yet."""
         tab = {"id": "m4", "role": "assistant", "content": "חצי תשובה", "done": True,
                "statusHistory": [{"description": "חושב…", "done": False}, {"description": "", "done": True},
                                  {"description": "נעצר", "done": True}]}

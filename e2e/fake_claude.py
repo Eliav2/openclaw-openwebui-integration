@@ -25,7 +25,7 @@ Replies:
   `E2E_LATE_PART_2` and runs tool step 2, as Claude Code goes on to its next tool boundary,
   then waits for the file `go-TOKEN`. There it takes the message in and answers it as
   `E2E_CLI_STEERED: <its text>`, then each one injected meanwhile the same way (Eliav's chat
-  c9dc45f0, test 2). After each answer it takes the next message the Gateway injects (noted
+  2e5d0d8c, test 2). After each answer it takes the next message the Gateway injects (noted
   `injected TOKEN: <count>`), until the file `done-TOKEN` says none is coming. It answers a
   message it took in once the file `say-TOKEN` or `done-TOKEN` exists, as a model answers
   after the Gateway recorded the message.

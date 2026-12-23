@@ -46,7 +46,7 @@ class QueuedStatusReplacedTests(_TurnCase):
             await asyncio.sleep(0)
 
     async def test_an_admission_queued_row_in_an_idle_session_shows_no_waiting(self):
-        """Eliav 2026-11-18 (c9dc45f0): the row says `queued` while 2026.11.5 admits the
+        """Eliav 2026-11-18 (2e5d0d8c): the row says `queued` while 2026.11.5 admits the
         send, with nothing else running. Nothing is ahead of it: no Waiting line, before
         the run starts or after."""
         gen = self._reply("hello", "m1")

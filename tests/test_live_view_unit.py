@@ -28,7 +28,7 @@ class LiveViewUrlTests(unittest.TestCase):
         self.assertEqual(live_view_url(), f"https://replay.example/embed?chat={CHAT}&message={MSG}")
 
     def test_a_command_running_fastbrowse_embeds_and_a_plain_exec_does_not(self):
-        for cmd in ("/config/.openclaw/workspace/projects/fastbrowse/cc_fastbrowse.sh 'open the page'",
+        for cmd in ("/sample/.openclaw/workspace/projects/demo-proje/cc_fastbrowse.sh 'open the page'",
                     "bash projects/fastbrowse/cc_fastbrowse.sh task", "cd /tmp && ./cc_fastbrowse.sh x",
                     "fastbrowse https://example.org"):
             with self.subTest(cmd=cmd):
@@ -146,8 +146,8 @@ class LiveViewUrlTests(unittest.TestCase):
         )
         not_browser_use = (
             ("exec", {"command": "/opt/openclaw/bin/openclaw browser --help 2>&1 | head -50"}),
-            ("exec", {"command": "cd /home/user/.openclaw/workspace/projects/browser-tools && git status"}),
-            ("exec", {"command": "grep -n frame-ancestors /home/user/.openclaw/workspace/projects/browser-tools/src/server.ts"}),
+            ("exec", {"command": "cd /home/demo/.openclaw/workspace/projects/demo-tools-se && git status"}),
+            ("exec", {"command": "grep -n frame-ancestors /home/demo/.openclaw/workspace/projects/demo-tools-se/src/server.ts"}),
             # a wrapper script that starts a browser is not known to the default
             ("exec", {"command": "python3 /opt/tools/lease.py own --caller qa -- bun shot.ts"}),
             ("exec", {"command": "systemctl --user restart browser-tools"}),

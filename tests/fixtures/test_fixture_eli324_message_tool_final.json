@@ -1,5 +1,5 @@
 {
- "sessionKey": "agent:main:openwebui-2d206eab-acac-4945-bd2f-7e8b6365de8c-02347f1c-dc34-4d41-8c10-84a88c995a77",
+ "sessionKey": "agent:main:openwebui-37af078b-8403-54e3-90ed-d371e21e091b-02347f1c-dc34-4d41-8c10-84a88c995a77",
  "sessionId": "91f6f7df-97a5-4125-a944-d16bf6b8600b",
  "messages": [
   {
@@ -9,7 +9,7 @@
    "idempotencyKey": "1d72c285-4234-42d7-b757-2078e861cf22:user",
    "provenance": {
     "kind": "inter_session",
-    "sourceSessionKey": "agent:main:openwebui-2d206eab-acac-4945-bd2f-7e8b6365de8c-81e70fa3-8772-40e2-85cf-de3878ce50ac",
+    "sourceSessionKey": "agent:main:openwebui-37af078b-8403-54e3-90ed-d371e21e091b-a773a655-7df0-5222-b021-bf2e049fbe26",
     "sourceChannel": "webchat",
     "sourceTool": "sessions_send"
    },
@@ -29,7 +29,7 @@
    },
    "senderLabel": "Forwarded from main",
    "senderSession": {
-    "sessionKey": "agent:main:openwebui-2d206eab-acac-4945-bd2f-7e8b6365de8c-81e70fa3-8772-40e2-85cf-de3878ce50ac",
+    "sessionKey": "agent:main:openwebui-37af078b-8403-54e3-90ed-d371e21e091b-a773a655-7df0-5222-b021-bf2e049fbe26",
     "agentId": "main"
    }
   },

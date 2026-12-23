@@ -651,7 +651,7 @@ def _stopped_push(current: dict, fields: dict, message_id: str) -> dict:
     """A stopped reply's node for open tabs: what the close changed, and what names it. Not the
     rest of the saved row: Open WebUI merges the node over the tab's copy, and the request's own
     status line can be in the tab before it is in the row (its emitter sends, then writes), so a
-    pushed `statusHistory` would drop it (ELI-512, chat cb7b779f)."""
+    pushed `statusHistory` would drop it (ELI-512, chat e5eb72ec)."""
     # The close runs once the row is done: a tab with no cancel event of its own sees it end.
     return {**{k: current[k] for k in MESSAGE_IDENTITY_KEYS if k in current}, **fields,
             "id": message_id, "done": True}

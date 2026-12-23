@@ -14,7 +14,7 @@ they contain only disposable credentials but are **not** evidence files.
 ```bash
 set -euo pipefail
 umask 077
-runner=/config/.openclaw/workspace/projects/e2e-local/run.sh
+runner=/sample/.openclaw/workspace/projects/demo-proj/run.sh
 export E2E_ROOT="$(mktemp -d /tmp/stock-XXXXXX)"
 export E2E_NET="net-${E2E_ROOT##*/}" E2E_OWUI="owui-${E2E_ROOT##*/}"
 export OPENCLAW_VERSION=2026.12.16

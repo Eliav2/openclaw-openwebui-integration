@@ -1,7 +1,7 @@
 {
  "source": "chat.history (limit 600) of the live gate's cron-wake chat on OpenClaw 2026.10.5, claude-cli haiku, gate run gate-07d6fe6-shell-subset1 (ELI-211)",
  "openclaw_version": "2026.10.5",
- "sessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-75eaae0c-529d-43ab-8430-f0fedfe23aa8",
+ "sessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-2dcd439b-1f3b-539e-93ef-9bf906659720",
  "sessionId": "35aecd82-d631-4e78-a828-3ab97ae62ca4",
  "lastRunId": "991d75cd-a10d-4671-8a2a-61273d93a7df",
  "messages": [
@@ -9,7 +9,7 @@
    "role": "user",
    "content": "Reply with exactly: READY",
    "timestamp": 1792366155189,
-   "idempotencyKey": "msg-75eaae0c-529d-43ab-8430-f0fedfe23aa8-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107:user",
+   "idempotencyKey": "msg-2dcd439b-1f3b-539e-93ef-9bf906659720-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107:user",
    "__openclaw": {
     "senderIsOwner": true,
     "transport": {
@@ -21,7 +21,7 @@
      ]
     },
     "id": "7525eea9-9134-4051-b94d-22a3c4102fd9",
-    "idempotencyKey": "msg-75eaae0c-529d-43ab-8430-f0fedfe23aa8-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107:user",
+    "idempotencyKey": "msg-2dcd439b-1f3b-539e-93ef-9bf906659720-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107:user",
     "recordTimestampMs": 1792366155437,
     "transcriptPosition": {
      "source": "MjUHbtsH5F4A3xx7CTPu1YBBjwBekVn9mlU-3UKxVS0",
@@ -32,7 +32,7 @@
   },
   {
    "role": "user",
-   "content": "Conversation info (untrusted metadata):\n```json\n{\n  \"chat_id\": \"75eaae0c-529d-43ab-8430-f0fedfe23aa8\",\n  \"source\": \"openwebui\",\n  \"user_id\": \"00000000-0000-4000-8000-0000000000a1\"\n}\n```\n\nReply with exactly: READY",
+   "content": "Conversation info (untrusted metadata):\n```json\n{\n  \"chat_id\": \"2dcd439b-1f3b-539e-93ef-9bf906659720\",\n  \"source\": \"openwebui\",\n  \"user_id\": \"00000000-0000-4000-8000-0000000000a1\"\n}\n```\n\nReply with exactly: READY",
    "timestamp": 1792366156548,
    "__openclaw": {
     "id": "f4579014-5006-429f-8c44-980a9e941654",
@@ -68,11 +68,11 @@
     }
    },
    "timestamp": 1792366158967,
-   "idempotencyKey": "cli-assistant:msg-75eaae0c-529d-43ab-8430-f0fedfe23aa8-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
+   "idempotencyKey": "cli-assistant:msg-2dcd439b-1f3b-539e-93ef-9bf906659720-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
    "__openclaw": {
-    "runId": "msg-75eaae0c-529d-43ab-8430-f0fedfe23aa8-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
+    "runId": "msg-2dcd439b-1f3b-539e-93ef-9bf906659720-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
     "id": "25e4878f-f0b6-481a-929e-2daf87919c8b",
-    "idempotencyKey": "cli-assistant:msg-75eaae0c-529d-43ab-8430-f0fedfe23aa8-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
+    "idempotencyKey": "cli-assistant:msg-2dcd439b-1f3b-539e-93ef-9bf906659720-9d58f311-5ae5-469a-9dda-d0062e971f2e-1792366155.1787107",
     "recordTimestampMs": 1792366158992,
     "transcriptPosition": {
      "source": "MjUHbtsH5F4A3xx7CTPu1YBBjwBekVn9mlU-3UKxVS0",
@@ -90,9 +90,9 @@
    "timestamp": 1792366183247,
    "provenance": {
     "kind": "internal_system",
-    "sourceSessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-75eaae0c-529d-43ab-8430-f0fedfe23aa8",
+    "sourceSessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-2dcd439b-1f3b-539e-93ef-9bf906659720",
     "sourceTool": "cron",
-    "sourcePromptPrefix": "[cron:8a33deee-b3bd-4a03-bcb6-92e50525c5e7 selftest-eli100-gate-75eaae0c]",
+    "sourcePromptPrefix": "[cron:8a33deee-b3bd-4a03-bcb6-92e50525c5e7 selftest-eli100-gate-2dcd439b]",
     "jobId": "8a33deee-b3bd-4a03-bcb6-92e50525c5e7",
     "runId": "35aecd82-d631-4e78-a828-3ab97ae62ca4"
    },
@@ -113,7 +113,7 @@
    },
    "senderLabel": "Forwarded from Automation",
    "senderSession": {
-    "sessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-75eaae0c-529d-43ab-8430-f0fedfe23aa8",
+    "sessionKey": "agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-2dcd439b-1f3b-539e-93ef-9bf906659720",
     "agentId": "main",
     "label": "Automation"
    }

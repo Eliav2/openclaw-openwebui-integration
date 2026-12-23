@@ -2732,7 +2732,7 @@ class NoDroppedMessagesTests(_TurnCase):
         self.assertIn("```\nprovider overloaded\n```", out)
 
     async def test_a_run_error_is_a_plain_sentence_in_the_language_of_the_message(self):
-        """S13: Ortal saw `**Error:** Error: prepared reply dispatch runtime owner was not
+        """S13: Robin saw `**Error:** Error: prepared reply dispatch runtime owner was not
         published for main` for a question in Hebrew."""
         raw = "Error: prepared reply dispatch runtime owner was not published for main"
         out = await self._reply_text([self._chat_error("run-1", raw)], text=HEBREW_ASK)
@@ -3965,7 +3965,7 @@ class GatewayImageBlockTests(_TurnCase):
 
     # ELI-328: an image named by path (DeepSeek's `MEDIA:` arrives as `mediaUrls`, claude-cli's as
     # text) is stored as an image block a second later.
-    PATH = "/config/.openclaw/media/tool-image-generation/qa-media-probe-eli.png"
+    PATH = "/sample/.openclaw/media/tool-image-generation/qa-media-probe-eli.png"
 
     def _media_event(self, run_id, text, urls):
         return {"type": "event", "event": "agent", "payload": {
@@ -8228,7 +8228,7 @@ class SettledTailTests(unittest.IsolatedAsyncioTestCase):
 class TurnIdentityTests(unittest.TestCase):
     """ELI-100 DESIGN 2.2: the message a run renders into, from its id alone."""
 
-    CHAT = "0abe9bde-9b86-4ef3-8a46-a3a98ed9410a"
+    CHAT = "a58530f7-2222-5fe2-be73-850c70304df6"
     M = "8acdce95-1111-4222-8333-444455556666"
     KEY = f"agent:main:openwebui-00000000-0000-4000-8000-0000000000a1-{CHAT}"
 
@@ -9469,7 +9469,7 @@ class RestartResumeWriterTests(_TurnWriterCase):
     def hand_over(self, version, after_restart, restarts=1):
         """`_hand_over_run` of a run that restart `restarts` cut, with the pump's work stubbed out."""
         self.conn.gateway_version, self.conn.gateway_restarts = version, restarts
-        key = f"agent:main:openwebui-2d206eab-acac-4945-bd2f-7e8b6365de8c-{self.CHAT}"
+        key = f"agent:main:openwebui-37af078b-8403-54e3-90ed-d371e21e091b-{self.CHAT}"
         self.conn.register_run_target(key, self.RUN, self.CHAT, self.MID)
         with mock.patch.object(openclaw_pipe, "_turn_pump_loop", mock.AsyncMock()), \
                 mock.patch.object(self.conn, "ensure_message_subscription", mock.AsyncMock()), \
@@ -10038,7 +10038,7 @@ class TurnWriterImageTests(_TurnWriterCase):
     """ELI-328: a turn the writer shows shows its images as the inline reply does, from the stored
     Gateway image blocks."""
 
-    PATH = "/config/.openclaw/media/tool-image-generation/x.png"
+    PATH = "/sample/.openclaw/media/tool-image-generation/x.png"
     BLOCK = {"type": "image", "url": "/api/chat/media/outgoing/s/1/full", "alt": "x.png",
              "mimeType": "image/png"}
 
@@ -11005,7 +11005,7 @@ class TurnWriterEndTests(_TurnWriterCase):
         self.assertNotIn("Error", self.m()["content"])
 
     async def test_a_silent_turn_from_a_person_shows_no_error(self):
-        """ELI-336 (live chat bf04938b): a person's turn the model ends with NO_REPLY fails the
+        """ELI-336 (live chat 36e3052d): a person's turn the model ends with NO_REPLY fails the
         same way; the model's silence is its answer, not an error."""
         self._user_turn_from(None)
         w = await self.opened_writer()
@@ -13370,7 +13370,7 @@ class TitleRunSignalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(gone.await_count, calls)
 
     async def test_a_rambling_answer_gives_no_title(self):
-        """The real cbecc221 junk, as the run's own text."""
+        """The real a442737f junk, as the run's own text."""
         self.put(self.ev("agent", stream="assistant", data={"delta": 'Hebrew title for elbow fracture question: "'}))
         self.put(self.ev("agent", stream="assistant", data={"delta": '\U0001F9BE שבר מרפק וזרוע" — but I\'ll use something else'}))
         self.put(self.ev("chat", state="final"))
@@ -14431,7 +14431,7 @@ class ModelSilenceTests(unittest.TestCase):
 
 
 class SilentTurnTests(_TurnCase):
-    """ELI-336 (OpenClaw 2026.10.10, live chat bf04938b): a turn the model ends with a bare
+    """ELI-336 (OpenClaw 2026.10.10, live chat 36e3052d): a turn the model ends with a bare
     NO_REPLY. A claude-cli run whose reply is required (trigger `user`) and whose final text is
     empty or a silent sentinel fails as `empty_response` (cli-runner: `CLI backend returned an
     empty response.`), with no text streamed: claude-cli turns emit their text only on success.
@@ -16683,7 +16683,7 @@ class RetiredWriterTests(_RoutingCase):
         self.assertNotIn(openclaw_pipe.STOPPED_META, m.get("meta") or {})
 
     async def test_an_adopted_reply_older_than_the_transcript_read_ends_as_it_stands(self):
-        """f3c5f30f (chat 87bf5a08): a reply stopped on 10-23 stayed done:false. Every load
+        """f3c5f30f (chat 12d044cd): a reply stopped on 10-23 stayed done:false. Every load
         adopted it and waited for its message, which the transcript read no longer reaches, so
         the wait never ended. A message sent before the oldest message read, in a settled
         session, is not coming: the reply ends done with what it shows."""
@@ -17729,13 +17729,13 @@ class CancelledWriteFinishesTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CleanTitleTextTests(unittest.TestCase):
-    """ELI-577c: a title-gen answer that is not a title is never saved. cbecc221 got the agent's rambling as its
+    """ELI-577c: a title-gen answer that is not a title is never saved. a442737f got the agent's rambling as its
     title ('Hebrew title for elbow fracture question: "..." — but I'll use s...')."""
 
     clean = staticmethod(Pipe._clean_title_text)
 
     JUNK = [
-        # the real cbecc221 title, as saved (80 chars cut)
+        # the real a442737f title, as saved (80 chars cut)
         'Hebrew title for elbow fracture question: "\U0001F9BE שבר מרפק וזרוע" — but I\'ll use s...',
         'Hebrew title for a session test check: "בדיקת תקינות" with an emoji.',
         "The earlier attempt stopped at your monthly spend limit, so no research ran at all",

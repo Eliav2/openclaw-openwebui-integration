@@ -1,6 +1,6 @@
 """ELI-513: the startup ended-while-down pass rebuilt only what closed while Open WebUI was down.
 
-2026-11-18 09:32 (first Open WebUI start on 2026.11.5): chats 87b1f8a0 and ceb0550b got
+2026-11-18 09:32 (first Open WebUI start on 2026.11.5): chats ab6119eb and b2ee7314 got
 cron results from 2026-10-25 22:47 and 2026-11-18 07:14 as new messages stamped 09:32,
 with a push. 2026.11.5 shows the `cron-current-completion` records 2026.10.10 wrote for
 isolated cron runs as `automation-result` messages; the 2026.10.10 Pipe never wrote them
@@ -76,7 +76,7 @@ class EndedWhileDownCronResultTests(_RoutingCase):
         return self.new_messages().get(turn_message_id(self.key, self.cron_run, self.CHAT))
 
     async def test_a_result_committed_while_open_webui_was_up_is_not_written_at_restart(self):
-        """The 87b1f8a0 case: committed 25 days ago, Open WebUI wrote replies for weeks after
+        """The ab6119eb case: committed 25 days ago, Open WebUI wrote replies for weeks after
         it, then restarted. Nothing to rebuild: no new message and no push."""
         now = int(time.time())
         self.history = {"messages": [self.result("The sync is running on the Pi.", now - 25 * DAY_S)]}

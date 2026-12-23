@@ -2056,7 +2056,7 @@ ADMIN_ONLY_SEND_FIELDS = (
 )
 _OWUI_KEY_USER = re.compile(r"^agent:[^:]+:openwebui-([0-9a-fA-F-]{36})-")
 # A user's or a saved chat's id: a UUID, joined in the session key by a dash.
-_UUID_LEN = len("2d206eab-acac-4945-bd2f-7e8b6365de8c")
+_UUID_LEN = len("37af078b-8403-54e3-90ed-d371e21e091b")
 _KEY_PART_SEP = "-"
 # A temporary chat's id in a session key (a side chat's on Open WebUI 0.13.0):
 # `temporary:<socket id>[:<uuid>]`, or the legacy `local:` one, then the

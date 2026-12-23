@@ -121,14 +121,14 @@ class TemporaryChatIdTests(unittest.TestCase):
 
     def test_a_key_is_parsed_back_whatever_the_agent_id_s_case(self):
         """Keys are built lower case; an AGENT_ID with upper case still names its chat."""
-        uid, cid = "2d206eab-acac-4945-bd2f-7e8b6365de8c", "66ee29bc-808d-4cbc-b0d0-e6b847b3f778"
+        uid, cid = "37af078b-8403-54e3-90ed-d371e21e091b", "4f00c671-6a6d-56c6-87e2-cc5884fcfe1a"
         conn = ocp._GatewayConnection(lambda: mock.Mock(AGENT_ID="Main"))
         self.assertEqual(conn.parse_owui_session_key(ocp._owui_session_key("Main", uid, cid)), (uid, cid))
 
     def test_a_side_chat_s_key_is_parsed_back_to_its_whole_id(self):
         """A side chat's id is longer than a UUID: the key names all of it
         (in the key's case), also for a column."""
-        uid = "2d206eab-acac-4945-bd2f-7e8b6365de8c"
+        uid = "37af078b-8403-54e3-90ed-d371e21e091b"
         conn = ocp._GatewayConnection(lambda: mock.Mock(AGENT_ID="main"))
         for chat in (SIDE, "local:jicrHYe0t7QTfdKOAAAB:a25e0788-e7f6-49a0-8373-b26cb2c5f307",
                      "temporary:jicrHYe0t7QTfdKOAAAB", "local:jicrHYe0t7QTfdKOAAAB"):
