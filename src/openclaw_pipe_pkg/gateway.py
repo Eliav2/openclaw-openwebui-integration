@@ -4521,7 +4521,7 @@ def _run_closed_by(message) -> str | None:
     return None
 
 
-def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
+def _deepest_leaf_id(messages: dict, start_id: str | None, *, existing_only=False) -> str | None:
     """Walk `childrenIds` (newest child) from `start_id` to the leaf.
 
     OWUI's `history.currentId` is only a view pointer and can point at an
@@ -4534,10 +4534,11 @@ def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
             break
         seen.add(node_id)
         node = messages.get(node_id) or {}
-        children = node.get("childrenIds") or []
-        if not children:
+        child = next((mid for mid in reversed(node.get("childrenIds") or [])
+                      if not existing_only or mid in messages), None)
+        if child is None:
             break
-        node_id = children[-1]
+        node_id = child
     return node_id
 
 

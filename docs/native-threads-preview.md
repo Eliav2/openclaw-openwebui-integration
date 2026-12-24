@@ -35,6 +35,8 @@ These are preview constraints, not crash-recovery or multi-process guarantees.
 
 ## What the preview does not mirror
 
+- Side-by-side model columns do not create native threads.
+
 - A second run in the same Gateway child session does not create another
   thread. The first saved reply stays in the list as Done. A later task sent
   by the agent does not refresh that row or stream into its old reply. A new

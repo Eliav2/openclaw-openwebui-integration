@@ -216,6 +216,7 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_lost": {"en": "Lost contact; result unknown.", "he": "הקשר אבד. התוצאה לא ידועה."},
     "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
     "thread_task": {"en": "Background task", "he": "משימה ברקע"},
@@ -6560,7 +6561,7 @@ def _run_closed_by(message) -> str | None:
     return None
 
 
-def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
+def _deepest_leaf_id(messages: dict, start_id: str | None, *, existing_only=False) -> str | None:
     """Walk `childrenIds` (newest child) from `start_id` to the leaf.
 
     OWUI's `history.currentId` is only a view pointer and can point at an
@@ -6573,10 +6574,11 @@ def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
             break
         seen.add(node_id)
         node = messages.get(node_id) or {}
-        children = node.get("childrenIds") or []
-        if not children:
+        child = next((mid for mid in reversed(node.get("childrenIds") or [])
+                      if not existing_only or mid in messages), None)
+        if child is None:
             break
-        node_id = children[-1]
+        node_id = child
     return node_id
 
 

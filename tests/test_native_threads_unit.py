@@ -575,6 +575,124 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
         self.assertFalse(final["done"])
 
+    async def test_review_helper_can_report_behind_only_its_parent_mirror(self):
+        from unittest.mock import AsyncMock, patch
+        self.queue.mirror_chat = "rail"
+        self.queue.mirror_id = "mirror"
+        self.conn._thread_queues[("child","run")] = self.queue
+        with patch.object(pipe, "_owui_redis", return_value=None), patch.object(
+            pipe, "_owui_run_ids_by_chat", AsyncMock(side_effect=[["mirror"], ["mirror","person"]])
+        ):
+            self.assertFalse(await pipe._thread_busy(self.conn, "rail"))
+            self.assertTrue(await pipe._thread_busy(self.conn, "rail"))
+
+    async def test_review_sweep_does_not_fan_out(self):
+        import asyncio
+        from unittest.mock import patch
+        queues = {(str(i), "r"): asyncio.Queue() for i in range(60)}
+        self.conn._thread_queues = queues
+        with patch.object(pipe, "_thread_schedule") as schedule:
+            pipe._thread_sweep(self.conn)
+            self.conn._thread_timer.cancel()
+            schedule.assert_called_once()
+            self.assertTrue(all(q.empty() for q in queues.values()))
+
+    async def test_review_lost_wake_posts_unknown(self):
+        from unittest.mock import patch, AsyncMock
+        self.messages = [dict(role="toolResult", toolName="sessions_yield", content='{"status":"yielded"}')]
+        with patch.object(pipe, "_THREAD_WAKE_GRACE", 0), patch.object(pipe, "_thread_finish", AsyncMock()) as post:
+            await self.finish()
+            post.assert_awaited_once_with(self.root, self.link, self.conn, "lost")
+
+    async def test_review_passive_line_is_not_a_user_turn_on_restart(self):
+        import sys
+        from unittest.mock import AsyncMock, patch
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        records = {"reply": dict(model="m", childrenIds=["line"], done=False),
+                   "line": dict(role="assistant", meta={"openclaw_finish":["A"]}, childrenIds=[])}
+        chats.get_message_by_id_and_message_id = AsyncMock(side_effect=lambda _, mid: records[mid])
+        async def install(redis, coro, **kwargs):
+            coro.close()
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe, "_thread_finish", AsyncMock()) as post, \
+             patch.object(sys.modules["open_webui.runs"], "create_run", AsyncMock(side_effect=install)) as run:
+            await pipe._thread_recover(self.instance, self.conn)
+            post.assert_not_awaited()
+            run.assert_awaited_once()
+            self.assertEqual(len(self.root.store.outstanding()), 1)
+
+    async def test_review_off_never_opens_store(self):
+        from unittest.mock import patch, AsyncMock
+        instance = pipe.Pipe()
+        instance.valves.NATIVE_THREADS = False
+        with patch.object(pipe, "_ThreadStore", side_effect=PermissionError()), \
+             patch.object(pipe, "_discover_models_with_source", AsyncMock(side_effect=StopAsyncIteration)), \
+             patch.object(pipe, "_ensure_composer_watcher"), patch.object(pipe, "_ensure_orphan_reconcile"), \
+             patch.object(pipe, "_ensure_pending_delivery"), patch.object(pipe, "_ensure_channel_watcher"), \
+             patch.object(pipe, "_ensure_slash_prompts"), patch.object(pipe, "_ensure_no_owui_hold"):
+            with self.assertRaises(StopAsyncIteration):
+                await instance.pipes()
+
+    async def test_review_newly_enabled_account_skips_old_tasks(self):
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        store.activation({"other"}, 100)
+        self.instance.valves.NATIVE_THREAD_USERS = "other,u"
+        self.conn.parse_owui_session_key = lambda k: ("u","chat")
+        rows = [dict(key="agent:main:subagent:"+str(t), createdAt=t, spawnedBy="root") for t in (120, 220)]
+        self.conn.send_request = AsyncMock(return_value={"sessions":rows})
+        with patch.object(pipe.time, "time", return_value=.2), patch.object(pipe, "_thread_create", AsyncMock()) as create:
+            await pipe._thread_compare(self.conn)
+            create.assert_awaited_once()
+            self.assertEqual(create.await_args.args[3], "agent:main:subagent:220")
+
+    async def test_review_multi_model_first_column_not_registered(self):
+        import sys
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_chat_metadata_by_id.return_value.chat = {"models":["one","two"]}
+        self.conn._thread_parents.clear()
+        turn = SimpleNamespace(pipe=self.instance, column=0, __request__=SimpleNamespace(app=object()),
+                               owui_origin_chat_id="chat", owui_origin_user_id="u", __user__={"id":"u"},
+                               __metadata__={"message_id":"m"}, body={"model":"one"}, session_key="root",
+                               conn=self.conn, lang="en")
+        await pipe._thread_register(turn)
+        self.assertFalse(self.conn._thread_parents)
+
+    async def test_review_foreign_agent_owned_child(self):
+        from unittest.mock import AsyncMock, patch
+        self.conn.parse_owui_session_key = lambda key: ("u","chat") if key == "root" else None
+        self.conn.send_request = AsyncMock(return_value={"sessions":[dict(key="agent:other:subagent:task",
+            createdAt=9999999999999, spawnedBy="root", status="done")]})
+        with patch.object(pipe, "_thread_create", AsyncMock()) as create:
+            await pipe._thread_compare(self.conn)
+            create.assert_awaited_once()
+
+    async def test_review_compare_event_during_reserve(self):
+        import asyncio
+        from unittest.mock import patch
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def owner(*args):
+            entered.set()
+            await release.wait()
+            return True
+        import sys
+        chats = sys.modules["open_webui.models.chats"].Chats
+        with patch.object(chats, "is_chat_owner", owner), patch.object(pipe, "_thread_retry"):
+            args = (self.conn, self.root, "root", "child", "Task")
+            task = asyncio.create_task(pipe._thread_create(*args, {"createdAt":123,"label":"Task"}))
+            await asyncio.wait_for(entered.wait(), 2)
+            await pipe._thread_create(*args, {"createdAt":123,"runId":"real"})
+            release.set()
+            await task
+        self.assertEqual(self.root.store.spawn_id(self.root.store.by_key("child")), "real")
+
+    def test_review_unrelated_session_does_not_scan(self):
+        from unittest.mock import patch
+        with patch.object(pipe, "_thread_schedule") as schedule:
+            pipe._thread_changed(self.conn, "elsewhere")
+            schedule.assert_not_called()
+
     async def test_restart_resumes_only_pending_receipts_once(self):
         import sys
         from unittest.mock import AsyncMock, patch
@@ -1121,6 +1239,21 @@ class FinishRows(unittest.TestCase):
         self.assertEqual(line["parentId"], "busy")
         self.assertIn("timed out", line["content"].lower())
         self.assertEqual(self.messages["busy"]["childrenIds"], [line["id"]])
+
+    def test_review_lost_line_corrected_in_place(self):
+        self.insert(status="lost")
+        mid = self.history["currentId"]
+        self.assertIn("Lost contact", self.messages[mid]["content"])
+        self.insert(status="done")
+        self.assertEqual(self.history["currentId"], mid)
+        self.assertNotIn("Lost contact", self.messages[mid]["content"])
+        self.assertIn("Done", self.messages[mid]["content"])
+
+    def test_review_dangling_child_stops_at_last_real_message(self):
+        self.messages["anchor"]["childrenIds"] = ["missing"]
+        self.assertEqual(pipe._deepest_leaf_id(self.messages, "anchor", existing_only=True), "anchor")
+        self.insert()
+        self.assertEqual(len(self.messages), 2)
 
     def test_deleted_anchor_uses_current_leaf(self):
         self.messages["new"] = dict(id="new", role="assistant", childrenIds=[])
