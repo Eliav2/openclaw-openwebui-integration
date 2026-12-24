@@ -199,14 +199,15 @@ UI_STATUS_MAX_CHARS = 44
 UI_TEXT = {
     "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
                         "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_open": {"en": "Open thread", "he": "פתיחת השרשור"},
     "thread_done": {"en": "Done.", "he": "המשימה הושלמה."},
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
     "thread_gap_stop": {
-        "en": "Could not stop this task while it waits for another one. It may continue. "
+        "en": "Stop not confirmed. This task may continue while it waits for another task. "
               "Stop the other task first, then stop this one again when it runs.",
-        "he": "לא ניתן לעצור את המשימה בזמן שהיא מחכה למשימה אחרת. היא עשויה להמשיך. "
+        "he": "העצירה לא אושרה. המשימה עשויה להמשיך אחרי ההמתנה למשימה אחרת. "
               "יש לעצור קודם את המשימה האחרת, ואז לעצור שוב את זו כשהיא חוזרת לפעול."},
     "thread_stop_uncertain": {"en": "The task could not be stopped. It may still be running.",
                               "he": "לא ניתן היה לעצור את המשימה. ייתכן שהיא עדיין פועלת."},
@@ -1426,6 +1427,23 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
         return True
 
 
+def _append_turn_assistant(history, parent, message_id, user_id, model, model_name, meta, *, text=None):
+    """Append under the writer's chat transaction. Passive rows are complete at birth."""
+    msgs = history["messages"]
+    msgs[message_id] = {
+        "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
+        "content": text or "", "output": [], "done": text is not None, "model": model,
+        "modelName": model_name, "timestamp": int(time.time()), "meta": meta, "user_id": user_id,
+    }
+    changed = {message_id: msgs[message_id]}
+    if parent:
+        leaf = msgs[parent]
+        msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
+        changed[parent] = msgs[parent]
+    history["currentId"] = message_id
+    return changed
+
+
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
                               writer_id: str, takeover: bool = False, check=None,
                               row: dict | None = None) -> dict:
@@ -1491,17 +1509,8 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                     changed[parent] = msgs[parent]
                 parent, leaf = row["id"], msgs[row["id"]]
                 changed[parent] = leaf
-            msgs[message_id] = {
-                "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
-                "content": "", "output": [], "done": False, "model": model,
-                "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
-            }
-            changed[message_id] = msgs[message_id]
-            if parent:
-                msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
-                changed[parent] = msgs[parent]
-            history["currentId"] = message_id
+            changed.update(_append_turn_assistant(history, parent, message_id, user_id, model, model_name,
+                                                  {"openclaw_run": run_id, "openclaw_writer": writer_id}))
             chat.current_message_id = message_id
             how, was_done = "new", False
         _owui_keep_locked_history(chat, history)

@@ -10,7 +10,7 @@
    first ship a refusal-only baseline recognizing this prefix, before enabling
    creation anywhere. Keep that version as the rollback floor.
 2. **Private state.** STATE_DIR/native-threads.sqlite3 stores only server receipts,
-   including owner, root, real parent, child and run IDs, the task label and the two message anchors. Persist the volume
+   including owner, root, real parent, child and run IDs, the task label, language, delivery flag and two message anchors. Persist the volume
    across installs and repairs. No fallback to temporary storage. Archive keeps
    the link. Stock parent deletion cascades to internal children. Missing owners,
    chats, receipts or Gateway ancestry deny routing. Before a production release,
@@ -43,8 +43,8 @@ These are preview constraints, not crash-recovery or multi-process guarantees.
   history is read. A failed or truncated history read cannot guarantee that
   missing content is recovered. The mirror keeps the longer streamed text.
 - Stopping the server is not a user Stop. The Gateway can continue working;
-  this preview does not resume the mirror on restart or reconcile unfinished
-  rows. If repeated status reads fail, the reply warns that the task may
+  loading the model list or reconnecting to the Gateway can restore a pending
+  mirror. If repeated status reads fail, the reply warns that the task may
   still be running. The stock list is not authoritative in that case.
 
 ## Yield and Stop in the preview
@@ -77,21 +77,34 @@ post-wake check left the child completed and only the parent stopped.
 Run `e2e/native_threads_yield.py` on a fresh disposable depth-two stack
 to repeat these checks; it changes the test Pipe's valves.
 
-**Stage 2 decision:** should stopping a waiting task also prevent it waking
-again? No supported operation with that guarantee was found on 2026.12.16.
-A session-scoped abort in the gap reported no aborted runs, the child
-continued, and the parent woke. Failed creation can leave a registry entry
-and a reserved slot; reclaiming them belongs with Stage 2 reconciliation.
+**Waiting tasks:** Stop does not promise to prevent a later wake. On stock
+2026.12.16 a session abort can acknowledge the original run and kill its
+helper, yet the helper's settlement can start another run. The preview
+reports an unconfirmed Stop in the gap. A separate experiment suppressing
+delivery on the dormant kill path is not part of this Pipe. Work already
+accepted before cancellation may still execute. A follow-up without an
+explicit yield can also start under a new announce ID not tracked by the
+original mirror. Failed creation can leave a reserved slot.
 
-### Completion rows
+### Completion messages
 
-A terminal observation by the child mirror writes a short internal subagent
-row after the spawning reply, in the actual parent chat. The Threads list
-itself stays flat. The existing chat transaction protects the branch and
-the deterministic row ID makes a repeated write a no-op. An explicit
-completed status keeps the row out of the stock pending-message queue.
-No model call is requested. A later agent answer is a separate reply.
+The Pipe adds a short assistant message with the task name, outcome and
+a link to the child chat. It uses the writer's assistant insertion helper
+and the stock chat transaction, not a new model request. A grandchild
+reports in its actual parent's thread even though the list is flat.
+Consecutive finishes share one message, with one deterministic key per
+child run. An unrelated reply keeps its own content and branch. An
+identifiable follow-up to this result goes below the finish.
 
-This is not yet a restart guarantee. Replaying a saved receipt, verifying
-Stop on the Gateway and checking native links in the browser are separate
-acceptance checks. An unconfirmed Stop is not proof of completion.
+A finish does not require a Gateway announcement. If delivery fails and
+the Gateway files the result for the next turn, the chat still gets the
+line. The agent may read the result on its next turn. The line itself is
+not sent as a new prompt. Stock may show Continue or Regenerate on this
+message. Neither can resume the task. Send a new message in its thread.
+
+A receipt is marked delivered after the parent write and child save.
+Recovery checks the owner and ancestry again, skips active mirrors, and
+uses the saved keys to avoid a second line if the first write committed.
+This covers tested single-worker restarts, not arbitrary crashes, deleted
+history, switch-off draining, or multiple workers. Preserve the private
+state volume. A missing binding must not be reconstructed from chat text.

@@ -36,7 +36,7 @@ with sync_playwright() as pw:
         + "?mode=ro",
         uri=True,
     )
-    for mode in ("complete", "wake-stop", "gap-stop"):
+    for mode in ("gap-resume", "complete", "wake-stop", "gap-stop"):
         c.new_chat(page, c.MODEL)
         chat = c.send(page, "Plan a train trip to York.")
 
@@ -57,7 +57,8 @@ with sync_playwright() as pw:
 
         def message():
             hist = api("chats/" + child)["chat"]["history"]
-            return hist["messages"][hist["currentId"]]
+            return next(m for m in hist["messages"].values()
+                        if m["role"] == "assistant" and not (m.get("meta") or {}).get("openclaw_finish"))
 
         def states():
             return {x["title"]: x["status"] for x in rows()}
@@ -83,18 +84,21 @@ with sync_playwright() as pw:
         page.wait_for_timeout(2500)
         print("gap", states(), message().get("done"))
         assert states() == {"Fares": "running", "Rail": "running"}
-        if mode == "gap-stop":
+        if mode in ("gap-stop", "gap-resume"):
             stop("Rail")
             page.wait_for_timeout(550)
             print("gap warning", message()["content"][-190:], states())
             assert "Stop the other task first" in message()["content"]
             assert states() == {"Fares": "running", "Rail": "running"}
-            stop("Fares")
+            assert "Stop not confirmed" in message()["content"]
+            assert "was stopped" not in message()["content"]
+            if mode == "gap-stop":
+                stop("Fares")
         clicked = False
         for _ in range(170):
             msg = message()
             if (
-                mode != "complete"
+                mode in ("gap-stop", "wake-stop")
                 and not clicked
                 and "WAKE_STARTED" in msg["content"]
                 and not msg.get("done")
@@ -114,9 +118,9 @@ with sync_playwright() as pw:
             msg.get("error"),
         )
         assert msg.get("done")
-        if mode == "complete":
+        if mode in ("complete", "gap-resume"):
             assert "WAKE_FINISHED" in msg["content"]
-        if mode != "complete":
+        if mode in ("gap-stop", "wake-stop"):
             assert clicked and "was stopped" in msg["content"]
             assert "WAKE_FINISHED" not in msg["content"]
         outcome = db.execute(
@@ -132,6 +136,13 @@ with sync_playwright() as pw:
         assert outcome[2] is not None
         assert outcome[:2] == (
             "killed" if mode == "gap-stop" else "done",
-            "done" if mode == "complete" else "killed",
+            "done" if mode in ("complete", "gap-resume") else "killed",
         )
+        for parent, target in [(chat, child), (child, ids["Fares"])]:
+            messages = api("chats/" + parent)["chat"]["history"]["messages"].values()
+            finishes = [m for m in messages if (m.get("meta") or {}).get("openclaw_finish")]
+            assert len(finishes) == 1 and finishes[0]["content"].count(f"(/c/{target})") == 1
+            if mode == "gap-resume":
+                assert "was stopped" not in finishes[0]["content"]
+        print("FINISH_OK", mode)
     b.close()

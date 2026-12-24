@@ -205,14 +205,15 @@ UI_STATUS_MAX_CHARS = 44
 UI_TEXT = {
     "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
                         "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_open": {"en": "Open thread", "he": "פתיחת השרשור"},
     "thread_done": {"en": "Done.", "he": "המשימה הושלמה."},
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
     "thread_gap_stop": {
-        "en": "Could not stop this task while it waits for another one. It may continue. "
+        "en": "Stop not confirmed. This task may continue while it waits for another task. "
               "Stop the other task first, then stop this one again when it runs.",
-        "he": "לא ניתן לעצור את המשימה בזמן שהיא מחכה למשימה אחרת. היא עשויה להמשיך. "
+        "he": "העצירה לא אושרה. המשימה עשויה להמשיך אחרי ההמתנה למשימה אחרת. "
               "יש לעצור קודם את המשימה האחרת, ואז לעצור שוב את זו כשהיא חוזרת לפעול."},
     "thread_stop_uncertain": {"en": "The task could not be stopped. It may still be running.",
                               "he": "לא ניתן היה לעצור את המשימה. ייתכן שהיא עדיין פועלת."},
@@ -1432,6 +1433,23 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
         return True
 
 
+def _append_turn_assistant(history, parent, message_id, user_id, model, model_name, meta, *, text=None):
+    """Append under the writer's chat transaction. Passive rows are complete at birth."""
+    msgs = history["messages"]
+    msgs[message_id] = {
+        "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
+        "content": text or "", "output": [], "done": text is not None, "model": model,
+        "modelName": model_name, "timestamp": int(time.time()), "meta": meta, "user_id": user_id,
+    }
+    changed = {message_id: msgs[message_id]}
+    if parent:
+        leaf = msgs[parent]
+        msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
+        changed[parent] = msgs[parent]
+    history["currentId"] = message_id
+    return changed
+
+
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
                               writer_id: str, takeover: bool = False, check=None,
                               row: dict | None = None) -> dict:
@@ -1497,17 +1515,8 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                     changed[parent] = msgs[parent]
                 parent, leaf = row["id"], msgs[row["id"]]
                 changed[parent] = leaf
-            msgs[message_id] = {
-                "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
-                "content": "", "output": [], "done": False, "model": model,
-                "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
-            }
-            changed[message_id] = msgs[message_id]
-            if parent:
-                msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
-                changed[parent] = msgs[parent]
-            history["currentId"] = message_id
+            changed.update(_append_turn_assistant(history, parent, message_id, user_id, model, model_name,
+                                                  {"openclaw_run": run_id, "openclaw_writer": writer_id}))
             chat.current_message_id = message_id
             how, was_done = "new", False
         _owui_keep_locked_history(chat, history)
@@ -13316,6 +13325,11 @@ class _TurnWriter:
             except Exception as ex:
                 saved = {}
                 pipe_log(f"  turn writer: reading M's status lines failed: {ex!r}")
+            if (self._claim and self.message_id in self._claim["messages"] and saved.get("parentId")
+                    and parse_announce_run_id(self.run_id)):
+                # The child can settle between claim and final push.
+                self._claim["parent"] = saved["parentId"]
+                self._claim["messages"][self.message_id]["parentId"] = saved["parentId"]
             history, new = _final_status_history(saved.get("statusHistory"), lines, stopped, self.lang,
                                                  said=said)
             whole = await self._persist(done=True, output=output, text=text, status_history=history)
@@ -13374,7 +13388,10 @@ class _TurnWriter:
             # keeps its own copy of a reply over a pushed one (0.13.5 mergeChatMessages).
             emit = await self._emitter()
             await emit({"type": "chat:active", "data": {"active": False}})
-            # No parent link and no view: a repeat moves nobody's view.
+            # A passive finish may have been inserted after this claim.
+            # A delayed repeat updates the reply, never its old tree edges.
+            message.pop("parentId", None)
+            message.pop("childrenIds", None)
             await _introduce_turn_message(self.chat_id, self.user_id, {self.message_id: message},
                                           None, self.message_id)
             pipe_log(f"  turn writer: {self.message_id[:8]}...'s end repeated for tabs that joined since")
@@ -20207,7 +20224,6 @@ import sqlite3
 
 _THREAD_ANCHOR_LANG = "lang"
 _THREAD_STOPPED = "thread_stopped"
-_THREAD_TIMEOUT = "timeout"
 _THREAD_LIMIT = 20
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -20463,7 +20479,7 @@ async def _thread_recover(pipe, conn=None):
                 await conn.ensure_message_subscription(link.key)
                 parents[link.key] = root
                 renderer = _TurnRenderer(lang)
-                renderer.restore(message.get("output") or [], message.get("content") or "")
+                renderer.restore(message.get("output") or [], _thread_saved_text(message))
                 await create_run(app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
                                  id=link.chat, run_id=str(uuid.uuid4()))
                 installed = True
@@ -20622,45 +20638,62 @@ def _thread_yielded(messages):
 _THREAD_FINISH = "openclaw_finish"
 
 
-def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang):
-    """Splice a passive stock row after the spawn, never replacing the active leaf."""
+def _thread_finish_seen(messages, mid):
+    return any(mid in ((m.get("meta") or {}).get(_THREAD_FINISH) or [])
+               for m in messages.values() if isinstance((m.get("meta") or {}).get(_THREAD_FINISH), list))
+
+
+def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang, *, key=None, model=None):
+    """One passive assistant line per receipt, under the writer's chat lock."""
     messages = history["messages"]
     mid = row_message_id(f"thread:{chat}:{run}")
-    if status not in _THREAD_ENDED or mid in messages or anchor not in messages:
+    if status not in _THREAD_ENDED or anchor not in messages or mid in messages or _thread_finish_seen(messages, mid):
         return {}
-    parent = anchor
-    seen = set()
-    while True:
-        if parent in seen:
-            return {}
-        seen.add(parent)
-        children = messages[parent].get("childrenIds") or []
-        if len(children) != 1 or not (messages.get(children[0], {}).get("meta") or {}).get(_THREAD_FINISH):
+    current = history.get("currentId")
+    leaf = _deepest_leaf_id(messages, current)
+    path = set()
+    cursor = leaf
+    while cursor in messages and cursor not in path:
+        path.add(cursor)
+        if cursor == anchor:
             break
-        parent = children[0]
-    if any(c not in messages or messages[c].get("parentId") != parent for c in children):
+        cursor = messages[cursor].get("parentId")
+    selected = anchor in path
+    if not selected:
+        leaf = _deepest_leaf_id(messages, anchor)
+    if leaf not in messages or messages[leaf].get("childrenIds"):
         return {}
-    reason = _THREAD_REASON.get(status, "thread_done")
-    # Stock SubagentResultRow parses the report body, not message metadata.
-    # Only the server receipt may select the tab. Never put a label in Markdown.
-    badge = {_THREAD_STOPPED: "interrupted", "thread_done": "completed"}.get(reason, "failed")
-    title = " ".join(label.split()).replace("--- RESULT ---", "RESULT").replace("Duration:", "Duration")
-    detail = ui_text(reason, lang)
-    task = title
-    if status == _THREAD_TIMEOUT:
-        title += ": " + detail
-    content = (f"Status: {badge}\nSubagent chat: {chat}\nTitle: {title}\nOriginal task: {task}\n"
-               f"--- RESULT ---\n{detail}")
-    row = dict(id=mid, role="user", user_id=owner, parentId=parent, childrenIds=list(children),
-               content=content, timestamp=int(time.time()),
-               meta=dict(internal=True, type=_THREAD_TYPE, status=badge,
-                         subagent_chat_id=chat, openclaw_finish=True))
-    changed = {mid: row, parent: {**messages[parent], "childrenIds": [mid]}}
-    for child in children:
-        changed[child] = {**messages[child], "parentId": mid}
-    messages.update(changed)
-    if history.get("currentId") == parent:
-        history["currentId"] = mid
+    # A short announce may beat the poll. Only its exact receipt can
+    # put our line above that answer instead of after the current reply.
+    wake = None
+    announce = parse_announce_run_id((messages[leaf].get("meta") or {}).get("openclaw_run"))
+    if key and announce == {"child_session": key, "child_run": run}:
+        wake, leaf = leaf, messages[leaf].get("parentId")
+        if leaf not in messages or messages[leaf].get("childrenIds") != [wake]:
+            return {}
+    parent = messages[leaf]
+    if parent.get("role") != _ASSISTANT_ROLE:
+        return {}
+    name = " ".join(label.split())
+    name = re.sub(r"([^\w\s-])", lambda m: f"&#{ord(m[0])};", name)
+    detail = ui_text(_THREAD_REASON.get(status, "thread_done"), lang)
+    line = f"**{name}**: {detail} [{ui_text('thread_open', lang)}](/c/{chat})"
+    meta = parent.get("meta") or {}
+    keys = meta.get(_THREAD_FINISH)
+    if isinstance(keys, list) and keys and parent.get("user_id") == owner:
+        messages[leaf] = {**parent, "content": parent["content"] + "  \n" + line,
+                          "meta": {**meta, _THREAD_FINISH: [*keys, mid]}}
+        return {leaf: messages[leaf]}
+    if wake:
+        messages[leaf] = {**parent, "childrenIds": []}
+    model = parent.get("model") or model
+    changed = _append_turn_assistant(history, leaf, mid, owner, model, parent.get("modelName") or model,
+                                     {_THREAD_FINISH: [mid]}, text=line)
+    if wake:
+        messages[mid]["childrenIds"] = [wake]
+        messages[wake] = changed[wake] = {**messages[wake], "parentId": mid}
+    if wake or not selected:
+        history["currentId"] = current
     return changed
 
 
@@ -20680,16 +20713,15 @@ async def _thread_finish(root, link, conn, status):
             return
         history = await _owui_locked_history(db, chat)
         changed = _thread_insert_finish(history, anchor, root.owner, link.chat, link.run,
-                                        label, status, root.lang)
+                                        label, status, root.lang, key=link.key, model=root.model)
         if not changed:
             mid = row_message_id(f"thread:{link.chat}:{link.run}")
-            return bool((history["messages"].get(mid, {}).get("meta") or {}).get(_THREAD_FINISH))
+            return _thread_finish_seen(history["messages"], mid)
         for mid, message in changed.items():
             await ChatMessages.upsert_message(mid, chat_id, message.get("user_id") or root.owner, message, db=db)
         _owui_keep_locked_history(chat, history)
         chat.updated_at = int(time.time())
-    # Chat.svelte merges childrenIds by union on chat:messages. A splice
-    # must replace the old edge, or the live tab keeps a phantom sibling.
+    # A merged line changes an existing node. Reload the authoritative branch.
     from open_webui.socket.main import sio
     await sio.emit("events", {"chat_id": chat_id, "message_id": anchor,
                               "data": {"type": CHAT_RELOAD_EVENT}}, room=f"user:{root.owner}")
@@ -20794,7 +20826,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
     posted = done = shutdown = transferred = False
     try:
         await _thread_read(verify)
-        emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
+        emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner, internal=True),
                                        update_db=False)
         await notify()
         while True:
@@ -20884,8 +20916,16 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 await notify()
 
 
+def _thread_saved_text(message):
+    text = message.get("content") or ""
+    notice = message.get("openclaw_thread_notice")
+    if notice and text == notice:
+        return ""
+    return text.removesuffix("\n\n" + notice) if notice else text
+
+
 def _thread_output(renderer, done, reason, lang):
-    data = dict(content=renderer.text, output=list(renderer.output), done=done)
+    data = dict(content=renderer.text, output=list(renderer.output), done=done, openclaw_thread_notice=None)
     if done and not reason and not renderer.text.strip() and not renderer.output:
         reason = "thread_empty"
     if reason:
@@ -20893,6 +20933,8 @@ def _thread_output(renderer, done, reason, lang):
         data["content"] = (renderer.text + "\n\n" + text).strip()
         if done:
             data["error"] = {"content": text}
+        else:
+            data["openclaw_thread_notice"] = text
     return data
 
 

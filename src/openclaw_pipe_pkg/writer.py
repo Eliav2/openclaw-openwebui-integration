@@ -1540,6 +1540,11 @@ class _TurnWriter:
             except Exception as ex:
                 saved = {}
                 pipe_log(f"  turn writer: reading M's status lines failed: {ex!r}")
+            if (self._claim and self.message_id in self._claim["messages"] and saved.get("parentId")
+                    and parse_announce_run_id(self.run_id)):
+                # The child can settle between claim and final push.
+                self._claim["parent"] = saved["parentId"]
+                self._claim["messages"][self.message_id]["parentId"] = saved["parentId"]
             history, new = _final_status_history(saved.get("statusHistory"), lines, stopped, self.lang,
                                                  said=said)
             whole = await self._persist(done=True, output=output, text=text, status_history=history)
@@ -1598,7 +1603,10 @@ class _TurnWriter:
             # keeps its own copy of a reply over a pushed one (0.13.5 mergeChatMessages).
             emit = await self._emitter()
             await emit({"type": "chat:active", "data": {"active": False}})
-            # No parent link and no view: a repeat moves nobody's view.
+            # A passive finish may have been inserted after this claim.
+            # A delayed repeat updates the reply, never its old tree edges.
+            message.pop("parentId", None)
+            message.pop("childrenIds", None)
             await _introduce_turn_message(self.chat_id, self.user_id, {self.message_id: message},
                                           None, self.message_id)
             pipe_log(f"  turn writer: {self.message_id[:8]}...'s end repeated for tabs that joined since")

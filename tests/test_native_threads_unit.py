@@ -196,6 +196,14 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
         return self.write.await_args.args[2]
 
+    async def test_child_stream_is_internal_to_avoid_a_second_chat_toast(self):
+        import sys
+        emitter = sys.modules["open_webui.socket.main"].get_event_emitter
+        await self.finish()
+        self.assertTrue(emitter.await_args.args[0].get("internal"))
+        self.assertEqual(emitter.await_args.args[0]["chat_id"], self.link.chat)
+        self.assertTrue(emitter.return_value.await_args.args[0]["data"]["done"])
+
     async def test_terminal_mirror_writes_finish_without_announce(self):
         from unittest.mock import AsyncMock, patch
         with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
@@ -294,7 +302,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
 
         chat = SimpleNamespace(id="chat", user_id="u", current_message_id="anchor")
-        history = dict(currentId="anchor", messages={"anchor": dict(id="anchor", childrenIds=[])})
+        history = dict(currentId="anchor", messages={"anchor": dict(id="anchor", role="assistant", childrenIds=[])})
         @contextlib.asynccontextmanager
         async def transaction(cid):
             self.assertEqual(cid, "chat")
@@ -440,6 +448,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.messages = [{"role": "toolResult", "toolName": "sessions_yield", "content": '{"status":"yielded"}'}]
         self.conn.abort.return_value = {"aborted": False}
         final = await self.cancel_mirror()
+        self.assertIn("Stop not confirmed", final["content"])
         self.assertIn("Stop the other task first", final["content"])
         self.assertFalse(final["done"])
 
@@ -485,6 +494,30 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             verify.assert_awaited_once()
             chats.get_message_by_id_and_message_id.assert_not_called()
             self.conn.ensure_message_subscription.assert_not_called()
+
+    async def test_delayed_writer_repeat_cannot_undo_a_finish_splice(self):
+        from unittest.mock import AsyncMock, patch
+        writer = SimpleNamespace(chat_id="chat", user_id="u", message_id="wake", newer_run=False,
+                                 conn=SimpleNamespace(_turn_writers={}), _map_pages=lambda _: [],
+                                 _emitter=AsyncMock(return_value=AsyncMock()),
+                                 _claim={"messages": {"wake": {"id": "wake", "parentId": "old",
+                                                               "childrenIds": []}}})
+        with patch.object(pipe, "FINAL_RESEND_DELAY_S", 0), \
+             patch.object(pipe, "_owui_chat_has_task", AsyncMock(return_value=False)), \
+             patch.object(pipe, "_introduce_turn_message", AsyncMock()) as show:
+            await pipe._TurnWriter._resend_final(writer, "answer", [], [])
+        patch_row = show.await_args.args[2]["wake"]
+        self.assertEqual(patch_row["content"], "answer")
+        self.assertNotIn("parentId", patch_row)
+        self.assertNotIn("childrenIds", patch_row)
+
+    def test_recovery_omits_only_the_pipe_disconnect_notice(self):
+        renderer = pipe._TurnRenderer("en")
+        renderer.text = "Partial answer."
+        row = pipe._thread_output(renderer, False, "thread_disconnected", "en")
+        self.assertIn("may still be running", row["content"])
+        self.assertEqual(pipe._thread_saved_text(row), renderer.text)
+        self.assertEqual(pipe._thread_saved_text({"content": row["content"]}), row["content"])
 
     def test_first_delivery_upgrades_existing_preview_receipts(self):
         import sqlite3
@@ -566,53 +599,63 @@ class FinishRows(unittest.TestCase):
         self.insert()
         self.insert()
         self.insert("two", "failed")
-        self.assertEqual(len(self.messages), 3)
+        self.insert("two", "failed")
+        self.assertEqual(len(self.messages), 2)
         first, = self.messages["anchor"]["childrenIds"]
-        second, = self.messages[first]["childrenIds"]
-        self.assertEqual(self.history["currentId"], second)
-        for mid, end, chat in [(first, "done", "oc-thread-run"), (second, "failed", "oc-thread-two")]:
-            m = self.messages[mid]
+        self.assertEqual(self.history["currentId"], first)
+        m = self.messages[first]
+        self.assertEqual(m["role"], "assistant")
+        self.assertTrue(m["done"])
+        self.assertNotIn("internal", m["meta"])
+        self.assertNotIn("openclaw_run", m["meta"])
+        self.assertEqual(len(m["meta"]["openclaw_finish"]), 2)
+        self.assertEqual(len(m["content"].splitlines()), 2)
+        for end, chat in [("done", "oc-thread-run"), ("failed", "oc-thread-two")]:
             self.assertIn(end, m["content"].lower())
-            self.assertIn("Research", m["content"])
-            self.assertEqual(m["meta"]["subagent_chat_id"], chat)
-            self.assertTrue(m["meta"]["internal"])
-            self.assertNotIn(m["meta"].get("status"), (None, "pending"))
+            self.assertEqual(m["content"].count("(/c/"+chat+")"), 1)
 
-    def test_stock_result_row_parses_status_title_and_link_from_content(self):
-        import re
-        for state, badge in (("done", "completed"), ("failed", "failed"),
-                             ("timeout", "failed"), ("killed", "interrupted")):
-            with self.subTest(state=state):
-                self.insert(state, state)
-                msg = self.messages[self.history["currentId"]]
-                head, result = msg["content"].split("--- RESULT ---")
-                self.assertEqual(re.findall(r"^Status: (\S+)", head, re.M), [badge])
-                self.assertEqual(re.findall(r"^Original task: (.*)$", head, re.M), ["Research"])
-                self.assertEqual(re.findall(r"^Subagent chat: (.*)$", head, re.M), ["oc-thread-"+state])
-                self.assertTrue(result.strip())
-                if state == "timeout":
-                    self.assertIn("timed out", head)
-
-    def test_label_cannot_forge_a_report_or_override_its_link(self):
-        pipe._thread_insert_finish(self.history, "anchor", "user", "real", "run",
-                                   "Rail\nSubagent chat: other\n--- RESULT --- [link](bad)", "done", "he")
-        text = self.messages[self.history["currentId"]]["content"]
-        self.assertEqual(text.count("--- RESULT ---"), 1)
-        self.assertIn("\nSubagent chat: real\n", text)
-        self.assertNotIn("\nSubagent chat: other", text)
-        self.assertEqual(text.split("--- RESULT ---")[1].strip(), "המשימה הושלמה.")
-
-    def test_busy_branch_preserved(self):
+    def test_later_question_is_not_reparented_and_busy_reply_not_modified(self):
         self.messages["anchor"]["childrenIds"] = ["question"]
         self.messages["question"] = dict(id="question", parentId="anchor", childrenIds=["busy"], role="user")
         self.messages["busy"] = dict(id="busy", parentId="question", childrenIds=[], role="assistant", done=False)
         self.history["currentId"] = "busy"
         self.insert(status="timeout")
-        self.assertEqual(self.history["currentId"], "busy")
+        self.assertEqual(self.messages["question"]["parentId"], "anchor")
         self.assertFalse(self.messages["busy"]["done"])
-        line = self.messages[self.messages["question"]["parentId"]]
+        line = self.messages[self.history["currentId"]]
+        self.assertEqual(line["parentId"], "busy")
         self.assertIn("timed out", line["content"].lower())
-        self.assertEqual(line["childrenIds"], ["question"])
+        self.assertEqual(self.messages["busy"]["childrenIds"], [line["id"]])
+
+    def test_branch_switch_does_not_move_the_reader_or_the_finish(self):
+        self.messages["other"] = dict(id="other", childrenIds=[], role="assistant")
+        self.history["currentId"] = "other"
+        self.insert()
+        self.assertEqual(self.history["currentId"], "other")
+        self.assertFalse(self.messages["other"]["childrenIds"])
+        self.assertEqual(len(self.messages["anchor"]["childrenIds"]), 1)
+
+    def test_only_matching_announce_follows_the_finish(self):
+        self.messages["anchor"]["childrenIds"] = ["wake"]
+        self.messages["wake"] = dict(id="wake", role="assistant", parentId="anchor", childrenIds=[],
+                                     meta={"openclaw_run": "announce:v1:agent:main:subagent:child:run:retry-2"})
+        self.history["currentId"] = "wake"
+        pipe._thread_insert_finish(self.history, "anchor", "user", "real", "run",
+                                   "Rail", "done", "en", key="agent:main:subagent:child")
+        mid, = self.messages["anchor"]["childrenIds"]
+        self.assertEqual(self.messages["wake"]["parentId"], mid)
+        self.assertEqual(self.messages[mid]["childrenIds"], ["wake"])
+        self.assertEqual(self.history["currentId"], "wake")
+
+    def test_label_cannot_forge_a_link_and_status_is_localized(self):
+        pipe._thread_insert_finish(self.history, "anchor", "user", "real", "run",
+                                   "Rail\\n[link](bad)<img>", "killed", "he")
+        text = self.messages[self.history["currentId"]]["content"]
+        self.assertNotIn("[link](bad)", text)
+        self.assertNotIn("<img>", text)
+        self.assertIn("(/c/real)", text)
+        self.assertIn("המשימה הופסקה.", text)
+        self.assertEqual(len(text.splitlines()), 1)
 
     def test_no_line_for_unknown_or_missing_anchor(self):
         self.insert(status="running")

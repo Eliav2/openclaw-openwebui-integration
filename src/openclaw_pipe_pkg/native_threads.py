@@ -4,7 +4,6 @@ import sqlite3
 
 _THREAD_ANCHOR_LANG = "lang"
 _THREAD_STOPPED = "thread_stopped"
-_THREAD_TIMEOUT = "timeout"
 _THREAD_LIMIT = 20
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -260,7 +259,7 @@ async def _thread_recover(pipe, conn=None):
                 await conn.ensure_message_subscription(link.key)
                 parents[link.key] = root
                 renderer = _TurnRenderer(lang)
-                renderer.restore(message.get("output") or [], message.get("content") or "")
+                renderer.restore(message.get("output") or [], _thread_saved_text(message))
                 await create_run(app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
                                  id=link.chat, run_id=str(uuid.uuid4()))
                 installed = True
@@ -419,45 +418,62 @@ def _thread_yielded(messages):
 _THREAD_FINISH = "openclaw_finish"
 
 
-def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang):
-    """Splice a passive stock row after the spawn, never replacing the active leaf."""
+def _thread_finish_seen(messages, mid):
+    return any(mid in ((m.get("meta") or {}).get(_THREAD_FINISH) or [])
+               for m in messages.values() if isinstance((m.get("meta") or {}).get(_THREAD_FINISH), list))
+
+
+def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang, *, key=None, model=None):
+    """One passive assistant line per receipt, under the writer's chat lock."""
     messages = history["messages"]
     mid = row_message_id(f"thread:{chat}:{run}")
-    if status not in _THREAD_ENDED or mid in messages or anchor not in messages:
+    if status not in _THREAD_ENDED or anchor not in messages or mid in messages or _thread_finish_seen(messages, mid):
         return {}
-    parent = anchor
-    seen = set()
-    while True:
-        if parent in seen:
-            return {}
-        seen.add(parent)
-        children = messages[parent].get("childrenIds") or []
-        if len(children) != 1 or not (messages.get(children[0], {}).get("meta") or {}).get(_THREAD_FINISH):
+    current = history.get("currentId")
+    leaf = _deepest_leaf_id(messages, current)
+    path = set()
+    cursor = leaf
+    while cursor in messages and cursor not in path:
+        path.add(cursor)
+        if cursor == anchor:
             break
-        parent = children[0]
-    if any(c not in messages or messages[c].get("parentId") != parent for c in children):
+        cursor = messages[cursor].get("parentId")
+    selected = anchor in path
+    if not selected:
+        leaf = _deepest_leaf_id(messages, anchor)
+    if leaf not in messages or messages[leaf].get("childrenIds"):
         return {}
-    reason = _THREAD_REASON.get(status, "thread_done")
-    # Stock SubagentResultRow parses the report body, not message metadata.
-    # Only the server receipt may select the tab. Never put a label in Markdown.
-    badge = {_THREAD_STOPPED: "interrupted", "thread_done": "completed"}.get(reason, "failed")
-    title = " ".join(label.split()).replace("--- RESULT ---", "RESULT").replace("Duration:", "Duration")
-    detail = ui_text(reason, lang)
-    task = title
-    if status == _THREAD_TIMEOUT:
-        title += ": " + detail
-    content = (f"Status: {badge}\nSubagent chat: {chat}\nTitle: {title}\nOriginal task: {task}\n"
-               f"--- RESULT ---\n{detail}")
-    row = dict(id=mid, role="user", user_id=owner, parentId=parent, childrenIds=list(children),
-               content=content, timestamp=int(time.time()),
-               meta=dict(internal=True, type=_THREAD_TYPE, status=badge,
-                         subagent_chat_id=chat, openclaw_finish=True))
-    changed = {mid: row, parent: {**messages[parent], "childrenIds": [mid]}}
-    for child in children:
-        changed[child] = {**messages[child], "parentId": mid}
-    messages.update(changed)
-    if history.get("currentId") == parent:
-        history["currentId"] = mid
+    # A short announce may beat the poll. Only its exact receipt can
+    # put our line above that answer instead of after the current reply.
+    wake = None
+    announce = parse_announce_run_id((messages[leaf].get("meta") or {}).get("openclaw_run"))
+    if key and announce == {"child_session": key, "child_run": run}:
+        wake, leaf = leaf, messages[leaf].get("parentId")
+        if leaf not in messages or messages[leaf].get("childrenIds") != [wake]:
+            return {}
+    parent = messages[leaf]
+    if parent.get("role") != _ASSISTANT_ROLE:
+        return {}
+    name = " ".join(label.split())
+    name = re.sub(r"([^\w\s-])", lambda m: f"&#{ord(m[0])};", name)
+    detail = ui_text(_THREAD_REASON.get(status, "thread_done"), lang)
+    line = f"**{name}**: {detail} [{ui_text('thread_open', lang)}](/c/{chat})"
+    meta = parent.get("meta") or {}
+    keys = meta.get(_THREAD_FINISH)
+    if isinstance(keys, list) and keys and parent.get("user_id") == owner:
+        messages[leaf] = {**parent, "content": parent["content"] + "  \n" + line,
+                          "meta": {**meta, _THREAD_FINISH: [*keys, mid]}}
+        return {leaf: messages[leaf]}
+    if wake:
+        messages[leaf] = {**parent, "childrenIds": []}
+    model = parent.get("model") or model
+    changed = _append_turn_assistant(history, leaf, mid, owner, model, parent.get("modelName") or model,
+                                     {_THREAD_FINISH: [mid]}, text=line)
+    if wake:
+        messages[mid]["childrenIds"] = [wake]
+        messages[wake] = changed[wake] = {**messages[wake], "parentId": mid}
+    if wake or not selected:
+        history["currentId"] = current
     return changed
 
 
@@ -477,16 +493,15 @@ async def _thread_finish(root, link, conn, status):
             return
         history = await _owui_locked_history(db, chat)
         changed = _thread_insert_finish(history, anchor, root.owner, link.chat, link.run,
-                                        label, status, root.lang)
+                                        label, status, root.lang, key=link.key, model=root.model)
         if not changed:
             mid = row_message_id(f"thread:{link.chat}:{link.run}")
-            return bool((history["messages"].get(mid, {}).get("meta") or {}).get(_THREAD_FINISH))
+            return _thread_finish_seen(history["messages"], mid)
         for mid, message in changed.items():
             await ChatMessages.upsert_message(mid, chat_id, message.get("user_id") or root.owner, message, db=db)
         _owui_keep_locked_history(chat, history)
         chat.updated_at = int(time.time())
-    # Chat.svelte merges childrenIds by union on chat:messages. A splice
-    # must replace the old edge, or the live tab keeps a phantom sibling.
+    # A merged line changes an existing node. Reload the authoritative branch.
     from open_webui.socket.main import sio
     await sio.emit("events", {"chat_id": chat_id, "message_id": anchor,
                               "data": {"type": CHAT_RELOAD_EVENT}}, room=f"user:{root.owner}")
@@ -591,7 +606,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
     posted = done = shutdown = transferred = False
     try:
         await _thread_read(verify)
-        emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
+        emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner, internal=True),
                                        update_db=False)
         await notify()
         while True:
@@ -681,8 +696,16 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 await notify()
 
 
+def _thread_saved_text(message):
+    text = message.get("content") or ""
+    notice = message.get("openclaw_thread_notice")
+    if notice and text == notice:
+        return ""
+    return text.removesuffix("\n\n" + notice) if notice else text
+
+
 def _thread_output(renderer, done, reason, lang):
-    data = dict(content=renderer.text, output=list(renderer.output), done=done)
+    data = dict(content=renderer.text, output=list(renderer.output), done=done, openclaw_thread_notice=None)
     if done and not reason and not renderer.text.strip() and not renderer.output:
         reason = "thread_empty"
     if reason:
@@ -690,4 +713,6 @@ def _thread_output(renderer, done, reason, lang):
         data["content"] = (renderer.text + "\n\n" + text).strip()
         if done:
             data["error"] = {"content": text}
+        else:
+            data["openclaw_thread_notice"] = text
     return data
