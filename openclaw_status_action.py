@@ -216,6 +216,8 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_interim": {"en": "Interrupted; it may continue.", "he": "המשימה נקטעה; ייתכן שתמשיך."},
+    "thread_gone": {"en": "Ended; result unknown.", "he": "המשימה הסתיימה; התוצאה אינה ידועה."},
     "thread_lost": {"en": "Lost contact; result unknown.", "he": "הקשר אבד. התוצאה לא ידועה."},
     "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
@@ -858,10 +860,23 @@ PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
 
 
+def _message_prefix(chat):
+    return f"msg-{chat}-"
+
+
+def _steer_prefix(chat):
+    return f"owui-steer:{chat}:"
+
+
+def _person_run(chat, run):
+    prefix = _message_prefix(chat)
+    return run.startswith(_steer_prefix(chat)) or (run.startswith(prefix) and not run.startswith(prefix + "resume-"))
+
+
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:
     """Run id for a pipe run writing into `message_id`; `_run_id_sent_at` reads the trailing time.
     `at` is the send time: a message kept for later sends again under its first id (ELI-504)."""
-    return f"msg-{chat_id}-{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
+    return f"{_message_prefix(chat_id)}{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
 
 
 def parse_pipe_run_id(run_id: str) -> dict | None:

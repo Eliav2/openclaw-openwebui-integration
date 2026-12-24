@@ -222,6 +222,8 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_interim": {"en": "Interrupted; it may continue.", "he": "המשימה נקטעה; ייתכן שתמשיך."},
+    "thread_gone": {"en": "Ended; result unknown.", "he": "המשימה הסתיימה; התוצאה אינה ידועה."},
     "thread_lost": {"en": "Lost contact; result unknown.", "he": "הקשר אבד. התוצאה לא ידועה."},
     "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
@@ -864,10 +866,23 @@ PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
 
 
+def _message_prefix(chat):
+    return f"msg-{chat}-"
+
+
+def _steer_prefix(chat):
+    return f"owui-steer:{chat}:"
+
+
+def _person_run(chat, run):
+    prefix = _message_prefix(chat)
+    return run.startswith(_steer_prefix(chat)) or (run.startswith(prefix) and not run.startswith(prefix + "resume-"))
+
+
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:
     """Run id for a pipe run writing into `message_id`; `_run_id_sent_at` reads the trailing time.
     `at` is the send time: a message kept for later sends again under its first id (ELI-504)."""
-    return f"msg-{chat_id}-{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
+    return f"{_message_prefix(chat_id)}{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
 
 
 def parse_pipe_run_id(run_id: str) -> dict | None:
@@ -20256,8 +20271,13 @@ _THREAD_GAP_STOP = "thread_gap_stop"
 _THREAD_DONE = "thread_done"
 _THREAD_LOST = "lost"
 _THREAD_UNKNOWN = "missing"
-_THREAD_ENDED = {_THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
-_THREAD_REASON = {_THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
+_THREAD_GONE = "gone"
+_THREAD_INTERIM = "interim"
+_THREAD_INTERRUPTED = "interrupted"
+_THREAD_NEED_RESTART = "restart"
+_THREAD_REPLACEABLE = ("thread_lost", "thread_unknown", "thread_gone", "thread_interim", _THREAD_STOPPED, _THREAD_STOPPING)
+_THREAD_ENDED = {_THREAD_GONE, _THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
+_THREAD_REASON = {_THREAD_GONE: "thread_gone", _THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
                   "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
 
 
@@ -20265,17 +20285,22 @@ def _thread_reply_history(messages, chat, spawn):
     """A person owns one turn, not the rest of the session. Keep subsequent wakes."""
     task = []
     question = False
-    prefix = f"msg-{chat}-"
     owners = {}
     for message in messages:
         run = _history_user_run_id(message)
         if run:
-            question = run != spawn and run.startswith(prefix) and not run.startswith(prefix + "resume-")
+            question = run != spawn and _person_run(chat, run)
             owners[run] = question
         # A delayed closer can be committed after another question. Its ID
         # overrides position for that answer only, not for the next turn.
         person = question
         if isinstance(message, dict) and message.get("role") == _ASSISTANT_ROLE:
+            # chat.history omits the internal wake prompt but keeps the
+            # assistant's runId, including on the completion marker.
+            meta = message.get("__openclaw")
+            own = meta.get("runId") if isinstance(meta, dict) else None
+            if isinstance(own, str) and own:
+                person = owners.get(own, _person_run(chat, own))
             for key in _idempotency_keys(message):
                 identity = key.removeprefix("cli-assistant:")
                 if identity in owners:
@@ -20291,7 +20316,8 @@ _THREAD_PAUSED = "paused"
 
 def _thread_paused(row):
     return bool(row.get("subagentRunState") == _THREAD_PAUSED or row.get("yieldWaitReasons")
-                or row.get("waitingForBackgroundProcess") or row.get("hasActiveSubagentRun"))
+                or row.get("waitingForBackgroundProcess")
+                or (row.get("hasActiveSubagentRun") and not row.get("hasActiveRun")))
 
 
 def _thread_yielded(messages):
@@ -20348,7 +20374,7 @@ class _ThreadDecision:
 
 def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
                    chat=None, children=False, guarded=None, history=_THREAD_NO_HISTORY,
-                   streamed=False, stopping=False, absent=False):
+                   streamed=False, stopping=False, absent=False, recorded=False):
     """Pure: project verified Gateway facts into a task state and required next read.
 
     A saved outcome or a bare row can be projected without fetching history.
@@ -20365,10 +20391,17 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
         return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
                                active=True, silent=bool(stopping and active and not paused
                                                         and not listed.get("activeRunIds")))
+    # 12.16 reports killed/historical before it admits a restart resume.
+    # Even endedAt and both inactive flags together do not prove a Stop.
+    if status == _THREAD_INTERRUPTED or (_THREAD_REASON.get(status) == _THREAD_STOPPED and not (stopping or recorded)):
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_RESTART)
+    if recorded and status in (_THREAD_INTERIM, _THREAD_STOPPING):
+        return _ThreadDecision(_THREAD_NEED, reason="thread_interim" if status == _THREAD_INTERIM else _THREAD_STOPPING,
+                               need=_THREAD_NEED_RESTART)
     if adopted:
-        if not status and not listed.get("endedAt"):
+        if status not in _THREAD_ENDED:
             return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
-        if status not in _THREAD_ENDED or str(listed.get("lastRunId") or "").startswith(ANNOUNCE_RUN_PREFIX):
+        if str(listed.get("lastRunId") or "").startswith(ANNOUNCE_RUN_PREFIX):
             status = _THREAD_UNKNOWN
     if status not in _THREAD_ENDED:
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
@@ -20428,7 +20461,16 @@ def _thread_output(renderer, done, reason, lang):
     return data
 
 
-def _thread_revisit(row):
+def _thread_revisit(row, previous=_THREAD_LOST, chat=None):
+    if previous != _THREAD_LOST:
+        # A new user turn is not a resumption of the spawn. A stopped or
+        # unavailable task needs a real new outcome, not its old row again.
+        run = row.get("lastRunId") or ""
+        if chat and _person_run(chat, run):
+            return False
+        decision = _thread_decide(row)
+        return decision.settle and decision.outcome not in (_THREAD_UNKNOWN, _THREAD_LOST)
+
     return not _thread_paused(row) and bool(row.get("hasActiveRun") or row.get("endedAt") or row.get("lastRunId"))
 
 
@@ -20585,17 +20627,17 @@ class _ThreadStore:
         with self.connect() as db:
             self._upgrade_anchors(db)
             return {row[0] for row in db.execute("""SELECT b.key FROM bindings b
-                JOIN anchors a ON b.chat=a.chat WHERE a.outcome='lost'""")}
+                JOIN anchors a ON b.chat=a.chat WHERE a.outcome IN ('lost','missing','gone','killed','aborted','cancelled')""")}
 
     def resume_lost(self, link):
         with self.connect() as db:
             return db.execute("""UPDATE anchors SET delivered=0,outcome=NULL
-                WHERE chat=? AND outcome='lost'""", (link.chat,)).rowcount == 1
+                WHERE chat=? AND outcome IN ('lost','missing','gone','killed','aborted','cancelled')""", (link.chat,)).rowcount == 1
 
     def reopen_stop(self, link):
         with self.connect() as db:
             return db.execute("""UPDATE anchors SET delivered=0, outcome=NULL
-                WHERE chat=? AND delivered=1 AND outcome IN ('killed','aborted','cancelled','lost')
+                WHERE chat=? AND delivered=1 AND outcome IN ('killed','aborted','cancelled','lost','missing','gone')
                 AND EXISTS(SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
                               (link.chat, link.run, link.owner)).rowcount == 1
 
@@ -20950,7 +20992,7 @@ async def _thread_recover(pipe, conn=None, only=None):
             # With no saved verdict, resume the same mirror even after a
             # person turn. A later question is not evidence the task ended.
             if status:
-                verdict = _thread_decide({"status": status}, later=later)
+                verdict = _thread_decide({"status": status}, later=later, recorded=True)
                 if verdict.stopped and not await _thread_descendants_idle(root, link, conn):
                     _thread_retry(pipe, conn, link.root)
                     continue
@@ -21079,6 +21121,7 @@ def _thread_schedule(conn):
         except Exception as ex:
             for queue in getattr(conn, "_thread_queues", {}).values():
                 _thread_absence(queue, False)
+                queue.interrupted_since = None
             pipe_log(f"Thread comparison deferred: {type(ex).__name__}")
         finally:
             conn._thread_scan = None
@@ -21096,7 +21139,24 @@ async def _thread_compare(conn):
     rows = {r["key"]: r for r in result.get("sessions", []) if isinstance(r.get("key"), str)}
     for (key, _), queue in list(conn._thread_queues.items()):
         row = rows.get(key)
-        if row and _thread_decide(row).active:
+        observed = _thread_decide(row or {})
+        if row and observed.need == _THREAD_NEED_RESTART and not getattr(queue, "stopping", False):
+            # The shared reader alone tracks an inactive restart candidate.
+            epoch = getattr(conn, "connection_epoch", None)
+            if getattr(queue, "interruption_epoch", None) != epoch:
+                queue.interruption_epoch = epoch
+                queue.interrupted_since = None
+            if getattr(queue, "interrupted_since", None) is None:
+                queue.interrupted_since = _thread_clock()
+            elif (not getattr(queue, "interim", False)
+                  and _thread_clock() - queue.interrupted_since >= _THREAD_SWEEP_SECONDS):
+                link = await _thread_db(store.by_key, key)
+                root = conn._thread_parents.get(link.root_key) if link else None
+                if root:
+                    queue.interim = await _thread_finish(root, link, conn, _THREAD_INTERIM)
+            continue
+        queue.interrupted_since = None
+        if row and observed.active:
             _thread_absence(queue, False)
             if not getattr(queue, "stopping", False):
                 continue
@@ -21121,6 +21181,8 @@ async def _thread_compare(conn):
         if link.run.startswith(_THREAD_BIRTH) and _thread_birth(key, row.get("createdAt")) != link.run:
             continue
         if not await _thread_enabled(valves, link.owner):
+            continue
+        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat):
             continue
         if await _thread_db(store.resume_lost, link):
             await _thread_recover(conn._thread_pipe, conn, only=link.root)
@@ -21395,8 +21457,8 @@ def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang
     """One passive assistant line per receipt, under the writer's chat lock."""
     messages = history["messages"]
     mid = row_message_id(f"thread:{chat}:{run}")
-    verdict = _thread_decide({"status": status})
-    if not verdict.settle:
+    verdict = _thread_decide({"status": status}, recorded=True)
+    if not verdict.settle and not verdict.reason:
         return {}
     current = history.get("currentId")
     leaf = _deepest_leaf_id(messages, current, existing_only=True)
@@ -21441,7 +21503,7 @@ def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang
         parts = message.get("content", "").split("  \n")
         index = existing.index(mid)
         if (index < len(parts) and message.get("user_id") == owner
-                and any(ui_text(reason, lang) in parts[index] for reason in (_THREAD_STOPPED, _THREAD_LOST_TEXT))
+                and any(ui_text(reason, lang) in parts[index] for reason in _THREAD_REPLACEABLE)
                 and parts[index] != line):
             parts[index] = line
             messages[ident] = {**message, "content": "  \n".join(parts)}
@@ -21524,7 +21586,8 @@ def _thread_retry(pipe, conn, chat=None):
 
 async def _thread_finish(root, link, conn, status):
     """Store the verdict first. Share one serial writer across this Pipe's mirrors."""
-    await _thread_db(root.store.record, link, status)
+    if status not in (_THREAD_INTERIM, _THREAD_STOPPING):
+        await _thread_db(root.store.record, link, status)
     if not await _thread_enabled(root.pipe.valves, link.owner):
         return False
     destination = await _thread_db(root.store.destination, link)
@@ -21628,7 +21691,7 @@ async def _thread_descendants_idle(root, link, conn):
             if not child or child.parent != parent.key or (key, run) in conn._thread_queues:
                 return False
             row = await _thread_edge(child, conn.send_request)
-            if not _thread_decide(row).settle:
+            if not _thread_decide(row, stopping=True).settle:
                 return False
             if await _session_list_active(conn, key, missing=None, snapshot={}) is not False:
                 return False
@@ -21708,7 +21771,12 @@ async def _thread_recover_silent(root, link, conn, queue):
         try:
             # One RPC, no automatic replay against a later run.
             result = await conn.abort(link.key, None, wait=True, owner=owner, admit_once=admit)
-            return bool(result and result.get("aborted"))
+            if result and result.get("aborted"):
+                # The terminal event may already be queued. Do not abort the
+                # same wake twice and turn its second refusal into uncertainty.
+                queue.__dict__.setdefault("wake_attempts", set()).update(result.get("runIds") or [])
+                return True
+            return False
         finally:
             _thread_signal(queue)  # acknowledgement is not proof of termination
 
@@ -21841,7 +21909,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 queue.quiet_since = None
                 guarded = False
         spawn = await _thread_db(root.store.spawn_id, link)
-        facts = dict(chat=link.chat, spawn=spawn, guarded=guarded,
+        facts = dict(chat=link.chat, spawn=spawn, guarded=guarded, stopping=verdict.stopped,
                      streamed=bool(renderer.text or renderer.output),
                      children=await children_running())
         row = {"status": verdict.outcome}
@@ -21980,9 +22048,11 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     continue
                 if not _thread_absence(queue, not await children_running()):
                     continue
-                reason = _THREAD_LOST_TEXT
+                status = _THREAD_GONE if verdict.provisional and getattr(queue, "interim", False) else _THREAD_LOST
+                reason = _thread_decide({"status":status}).reason
+                done = status == _THREAD_GONE
                 conn.__dict__.setdefault("_thread_lost", set()).add(link.key)
-                posted = await post_finish(_THREAD_LOST)
+                posted = await post_finish(status)
                 break
             done = True
             posted = await post_finish(status)
@@ -22000,6 +22070,9 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             try:
                 saved = await _thread_db(root.store.stop_intent, link, _STOP_START)
                 queue.durable_stop = saved is not None
+                if queue.durable_stop and getattr(queue, "interim", False):
+                    queue.stopping = True
+                    await post_finish(_THREAD_STOPPING)
                 queue.stop_epoch = getattr(conn, "connection_epoch", None)
                 # A mirror retry on this very connection is not recovery.
                 conn.__dict__.setdefault("_silent_stop_epochs", {})[link.chat] = queue.stop_epoch
@@ -22020,6 +22093,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 await resume()
                 transferred = True
                 raise asyncio.CancelledError
+            queue.stopping = bool(getattr(queue, "durable_stop", False) or
+                                  (target and result and result.get("aborted") and target in (result.get("runIds") or [])))
             # An exact abort receipt acknowledges the request, not quiescence.
             # A concurrent natural finish must keep its real result.
             verdict = await _thread_read(describe)
@@ -23700,7 +23775,7 @@ class _PipeTurn:
             if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME and self._queue_active(run):
                 pipe_log("OWUI queue: pending until exec result")
             return
-        idem = f"owui-steer:{chat}:{queued[0]['id']}"
+        idem = f"{_steer_prefix(chat)}{queued[0]['id']}"
         params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),
                                         thinking=self.resolved_thinking, idempotency_key=idem)
         params.update(queueMode="steer", suppressCommandInterpretation=True)
@@ -24873,7 +24948,7 @@ class _PipeTurn:
                 return (pipe_run_id(self.chat_id, reply_id,
                                     at=None if fresh or self.body.get(THINKING_DROPPED_KEY)
                                     else self.pending_sent_at) if reply_id
-                        else f"msg-{self.chat_id}-{time.time()}")
+                        else f"{_message_prefix(self.chat_id)}{time.time()}")
             idempotency_key = new_run_key()
             # Fit the level to this model's ladder (ELI-652): sent as it is when
             # offered, else not sent, with a note; never replaced by a guess.
@@ -26150,7 +26225,7 @@ class _PipeTurn:
         if decision == "wait":
             return None
         if decision == "resume":
-            key = f"msg-{self.chat_id}-resume-{time.time()}"
+            key = f"{_message_prefix(self.chat_id)}resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
                 resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(

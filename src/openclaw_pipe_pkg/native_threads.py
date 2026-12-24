@@ -152,17 +152,17 @@ class _ThreadStore:
         with self.connect() as db:
             self._upgrade_anchors(db)
             return {row[0] for row in db.execute("""SELECT b.key FROM bindings b
-                JOIN anchors a ON b.chat=a.chat WHERE a.outcome='lost'""")}
+                JOIN anchors a ON b.chat=a.chat WHERE a.outcome IN ('lost','missing','gone','killed','aborted','cancelled')""")}
 
     def resume_lost(self, link):
         with self.connect() as db:
             return db.execute("""UPDATE anchors SET delivered=0,outcome=NULL
-                WHERE chat=? AND outcome='lost'""", (link.chat,)).rowcount == 1
+                WHERE chat=? AND outcome IN ('lost','missing','gone','killed','aborted','cancelled')""", (link.chat,)).rowcount == 1
 
     def reopen_stop(self, link):
         with self.connect() as db:
             return db.execute("""UPDATE anchors SET delivered=0, outcome=NULL
-                WHERE chat=? AND delivered=1 AND outcome IN ('killed','aborted','cancelled','lost')
+                WHERE chat=? AND delivered=1 AND outcome IN ('killed','aborted','cancelled','lost','missing','gone')
                 AND EXISTS(SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
                               (link.chat, link.run, link.owner)).rowcount == 1
 
@@ -517,7 +517,7 @@ async def _thread_recover(pipe, conn=None, only=None):
             # With no saved verdict, resume the same mirror even after a
             # person turn. A later question is not evidence the task ended.
             if status:
-                verdict = _thread_decide({"status": status}, later=later)
+                verdict = _thread_decide({"status": status}, later=later, recorded=True)
                 if verdict.stopped and not await _thread_descendants_idle(root, link, conn):
                     _thread_retry(pipe, conn, link.root)
                     continue
@@ -646,6 +646,7 @@ def _thread_schedule(conn):
         except Exception as ex:
             for queue in getattr(conn, "_thread_queues", {}).values():
                 _thread_absence(queue, False)
+                queue.interrupted_since = None
             pipe_log(f"Thread comparison deferred: {type(ex).__name__}")
         finally:
             conn._thread_scan = None
@@ -663,7 +664,24 @@ async def _thread_compare(conn):
     rows = {r["key"]: r for r in result.get("sessions", []) if isinstance(r.get("key"), str)}
     for (key, _), queue in list(conn._thread_queues.items()):
         row = rows.get(key)
-        if row and _thread_decide(row).active:
+        observed = _thread_decide(row or {})
+        if row and observed.need == _THREAD_NEED_RESTART and not getattr(queue, "stopping", False):
+            # The shared reader alone tracks an inactive restart candidate.
+            epoch = getattr(conn, "connection_epoch", None)
+            if getattr(queue, "interruption_epoch", None) != epoch:
+                queue.interruption_epoch = epoch
+                queue.interrupted_since = None
+            if getattr(queue, "interrupted_since", None) is None:
+                queue.interrupted_since = _thread_clock()
+            elif (not getattr(queue, "interim", False)
+                  and _thread_clock() - queue.interrupted_since >= _THREAD_SWEEP_SECONDS):
+                link = await _thread_db(store.by_key, key)
+                root = conn._thread_parents.get(link.root_key) if link else None
+                if root:
+                    queue.interim = await _thread_finish(root, link, conn, _THREAD_INTERIM)
+            continue
+        queue.interrupted_since = None
+        if row and observed.active:
             _thread_absence(queue, False)
             if not getattr(queue, "stopping", False):
                 continue
@@ -688,6 +706,8 @@ async def _thread_compare(conn):
         if link.run.startswith(_THREAD_BIRTH) and _thread_birth(key, row.get("createdAt")) != link.run:
             continue
         if not await _thread_enabled(valves, link.owner):
+            continue
+        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat):
             continue
         if await _thread_db(store.resume_lost, link):
             await _thread_recover(conn._thread_pipe, conn, only=link.root)
@@ -962,8 +982,8 @@ def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang
     """One passive assistant line per receipt, under the writer's chat lock."""
     messages = history["messages"]
     mid = row_message_id(f"thread:{chat}:{run}")
-    verdict = _thread_decide({"status": status})
-    if not verdict.settle:
+    verdict = _thread_decide({"status": status}, recorded=True)
+    if not verdict.settle and not verdict.reason:
         return {}
     current = history.get("currentId")
     leaf = _deepest_leaf_id(messages, current, existing_only=True)
@@ -1008,7 +1028,7 @@ def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang
         parts = message.get("content", "").split("  \n")
         index = existing.index(mid)
         if (index < len(parts) and message.get("user_id") == owner
-                and any(ui_text(reason, lang) in parts[index] for reason in (_THREAD_STOPPED, _THREAD_LOST_TEXT))
+                and any(ui_text(reason, lang) in parts[index] for reason in _THREAD_REPLACEABLE)
                 and parts[index] != line):
             parts[index] = line
             messages[ident] = {**message, "content": "  \n".join(parts)}
@@ -1091,7 +1111,8 @@ def _thread_retry(pipe, conn, chat=None):
 
 async def _thread_finish(root, link, conn, status):
     """Store the verdict first. Share one serial writer across this Pipe's mirrors."""
-    await _thread_db(root.store.record, link, status)
+    if status not in (_THREAD_INTERIM, _THREAD_STOPPING):
+        await _thread_db(root.store.record, link, status)
     if not await _thread_enabled(root.pipe.valves, link.owner):
         return False
     destination = await _thread_db(root.store.destination, link)
@@ -1195,7 +1216,7 @@ async def _thread_descendants_idle(root, link, conn):
             if not child or child.parent != parent.key or (key, run) in conn._thread_queues:
                 return False
             row = await _thread_edge(child, conn.send_request)
-            if not _thread_decide(row).settle:
+            if not _thread_decide(row, stopping=True).settle:
                 return False
             if await _session_list_active(conn, key, missing=None, snapshot={}) is not False:
                 return False
@@ -1275,7 +1296,12 @@ async def _thread_recover_silent(root, link, conn, queue):
         try:
             # One RPC, no automatic replay against a later run.
             result = await conn.abort(link.key, None, wait=True, owner=owner, admit_once=admit)
-            return bool(result and result.get("aborted"))
+            if result and result.get("aborted"):
+                # The terminal event may already be queued. Do not abort the
+                # same wake twice and turn its second refusal into uncertainty.
+                queue.__dict__.setdefault("wake_attempts", set()).update(result.get("runIds") or [])
+                return True
+            return False
         finally:
             _thread_signal(queue)  # acknowledgement is not proof of termination
 
@@ -1408,7 +1434,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 queue.quiet_since = None
                 guarded = False
         spawn = await _thread_db(root.store.spawn_id, link)
-        facts = dict(chat=link.chat, spawn=spawn, guarded=guarded,
+        facts = dict(chat=link.chat, spawn=spawn, guarded=guarded, stopping=verdict.stopped,
                      streamed=bool(renderer.text or renderer.output),
                      children=await children_running())
         row = {"status": verdict.outcome}
@@ -1547,9 +1573,11 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     continue
                 if not _thread_absence(queue, not await children_running()):
                     continue
-                reason = _THREAD_LOST_TEXT
+                status = _THREAD_GONE if verdict.provisional and getattr(queue, "interim", False) else _THREAD_LOST
+                reason = _thread_decide({"status":status}).reason
+                done = status == _THREAD_GONE
                 conn.__dict__.setdefault("_thread_lost", set()).add(link.key)
-                posted = await post_finish(_THREAD_LOST)
+                posted = await post_finish(status)
                 break
             done = True
             posted = await post_finish(status)
@@ -1567,6 +1595,9 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             try:
                 saved = await _thread_db(root.store.stop_intent, link, _STOP_START)
                 queue.durable_stop = saved is not None
+                if queue.durable_stop and getattr(queue, "interim", False):
+                    queue.stopping = True
+                    await post_finish(_THREAD_STOPPING)
                 queue.stop_epoch = getattr(conn, "connection_epoch", None)
                 # A mirror retry on this very connection is not recovery.
                 conn.__dict__.setdefault("_silent_stop_epochs", {})[link.chat] = queue.stop_epoch
@@ -1587,6 +1618,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 await resume()
                 transferred = True
                 raise asyncio.CancelledError
+            queue.stopping = bool(getattr(queue, "durable_stop", False) or
+                                  (target and result and result.get("aborted") and target in (result.get("runIds") or [])))
             # An exact abort receipt acknowledges the request, not quiescence.
             # A concurrent natural finish must keep its real result.
             verdict = await _thread_read(describe)

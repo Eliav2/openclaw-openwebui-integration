@@ -42,6 +42,8 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_interim": {"en": "Interrupted; it may continue.", "he": "המשימה נקטעה; ייתכן שתמשיך."},
+    "thread_gone": {"en": "Ended; result unknown.", "he": "המשימה הסתיימה; התוצאה אינה ידועה."},
     "thread_lost": {"en": "Lost contact; result unknown.", "he": "הקשר אבד. התוצאה לא ידועה."},
     "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},

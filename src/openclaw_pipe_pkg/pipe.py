@@ -1601,7 +1601,7 @@ class _PipeTurn:
             if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME and self._queue_active(run):
                 pipe_log("OWUI queue: pending until exec result")
             return
-        idem = f"owui-steer:{chat}:{queued[0]['id']}"
+        idem = f"{_steer_prefix(chat)}{queued[0]['id']}"
         params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),
                                         thinking=self.resolved_thinking, idempotency_key=idem)
         params.update(queueMode="steer", suppressCommandInterpretation=True)
@@ -2774,7 +2774,7 @@ class _PipeTurn:
                 return (pipe_run_id(self.chat_id, reply_id,
                                     at=None if fresh or self.body.get(THINKING_DROPPED_KEY)
                                     else self.pending_sent_at) if reply_id
-                        else f"msg-{self.chat_id}-{time.time()}")
+                        else f"{_message_prefix(self.chat_id)}{time.time()}")
             idempotency_key = new_run_key()
             # Fit the level to this model's ladder (ELI-652): sent as it is when
             # offered, else not sent, with a note; never replaced by a guess.
@@ -4051,7 +4051,7 @@ class _PipeTurn:
         if decision == "wait":
             return None
         if decision == "resume":
-            key = f"msg-{self.chat_id}-resume-{time.time()}"
+            key = f"{_message_prefix(self.chat_id)}resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
                 resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(

@@ -65,6 +65,19 @@ result, or confirming absence, before reporting lost contact. An outage
 is not evidence of completion. A later verified end can replace that
 provisional line in place, including after reconnect.
 
+The Gateway can report a killed, inactive task while it prepares to
+resume it. Without a known Stop, two connected observations a sweep
+apart of that state or an interruption show **Interrupted; it may
+continue.** This is not a final result. The shared list still watches
+the task. A confirmed disappearance changes the line to **Ended;
+result unknown.** A later verified result replaces the same line.
+A cancellation by the agent can look identical to a restart on the
+session list. The Pipe does not infer who cancelled it from that row.
+
+A question or a steered message owns its own answer. The task keeps
+its later wake, even if the Gateway omits the wake prompt and returns
+only the run ID on the assistant messages.
+
 The 60-second guard below applies only to Stop. In ten synthetic runs
 the last helper's end preceded the first wake by 464 to 1,133 ms. The
 guard is a margin, not a Gateway guarantee.

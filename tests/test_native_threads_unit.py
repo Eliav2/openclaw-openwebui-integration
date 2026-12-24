@@ -1545,3 +1545,67 @@ class FinishRows(unittest.TestCase):
             self.assertTrue(store.reserve(parent, anchor="original", reply="research-reply", label="Research"))
             self.assertTrue(store.reserve(child, anchor="research-reply", reply="prices-reply", label="Prices"))
             self.assertEqual(pipe._ThreadStore(d).destination(child), ("research","research-reply","Prices"))
+
+
+class ThreadDecisionRecovery(unittest.TestCase):
+    def test_adopted_interruption_is_not_an_end(self):
+        for state in ("interrupted", "future-state"):
+            with self.subTest(state=state):
+                row = dict(status=state, endedAt=123, hasActiveRun=False)
+                result = pipe._thread_decide(row, listed=row, adopted=True)
+                self.assertFalse(result.settle)
+                self.assertIsNone(result.reason)
+                self.assertTrue(result.need)
+
+    def test_steered_question_then_unrecognized_turn(self):
+        turns = []
+        for run, text in [("spawn", "Start"), ("msg-c-person", "Person"),
+                          ("owui-steer:c:next", "Steered"), ("new-type:xyz", "Keep"),
+                          ("announce:requester-settle:wake", "Result")]:
+            turns += [dict(role="user", idempotencyKey=run + ":user", content="prompt"),
+                      dict(role="assistant", content=text)]
+        selected = pipe._thread_reply_history(turns, "c", "spawn")
+        self.assertEqual([m["content"] for m in selected if m["role"] == "assistant"],
+                         ["Start", "Keep", "Result"])
+
+    def test_restart_kill_is_not_a_user_stop(self):
+        row=dict(status="killed", subagentRunState="historical", hasActiveRun=False, hasActiveSubagentRun=False)
+        for adopted in (True, False):
+            decision=pipe._thread_decide(row,listed=row,adopted=adopted)
+            self.assertFalse(decision.settle)
+            self.assertIsNone(decision.reason)
+        self.assertTrue(pipe._thread_decide(row,stopping=True).stopped)
+
+    def test_unknown_line_accepts_one_real_correction(self):
+        visible=dict(currentId="a",messages={"a":dict(id="a",role="assistant",childrenIds=[])})
+        for status in ("missing","done","done"):
+            pipe._thread_insert_finish(visible,"a","u","child","r","Task",status,"en")
+        lines=[m["content"] for m in visible["messages"].values() if m.get("meta")]
+        self.assertEqual(len(lines),1)
+        self.assertIn("Done.",lines[0])
+
+    def test_projected_wake_without_prompt_after_person(self):
+        history = [
+            dict(role="user", idempotencyKey="spawn:user", content="Start"),
+            dict(role="toolResult", toolName="sessions_yield", content='{"status":"yielded"}'),
+            dict(role="user", idempotencyKey="msg-c-q:user", content="Question"),
+            {"role":"assistant","content":"Person reply","__openclaw":{"runId":"msg-c-q"}},
+            {"role":"assistant","content":"Task result","__openclaw":{"runId":"announce:requester-settle:child"}},
+        ]
+        decision = pipe._thread_decide({"status":"done"},chat="c",spawn="spawn",history=history)
+        self.assertEqual(decision.outcome,"done")
+        self.assertEqual([m["content"] for m in decision.messages if m["role"]=="assistant"],["Task result"])
+
+    def test_unresolved_state_cannot_format_as_done(self):
+        visible=dict(currentId="a",messages={"a":dict(id="a",role="assistant",childrenIds=[])})
+        self.assertFalse(pipe._thread_insert_finish(visible,"a","u","child","r","Task","interrupted","en"))
+
+    def test_interim_stopping_and_later_answer_share_one_line(self):
+        for lang,expected in [("en","Interrupted; it may continue."), ("he","המשימה נקטעה; ייתכן שתמשיך.")]:
+            visible=dict(currentId="a",messages={"a":dict(id="a",role="assistant",childrenIds=[])})
+            for status, label in [(pipe._THREAD_INTERIM,expected),(pipe._THREAD_STOPPING,pipe.ui_text("thread_stopping",lang)),
+                                   ("killed",pipe.ui_text("thread_stopped",lang)),("done",pipe.ui_text("thread_done",lang))]:
+                pipe._thread_insert_finish(visible,"a","u","child","r","Task",status,lang)
+                lines=[m["content"] for m in visible["messages"].values() if m.get("meta")]
+                self.assertEqual(len(lines),1)
+                self.assertIn(label,lines[0])
