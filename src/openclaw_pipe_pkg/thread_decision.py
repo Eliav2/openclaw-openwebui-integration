@@ -9,63 +9,12 @@ _THREAD_UNKNOWN = "missing"
 _THREAD_GONE = "gone"
 _THREAD_INTERIM = "interim"
 _THREAD_INTERRUPTED = "interrupted"
-_THREAD_NEED_OWNER = "owner"
-_THREAD_RESUME_TOOLS = {"restart", "exec"}
 _THREAD_LAST_RUN = "lastRunId"
-_THREAD_INTERNAL = "internal_system"
 _THREAD_NEED_RESTART = "restart"
 _THREAD_REPLACEABLE = ("thread_lost", "thread_unknown", "thread_gone", "thread_interim", _THREAD_STOPPED, _THREAD_STOPPING, "thread_stop_uncertain")
 _THREAD_ENDED = {_THREAD_GONE, _THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
 _THREAD_REASON = {_THREAD_GONE: "thread_gone", _THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
                   "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
-
-
-def _thread_reply_history(messages, chat, spawn):
-    """A person owns one turn, not the rest of the session. Keep subsequent wakes."""
-    task = []
-    question = False
-    owners = {}
-    for message in messages:
-        run = _history_user_run_id(message)
-        if run:
-            question = run != spawn and _person_run(chat, run)
-            owners[run] = question
-        # A delayed closer can be committed after another question. Its ID
-        # overrides position for that answer only, not for the next turn.
-        person = question
-        if isinstance(message, dict) and message.get("role") == _ASSISTANT_ROLE:
-            # chat.history omits the internal wake prompt but keeps the
-            # assistant's runId, including on the completion marker.
-            meta = message.get("__openclaw")
-            own = meta.get("runId") if isinstance(meta, dict) else None
-            if isinstance(own, str) and own:
-                person = owners.get(own, _person_run(chat, own))
-            for key in _idempotency_keys(message):
-                identity = key.removeprefix("cli-assistant:")
-                if identity in owners:
-                    person = owners[identity]
-                    break
-        if not person:
-            task.append(message)
-    return task
-
-
-def _thread_steered_text(history, question, lang):
-    """Select only the answer to this exact send, not earlier output of its host."""
-    target = None
-    answer = []
-    for message in history:
-        if not isinstance(message, dict):
-            continue
-        meta = message.get("__openclaw") or {}
-        if message.get("role") == _USER_ROLE:
-            if target:
-                break
-            if _history_user_run_id(message) == question:
-                target = meta.get("steerTargetRunId")
-        elif target and meta.get("runId") == target:
-            answer.append(message)
-    return _history_renderer(answer, lang).text if answer else ""
 
 
 _THREAD_PAUSED = "paused"
@@ -129,23 +78,9 @@ class _ThreadDecision:
         return self.outcome is not None and not self.active
 
 
-def _thread_prior_result(entries, chat, people):
-    # Admission is not execution. Only a terminal assistant entry, never a
-    # submitted user turn, proves an otherwise overwritten task result.
-    for m in reversed(entries or []):
-        if not isinstance(m, dict) or m.get("role") != _ASSISTANT_ROLE:
-            continue
-        run = (m.get("__openclaw") or {}).get("runId")
-        if not run or run in people or _person_run(chat, run):
-            continue
-        if _ends_with_accepted_yield(m):
-            break
-        return {"stop": "done", "error": "failed"}.get(m.get("stopReason"))
-
-
 def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
                    chat=None, children=False, guarded=None, history=_THREAD_NO_HISTORY,
-                   streamed=False, stopping=False, absent=False, recorded=False, session=None, evidence=None, previous=None, resumed=None, people=None):
+                   streamed=False, stopping=False, absent=False, recorded=False, session=None):
     """Pure: project verified Gateway facts into a task state and required next read.
 
     A saved outcome or a bare row can be projected without fetching history.
@@ -162,14 +97,6 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
         return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
                                active=True, silent=bool(stopping and active and not paused
                                                         and not listed.get("activeRunIds")))
-    if chat and not recorded and (session or _THREAD_LAST_RUN in row) and status not in (_THREAD_LOST, _THREAD_UNKNOWN, _THREAD_GONE):
-        run = row.get("lastRunId")
-        if (run and (run in (people or {}) or _person_run(chat, run))) or (not run and people):
-            before = next(reversed(people.values()), None) if people else None
-            status = before or _thread_prior_result(evidence, chat, people or {})
-            if not status:
-                return _ThreadDecision(previous or _THREAD_NEED, need=_THREAD_NEED_OWNER)
-            return _thread_decide({"status": status}, recorded=True)
     # 12.16 reports killed/historical before it admits a restart resume.
     # Even endedAt and both inactive flags together do not prove a Stop.
     if status == _THREAD_INTERRUPTED or (_THREAD_REASON.get(status) == _THREAD_STOPPED and not (stopping or recorded)):
@@ -200,7 +127,7 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_HISTORY)
     if not isinstance(history, list):
         return _ThreadDecision(state, status, reason or _THREAD_UNREAD)
-    messages = _thread_reply_history(history, chat, spawn)
+    messages = history
     if not reason and (_thread_yielded(messages) or not (messages or streamed)):
         if absent:
             return _ThreadDecision(_THREAD_LOST_TEXT, _THREAD_LOST, _THREAD_LOST_TEXT)
@@ -241,11 +168,6 @@ def _thread_output(renderer, done, reason, lang):
 
 def _thread_revisit(row, previous=_THREAD_LOST, chat=None, spawn=None, session=None):
     if previous != _THREAD_LOST:
-        # A new user turn is not a resumption of the spawn. A stopped or
-        # unavailable task needs a real new outcome, not its old row again.
-        run = row.get("lastRunId") or ""
-        if chat and _person_run(chat, run):
-            return False
         decision = _thread_decide(row, chat=chat, spawn=spawn, session=session, history=[], streamed=True)
         return decision.settle and decision.outcome not in (_THREAD_UNKNOWN, _THREAD_LOST)
 

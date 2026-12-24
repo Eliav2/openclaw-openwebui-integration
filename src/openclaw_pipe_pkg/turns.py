@@ -31,11 +31,6 @@ def _steer_prefix(chat):
     return f"owui-steer:{chat}:"
 
 
-def _person_run(chat, run):
-    prefix = _message_prefix(chat)
-    return run.startswith(_steer_prefix(chat)) or (run.startswith(prefix) and not run.startswith(prefix + "resume-"))
-
-
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:
     """Run id for a pipe run writing into `message_id`; `_run_id_sent_at` reads the trailing time.
     `at` is the send time: a message kept for later sends again under its first id (ELI-504)."""

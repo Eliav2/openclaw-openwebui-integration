@@ -231,7 +231,7 @@ with sync_playwright() as pw:
         assert messages(research)[-1].get("done")
 
     follow("New itinerary")
-    assert "New itinerary" in messages(research)[-1]["content"]
+    assert "only shows the task" in messages(research)[-1]["content"]
     db = sqlite3.connect(
         "file:"
         + str(root / "home/.openclaw/agents/main/agent/openclaw-agent.sqlite")
@@ -241,17 +241,17 @@ with sync_playwright() as pw:
     records = db.execute(
         "select label,message_role,count(*) from transcript_events join session_nodes on current_session_id=session_id where event_json like '%New itinerary%' group by label,message_role"
     ).fetchall()
-    assert sorted(records) == [("Research", "assistant", 1), ("Research", "user", 1)]
+    assert not records
     assert not db.execute(
         "select 1 from session_nodes where session_key like '%oc-thread-%'"
     ).fetchone()
     api(v + "/update", {**settings, "NATIVE_THREADS": False})
     follow("Do not send")
-    assert "unavailable" in messages(research)[-1]["content"]
+    assert "only shows the task" in messages(research)[-1]["content"]
     assert not db.execute(
         "select 1 from transcript_events where event_json like '%Do not send%'"
     ).fetchone()
     b.close()
     print(
-        "PASS: flat live threads, reload, ownership, Stop, failure, timeout, follow-up, disabled refusal"
+        "PASS: flat live threads, reload, ownership, Stop, failure, timeout, read-only refusal on and off"
     )

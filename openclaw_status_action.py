@@ -210,6 +210,10 @@ UI_TEXT = {
               "Stop the other task first, then stop this one again when it runs.",
         "he": "העצירה לא אושרה. המשימה עשויה להמשיך אחרי ההמתנה למשימה אחרת. "
               "יש לעצור קודם את המשימה האחרת, ואז לעצור שוב את זו כשהיא חוזרת לפעול."},
+    "thread_read_only": {
+        "en": "This thread only shows the task's progress. To send it something, write in the main chat.",
+        "he": "השרשור הזה רק מציג את התקדמות המשימה. כדי לכתוב לה, כתבו בצ'אט הראשי.",
+    },
     "thread_stop_uncertain": {"en": "The task could not be stopped. It may still be running.",
                               "he": "לא ניתן היה לעצור את המשימה. ייתכן שהיא עדיין פועלת."},
     "thread_unread": {"en": "The task ended, but its result could not be read.",
@@ -866,11 +870,6 @@ def _message_prefix(chat):
 
 def _steer_prefix(chat):
     return f"owui-steer:{chat}:"
-
-
-def _person_run(chat, run):
-    prefix = _message_prefix(chat)
-    return run.startswith(_steer_prefix(chat)) or (run.startswith(prefix) and not run.startswith(prefix + "resume-"))
 
 
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:

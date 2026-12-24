@@ -1145,6 +1145,13 @@ class Pipe:
         """Main entry point: hands a turn admitted by a superseded load of this
         Function to the current load.
         """
+        # The persisted ID remains read-only even after disabling Threads.
+        meta = __metadata__ or {}
+        if any(_thread_chat(source.get(field)) for source in (meta, body, body.get("metadata"))
+               if isinstance(source, dict) for field in ("chat_id", "session_id", "conversation_id")):
+            if not __task__:
+                yield ui_text("thread_read_only", ui_lang(meta))
+            return
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
             _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
@@ -2307,18 +2314,7 @@ class _PipeTurn:
                                         self.__metadata__ or {})
             self.session_key = _owui_session_key(self.pipe.valves.AGENT_ID, user_id, self.chat_id,
                                                  self.column)
-        if _thread_chat(self.chat_id):
-            try:
-                self.session_key = await _thread_target(
-                    self.pipe.valves, self.chat_id, (self.__user__ or {}).get("id"), user_id,
-                    self.conn.send_request)
-            except Exception as ex:
-                pipe_log(f"Thread unavailable: {type(ex).__name__}")
-                await _emit_status(self.__event_emitter__, "", done=True)
-                yield ui_text("thread_unavailable", self.lang)
-                self.ended = True
-                return
-        elif not self.channel_id and getattr(self.pipe.valves, "NATIVE_THREADS", False):
+        if not self.channel_id and getattr(self.pipe.valves, "NATIVE_THREADS", False):
             try:
                 await _thread_register(self)
             except Exception as ex:
@@ -2818,10 +2814,9 @@ class _PipeTurn:
             try:
                 for resend in (False, True):
                     try:
-                        async with _thread_send_guard(self.pipe.valves, self.chat_id, idempotency_key, self.conn):
-                            send_resp = await _run_request(self.conn, RUN_SEND, send_params,
-                                                           timeout=30, started=send_started,
-                                                           before_send=self._before_direct_send)
+                        send_resp = await _run_request(self.conn, RUN_SEND, send_params,
+                                                       timeout=30, started=send_started,
+                                                       before_send=self._before_direct_send)
                         break
                     except GatewayError as ex:
                         if resend or not is_unpublished_input(ex):
@@ -3827,9 +3822,8 @@ class _PipeTurn:
             return
         if self.enqueued_not_started and not self.text_yielded and not self.aborted:
             # Steered into a run no reply here shows (a wake, another tab's).
-            answer = await _thread_steered_reply(self) if _thread_chat(self.chat_id) else ""
-            note = answer or ui_text("steered_into_running", self.lang)
-            self.turn.note_only = not answer and not self.visible_message_text.strip()
+            note = ui_text("steered_into_running", self.lang)
+            self.turn.note_only = not self.visible_message_text.strip()
             self.record_visible_chunk(note)
             yield note
             self.text_yielded = True

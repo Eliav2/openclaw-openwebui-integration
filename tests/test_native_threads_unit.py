@@ -153,10 +153,6 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
                 await self.check(self.b)
 
     async def test_disabled_or_unbound_child_is_never_a_root(self):
-        valves = pipe.Pipe.Valves()
-        with self.assertRaises(PermissionError):
-            await pipe._thread_target(valves, "oc-thread-a", "u", "u", self.describe)
-        self.assertIsNone(await pipe._thread_target(valves, "ordinary", "u", "u", self.describe))
         self.chats["a"].meta.pop("openclaw_thread")
         with self.assertRaises(PermissionError):
             await self.check(self.a)
@@ -387,12 +383,6 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(self.describe_count, self.fail_describe)
         self.assertFalse(self.write.await_args.args[2]["done"])
 
-    def test_missing_last_run_needs_history_only_after_a_personal_send(self):
-        for row in ({"status": "done"}, {"status": "failed", "lastRunId": None}):
-            verdict = pipe._thread_decide(row, chat=self.link.chat, session=self.link.key, spawn="run")
-            self.assertNotEqual(verdict.need, pipe._THREAD_NEED_OWNER)
-            verdict = pipe._thread_decide(row, chat=self.link.chat, session=self.link.key, people={"question": None})
-            self.assertEqual(verdict.need, pipe._THREAD_NEED_OWNER)
 
     async def test_interrupted_stop_notices_never_settle_the_receipt(self):
         import asyncio
@@ -606,7 +596,8 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.queue.wake_run = "announce:requester-settle:one"
         self.conn.abort.return_value = {"aborted": True, "runIds": ["run"]}
         final = await self.cancel_mirror()
-        self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
+        self.assertEqual(self.conn.abort.await_args.args, ("child", "announce:requester-settle:wake"))
+        self.assertNotEqual(self.conn.abort.await_args.args[1], self.queue.wake_run)
         self.assertFalse(final["done"])
 
     async def test_review_helper_can_report_behind_only_its_parent_mirror(self):
@@ -631,46 +622,9 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             schedule.assert_called_once()
             self.assertTrue(all(q.empty() for q in queues.values()))
 
-    async def test_spawn_history_stops_at_person_not_wake(self):
-        def user(run, kind="external_user"):
-            return dict(role="user", content="question", idempotencyKey=run+":user", provenance={"kind":kind})
-        def answer(text):
-            return dict(role="assistant", content=text)
-        spawn = user("run", "inter_session")
-        person = user("msg-a-question-1")
-        later = dict(role="user", content="question", __openclaw={"idempotencyKey":"msg-a-second-2:user"})
-        wake = user("announce:requester-settle:child", "inter_session")
-        build = user("exec-event:command", "internal")
-        long = "long result " * 1000
-        for case, messages, expected in [
-            ("during", [spawn,answer("First."),person,answer("Second.")], ["First."]),
-            ("after wake", [spawn,answer("First."),wake,answer("Woke."),person,answer("Second.")], ["First.","Woke."]),
-            ("twice", [spawn,answer("First."),person,later,answer("Second."),answer("Third.")], ["First."]),
-            ("long", [spawn,answer(long),build,answer("Woke.")], [long,"Woke."]),
-        ]:
-            with self.subTest(case=case):
-                self.messages = messages
-                result = await self.finish()
-                for part in expected:
-                    self.assertEqual(result["content"].count(part), 1)
-                self.assertNotIn("Second.",result["content"])
-                self.assertNotIn("Third.",result["content"])
 
-    async def test_delayed_spawn_answer_and_late_person_answer_follow_stored_ids(self):
-        self.messages = [
-            dict(role="user", content="prompt", idempotencyKey="run:user"),
-            dict(role="user", content="prompt", idempotencyKey="msg-a-first:user"),
-            dict(role="assistant", idempotencyKey="cli-assistant:run", content="Task answer."),
-            dict(role="user", content="prompt", idempotencyKey="announce:requester-settle:child:user"),
-            dict(role="assistant", idempotencyKey="msg-a-first", content="Person answer."),
-            dict(role="assistant", content="Wake answer."),
-        ]
-        result = await self.finish()
-        self.assertIn("Task answer.", result["content"])
-        self.assertIn("Wake answer.", result["content"])
-        self.assertNotIn("Person answer.", result["content"])
 
-    async def test_restore_committed_spawn_after_later_person_question(self):
+    async def test_restore_committed_spawn_after_refused_question(self):
         import sys
         from unittest.mock import AsyncMock, patch
         self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task", spawn="run")
@@ -679,9 +633,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         rows = {"reply": dict(model="m", done=False, childrenIds=["question"]),
                 "question": dict(role="user", content="Question")}
         chats.get_message_by_id_and_message_id = AsyncMock(side_effect=lambda _, mid: rows[mid])
-        self.messages = [dict(role="assistant", content="Task answer."),
-                         dict(role="user", idempotencyKey="msg-a-first:user", content="Question"),
-                         dict(role="assistant", content="Person answer.")]
+        self.messages = [dict(role="assistant", content="Task answer.")]
         with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
              patch.object(pipe, "_thread_finish", AsyncMock(return_value=True)):
             await pipe._thread_recover(self.instance, self.conn)
@@ -1017,7 +969,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await pipe._thread_stop_id(self.root, link, self.conn))
             self.conn.abort.assert_not_awaited()
 
-    async def test_adopted_terminal_has_no_history_or_later_turn_text(self):
+    async def test_adopted_terminal_loads_result_from_history(self):
         from unittest.mock import AsyncMock, patch
         self.link = replace(self.link, run=pipe._thread_birth("child", 21))
         self.root.store.reserve(self.link, anchor="a", reply="r", label="Task")
@@ -1025,8 +977,8 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.queue.listed = {"status": "done", "createdAt": 21, "lastRunId": "announce:other"}
         with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
             final = await self.finish()
-            self.assertNotIn("Later answer", final["content"])
-            self.conn.session_history.assert_not_called()
+            self.assertIn("Later answer", final["content"])
+            self.conn.session_history.assert_awaited_once()
             finish.assert_awaited_once_with(self.root, self.link, self.conn, "done")
 
     async def test_shared_compare_adopts_only_new_children_without_history(self):
@@ -1154,80 +1106,9 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             await self.silent_abort()
             abort.assert_not_called()
 
-    async def test_silent_recovery_and_send_both_orders(self):
-        import asyncio
-        from unittest.mock import patch
-        await self.silent_setup()
-        entered,release = asyncio.Event(),asyncio.Event()
-        order = []
-        async def abort(*args,**kwargs):
-            entered.set()
-            await release.wait()
-            order.append("abort")
-            return {"aborted":True}
-        async def send():
-            async with pipe._thread_send_guard(self.instance.valves,self.link.chat):
-                self.assertIsNone(self.root.store.stop_intent(self.link))
-                order.append("send")
-        with patch.object(pipe,"_run_request",abort):
-            first=asyncio.create_task(self.silent_abort())
-            await asyncio.wait_for(entered.wait(),2)
-            second=asyncio.create_task(send())
-            await asyncio.sleep(0)
-            self.assertFalse(second.done())
-            release.set()
-            await asyncio.gather(first,second)
-            self.assertEqual(order,["abort","send"])
-            self.conn.connection_epoch += 1
-            self.root.store.stop_intent(self.link,"start")
-            await send()
-            await self.silent_abort()
-            self.assertEqual(order,["abort","send","send"])
 
-    async def test_personal_send_preserves_prior_task_failure_before_dispatch(self):
-        link = replace(self.link, chat="oc-thread-a")
-        store = self.root.store
-        store.reserve(link, anchor="a", reply="reply", label="Task")
-        self.status = "failed"
-        async with pipe._thread_send_guard(self.instance.valves, link.chat, "question", self.conn):
-            reopened = pipe._ThreadStore(store.directory)
-            self.assertEqual(reopened.people(link), {"question": "failed"})
 
-    async def test_stop_intent_restart_and_clear_before_send(self):
-        from unittest.mock import AsyncMock, patch
-        store = self.root.store
-        link = replace(self.link, chat="oc-thread-a")
-        store.reserve(link, anchor="a", reply="reply", label="Task")
-        store.stop_intent(link, "start")
-        fresh = pipe._ThreadStore(store.directory)
-        self.assertEqual(fresh.stop_intent(link), [])
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")):
-            await pipe._thread_target(self.instance.valves, link.chat, "u", "u", self.rpc)
-        self.assertIsNone(store.stop_intent(link))
-        self.assertIsNone(fresh.stop_intent(link, "claim", "run"))
 
-    async def test_new_send_during_recovery_cancels_pending_abort(self):
-        import asyncio
-        from unittest.mock import AsyncMock, patch
-        link = replace(self.link, chat="oc-thread-a")
-        store = self.root.store
-        store.reserve(link, anchor="a", reply="reply", label="Task")
-        store.reserve(replace(link, parent="child", key="helper", chat="b", run="second"))
-        store.stop_intent(link, "start")
-        self.queue.stopping = self.queue.durable_stop = True
-        started, release = asyncio.Event(), asyncio.Event()
-        async def verifying(*args):
-            started.set()
-            await release.wait()
-        store.verify.side_effect = verifying
-        task = asyncio.create_task(pipe._thread_abort_wake(
-            self.root, link, self.conn, self.queue, "announce:requester-settle:main:child:second:yield-1"))
-        await asyncio.wait_for(started.wait(), 2)
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")):
-            await pipe._thread_target(self.instance.valves, link.chat, "u", "u", self.rpc)
-        release.set()
-        await task
-        self.conn.abort.assert_not_called()
 
     async def test_stop_save_failure_still_aborts_without_confirmation(self):
         from unittest.mock import patch
@@ -1437,26 +1318,58 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(self.write.await_count, 5)
         self.assertIn("x" * 30, final["content"])
 
-    async def test_stop_targets_active_sessions_send_not_spawn(self):
+    async def test_stop_uses_fresh_id_and_rechecks_changed_target(self):
         self.active = True
+        self.queue.executing = "stale"
+        ids = ["continued"]
+        async def rpc(method, params, timeout):
+            result = await self.rpc(method, params, timeout)
+            if method == "sessions.list":
+                result["sessions"][0]["activeRunIds"] = list(ids)
+            return result
+        self.conn.send_request = rpc
+        async def abort(key, run, **kwargs):
+            if run == "replacement":
+                self.active = False
+                self.status = "killed"
+                ids.clear()
+                return dict(aborted=True, runIds=[run])
+            ids[:] = ["replacement"]
+            return dict(aborted=False)
+        self.conn.abort.side_effect = abort
+        await self.cancel_mirror()
+        self.assertEqual([c.args[1] for c in self.conn.abort.await_args_list], ["continued","replacement"])
+
+    async def test_server_refuses_thread_before_gateway(self):
+        from unittest.mock import patch
+        for on in (True, False):
+            for lang, expected in (("en","This thread only shows the task's progress. To send it something, write in the main chat."),
+                                   ("he","השרשור הזה רק מציג את התקדמות המשימה. כדי לכתוב לה, כתבו בצ'אט הראשי.")):
+                for field in ("chat_id","session_id","conversation_id"):
+                    meta = {field:"oc-thread-child", "variables":{pipe.UI_LANG_VAR:lang}}
+                    self.instance.valves.NATIVE_THREADS = on
+                    with patch.object(pipe,"remember_owui_server",side_effect=AssertionError("entered setup")):
+                        reply = [s async for s in pipe.Pipe.pipe(self.instance, {}, None, __metadata__=meta)]
+                    self.assertEqual(reply,[expected])
+
+    async def test_silent_stop_uses_verified_child_not_stale_spawn(self):
+        self.active = True
+        self.queue.executing = "stale"
         async def rpc(method, params, timeout):
             result = await self.rpc(method, params, timeout)
             if method == "sessions.list":
                 result["sessions"][0].pop("activeRunIds")
             return result
         self.conn.send_request = rpc
-        self.conn._thread_parents = {"root": self.root}
-        self.conn._thread_queues[(self.link.key, self.link.run)] = self.queue
-        for phase in ("start", "model"):
-            pipe._thread_event(self.conn, dict(sessionKey=self.link.key, runId="continuation",
-                               stream="lifecycle", data={"phase": phase}), None)
         async def stop(key, run, **kwargs):
+            self.assertTrue(await kwargs["admit_once"]())
             self.active = False
             self.status = "killed"
-            return {"aborted": True, "runIds": [run]}
+            return {"aborted": True, "runIds": ["continuation"]}
         self.conn.abort.side_effect = stop
-        await self.cancel_mirror()
-        self.assertEqual(self.conn.abort.await_args.args[1], "continuation")
+        final = await self.cancel_mirror()
+        self.assertEqual(self.conn.abort.await_args.args, ("child", None))
+        self.assertIn("stopped", final["content"])
 
     async def test_confirmed_stop_posts_one_finish(self):
         from unittest.mock import AsyncMock, patch
@@ -1611,6 +1524,17 @@ class FinishRows(unittest.TestCase):
 
 
 class ThreadDecisionRecovery(unittest.TestCase):
+    def test_refused_reply_cannot_settle_an_interrupted_task(self):
+        row = dict(status="interrupted", hasActiveRun=False)
+        history = [dict(role="assistant", stopReason="stop", content=pipe.ui_text("thread_read_only","en"))]
+        self.assertFalse(pipe._thread_decide(row, chat="child", history=history).settle)
+
+    def test_tool_stop_reason_never_implies_task_completion(self):
+        for status in ("interrupted", "killed", "running"):
+            with self.subTest(status=status):
+                history = [dict(role="assistant", stopReason="toolUse", content="Reading")]
+                self.assertFalse(pipe._thread_decide(dict(status=status), chat="child", history=history).settle)
+
     def test_adopted_interruption_is_not_an_end(self):
         for state in ("interrupted", "future-state"):
             with self.subTest(state=state):
@@ -1620,16 +1544,6 @@ class ThreadDecisionRecovery(unittest.TestCase):
                 self.assertIsNone(result.reason)
                 self.assertTrue(result.need)
 
-    def test_steered_question_then_unrecognized_turn(self):
-        turns = []
-        for run, text in [("spawn", "Start"), ("msg-c-person", "Person"),
-                          ("owui-steer:c:next", "Steered"), ("new-type:xyz", "Keep"),
-                          ("announce:requester-settle:wake", "Result")]:
-            turns += [dict(role="user", idempotencyKey=run + ":user", content="prompt"),
-                      dict(role="assistant", content=text)]
-        selected = pipe._thread_reply_history(turns, "c", "spawn")
-        self.assertEqual([m["content"] for m in selected if m["role"] == "assistant"],
-                         ["Start", "Keep", "Result"])
 
     def test_restart_kill_is_not_a_user_stop(self):
         row=dict(status="killed", subagentRunState="historical", hasActiveRun=False, hasActiveSubagentRun=False)
@@ -1647,7 +1561,7 @@ class ThreadDecisionRecovery(unittest.TestCase):
         self.assertEqual(len(lines),1)
         self.assertIn("Done.",lines[0])
 
-    def test_projected_wake_without_prompt_after_person(self):
+    def test_external_turn_and_wake_both_belong_to_task(self):
         history = [
             dict(role="user", idempotencyKey="spawn:user", content="Start"),
             dict(role="toolResult", toolName="sessions_yield", content='{"status":"yielded"}'),
@@ -1657,7 +1571,7 @@ class ThreadDecisionRecovery(unittest.TestCase):
         ]
         decision = pipe._thread_decide({"status":"done"},chat="c",spawn="spawn",history=history)
         self.assertEqual(decision.outcome,"done")
-        self.assertEqual([m["content"] for m in decision.messages if m["role"]=="assistant"],["Task result"])
+        self.assertEqual([m["content"] for m in decision.messages if m["role"]=="assistant"],["Person reply","Task result"])
 
     def test_unresolved_state_cannot_format_as_done(self):
         visible=dict(currentId="a",messages={"a":dict(id="a",role="assistant",childrenIds=[])})
@@ -1672,33 +1586,3 @@ class ThreadDecisionRecovery(unittest.TestCase):
                 lines=[m["content"] for m in visible["messages"].values() if m.get("meta")]
                 self.assertEqual(len(lines),1)
                 self.assertIn(label,lines[0])
-
-    def test_end_excludes_only_personal_submissions_and_pending_ambiguity(self):
-        for run in (None, "msg-c-first", "owui-steer:c:first", "other-agent", "saved-id"):
-            for status in ("done", "failed", "timeout", "killed"):
-                with self.subTest(run=run, status=status):
-                    decision = pipe._thread_decide(dict(status=status, lastRunId=run), chat="c",
-                        spawn="spawn", people={"saved-id": None}, history=[dict(role="assistant", content="First")])
-                    self.assertEqual(decision.settle, run == "other-agent" and status != "killed")
-
-    def test_resume_does_not_require_its_initial_prompt_in_the_last_page(self):
-        for target in ("resumed", "other", None):
-            with self.subTest(target=target):
-                history = [
-                    {"role":"user", "idempotencyKey":"msg-c-question:user",
-                     "__openclaw":{"steerTargetRunId":target}},
-                    {"role":"assistant","content":"Combined answer","__openclaw":{"runId":"resumed"}},
-                ]
-                decision=pipe._thread_decide(dict(status="done",lastRunId="resumed"),chat="c",spawn="spawn",history=history)
-                self.assertTrue(decision.settle)
-                self.assertIn(history[-1], decision.messages)
-
-    def test_restart_steer_splits_by_explicit_target(self):
-        for first in ([], [{"role":"assistant","content":"Resumed","__openclaw":{"runId":"host"}}]):
-            history=[{"role":"assistant","content":"Partial","__openclaw":{"runId":"spawn"}}, *first,
-                     {"role":"user","content":"Question","idempotencyKey":"msg-c-q:user","__openclaw":{"steerTargetRunId":"host"}},
-                     {"role":"assistant","content":"Answer","__openclaw":{"runId":"host"}}]
-            selected=pipe._thread_reply_history(history,"c","spawn")
-            self.assertEqual(selected,history[:1+len(first)] + [history[-1]])
-            self.assertEqual(pipe._thread_steered_text(history,"msg-c-q","en"),"Answer")
-            self.assertFalse(pipe._thread_steered_text(history,"msg-c-other","en"))

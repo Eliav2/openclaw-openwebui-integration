@@ -63,14 +63,6 @@ class Scenario:
             dict(role="assistant", content=word, __openclaw={"idempotencyKey": owner})
         )
 
-    def ask(self):
-        run = "msg-child-question-" + str(len(self.expected))
-        self.events.append("send:" + run)
-        self.later = True
-        self.stop = False
-        self.history.append(turn(run, "external_user"))
-        self.answer(run, "person-" + str(len(self.expected)) + "!")
-
     def check(self, quiet=False):
         if not self.connected or not self.enabled:
             return
@@ -141,21 +133,6 @@ class Scenario:
             )
         assert store.destination(links["helper"])[0] == "child"
 
-        # A passive line under the spawn can arrive before a second helper ends.
-        async def read(chat, mid):
-            return {
-                "role": "assistant",
-                "meta": {"openclaw_finish": ["A"]},
-                "childrenIds": [],
-            }
-
-        chats = SimpleNamespace(get_message_by_id_and_message_id=read)
-        with patch.dict(
-            sys.modules, {"open_webui.models.chats": SimpleNamespace(Chats=chats)}
-        ):
-            assert not await pipe._thread_has_user_turn(
-                "child", {"childrenIds": ["A"]}
-            ), "helper mistaken for user"
         queue = asyncio.Queue()
         conn._thread_queues[("child", self.spawn)] = queue
         for key, run in [("other", self.spawn), ("child", "msg-child-question-1")]:
@@ -344,19 +321,14 @@ class Scenario:
                 "list-failure",
                 "off",
                 "on",
-                "send",
                 "stop",
                 "helper-end",
             ],
-            self.rng.randrange(2, 11),
+            self.rng.randrange(2, 10),
         )
         for event in events:
             self.events.append(event)
-            if event == "send" and self.enabled and self.connected:
-                self.ask()
-                if self.rng.getrandbits(1):
-                    self.ask()
-            elif event == "stop" and self.enabled and self.connected:
+            if event == "stop" and self.enabled and self.connected:
                 self.stop = True
             elif event == "off":
                 self.enabled = False
@@ -369,10 +341,7 @@ class Scenario:
             elif event == "restart":
                 self.row = dict(self.row)
                 self.history = list(self.history)
-                if self.later:
-                    assert not pipe._thread_decide(
-                        self.row, later=True, spawn=self.spawn
-                    ).settle, "restart closed waiting task"
+                assert not pipe._thread_decide(self.row, spawn=self.spawn).settle, "restart closed waiting task"
             elif event in ("list-failure", "drop"):
                 continue
             self.check()

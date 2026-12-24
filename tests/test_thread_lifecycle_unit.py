@@ -26,11 +26,6 @@ STOCK = json.loads(
 )
 
 
-OWNERSHIP = json.loads(
-    (Path(__file__).parent / "fixtures/native-thread-ownership-12.16.json").read_text()
-)
-
-
 def frame(name, index, elapsed=0):
     offset, fields = STOCK[name][index]
     row = dict(fields)
@@ -152,15 +147,6 @@ class World:
             raise TimeoutError()
         if method == "sessions.list":
             return {"sessions": [dict(row) for row in self.rows.values()]}
-        if method == "agent.wait":
-            assert params["runId"] == "resumed"
-            if self.rpc_counts[method] == 1:
-                self.now += 61
-                return {"status": "timeout"}
-            self.histories[self.main].append(self.pending_answer)
-            return {"status": "ok"}
-        if method == "sessions.get":
-            return {"messages": self.histories[params["key"]]}
         assert method == "sessions.describe", method
         return {"session": self.rows.get(params["key"])}
 
@@ -421,38 +407,18 @@ class World:
         await self.conn._recover_threads(self.conn)
         await self.settle()
 
-    async def person(self, steer):
-        self.events.append("steer" if steer else "write")
+    async def refused(self):
+        self.events.append("refused")
         link = self.store.by_key(self.main)
-        turn = len(self.histories[self.main])
-        run = f"owui-steer:{link.chat}:{turn}" if steer else f"msg-{link.chat}-{turn}"
-        async with p._thread_send_guard(self.valves, link.chat, run, self.conn):
-            assert self.store.stop_intent(link) is None, "send left a Stop armed"
-            self.histories[self.main].extend(
-                [
-                    dict(role="user", content="question", idempotencyKey=run + ":user"),
-                    dict(role="assistant", content=f"Private answer {turn}"),
-                ]
+        before = self.store.stop_intent(link)
+        text = [
+            part
+            async for part in p.Pipe.pipe(
+                self.pipe, {}, None, __metadata__={"chat_id": link.chat}
             )
-            chat = self.chats[link.chat].history
-            mid = f"person{turn}"
-            parent = chat["currentId"]
-            chat["messages"][parent]["childrenIds"].append(mid)
-            chat["messages"][mid] = dict(
-                id=mid,
-                role="user",
-                content="question",
-                parentId=parent,
-                childrenIds=[mid + "a"],
-            )
-            chat["messages"][mid + "a"] = dict(
-                id=mid + "a",
-                role="assistant",
-                content=f"Private answer {turn}",
-                parentId=mid,
-                childrenIds=[],
-            )
-            chat["currentId"] = mid + "a"
+        ]
+        assert text == [p.ui_text("thread_read_only", "en")]
+        assert self.store.stop_intent(link) == before
 
     async def gap(self, n):
         self.events.append("wait")
@@ -472,7 +438,7 @@ class World:
                 content='{"status":"yielded"}',
             )
         )
-        await self.person(bool(self.r.getrandbits(1)))
+        await self.refused()
         await self.restart()
         self.check(self.main)
         assert not self.reply(self.main)["done"], "restart settled a waiting task"
@@ -485,7 +451,7 @@ class World:
             dict(role="user", content="resume", idempotencyKey=f"exec-event:{n}:user")
         )
         if self.r.getrandbits(1):
-            await self.person(bool(self.r.getrandbits(1)))
+            await self.refused()
         await self.compare()
         self.check(self.main)
 
@@ -521,51 +487,6 @@ class World:
         self.finish(self.main)
         await self.compare()
         self.check(self.main, "Done.")
-
-    async def foreign_end(self, state, label):
-        self.events.append(state)
-        steer = bool(self.r.getrandbits(1))
-        await self.person(steer)
-        question = self.histories[self.main][-2]["idempotencyKey"][:-5]
-        if state == "killed" and not steer:
-            scene = self.r.choice(["question-done", "question-failed"])
-            self.events.append(scene)
-            previous = None
-            frames = OWNERSHIP[scene]
-            killed = max(
-                i
-                for i, (_, sample) in enumerate(frames)
-                if sample["status"] == "killed"
-            )
-            for elapsed, sample in frames[killed + 1 :]:
-                if previous is not None:
-                    self.now += (elapsed - previous) / 1000
-                previous = elapsed
-                fields = dict(sample)
-                if "lastRunId" in fields:
-                    fields["lastRunId"] = (
-                        question if fields["lastRunId"] == "msg-" else "spawn0"
-                    )
-                if fields.get("activeRunIds"):
-                    fields["activeRunIds"] = [question]
-                if fields.get("endedAt"):
-                    fields["endedAt"] = elapsed
-                assert normalized(fields) == sample
-                self.replace_state(self.main, fields)
-                await self.compare()
-                self.check(self.main, label)
-        for run in (
-            question,
-            None,
-        ):
-            self.rows[self.main].update(
-                status=self.r.choice(["done", "failed", "timeout"]), lastRunId=run
-            )
-            if self.r.getrandbits(1):
-                await self.restart()
-            await self.compare()
-            self.check(self.main, label)
-            assert "Private answer" not in self.reply(self.main)["content"]
 
     async def late_wake(self):
         self.events.extend(["stopped", "late-wake"])
@@ -625,7 +546,7 @@ class World:
             "interim became terminal"
         )
         if not gone:
-            await self.foreign_end(row["status"], "Interrupted; it may continue.")
+            await self.refused()
         if gone:
             self.events.append("gone")
             del self.rows[self.main]
@@ -643,13 +564,7 @@ class World:
         # The historical row remained visible until after startup returned.
         self.events.append("gateway-restart")
         row = self.rows[self.main]
-        shared = self.r.choice(
-            ["restart-only", "question-before-output", "question-after-output"]
-        )
-        scene = self.r.choice([k for k in OWNERSHIP if k.startswith("restart-steer-")])
-        samples = (
-            OWNERSHIP[scene] if shared != "restart-only" else STOCK["restart-killed"]
-        )
+        samples = STOCK["restart-killed"]
         previous = 0
         for elapsed, fields in samples:
             self.now += (elapsed - previous) / 1000
@@ -671,68 +586,18 @@ class World:
             self.check(self.main)
         self.events.append("gateway-resume")
         self.finish(self.main)
-        if shared != "restart-only":
-            self.replace_state(
-                self.main, dict(fields, lastRunId="resumed", endedAt=previous)
-            )
-            assert normalized({k: row[k] for k in fields}) == fields
-        else:
-            row["lastRunId"] = "resumed"
-        entries = self.histories[self.main]
-        entries[-1:] = [
-            dict(
-                role="user",
-                content="Resume",
-                provenance=dict(
-                    sourceTool="restart", kind="internal_system", runId="spawn0"
-                ),
-            )
-        ]
-        self.events.append(shared)
-        if shared != "question-before-output":
-            entries.append(
-                {
-                    "role": "assistant",
-                    "content": "Final " + self.main + "!",
-                    "__openclaw": {"runId": "resumed"},
-                }
-            )
-        if shared != "restart-only":
-            await self.person(False)
-            entries[-2]["__openclaw"] = {"steerTargetRunId": "resumed"}
-            entries[-1]["__openclaw"] = {"runId": "resumed"}
-            entries[-1]["content"] = "Answer to the question"
-            link = self.store.by_key(self.main)
-            request = NS(
-                chat_id=link.chat,
-                session_key=self.main,
-                owui_origin_user_id="u",
-                pipe=self.pipe,
-                conn=self.conn,
-                our_run_id=entries[-2]["idempotencyKey"][:-5],
-                lang="en",
-            )
-            if shared == "question-before-output":
-                self.pending_answer = entries.pop()
-            assert await p._thread_steered_reply(request) == "Answer to the question"
+        row["lastRunId"] = "resumed"
         await self.compare()
         self.check(self.main, "Done.")
-        text = self.reply(self.main)["content"]
-        if shared != "restart-only":
-            assert "Answer to the question" in text, text
-        assert text.count("Final " + self.main + "!") == int(
-            shared != "question-before-output"
-        ), text
+        assert self.reply(self.main)["content"].count("Final " + self.main + "!") == 1
 
     async def boundary(self, source, identified, seen):
         key = self.add(self.key)
         self.main = key
         await p._thread_create(self.conn, self.root, *self.event(key))
         row = self.rows[key]
-        link = self.store.by_key(key)
         self.events.extend([source, "with-id" if identified else "no-id"])
         run = "spawn0" if source == "spawn" else source + "-opaque"
-        question = "msg-" + link.chat + "-q"
         history = self.histories[key]
         if source in ("resume", "command"):
             history.extend(
@@ -768,40 +633,7 @@ class World:
                     None,
                 )
 
-        if source in ("person", "steered"):
-            async with p._thread_send_guard(
-                self.valves, link.chat, question, self.conn
-            ):
-                self.events.append("end-seen" if seen else "end-missed")
-                if source == "person":
-                    end()
-                history.append(
-                    dict(
-                        role="user",
-                        content="question",
-                        idempotencyKey=question + ":user",
-                        __openclaw={"steerTargetRunId": run}
-                        if source == "steered"
-                        else {},
-                    )
-                )
-                if source == "person":
-                    history.append(
-                        dict(
-                            role="assistant",
-                            content="Personal answer",
-                            stopReason="stop",
-                            __openclaw={"runId": question},
-                        )
-                    )
-                    row.update(
-                        status="failed", lastRunId=question if identified else None
-                    )
-                else:
-                    self.now += 95
-                    end()
-        else:
-            end()
+        end()
         await self.compare()
         self.check(key, "Done.")
         assert "Task result" in self.reply(key)["content"], self.reply(key)
@@ -813,7 +645,7 @@ class World:
         row = self.rows[key]
         waits = self.r.randrange(4)
         if self.r.getrandbits(1):
-            await self.person(bool(self.r.getrandbits(1)))
+            await self.refused()
         if self.r.getrandbits(1):
             self.events.append("interrupt")
             self.replace_state(self.main, frame("agent-kill", 1))
@@ -848,7 +680,7 @@ class World:
         if mode == "guard":
             await self.guard()
             if self.r.getrandbits(1):
-                await self.foreign_end("stopped", "The task was stopped.")
+                await self.refused()
             await self.late_wake()
         elif mode in ("gone", "interim"):
             await self.interruption(mode == "gone")
@@ -858,9 +690,7 @@ class World:
             await self.lost()
         else:
             if mode == "send":
-                self.events.append("stop")
-                self.store.stop_intent(self.store.by_key(key), "start")
-                await self.person(False)
+                await self.refused()
                 await self.reconnect()
                 assert not self.abort_log
             if mode == "outage":
@@ -957,7 +787,6 @@ class LifecycleTests(unittest.TestCase):
                         chat="child",
                         session="session",
                         history=[dict(role="assistant", content="Result")],
-                        people={"msg-child-q": None} if scene == "Fares" else {},
                         stopping=scene == "Cancel" and offset == frames[-1][0],
                     )
                     self.assertEqual(verdict.settle, offset == frames[-1][0])
@@ -1001,41 +830,6 @@ class LifecycleTests(unittest.TestCase):
                         if name == "silent" and index == 3:
                             self.assertTrue(result.silent)
 
-    def test_adopted_question_and_unknown_backoff(self):
-        asyncio.run(self.adopted_question())
-
-    async def adopted_question(self):
-        with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
-            w = World(directory, 33)
-            w.ports(ctx)
-            try:
-                key = w.main = w.add(w.key)
-                await w.compare()
-                self.assertFalse(w.store.spawn_id(w.store.by_key(key)))
-                w.replace_state(key, frame("agent-kill", 1))
-                await w.compare()
-                w.now += 11
-                await w.compare()
-                w.check(key, "Interrupted; it may continue.")
-                await w.person(False)
-                question = w.histories[key][-2]["idempotencyKey"][:-5]
-                w.rows[key].update(status="failed", lastRunId=question)
-                await w.compare()
-                w.check(key, "Interrupted; it may continue.")
-                w.rpc_counts.clear()
-                w.now += 10
-                await w.compare()
-                self.assertEqual(w.rpc_counts, {"sessions.list": 1})
-                w.now += 11
-                await w.compare()
-                self.assertEqual(w.rpc_counts["sessions.get"], 1)
-                w.check(key, "Interrupted; it may continue.")
-                w.rows[key].update(status="done", lastRunId="sessions-send")
-                await w.compare()
-                w.check(key, "Done.")
-            finally:
-                await w.shutdown()
-
     def test_run_sources(self):
         async def matrix():
             for source in (
@@ -1045,8 +839,6 @@ class LifecycleTests(unittest.TestCase):
                 "resume",
                 "command",
                 "late-steer",
-                "person",
-                "steered",
             ):
                 for identified in (True, False):
                     for seen in (True, False):

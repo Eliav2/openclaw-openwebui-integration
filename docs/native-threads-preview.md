@@ -7,7 +7,7 @@
    To roll back, turn the switch off, **do not install an older Pipe**.
    A child chat ID begins with `oc-thread-`. Older versions can mistake
    such a chat for an independent session. This build keeps its history
-   readable but refuses a new send when disabled. The next model-list
+   readable and refuses sends whether enabled or disabled. The next model-list
    load after re-enabling recovers pending finishes. A prefix or a copied
    chat marker never authorizes access.
 2. **Private state.** STATE_DIR/native-threads.sqlite3 stores activation times and server receipts,
@@ -37,10 +37,11 @@ These are preview constraints, not crash-recovery or multi-process guarantees.
 
 - Side-by-side model columns do not create native threads.
 
-- A second run in the same Gateway child session does not create another
-  thread. The first saved reply stays in the list as Done. A later task sent
-  by the agent does not refresh that row or stream into its old reply. A new
-  message typed in the child chat is a separate turn in that same session.
+- Open WebUI task threads are for reading and Stop only. Use the main chat
+  to send instructions. Stock 0.14.3 still shows the composer; the Pipe
+  refuses sends on the server before contacting the Gateway.
+- A continuation from another surface, such as Control UI, is part of the
+  same task, not a separate conversation.
 - Each live mirror buffers up to 256 events. If it falls behind, new events
   can be dropped. Text and tool updates may lag or have gaps until final
   history is read. A failed or truncated history read cannot guarantee that
@@ -74,10 +75,6 @@ result unknown.** A later verified result replaces the same line.
 A cancellation by the agent can look identical to a restart on the
 session list. The Pipe does not infer who cancelled it from that row.
 
-A question or a steered message owns its own answer. The task keeps
-its later wake, even if the Gateway omits the wake prompt and returns
-only the run ID on the assistant messages.
-
 The 60-second guard below applies only to Stop. In ten synthetic runs
 the last helper's end preceded the first wake by 464 to 1,133 ms. The
 guard is a margin, not a Gateway guarantee.
@@ -90,20 +87,14 @@ for settlement, then checks the task and descendants again. Only a killed
 task with no active run and no running descendants can be confirmed stopped.
 A failed check is not confirmation.
 
-The receipt stores a pending Stop and the attempted wake IDs. A new
-message clears the request before dispatch. Recording an outcome clears
-it too. Recovery checks ownership and ancestry again and uses the exact run ID
-when available. A projected run can be active without a visible ID in
-the session row or chat history. Only after restart or reconnect, with
-a stored Stop and fresh evidence of activity, the Pipe may issue one
-session-scoped abort per connection for that child. The same per-thread
-lock guards user sends and the Stop check. A new user message clears
-the request before dispatch. An agent-initiated run in this narrow
-window can still be interrupted. An acknowledgement alone is not proof
-of termination. A
-request already made can finish after disablement, but this does not
-authorize new tasks or sends. Cancellation cannot undo work performed
-during downtime.
+The receipt stores a pending Stop and attempted wake IDs until an outcome
+is recorded. Stop checks ownership and ancestry, then uses the active ID
+from the Gateway, not a cached event. If the ID changes it checks again.
+When no ID is visible, a one-shot abort can target the verified child
+session after a fresh activity check. This can interrupt an agent's
+continuation in that session. It never targets the main chat or siblings.
+An acknowledgement alone does not prove termination. A pending Stop
+can finish after disablement. It cannot undo work performed during downtime.
 
 The mirror attempts to abort at most three distinct verified wake runs on
 the same session. This bounds repeated cancellation if settlement keeps
@@ -128,7 +119,7 @@ A finish does not require a Gateway announcement. If delivery fails and
 the Gateway files the result for the next turn, the chat still gets the
 line. The agent may read the result on its next turn. The line itself is
 not sent as a new prompt. Stock may show Continue or Regenerate on this
-message. Neither can resume the task. Send a new message in its thread.
+message. Neither can resume the task. Send instructions in the main chat.
 
 The Pipe records the verified outcome on the private receipt before
 posting. A single writer groups finishes by destination for 400 ms.
