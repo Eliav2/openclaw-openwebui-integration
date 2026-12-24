@@ -3981,8 +3981,8 @@ async def _owui_chat_has_live_task(chat_id: str) -> bool:
 
 async def _session_list_active(conn: "_GatewayConnection", session_key: str,
                                *, missing: bool | None = False, snapshot=None) -> bool | None:
-    """`sessions.list` `hasActiveRun` for one session (unlike
-    `sessions.describe`, counts a sub-agent yield gap). Searched by key: an
+    """`sessions.list` `hasActiveRun` for one session. A yielded requester
+    can be idle while a child is still working. Searched by key: an
     unfiltered list holds only the newest 100 rows. `missing` when no such
     session; None when unknown."""
     try:
@@ -4226,6 +4226,9 @@ async def _orphan_stub_ids(prefixes: list[str]) -> list[tuple[str, str]]:
         )).all()
     out = []
     for chat_id, composite in rows:
+        if _thread_chat(chat_id):
+            # Never interpret a private child receipt as a new root session.
+            continue
         prefix = f"{chat_id}-"
         out.append((chat_id, composite[len(prefix):] if composite.startswith(prefix) else composite))
     return out

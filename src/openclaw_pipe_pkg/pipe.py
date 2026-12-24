@@ -922,6 +922,8 @@ class Pipe:
         # watchers after an Open WebUI restart or redeploy.
         _ensure_composer_watcher(lambda: self.valves)
         _ensure_orphan_reconcile(lambda: self.valves)
+        if getattr(self.valves, "NATIVE_THREADS", False):
+            spawn_background(_thread_recover(self))
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)

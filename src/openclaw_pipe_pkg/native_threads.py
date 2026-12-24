@@ -2,6 +2,8 @@
 # This private store belongs to the Pipe, not to the Open WebUI database.
 import sqlite3
 
+_THREAD_ANCHOR_LANG = "lang"
+_THREAD_STOPPED = "thread_stopped"
 _THREAD_LIMIT = 20
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -35,10 +37,36 @@ class _ThreadStore:
                 key TEXT UNIQUE NOT NULL, run TEXT UNIQUE NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS by_root ON bindings(owner, root)")
             db.execute("""CREATE TABLE IF NOT EXISTS anchors(
-                chat TEXT PRIMARY KEY, anchor TEXT NOT NULL, reply TEXT NOT NULL, label TEXT NOT NULL)""")
+                chat TEXT PRIMARY KEY, anchor TEXT NOT NULL, reply TEXT NOT NULL, label TEXT NOT NULL,
+                lang TEXT NOT NULL DEFAULT 'en', delivered INTEGER NOT NULL DEFAULT 0)""")
             yield db
 
-    def reserve(self, link, *, anchor=None, reply=None, label=None):
+    @staticmethod
+    def _upgrade_anchors(db):
+        # Existing preview anchors predate recovery. Migrate under the writer lock.
+        if _THREAD_ANCHOR_LANG not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
+            db.execute("ALTER TABLE anchors ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'")
+            db.execute("ALTER TABLE anchors ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
+
+    def outstanding(self):
+        if not self.path.exists():
+            return []
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._upgrade_anchors(db)
+            rows = db.execute("""SELECT b.*, a.anchor, a.reply, a.lang FROM bindings b
+                JOIN anchors a ON a.chat=b.chat WHERE a.delivered=0 ORDER BY b.rowid DESC""")
+            return [(_ThreadLink(*row[:-3]), *row[-3:]) for row in rows]
+
+    def delivered(self, link):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._upgrade_anchors(db)
+            db.execute("""UPDATE anchors SET delivered=1 WHERE chat=? AND EXISTS
+                (SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
+                       (link.chat, link.run, link.owner))
+
+    def reserve(self, link, *, anchor=None, reply=None, label=None, lang="en"):
         if not all(vars(link).values()) or link.key in (link.root_key, link.parent):
             raise PermissionError("Invalid receipt")
         with self.connect() as db:
@@ -51,7 +79,9 @@ class _ThreadStore:
                               tuple(vars(link).values())).rowcount == 1
 
             if added and anchor and reply and label:
-                db.execute("INSERT INTO anchors VALUES(?,?,?,?)", (link.chat, anchor, reply, label))
+                self._upgrade_anchors(db)
+                db.execute("INSERT INTO anchors(chat,anchor,reply,label,lang) VALUES(?,?,?,?,?)",
+                           (link.chat, anchor, reply, label, lang))
             return added
 
     def reply(self, chat):
@@ -186,7 +216,58 @@ _THREAD_ROOT_LIMIT = 256
 _THREAD_HISTORY = 100
 _THREAD_ENDED = {"done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
 _THREAD_REASON = {"failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
-                  "killed": "thread_stopped", "cancelled": "thread_stopped", "aborted": "thread_stopped"}
+                  "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
+
+
+async def _thread_recover(pipe, conn=None):
+    """Resume only this Pipe's unfinished spawn receipts, never a new chat turn."""
+    valves = pipe.valves
+    if not getattr(valves, "NATIVE_THREADS", False) or not await asyncio.to_thread(_thread_compatible):
+        return
+    store = _ThreadStore(valves.STATE_DIR)
+    pending = await asyncio.to_thread(store.outstanding)
+    if not pending:
+        return
+    from open_webui.main import app
+    from open_webui.models.chats import Chats
+    from open_webui.runs import create_run
+
+    if conn is None:
+        conn = await _get_gateway_connection(lambda: pipe.valves)
+    conn._thread_event = _thread_event
+    parents = conn.__dict__.setdefault("_thread_parents", {})
+    queues = conn.__dict__.setdefault("_thread_queues", {})
+    for link, anchor, reply, lang in pending:
+        token = (link.key, link.run)
+        if token in queues or not pipe.valves.NATIVE_THREADS:
+            continue
+        try:
+            await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_by_id, conn.send_request)
+            if await _owui_run_ids_by_chat(app.state.redis, link.chat):
+                continue
+            message = await Chats.get_message_by_id_and_message_id(link.chat, reply)
+            if not message or not message.get("model") or message.get("childrenIds"):
+                continue
+            root = _ThreadRoot(link.owner, link.root, link.root_key, anchor, message["model"],
+                               valves.AGENT_ID, app, pipe, store, lang)
+            if token in queues or not pipe.valves.NATIVE_THREADS:
+                continue
+            queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
+            installed = False
+            try:
+                await conn.ensure_message_subscription(link.key)
+                parents[link.key] = root
+                renderer = _TurnRenderer(lang)
+                renderer.restore(message.get("output") or [], message.get("content") or "")
+                await create_run(app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
+                                 id=link.chat, run_id=str(uuid.uuid4()))
+                installed = True
+            finally:
+                if not installed:
+                    queues.pop(token, None)
+                    parents.pop(link.key, None)
+        except Exception as ex:
+            pipe_log(f"Native thread recovery deferred: {type(ex).__name__}")
 
 
 async def _thread_register(turn):
@@ -260,7 +341,7 @@ async def _thread_create(conn, root, parent, key, task, receipt):
         user, reply, delegation = (str(uuid.uuid4()) for _ in range(3))
         label = receipt.get("label") or ui_text("thread_task", root.lang)
         if not anchor or not await asyncio.to_thread(root.store.reserve, link, anchor=anchor,
-                                                      reply=reply, label=label):
+                                                      reply=reply, label=label, lang=root.lang):
             return
         conn._thread_parents[key] = root
         await conn.ensure_message_subscription(key)
@@ -386,12 +467,14 @@ async def _thread_finish(root, link, conn, status):
         changed = _thread_insert_finish(history, anchor, root.owner, link.chat, link.run,
                                         label, status, root.lang)
         if not changed:
-            return
+            mid = row_message_id(f"thread:{link.chat}:{link.run}")
+            return bool((history["messages"].get(mid, {}).get("meta") or {}).get(_THREAD_FINISH))
         for mid, message in changed.items():
             await ChatMessages.upsert_message(mid, chat_id, message.get("user_id") or root.owner, message, db=db)
         _owui_keep_locked_history(chat, history)
         chat.updated_at = int(time.time())
     await _introduce_turn_message(chat_id, root.owner, changed, history["currentId"])
+    return True
 
 
 async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
@@ -458,7 +541,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
 
     async def post_finish(status):
         try:
-            await _thread_finish(root, link, conn, status)
+            return await _thread_finish(root, link, conn, status)
         except Exception as ex:
             pipe_log(f"Native finish row not saved: {type(ex).__name__}")
 
@@ -489,7 +572,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
 
     snapshot = {}
     reason = "thread_unavailable"
-    done = shutdown = transferred = False
+    posted = done = shutdown = transferred = False
     try:
         await _thread_read(verify)
         emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner),
@@ -521,7 +604,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     break
                 continue
             done = True
-            await post_finish(status)
+            posted = await post_finish(status)
             break
     except asyncio.CancelledError:
         shutdown = owui_shutting_down()
@@ -547,7 +630,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             status, active = await _thread_read(describe)
             accepted = result and result.get("aborted") and target in (result.get("runIds") or [])
             if not active and status in _THREAD_ENDED:
-                if target and _THREAD_REASON.get(status) == "thread_stopped" and not accepted:
+                if target and _THREAD_REASON.get(status) == _THREAD_STOPPED and not accepted:
                     raise _ThreadReadUnavailable()
                 reason = await finish(status)
                 if reason == _THREAD_WAITING:
@@ -555,7 +638,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     active = True
                 else:
                     done = True
-                    await post_finish(status)
+                    posted = await post_finish(status)
             if active:
                 await resume()
                 transferred = True
@@ -577,6 +660,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             conn._thread_parents.pop(link.key, None)
             if not shutdown and not owui_shutting_down():
                 await publish(done, reason)
+                if posted:
+                    await asyncio.to_thread(root.store.delivered, link)
                 await notify()
 
 

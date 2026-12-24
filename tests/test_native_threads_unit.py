@@ -147,6 +147,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         modules = owui_modules(sio=AsyncMock(), get_event_emitter=AsyncMock(return_value=AsyncMock()))
         modules["open_webui.models.chats"] = SimpleNamespace(Chats=chats, ChatForm=SimpleNamespace)
         modules["open_webui.runs"] = SimpleNamespace(create_run=AsyncMock())
+        modules["open_webui.main"] = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None)))
         self.write = AsyncMock()
         self.shutdown = False
         for item in (patch.dict(sys.modules, modules), patch.object(pipe, "_owui_upsert_message", self.write),
@@ -312,7 +313,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             messages.upsert_message.assert_not_called()
             chat.user_id = "u"
             for _ in range(2):
-                await pipe._thread_finish(self.root, self.link, self.conn, "killed")
+                self.assertTrue(await pipe._thread_finish(self.root, self.link, self.conn, "killed"))
             self.assertEqual(messages.upsert_message.await_count, 2)
             show.assert_awaited_once()
             self.assertIn("stopped", history["messages"][chat.current_message_id]["content"])
@@ -447,6 +448,63 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         final = await self.cancel_mirror()
         self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
         self.assertFalse(final["done"])
+
+    async def test_restart_resumes_only_pending_receipts_once(self):
+        import sys
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        store.reserve(self.link, anchor="anchor", reply="reply", label="Rail", lang="he")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_message_by_id_and_message_id = AsyncMock(return_value={"model": "test", "done": False})
+        async def register(redis, coroutine, **kwargs):
+            coroutine.close()
+        run = AsyncMock(side_effect=register)
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe, "_owui_run_ids_by_chat", AsyncMock(return_value=[])), \
+             patch.object(sys.modules["open_webui.runs"], "create_run", run):
+            for _ in range(2):
+                await pipe._thread_recover(self.instance, self.conn)
+            run.assert_awaited_once()
+            self.assertEqual(run.await_args.kwargs["id"], self.link.chat)
+            self.assertEqual(self.conn._thread_parents["child"].lang, "he")
+            self.conn._thread_queues.clear()
+            store.delivered(self.link)
+            await pipe._thread_recover(self.instance, self.conn)
+            run.assert_awaited_once()
+
+    async def test_restart_checks_ownership_before_reading_reply(self):
+        import sys
+        from unittest.mock import AsyncMock, patch
+        self.root.store.reserve(self.link, anchor="anchor", reply="reply", label="Rail")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_message_by_id_and_message_id = AsyncMock()
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(side_effect=PermissionError())) as verify:
+            await pipe._thread_recover(self.instance, self.conn)
+            verify.assert_awaited_once()
+            chats.get_message_by_id_and_message_id.assert_not_called()
+            self.conn.ensure_message_subscription.assert_not_called()
+
+    def test_first_delivery_upgrades_existing_preview_receipts(self):
+        import sqlite3
+        store = self.root.store
+        with sqlite3.connect(store.path) as db:
+            db.execute("""CREATE TABLE anchors(chat TEXT PRIMARY KEY, anchor TEXT NOT NULL,
+                        reply TEXT NOT NULL, label TEXT NOT NULL)""")
+            db.execute("INSERT INTO anchors VALUES(?,?,?,?)", (self.link.chat, "anchor", "reply", "Rail"))
+        self.assertTrue(store.reserve(self.link))
+        store.delivered(self.link)
+        self.assertEqual(store.outstanding(), [])
+        self.assertEqual(store.destination(self.link), ("chat", "anchor", "Rail"))
+
+    def test_restart_keeps_the_nested_destination(self):
+        store = self.root.store
+        store.reserve(self.link, anchor="anchor", reply="reply", label="Rail")
+        nested = replace(self.link, chat="b", key="nested", parent="child", run="second")
+        store.reserve(nested, anchor="reply", reply="next", label="Fares")
+        store.delivered(self.link)
+        reopened = pipe._ThreadStore(store.directory)
+        self.assertEqual(reopened.outstanding(), [(nested, "reply", "next", "en")])
+        self.assertEqual(reopened.destination(nested), ("a", "reply", "Fares"))
 
     async def test_late_stop_posts_actual_finish(self):
         from unittest.mock import AsyncMock, patch
