@@ -20263,6 +20263,12 @@ class _ThreadLink:
     run: str
 
 
+async def _thread_db(operation, *args, **kwargs):
+    # Cancelling to_thread does not stop its SQLite transaction. Let it
+    # release the connection before shutdown or a successor takes over.
+    return await _uncancellable(asyncio.to_thread(operation, *args, **kwargs))
+
+
 class _ThreadStore:
     def __init__(self, directory):
         self.directory = directory
@@ -20384,7 +20390,7 @@ class _ThreadStore:
     async def verify(self, link, caller, agent, read, rpc):
         if caller != link.owner or link.root_key != _owui_session_key(agent, caller, link.root):
             raise PermissionError("Wrong owner or root")
-        chain = await asyncio.to_thread(self.chain, link)
+        chain = await _thread_db(self.chain, link)
         root = await read(link.root)
         if not root or root.user_id != caller or (root.meta or {}).get("internal"):
             raise PermissionError("Missing root")
@@ -20472,7 +20478,7 @@ async def _thread_target(valves, chat, caller, owner, rpc):
         raise PermissionError("Thread unavailable")
     from open_webui.models.chats import Chats
     store = _ThreadStore(valves.STATE_DIR)
-    link = await asyncio.to_thread(store.find, chat)
+    link = await _thread_db(store.find, chat)
     if not link:
         raise PermissionError("Missing binding")
     return await store.verify(link, caller, valves.AGENT_ID, Chats.get_chat_metadata_by_id, rpc)
@@ -20508,7 +20514,7 @@ async def _thread_recover(pipe, conn=None):
     if not getattr(valves, "NATIVE_THREADS", False) or not await asyncio.to_thread(_thread_compatible):
         return
     store = _ThreadStore(valves.STATE_DIR)
-    pending = await asyncio.to_thread(store.outstanding)
+    pending = await _thread_db(store.outstanding)
     if not pending:
         pipe._thread_delay = 1
         return
@@ -20533,7 +20539,7 @@ async def _thread_recover(pipe, conn=None):
             continue
         try:
             await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_metadata_by_id, None)
-            status = await asyncio.to_thread(store.outcome, link)
+            status = await _thread_db(store.outcome, link)
             message = await Chats.get_message_by_id_and_message_id(link.chat, reply)
             if not message or not message.get("model"):
                 _thread_retry(pipe, conn)
@@ -20579,7 +20585,7 @@ async def _thread_recover(pipe, conn=None):
                     await _owui_upsert_message(link.chat, reply,
                                                _thread_output(renderer, True, _THREAD_REASON.get(status), lang))
                 if await _thread_finish(root, link, conn, status):
-                    await asyncio.to_thread(store.delivered, link)
+                    await _thread_db(store.delivered, link)
                 else:
                     _thread_retry(pipe, conn)
                 continue
@@ -20610,7 +20616,7 @@ async def _thread_recover(pipe, conn=None):
                     async with Chats._chat_transaction(cid) as (_, chat):
                         missing = chat is None
                     if missing:
-                        await asyncio.to_thread(store.delivered, link)
+                        await _thread_db(store.delivered, link)
                         break
             except Exception:
                 _thread_retry(pipe, conn)
@@ -20690,15 +20696,15 @@ async def _thread_create(conn, root, parent, key, task, receipt):
             return
         anchor = root.message
         if parent != root.key:
-            ancestor = await asyncio.to_thread(root.store.by_key, parent)
+            ancestor = await _thread_db(root.store.by_key, parent)
             if not ancestor or ancestor.root != root.chat:
                 return
             await root.store.verify(ancestor, root.owner, root.agent, Chats.get_chat_metadata_by_id, conn.send_request)
-            anchor = await asyncio.to_thread(root.store.reply, ancestor.chat)
+            anchor = await _thread_db(root.store.reply, ancestor.chat)
         await _thread_edge(link, conn.send_request)
         user, reply, delegation = (str(uuid.uuid4()) for _ in range(3))
         label = _thread_label(receipt.get("label"), root.lang)
-        if not anchor or not await asyncio.to_thread(root.store.reserve, link, anchor=anchor,
+        if not anchor or not await _thread_db(root.store.reserve, link, anchor=anchor,
                                                       reply=reply, label=label, lang=root.lang):
             return
         conn._thread_parents[key] = root
@@ -20884,10 +20890,10 @@ def _thread_retry(pipe, conn):
 
 async def _thread_finish(root, link, conn, status):
     """Store the verdict first. Share one serial writer across this Pipe's mirrors."""
-    await asyncio.to_thread(root.store.record, link, status)
+    await _thread_db(root.store.record, link, status)
     if not await _thread_enabled(root.pipe.valves, link.owner):
         return False
-    destination = await asyncio.to_thread(root.store.destination, link)
+    destination = await _thread_db(root.store.destination, link)
     if not destination:
         return False
     future = asyncio.get_running_loop().create_future()
@@ -20973,8 +20979,8 @@ async def _thread_descendants_idle(root, link, conn):
         if parent.key in seen:
             return False
         seen.add(parent.key)
-        for key, run in await asyncio.to_thread(root.store.children, parent):
-            child = await asyncio.to_thread(root.store.by_key, key)
+        for key, run in await _thread_db(root.store.children, parent):
+            child = await _thread_db(root.store.by_key, key)
             if not child or child.parent != parent.key or (key, run) in conn._thread_queues:
                 return False
             row = await _thread_edge(child, conn.send_request)
@@ -21051,7 +21057,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
     async def children_running():
         # The queue remains registered through a child's own yield or transfer.
         # No receipt is not evidence of completion: history is checked too.
-        children = await asyncio.to_thread(root.store.children, link)
+        children = await _thread_db(root.store.children, link)
         return any(token in conn._thread_queues for token in children)
 
     async def post_finish(status):
@@ -21206,7 +21212,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 try:
                     await publish(done, reason)
                     if posted:
-                        await asyncio.to_thread(root.store.delivered, link)
+                        await _thread_db(root.store.delivered, link)
                     elif done or reason == _THREAD_DISCONNECTED:
                         _thread_retry(root.pipe, conn)
                 except Exception as ex:

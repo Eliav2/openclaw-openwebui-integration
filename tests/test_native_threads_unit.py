@@ -260,6 +260,40 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             await self.finish()
             finish.assert_awaited_once_with(self.root, self.link, self.conn, "done")
 
+    async def test_shutdown_waits_for_inflight_receipt_read(self):
+        import asyncio
+        import threading
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        closed = threading.Event()
+        children = self.root.store.children
+
+        def held_read(link):
+            loop.call_soon_threadsafe(entered.set)
+            try:
+                if not release.wait(3):
+                    raise TimeoutError("receipt read not released")
+                return children(link)
+            finally:
+                closed.set()
+
+        self.root.store.children = held_read
+        task = asyncio.create_task(pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue))
+        await asyncio.wait_for(entered.wait(), 2)
+        self.shutdown = True
+        task.cancel()
+        try:
+            finished, _ = await asyncio.wait({task}, timeout=0.05)
+        finally:
+            release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(await asyncio.to_thread(closed.wait, 2))
+        self.assertFalse(finished, "mirror exited before its receipt read closed")
+        self.conn.abort.assert_not_awaited()
+        self.write.assert_not_awaited()
+
     async def test_shutdown_is_not_stop(self):
         import asyncio
         self.shutdown = True
