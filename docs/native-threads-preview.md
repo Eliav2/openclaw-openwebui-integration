@@ -105,6 +105,6 @@ message. Neither can resume the task. Send a new message in its thread.
 A receipt is marked delivered after the parent write and child save.
 Recovery checks the owner and ancestry again, skips active mirrors, and
 uses the saved keys to avoid a second line if the first write committed.
-This covers tested single-worker restarts, not arbitrary crashes, deleted
-history, switch-off draining, or multiple workers. Preserve the private
+This covers tested single-process restarts, not arbitrary crashes, deleted
+history, switch-off draining, or multiple server processes. Preserve the private
 state volume. A missing binding must not be reconstructed from chat text.
