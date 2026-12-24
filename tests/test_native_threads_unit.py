@@ -598,6 +598,31 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             schedule.assert_called_once()
             self.assertTrue(all(q.empty() for q in queues.values()))
 
+    async def test_spawn_history_stops_at_person_not_wake(self):
+        def user(run, kind="external_user"):
+            return dict(role="user", content="question", idempotencyKey=run+":user", provenance={"kind":kind})
+        def answer(text):
+            return dict(role="assistant", content=text)
+        spawn = user("run", "inter_session")
+        person = user("msg-a-question-1")
+        later = dict(role="user", content="question", __openclaw={"idempotencyKey":"msg-a-second-2:user"})
+        wake = user("announce:requester-settle:child", "inter_session")
+        build = user("exec-event:command", "internal")
+        long = "long result " * 1000
+        for case, messages, expected in [
+            ("during", [spawn,answer("First."),person,answer("Second.")], ["First."]),
+            ("after wake", [spawn,answer("First."),wake,answer("Woke."),person,answer("Second.")], ["First.","Woke."]),
+            ("twice", [spawn,answer("First."),person,later,answer("Second."),answer("Third.")], ["First."]),
+            ("long", [spawn,answer(long),build,answer("Woke.")], [long,"Woke."]),
+        ]:
+            with self.subTest(case=case):
+                self.messages = messages
+                result = await self.finish()
+                for part in expected:
+                    self.assertEqual(result["content"].count(part), 1)
+                self.assertNotIn("Second.",result["content"])
+                self.assertNotIn("Third.",result["content"])
+
     async def test_gateway_wait_reasons_outlive_any_deadline(self):
         import asyncio
         from unittest.mock import AsyncMock, patch

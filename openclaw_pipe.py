@@ -20633,6 +20633,19 @@ _THREAD_REASON = {_THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown"
                   "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
 
 
+def _thread_reply_history(messages, chat, spawn):
+    """Only the spawn's reply. Internal notices and wake turns are not new questions."""
+    start = 0
+    prefix = f"msg-{chat}-"
+    for index, message in enumerate(messages):
+        run = _history_user_run_id(message)
+        if run and run == spawn:
+            start = index
+        elif run and run.startswith(prefix) and not run.startswith(prefix + "resume-"):
+            return messages[start:index]
+    return messages[start:]
+
+
 async def _thread_has_user_turn(chat, message):
     """Only follow marked passive rows. A sibling or a missing child is not a user turn."""
     from open_webui.models.chats import Chats
@@ -20764,7 +20777,8 @@ async def _thread_recover(pipe, conn=None, only=None):
                             await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_metadata_by_id,
                                                conn.send_request)
                             hist = await conn.session_history(link.key, limit=_THREAD_HISTORY)
-                            entries = hist.get("messages") or []
+                            entries = _thread_reply_history(hist.get("messages") or [], link.chat,
+                                                            await _thread_db(store.spawn_id, link))
                             full = _history_renderer(entries, lang)
                             if (len(full.text) >= len(renderer.text)
                                     and not any((m.get("__openclaw") or {}).get("truncated") for m in entries)):
@@ -21643,6 +21657,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         if await children_running():
             queue.wait_since = None
             return _THREAD_WAITING
+        messages = _thread_reply_history(messages, link.chat, await _thread_db(root.store.spawn_id, link))
         if not reason and (_thread_yielded(messages) or not (messages or renderer.text or renderer.output)):
             return _THREAD_WAITING
         cut = any((m.get("__openclaw") or {}).get("truncated") for m in messages if isinstance(m, dict))
