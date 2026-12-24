@@ -20274,8 +20274,12 @@ _THREAD_UNKNOWN = "missing"
 _THREAD_GONE = "gone"
 _THREAD_INTERIM = "interim"
 _THREAD_INTERRUPTED = "interrupted"
+_THREAD_NEED_OWNER = "owner"
+_THREAD_RESUME_TOOLS = {"restart", "exec"}
+_THREAD_LAST_RUN = "lastRunId"
+_THREAD_INTERNAL = "internal_system"
 _THREAD_NEED_RESTART = "restart"
-_THREAD_REPLACEABLE = ("thread_lost", "thread_unknown", "thread_gone", "thread_interim", _THREAD_STOPPED, _THREAD_STOPPING)
+_THREAD_REPLACEABLE = ("thread_lost", "thread_unknown", "thread_gone", "thread_interim", _THREAD_STOPPED, _THREAD_STOPPING, "thread_stop_uncertain")
 _THREAD_ENDED = {_THREAD_GONE, _THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
 _THREAD_REASON = {_THREAD_GONE: "thread_gone", _THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
                   "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
@@ -20286,11 +20290,13 @@ def _thread_reply_history(messages, chat, spawn):
     task = []
     question = False
     owners = {}
+    target = None
     for message in messages:
         run = _history_user_run_id(message)
         if run:
             question = run != spawn and _person_run(chat, run)
             owners[run] = question
+            target = (message.get("__openclaw") or {}).get("steerTargetRunId") if question else None
         # A delayed closer can be committed after another question. Its ID
         # overrides position for that answer only, not for the next turn.
         person = question
@@ -20300,7 +20306,7 @@ def _thread_reply_history(messages, chat, spawn):
             meta = message.get("__openclaw")
             own = meta.get("runId") if isinstance(meta, dict) else None
             if isinstance(own, str) and own:
-                person = owners.get(own, _person_run(chat, own))
+                person = own == target or owners.get(own, _person_run(chat, own))
             for key in _idempotency_keys(message):
                 identity = key.removeprefix("cli-assistant:")
                 if identity in owners:
@@ -20309,6 +20315,24 @@ def _thread_reply_history(messages, chat, spawn):
         if not person:
             task.append(message)
     return task
+
+
+def _thread_steered_text(history, question, lang):
+    """Select only the answer to this exact send, not earlier output of its host."""
+    target = None
+    answer = []
+    for message in history:
+        if not isinstance(message, dict):
+            continue
+        meta = message.get("__openclaw") or {}
+        if message.get("role") == _USER_ROLE:
+            if target:
+                break
+            if _history_user_run_id(message) == question:
+                target = meta.get("steerTargetRunId")
+        elif target and meta.get("runId") == target:
+            answer.append(message)
+    return _history_renderer(answer, lang).text if answer else ""
 
 
 _THREAD_PAUSED = "paused"
@@ -20372,9 +20396,50 @@ class _ThreadDecision:
         return self.outcome is not None and not self.active
 
 
+def _thread_owns(run, spawn, chat, session, entries):
+    """Resolve a task run from trusted run metadata, never from display text."""
+    if not isinstance(run, str) or not run or _person_run(chat, run):
+        return False
+    if run == spawn:
+        return True
+    if run.startswith(_THREAD_WAKE_PREFIX):
+        return bool(session and f":{session}:" in run)
+    # sessions.get retains internal restart provenance omitted by chat.history.
+    # A different prompt ends this evidence; never infer a resume by adjacency
+    # to the task's previous answer or by comparing clocks.
+    known = {spawn} if spawn else set()
+    source = None
+    for message in entries or ():
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == _USER_ROLE:
+            meta = message.get("__openclaw") or {}
+            # A steer can be appended before the first answer of the resumed
+            # execution. Only a stored link to this exact run crosses the turn.
+            if isinstance(meta, dict) and meta.get("steerTargetRunId") == run:
+                continue
+            origin = message.get("provenance") or {}
+            source = (origin.get("runId") if isinstance(origin, dict)
+                      and origin.get("kind") == _THREAD_INTERNAL
+                      and origin.get("sourceTool") in _THREAD_RESUME_TOOLS else None)
+        elif message.get("role") == _ASSISTANT_ROLE:
+            meta = message.get("__openclaw") or {}
+            own = meta.get("runId") if isinstance(meta, dict) else None
+            if not isinstance(own, str) or not own:
+                continue
+            if source in known and not _person_run(chat, own):
+                known.add(own)
+                source = None
+            if own.startswith((ANNOUNCE_RUN_PREFIX, "exec-event:")):
+                known.add(own)
+            if own == run and own in known:
+                return True
+    return False
+
+
 def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
                    chat=None, children=False, guarded=None, history=_THREAD_NO_HISTORY,
-                   streamed=False, stopping=False, absent=False, recorded=False):
+                   streamed=False, stopping=False, absent=False, recorded=False, session=None, evidence=None, previous=None, resumed=None):
     """Pure: project verified Gateway facts into a task state and required next read.
 
     A saved outcome or a bare row can be projected without fetching history.
@@ -20391,12 +20456,18 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
         return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
                                active=True, silent=bool(stopping and active and not paused
                                                         and not listed.get("activeRunIds")))
+    if chat and not recorded and (session or _THREAD_LAST_RUN in row) and status not in (_THREAD_LOST, _THREAD_UNKNOWN, _THREAD_GONE):
+        run = row.get("lastRunId")
+        if not _thread_owns(run, spawn, chat, session, evidence if evidence is not None else
+                            history if isinstance(history, list) else ()):
+            return _ThreadDecision(previous or _THREAD_NEED, need=_THREAD_NEED_OWNER)
     # 12.16 reports killed/historical before it admits a restart resume.
     # Even endedAt and both inactive flags together do not prove a Stop.
     if status == _THREAD_INTERRUPTED or (_THREAD_REASON.get(status) == _THREAD_STOPPED and not (stopping or recorded)):
-        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_RESTART)
-    if recorded and status in (_THREAD_INTERIM, _THREAD_STOPPING):
-        return _ThreadDecision(_THREAD_NEED, reason="thread_interim" if status == _THREAD_INTERIM else _THREAD_STOPPING,
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_RESTART,
+                               reason=_THREAD_UNCONFIRMED if stopping else None)
+    if recorded and status in (_THREAD_INTERIM, _THREAD_STOPPING, _THREAD_UNCONFIRMED):
+        return _ThreadDecision(_THREAD_NEED, reason="thread_interim" if status == _THREAD_INTERIM else status,
                                need=_THREAD_NEED_RESTART)
     if adopted:
         if status not in _THREAD_ENDED:
@@ -20423,7 +20494,11 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
     if not isinstance(history, list):
         return _ThreadDecision(state, status, reason or _THREAD_UNREAD)
     messages = _thread_reply_history(history, chat, spawn)
-    if not reason and (_thread_yielded(messages) or not (messages or streamed)):
+    # A shared answer is displayed only under the question. Its verified host
+    # still settles the task even if the last task-only turn was a yield.
+    shared = resumed and any((m.get("__openclaw") or {}).get("steerTargetRunId") == resumed
+                             and _person_run(chat, _history_user_run_id(m)) for m in history if isinstance(m, dict))
+    if not reason and not shared and (_thread_yielded(messages) or not (messages or streamed)):
         if absent:
             return _ThreadDecision(_THREAD_LOST_TEXT, _THREAD_LOST, _THREAD_LOST_TEXT)
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP)
@@ -20444,7 +20519,7 @@ def _thread_render_decision(decision, renderer, lang):
 
 
 def _thread_output(renderer, done, reason, lang):
-    data = dict(content=renderer.text, output=list(renderer.output), done=done, openclaw_thread_notice=None)
+    data = dict(content=renderer.text, output=list(renderer.output), done=done, openclaw_thread_notice=None, error=None)
     if done and not reason and not renderer.text.strip() and not renderer.output:
         reason = "thread_empty"
     if reason:
@@ -20461,14 +20536,14 @@ def _thread_output(renderer, done, reason, lang):
     return data
 
 
-def _thread_revisit(row, previous=_THREAD_LOST, chat=None):
+def _thread_revisit(row, previous=_THREAD_LOST, chat=None, spawn=None, session=None):
     if previous != _THREAD_LOST:
         # A new user turn is not a resumption of the spawn. A stopped or
         # unavailable task needs a real new outcome, not its old row again.
         run = row.get("lastRunId") or ""
         if chat and _person_run(chat, run):
             return False
-        decision = _thread_decide(row)
+        decision = _thread_decide(row, chat=chat, spawn=spawn, session=session, history=[], streamed=True)
         return decision.settle and decision.outcome not in (_THREAD_UNKNOWN, _THREAD_LOST)
 
     return not _thread_paused(row) and bool(row.get("hasActiveRun") or row.get("endedAt") or row.get("lastRunId"))
@@ -20512,6 +20587,7 @@ async def _thread_db(operation, *args, **kwargs):
 
 _THREAD_BIRTH = "birth:"
 _THREAD_SPAWN_ID = "spawn_run"
+_THREAD_OWN_STATE = "task_state"
 
 
 def _thread_birth(key, created):
@@ -20557,6 +20633,19 @@ class _ThreadStore:
 
         if _THREAD_SPAWN_ID not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
             db.execute("ALTER TABLE anchors ADD COLUMN spawn_run TEXT")
+
+        if _THREAD_OWN_STATE not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
+            db.execute("ALTER TABLE anchors ADD COLUMN task_state TEXT")
+
+    def task_state(self, link, state=None):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._upgrade_anchors(db)
+            if state:
+                db.execute("UPDATE anchors SET task_state=? WHERE chat=? AND delivered=0 AND outcome IS NULL",
+                           (state, link.chat))
+            row = db.execute("SELECT task_state FROM anchors WHERE chat=?", (link.chat,)).fetchone()
+            return row[0] if row else None
 
     def spawn_id(self, link):
         if not link.run.startswith(_THREAD_BIRTH):
@@ -20845,6 +20934,41 @@ async def _thread_send_guard(valves, chat):
         yield
 
 
+_THREAD_STEER_WAIT_MS = 60000
+
+
+async def _thread_steered_reply(turn):
+    """An empty terminal send can mean the Gateway steered it into a resumed task."""
+    from open_webui.models.chats import Chats
+    try:
+        valves = turn.pipe.valves
+        store = _ThreadStore(valves.STATE_DIR)
+        link = await _thread_db(store.find, turn.chat_id)
+        if not link or link.key != turn.session_key or not await _thread_enabled(valves, link.owner):
+            return ""
+        async def transcript():
+            await store.verify(link, turn.owui_origin_user_id, valves.AGENT_ID, Chats.get_chat_metadata_by_id,
+                               turn.conn.send_request)
+            return await turn.conn.send_request("sessions.get", {"key": link.key, "limit": _THREAD_HISTORY}, timeout=10)
+        raw = await transcript()
+        messages = raw.get("messages") or []
+        answer = _thread_steered_text(messages, turn.our_run_id, turn.lang)
+        if answer:
+            return answer
+        # A steer can be acknowledged before the resumed run writes any output.
+        target = next(((m.get("__openclaw") or {}).get("steerTargetRunId") for m in messages
+                       if _history_user_run_id(m) == turn.our_run_id), None)
+        if not isinstance(target, str) or not target:
+            return ""
+        await turn.conn.send_request("agent.wait", {"runId": target, "timeoutMs": _THREAD_STEER_WAIT_MS},
+                                     timeout=_THREAD_STEER_WAIT_MS / 1000 + 5)
+        raw = await transcript()
+        return _thread_steered_text(raw.get("messages") or [], turn.our_run_id, turn.lang)
+    except Exception as ex:
+        pipe_log(f"Thread steer evidence unavailable: {type(ex).__name__}")
+        return ""
+
+
 async def _thread_target(valves, chat, caller, owner, rpc):
     if not _thread_chat(chat):
         return None
@@ -21028,6 +21152,8 @@ async def _thread_recover(pipe, conn=None, only=None):
                 continue
             queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
             queue.spawn_id = await _thread_db(store.spawn_id, link)
+            queue.own_state = await _thread_db(store.task_state, link)
+            queue.interim = queue.own_state == _THREAD_INTERIM
             if not queue.spawn_id:
                 queue.listed = {}
             if intent is not None:
@@ -21038,7 +21164,8 @@ async def _thread_recover(pipe, conn=None, only=None):
                 await conn.ensure_message_subscription(link.key)
                 parents[link.key] = root
                 renderer = _TurnRenderer(lang)
-                renderer.restore(_thread_saved_output(message), _thread_saved_text(message))
+                if not message.get("error"):
+                    renderer.restore(_thread_saved_output(message), _thread_saved_text(message))
                 queue.mirror_chat, queue.mirror_id = link.chat, str(uuid.uuid4())
                 await create_run(app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
                                  id=link.chat, run_id=queue.mirror_id)
@@ -21129,6 +21256,35 @@ def _thread_schedule(conn):
     conn._thread_scan = spawn_background(scan())
 
 
+async def _thread_post_interim(conn, store, group):
+    """Prepare the sweep outside compare, then enqueue together before yielding."""
+    def prepare():
+        items = []
+        for key, queue in group:
+            link = store.by_key(key)
+            if link:
+                items.append((queue, link, store.destination(link)))
+        return items
+
+    try:
+        queued = []
+        for queue, link, destination in await _thread_db(prepare):
+            root = conn._thread_parents.get(link.root_key)
+            if (root and destination and getattr(queue, "interrupted_since", None) is not None
+                    and not getattr(queue, "stopping", False)
+                    and conn._thread_queues.get((link.key, link.run)) is queue):
+                queued.append((queue, link, _thread_enqueue(root, link, conn, _THREAD_INTERIM, destination)))
+        for queue, link, future in queued:
+            if await asyncio.shield(future):
+                queue.interim = True
+                queue.own_state = await _thread_db(store.task_state, link, _THREAD_INTERIM)
+    except Exception as ex:
+        pipe_log(f"Interruption update deferred: {type(ex).__name__}")
+    finally:
+        for _, queue in group:
+            queue.posting_interim = False
+
+
 async def _thread_compare(conn):
     valves = conn._thread_pipe.valves
     store = _ThreadStore(valves.STATE_DIR)
@@ -21137,8 +21293,16 @@ async def _thread_compare(conn):
         return
     result = await conn.send_request("sessions.list", {"limit": _SESSIONS_PAGE, "search": "subagent:"}, timeout=15)
     rows = {r["key"]: r for r in result.get("sessions", []) if isinstance(r.get("key"), str)}
+    group = []
     for (key, _), queue in list(conn._thread_queues.items()):
         row = rows.get(key)
+        # A complete list is the first observation. Only a second absence
+        # needs to wake the mirror and verify that the child is really gone.
+        if getattr(queue, "interim", False):
+            if row or result.get("hasMore") or len(rows) >= _SESSIONS_PAGE:
+                _thread_absence(queue, False)
+            elif not _thread_absence(queue, True):
+                continue
         observed = _thread_decide(row or {})
         if row and observed.need == _THREAD_NEED_RESTART and not getattr(queue, "stopping", False):
             # The shared reader alone tracks an inactive restart candidate.
@@ -21150,10 +21314,9 @@ async def _thread_compare(conn):
                 queue.interrupted_since = _thread_clock()
             elif (not getattr(queue, "interim", False)
                   and _thread_clock() - queue.interrupted_since >= _THREAD_SWEEP_SECONDS):
-                link = await _thread_db(store.by_key, key)
-                root = conn._thread_parents.get(link.root_key) if link else None
-                if root:
-                    queue.interim = await _thread_finish(root, link, conn, _THREAD_INTERIM)
+                if not getattr(queue, "posting_interim", False):
+                    queue.posting_interim = True
+                    group.append((key, queue))
             continue
         queue.interrupted_since = None
         if row and observed.active:
@@ -21168,6 +21331,8 @@ async def _thread_compare(conn):
                 or (row and _subagent_ended(row))
                 or (not row and not result.get("hasMore") and len(rows) < _SESSIONS_PAGE)):
             _thread_signal(queue)
+    if group:
+        spawn_background(_thread_post_interim(conn, store, group))
     lost = conn._thread_lost = await _thread_db(store.lost_keys)
     for key in lost.intersection(rows):
         row = rows[key]
@@ -21182,7 +21347,8 @@ async def _thread_compare(conn):
             continue
         if not await _thread_enabled(valves, link.owner):
             continue
-        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat):
+        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat,
+                               await _thread_db(store.spawn_id, link), link.key):
             continue
         if await _thread_db(store.resume_lost, link):
             await _thread_recover(conn._thread_pipe, conn, only=link.root)
@@ -21586,20 +21752,24 @@ def _thread_retry(pipe, conn, chat=None):
 
 async def _thread_finish(root, link, conn, status):
     """Store the verdict first. Share one serial writer across this Pipe's mirrors."""
-    if status not in (_THREAD_INTERIM, _THREAD_STOPPING):
+    if status not in (_THREAD_INTERIM, _THREAD_STOPPING, _THREAD_UNCONFIRMED):
         await _thread_db(root.store.record, link, status)
     if not await _thread_enabled(root.pipe.valves, link.owner):
         return False
     destination = await _thread_db(root.store.destination, link)
     if not destination:
         return False
+    return await asyncio.shield(_thread_enqueue(root, link, conn, status, destination))
+
+
+def _thread_enqueue(root, link, conn, status, destination):
     future = asyncio.get_running_loop().create_future()
     pending = root.pipe.__dict__.setdefault("_thread_pending", {})
     pending.setdefault(destination[0], []).append((root, link, status, destination, future))
     if not getattr(root.pipe, "_thread_writing", False):
         root.pipe._thread_writing = True
         spawn_background(_thread_drain(root.pipe, conn))
-    return await asyncio.shield(future)
+    return future
 
 
 async def _thread_drain(pipe, conn):
@@ -21894,11 +22064,39 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             raise _ThreadReadUnavailable()
         if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
             snapshot["activeRunIds"] = [row["lifecycleRunId"]]
-        return _thread_decide(row, listed=snapshot, stopping=getattr(queue, "stopping", False))
+        if _THREAD_LAST_RUN in snapshot:
+            row = {**row, "lastRunId": snapshot["lastRunId"]}
+        facts = dict(listed=snapshot, stopping=getattr(queue, "stopping", False),
+                     previous=getattr(queue, "own_state", None), session=link.key,
+                     spawn=await _thread_db(root.store.spawn_id, link), chat=link.chat)
+        verdict = _thread_decide(row, **facts)
+        if verdict.need == _THREAD_NEED_OWNER:
+            run = row.get("lastRunId")
+            if run and not _person_run(link.chat, run):
+                await verify()
+                result = await conn.send_request("sessions.get", {"key": link.key, "limit": _THREAD_HISTORY}, timeout=10)
+                verdict = _thread_decide(row, evidence=result.get("messages"), **facts)
+                if verdict.need != _THREAD_NEED_OWNER:
+                    queue.resumed_run = run
+                    queue.steer_targets = {_history_user_run_id(m): m["__openclaw"]["steerTargetRunId"]
+                                           for m in result.get("messages") or [] if _history_user_run_id(m)
+                                           and (m.get("__openclaw") or {}).get("steerTargetRunId")}
+        if verdict.need == _THREAD_NEED_OWNER:
+            return verdict
+        if verdict.state == _THREAD_PAUSE and not getattr(queue, "interim", False) and facts["previous"] != verdict.state:
+            queue.own_state = await _thread_db(root.store.task_state, link, verdict.state)
+        # The second projection in finish() adds descendants, guard and history.
+        return _thread_decide(row, listed=snapshot, stopping=facts["stopping"])
 
     async def read_history():
         await verify()
-        return await conn.session_history(link.key, limit=_THREAD_HISTORY)
+        history = await conn.session_history(link.key, limit=_THREAD_HISTORY)
+        targets = getattr(queue, "steer_targets", {})
+        for message in history.get("messages") or []:
+            target = targets.get(_history_user_run_id(message))
+            if target:
+                message["__openclaw"] = {**(message.get("__openclaw") or {}), "steerTargetRunId": target}
+        return history
 
     async def finish(verdict):
         nonlocal renderer
@@ -21910,6 +22108,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 guarded = False
         spawn = await _thread_db(root.store.spawn_id, link)
         facts = dict(chat=link.chat, spawn=spawn, guarded=guarded, stopping=verdict.stopped,
+                     resumed=getattr(queue, "resumed_run", None),
                      streamed=bool(renderer.text or renderer.output),
                      children=await children_running())
         row = {"status": verdict.outcome}
@@ -22022,6 +22221,9 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             verdict = await _thread_read(describe)
             status = verdict.outcome
             if not verdict.settle:
+                if verdict.need == _THREAD_NEED_RESTART and getattr(queue, "stopping", False):
+                    await post_finish(verdict.reason)
+                    await publish(False, verdict.reason)
                 _thread_absence(queue, False)
                 queue.quiet_since = None
                 if getattr(queue, "stopping", False):
@@ -22112,7 +22314,12 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 else:
                     done = True
                     posted = await post_finish(status)
+            if verdict.need == _THREAD_NEED_RESTART and verdict.reason and getattr(queue, "interim", False):
+                reason = verdict.reason
+                await post_finish(reason)
             if active:
+                if getattr(queue, "interim", False):
+                    reason = _THREAD_STOPPING
                 if getattr(queue, "durable_stop", False):
                     queue.stopping = True
                 await resume()
@@ -26001,8 +26208,9 @@ class _PipeTurn:
             return
         if self.enqueued_not_started and not self.text_yielded and not self.aborted:
             # Steered into a run no reply here shows (a wake, another tab's).
-            note = ui_text("steered_into_running", self.lang)
-            self.turn.note_only = not self.visible_message_text.strip()
+            answer = await _thread_steered_reply(self) if _thread_chat(self.chat_id) else ""
+            note = answer or ui_text("steered_into_running", self.lang)
+            self.turn.note_only = not answer and not self.visible_message_text.strip()
             self.record_visible_chunk(note)
             yield note
             self.text_yielded = True

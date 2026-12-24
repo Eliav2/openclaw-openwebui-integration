@@ -257,7 +257,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             self.describe_count += 1
             if self.describe_count <= self.fail_describe:
                 raise TimeoutError()
-            return {"session": {"spawnedBy": "root", "status": getattr(self, "status", "done")}}
+            return {"session": {"spawnedBy": "root", "lastRunId": self.link.run, "status": getattr(self, "status", "done")}}
         if method == "sessions.list":
             active = getattr(self, "active", False)
             if active is None:
@@ -386,6 +386,22 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.describe_count, 1)
         self.assertLess(self.describe_count, self.fail_describe)
         self.assertFalse(self.write.await_args.args[2]["done"])
+
+    def test_missing_last_run_is_not_task_evidence(self):
+        for row in ({"status": "done"}, {"status": "failed", "lastRunId": None}):
+            verdict = pipe._thread_decide(row, chat=self.link.chat, session=self.link.key, spawn="run")
+            self.assertEqual(verdict.need, pipe._THREAD_NEED_OWNER)
+
+    async def test_stop_during_interruption_agrees_in_both_chats(self):
+        from unittest.mock import AsyncMock, patch
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        self.queue.interim = True
+        self.status = "interrupted"
+        self.conn.abort.return_value = {"aborted": False}
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish, patch.object(pipe, "_thread_retry"):
+            final = await self.cancel_mirror()
+            self.assertEqual(finish.await_args.args[-1], pipe._THREAD_UNCONFIRMED)
+            self.assertEqual(final["content"], pipe.ui_text(finish.await_args.args[-1], "en"))
 
     async def cancel_mirror(self, *, reading=False):
         import asyncio
@@ -1609,3 +1625,39 @@ class ThreadDecisionRecovery(unittest.TestCase):
                 lines=[m["content"] for m in visible["messages"].values() if m.get("meta")]
                 self.assertEqual(len(lines),1)
                 self.assertIn(label,lines[0])
+
+    def test_session_result_needs_positive_task_identity(self):
+        for run in (None,"msg-c-first","owui-steer:c:first","msg-c-resume-123","other-agent"):
+            for status in ("done","failed","timeout","killed"):
+                with self.subTest(run=run,status=status):
+                    decision=pipe._thread_decide(dict(status=status,lastRunId=run),chat="c",spawn="spawn",
+                                                 history=[dict(role="assistant",content="First")])
+                    self.assertFalse(decision.settle)
+        row=dict(status="done",lastRunId="resumed")
+        for original,expected in (("spawn",True),("msg-c-first",False)):
+            messages=[dict(role="user",provenance=dict(kind="internal_system",sourceTool="restart",runId=original)),
+                      {"role":"assistant","__openclaw":{"runId":"resumed"},"content":"Resume"}]
+            decision=pipe._thread_decide(row,chat="c",spawn="spawn",history=messages)
+            self.assertEqual(decision.settle,expected)
+
+    def test_restart_provenance_crosses_only_a_steer_into_that_resume(self):
+        for target in ("resumed", "other", None):
+            with self.subTest(target=target):
+                history = [
+                    dict(role="user", provenance=dict(kind="internal_system", sourceTool="restart", runId="spawn")),
+                    {"role":"user", "idempotencyKey":"msg-c-question:user",
+                     "__openclaw":{"steerTargetRunId":target}},
+                    {"role":"assistant","content":"Combined answer","__openclaw":{"runId":"resumed"}},
+                ]
+                decision=pipe._thread_decide(dict(status="done",lastRunId="resumed"),chat="c",spawn="spawn",history=history)
+                self.assertEqual(decision.settle,target=="resumed")
+
+    def test_restart_steer_splits_by_explicit_target(self):
+        for first in ([], [{"role":"assistant","content":"Resumed","__openclaw":{"runId":"host"}}]):
+            history=[{"role":"assistant","content":"Partial","__openclaw":{"runId":"spawn"}}, *first,
+                     {"role":"user","content":"Question","idempotencyKey":"msg-c-q:user","__openclaw":{"steerTargetRunId":"host"}},
+                     {"role":"assistant","content":"Answer","__openclaw":{"runId":"host"}}]
+            selected=pipe._thread_reply_history(history,"c","spawn")
+            self.assertEqual(selected,history[:1+len(first)])
+            self.assertEqual(pipe._thread_steered_text(history,"msg-c-q","en"),"Answer")
+            self.assertFalse(pipe._thread_steered_text(history,"msg-c-other","en"))

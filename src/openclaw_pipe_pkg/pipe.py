@@ -3827,8 +3827,9 @@ class _PipeTurn:
             return
         if self.enqueued_not_started and not self.text_yielded and not self.aborted:
             # Steered into a run no reply here shows (a wake, another tab's).
-            note = ui_text("steered_into_running", self.lang)
-            self.turn.note_only = not self.visible_message_text.strip()
+            answer = await _thread_steered_reply(self) if _thread_chat(self.chat_id) else ""
+            note = answer or ui_text("steered_into_running", self.lang)
+            self.turn.note_only = not answer and not self.visible_message_text.strip()
             self.record_visible_chunk(note)
             yield note
             self.text_yielded = True

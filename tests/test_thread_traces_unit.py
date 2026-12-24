@@ -78,7 +78,7 @@ class Scenario:
             self.row,
             later=self.later,
             spawn=self.spawn,
-            chat="child",
+            chat="child", session="child",
             history=self.history,
             stopping=self.stop,
         )
@@ -189,13 +189,15 @@ class Scenario:
         rows = {
             "child": dict(self.row, key="child"),
             "helper": dict(
-                key="helper", spawnedBy="child", status="done", hasActiveRun=False
+                key="helper", spawnedBy="child", status="done", hasActiveRun=False, lastRunId="helper-run"
             ),
         }
         missed = "list-failure" in self.events
 
         async def rpc(method, params, timeout):
             nonlocal missed
+            if method == "sessions.get":
+                return {"messages":self.history}
             if method == "sessions.describe":
                 return {"session": rows[params["key"]]}
             assert method == "sessions.list"
@@ -384,7 +386,10 @@ class Scenario:
             ]
         )
         self.events.append("wake:" + run)
-        self.history.append(turn(run, "inter_session"))
+        marker = turn(run, "inter_session")
+        if not run.startswith("announce:"):
+            marker["provenance"] = dict(kind="internal_system",sourceTool="exec",runId=self.spawn)
+        self.history.append(marker)
         self.row.update(
             status="running",
             hasActiveRun=True,
@@ -396,6 +401,7 @@ class Scenario:
             "killed" if self.stop else self.rng.choice(["done", "failed", "timeout"])
         )
         self.answer("task", "result!")
+        self.history[-1]["__openclaw"]["runId"] = run
         self.events.append(self.end)
         self.row.update(status=self.end, hasActiveRun=False, lastRunId=run, endedAt=999)
         self.check(quiet=True)

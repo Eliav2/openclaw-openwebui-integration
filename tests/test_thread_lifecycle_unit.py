@@ -26,6 +26,11 @@ STOCK = json.loads(
 )
 
 
+OWNERSHIP = json.loads(
+    (Path(__file__).parent / "fixtures/native-thread-ownership-12.16.json").read_text()
+)
+
+
 def frame(name, index, elapsed=0):
     offset, fields = STOCK[name][index]
     row = dict(fields)
@@ -147,13 +152,31 @@ class World:
             raise TimeoutError()
         if method == "sessions.list":
             return {"sessions": [dict(row) for row in self.rows.values()]}
+        if method == "agent.wait":
+            assert params["runId"] == "resumed"
+            self.histories[self.main].append(self.pending_answer)
+            return {"status": "ok"}
+        if method == "sessions.get":
+            return {"messages": self.histories[params["key"]]}
         assert method == "sessions.describe", method
         return {"session": self.rows.get(params["key"])}
 
     async def history(self, key, **kwargs):
-        return dict(
-            messages=self.histories[key], hasActiveRun=self.rows[key]["hasActiveRun"]
-        )
+        projected = []
+        for m in self.histories[key]:
+            if (m.get("provenance") or {}).get("kind") == "internal_system":
+                continue
+            projected.append(
+                {
+                    **m,
+                    "__openclaw": {
+                        k: v
+                        for k, v in m.get("__openclaw", {}).items()
+                        if k != "steerTargetRunId"
+                    },
+                }
+            )
+        return dict(messages=projected, hasActiveRun=self.rows[key]["hasActiveRun"])
 
     async def abort(self, key, run, **kwargs):
         assert self.rows[key]["hasActiveRun"]
@@ -373,6 +396,7 @@ class World:
             )
         )
         self.replace_state(key, frame("normal", -1))
+        self.rows[key]["lastRunId"] = self.store.spawn_id(self.store.by_key(key))
 
     def replace_state(self, key, fields):
         row = self.rows[key]
@@ -495,6 +519,73 @@ class World:
         await self.compare()
         self.check(self.main, "Done.")
 
+    async def foreign_end(self, state, label):
+        self.events.append(state)
+        steer = bool(self.r.getrandbits(1))
+        await self.person(steer)
+        question = self.histories[self.main][-2]["idempotencyKey"][:-5]
+        if state == "killed" and not steer:
+            scene = self.r.choice(["question-done", "question-failed"])
+            self.events.append(scene)
+            previous = None
+            frames = OWNERSHIP[scene]
+            killed = max(
+                i
+                for i, (_, sample) in enumerate(frames)
+                if sample["status"] == "killed"
+            )
+            for elapsed, sample in frames[killed + 1 :]:
+                if previous is not None:
+                    self.now += (elapsed - previous) / 1000
+                previous = elapsed
+                fields = dict(sample)
+                if "lastRunId" in fields:
+                    fields["lastRunId"] = (
+                        question if fields["lastRunId"] == "msg-" else "spawn0"
+                    )
+                if fields.get("activeRunIds"):
+                    fields["activeRunIds"] = [question]
+                if fields.get("endedAt"):
+                    fields["endedAt"] = elapsed
+                assert normalized(fields) == sample
+                self.replace_state(self.main, fields)
+                await self.compare()
+                self.check(self.main, label)
+        for run in (
+            question,
+            "unassigned",
+            f"msg-{self.store.by_key(self.main).chat}-resume-1",
+        ):
+            self.rows[self.main].update(
+                status=self.r.choice(["done", "failed", "timeout"]), lastRunId=run
+            )
+            if self.r.getrandbits(1):
+                await self.restart()
+            await self.compare()
+            self.check(self.main, label)
+            assert "Private answer" not in self.reply(self.main)["content"]
+
+    async def late_wake(self):
+        self.events.extend(["stopped", "late-wake"])
+        helper = self.store.children(self.store.by_key(self.main))[0][0]
+        run = f"announce:requester-settle:main:{self.main}:{self.store.spawn_id(self.store.by_key(helper))}:yield-2"
+        self.histories[self.main].append(
+            {
+                "role": "assistant",
+                "content": "Actual late result",
+                "__openclaw": {"runId": run},
+            }
+        )
+        self.rows[self.main].update(status="done", lastRunId=run)
+        await self.compare()
+        self.check(self.main, "Done.")
+        result = self.reply(self.main)
+        assert (
+            result["content"].count("Actual late result") == 1
+            and "stopped" not in result["content"]
+        ), result
+        assert not result.get("error"), result
+
     async def interruption(self, gone):
         self.events.append("interrupted")
         row = self.rows[self.main]
@@ -511,6 +602,14 @@ class World:
             self.outage = False
             await self.compare()
             self.check(self.main)
+        if self.r.getrandbits(1):
+            prior = dict(row)
+            self.now += 12
+            self.replace_state(self.main, frame("normal", 0))
+            await self.compare()
+            self.replace_state(self.main, prior)
+            await self.compare()
+            self.check(self.main)
         self.now += 10
         await self.compare()
         self.check(self.main, "Interrupted; it may continue.")
@@ -520,6 +619,11 @@ class World:
         await self.compare()
         assert self.rpc_counts == {"sessions.list": 1}, self.rpc_counts
         self.check(self.main, "Interrupted; it may continue.")
+        assert self.store.outcome(self.store.by_key(self.main)) is None, (
+            "interim became terminal"
+        )
+        if not gone:
+            await self.foreign_end(row["status"], "Interrupted; it may continue.")
         if gone:
             self.events.append("gone")
             del self.rows[self.main]
@@ -537,39 +641,85 @@ class World:
         # The historical row remained visible until after startup returned.
         self.events.append("gateway-restart")
         row = self.rows[self.main]
-        for elapsed, status, active in [
-            (0, "running", True),
-            (397, "killed", False),
-            (18681, "killed", False),
-            (25308, "killed", False),
-            (30878, "running", True),
-        ]:
-            self.now += (elapsed - row.get("sample", 0)) / 1000
-            row.update(
-                sample=elapsed,
-                status=status,
-                hasActiveRun=active,
-                hasActiveSubagentRun=active,
-                subagentRunState="active" if active else "historical",
-                endedAt=None if active else 397,
-            )
-            if elapsed == 397:
-                continue  # DB only, no connection during shutdown
-            if elapsed == 18681:
+        shared = self.r.choice(
+            ["restart-only", "question-before-output", "question-after-output"]
+        )
+        scene = self.r.choice([k for k in OWNERSHIP if k.startswith("restart-steer-")])
+        samples = (
+            OWNERSHIP[scene] if shared != "restart-only" else STOCK["restart-killed"]
+        )
+        previous = 0
+        for elapsed, fields in samples:
+            self.now += (elapsed - previous) / 1000
+            previous = elapsed
+            if fields["status"] == "done":
+                break
+            sample = dict(fields)
+            if "lastRunId" in sample:
+                sample["lastRunId"] = "spawn0"
+            if sample.get("activeRunIds"):
+                sample["activeRunIds"] = ["spawn0"]
+            if sample.get("endedAt"):
+                sample["endedAt"] = elapsed
+            assert normalized(sample) == fields
+            self.replace_state(self.main, sample)
+            if fields["status"] == "killed":
                 await self.reconnect()
             await self.compare()
             self.check(self.main)
         self.events.append("gateway-resume")
-        self.now += 0.627
-        row.update(
-            hasActiveSubagentRun=False,
-            subagentRunState="historical",
-            lastRunId="resumed",
-        )
         self.finish(self.main)
-        row["endedAt"] = 31505
+        if shared != "restart-only":
+            self.replace_state(
+                self.main, dict(fields, lastRunId="resumed", endedAt=previous)
+            )
+            assert normalized({k: row[k] for k in fields}) == fields
+        else:
+            row["lastRunId"] = "resumed"
+        entries = self.histories[self.main]
+        entries[-1:] = [
+            dict(
+                role="user",
+                content="Resume",
+                provenance=dict(
+                    sourceTool="restart", kind="internal_system", runId="spawn0"
+                ),
+            )
+        ]
+        self.events.append(shared)
+        if shared != "question-before-output":
+            entries.append(
+                {
+                    "role": "assistant",
+                    "content": "Final " + self.main + "!",
+                    "__openclaw": {"runId": "resumed"},
+                }
+            )
+        if shared != "restart-only":
+            await self.person(False)
+            entries[-2]["__openclaw"] = {"steerTargetRunId": "resumed"}
+            entries[-1]["__openclaw"] = {"runId": "resumed"}
+            entries[-1]["content"] = "Answer to the question"
+            link = self.store.by_key(self.main)
+            request = NS(
+                chat_id=link.chat,
+                session_key=self.main,
+                owui_origin_user_id="u",
+                pipe=self.pipe,
+                conn=self.conn,
+                our_run_id=entries[-2]["idempotencyKey"][:-5],
+                lang="en",
+            )
+            if shared == "question-before-output":
+                self.pending_answer = entries.pop()
+            assert await p._thread_steered_reply(request) == "Answer to the question"
         await self.compare()
         self.check(self.main, "Done.")
+        text = self.reply(self.main)["content"]
+        assert "Answer to the question" not in text, text
+        assert text.count("Final " + self.main + "!") == int(
+            shared != "question-before-output"
+        ), text
 
     async def play(self):
         await self.spawn()
@@ -611,6 +761,9 @@ class World:
             mode = "gateway"
         if mode == "guard":
             await self.guard()
+            if self.r.getrandbits(1):
+                await self.foreign_end("stopped", "The task was stopped.")
+            await self.late_wake()
         elif mode in ("gone", "interim"):
             await self.interruption(mode == "gone")
         elif mode == "gateway":
@@ -649,7 +802,7 @@ class World:
                 await retry
             self.check(key, "Done.")
         assert not self.store.outstanding(), "open receipt"
-        if mode not in ("guard", "gone"):
+        if mode not in ("guard", "gone", "gateway"):
             text = self.reply(key)["content"]
             assert (
                 text.count("Final " + key + "!") == 1 and "Private answer" not in text
@@ -657,6 +810,45 @@ class World:
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_interim_batch_survives_restart_without_reposting(self):
+        asyncio.run(self.batch_restart())
+
+    async def batch_restart(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
+            w = World(directory, 0)
+            w.ports(ctx)
+            writes = []
+            batch = p._thread_batch
+
+            async def counted(chat, items, conn):
+                writes.append((chat, len(items)))
+                return await batch(chat, items, conn)
+
+            ctx.enter_context(patch.object(p, "_thread_batch", counted))
+            try:
+                tasks = [w.add(w.key) for _ in range(150)]
+                for key in tasks:
+                    await p._thread_create(w.conn, w.root, *w.event(key))
+                    w.replace_state(key, frame("agent-kill", 1))
+                await w.compare()
+                w.now += 11
+                await w.compare()
+                self.assertEqual(writes, [("main", len(tasks))])
+                await w.restart()
+                await w.compare()
+                w.now += 11
+                await w.compare()
+                self.assertEqual(writes, [("main", len(tasks))])
+                w.rows.clear()
+                await w.compare()
+                w.now += 11
+                await w.compare()
+                self.assertFalse(w.store.outstanding())
+                for key in tasks:
+                    w.check(key, "Ended; result unknown.")
+            finally:
+                await w.shutdown()
+
     def test_recorded_frames(self):
         asyncio.run(self.replay())
 
