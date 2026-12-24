@@ -623,6 +623,39 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Second.",result["content"])
                 self.assertNotIn("Third.",result["content"])
 
+    async def test_delayed_spawn_answer_and_late_person_answer_follow_stored_ids(self):
+        self.messages = [
+            dict(role="user", content="prompt", idempotencyKey="run:user"),
+            dict(role="user", content="prompt", idempotencyKey="msg-a-first:user"),
+            dict(role="assistant", idempotencyKey="cli-assistant:run", content="Task answer."),
+            dict(role="user", content="prompt", idempotencyKey="announce:requester-settle:child:user"),
+            dict(role="assistant", idempotencyKey="msg-a-first", content="Person answer."),
+            dict(role="assistant", content="Wake answer."),
+        ]
+        result = await self.finish()
+        self.assertIn("Task answer.", result["content"])
+        self.assertIn("Wake answer.", result["content"])
+        self.assertNotIn("Person answer.", result["content"])
+
+    async def test_restore_committed_spawn_after_later_person_question(self):
+        import sys
+        from unittest.mock import AsyncMock, patch
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task", spawn="run")
+        self.root.store.record(self.link, "done")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        rows = {"reply": dict(model="m", done=False, childrenIds=["question"]),
+                "question": dict(role="user", content="Question")}
+        chats.get_message_by_id_and_message_id = AsyncMock(side_effect=lambda _, mid: rows[mid])
+        self.messages = [dict(role="assistant", content="Task answer."),
+                         dict(role="user", idempotencyKey="msg-a-first:user", content="Question"),
+                         dict(role="assistant", content="Person answer.")]
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe, "_thread_finish", AsyncMock(return_value=True)):
+            await pipe._thread_recover(self.instance, self.conn)
+        self.write.assert_awaited_once()
+        self.assertEqual(self.write.await_args.args[:2], ("a", "reply"))
+        self.assertEqual(self.write.await_args.args[2]["content"], "Task answer.")
+
     async def test_gateway_wait_reasons_outlive_any_deadline(self):
         import asyncio
         from unittest.mock import AsyncMock, patch
@@ -1023,6 +1056,100 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         link = self.root.store.by_key("child")
         self.assertFalse(self.root.store.created(link))
         self.assertEqual(len(self.root.store.outstanding()), 1)
+
+    async def silent_setup(self):
+        from unittest.mock import AsyncMock
+        self.link = replace(self.link, chat="oc-thread-a")
+        self.root.store.reserve(self.link, anchor="a", reply="r", label="Task")
+        self.root.store.stop_intent(self.link, "start")
+        self.conn.connection_epoch = 2
+        self.conn.abort = pipe._GatewayConnection.abort.__get__(self.conn)
+        self.queue.recovering_stop = self.queue.durable_stop = self.queue.stopping = True
+        self.conn.send_request = AsyncMock(return_value={"sessions":[{"key":"child","hasActiveRun":True}]})
+        self.conn.session_history = AsyncMock(return_value={"hasActiveRun":True})
+
+    async def silent_abort(self):
+        return await pipe._thread_recover_silent(self.root,self.link,self.conn,self.queue)
+
+    async def test_mirror_recovers_silent_wake_then_reads_back_kill(self):
+        from unittest.mock import AsyncMock, patch
+        await self.silent_setup()
+        self.conn.send_request = self.rpc
+        async def active(*args, snapshot, **kwargs):
+            snapshot["hasActiveRun"] = self.describe_count == 1
+            return snapshot["hasActiveRun"]
+        async def recover(*args):
+            self.status = "killed"
+            pipe._thread_signal(self.queue)
+            return True
+        with patch.object(pipe, "_session_list_active", active), \
+             patch.object(pipe, "_thread_recover_silent", AsyncMock(side_effect=recover)) as abort, \
+             patch.object(pipe, "_thread_finish", AsyncMock(return_value=True)) as finish:
+            await self.finish()
+            abort.assert_awaited_once()
+            self.assertEqual(finish.await_args.args[-1], "killed")
+
+    async def test_silent_restart_abort_once_per_connection(self):
+        from unittest.mock import AsyncMock, patch
+        await self.silent_setup()
+        with patch.object(pipe,"_run_request",AsyncMock(return_value={"aborted":True})) as abort:
+            await self.silent_abort()
+            await self.silent_abort()
+            abort.assert_awaited_once()
+            self.assertEqual(abort.await_args.args, (self.conn,pipe.RUN_ABORT,{"sessionKey":"child"}))
+            self.assertFalse(abort.await_args.kwargs["owner"])
+            self.conn.connection_epoch += 1
+            await self.silent_abort()
+            self.assertEqual(abort.await_count,2)
+
+    async def test_silent_end_before_abort_and_no_recovery(self):
+        from unittest.mock import AsyncMock, patch
+        await self.silent_setup()
+        with patch.object(pipe,"_run_request",AsyncMock()) as abort:
+            self.queue.recovering_stop = False
+            await self.silent_abort()
+            self.queue.recovering_stop = True
+            self.conn.send_request.return_value["sessions"][0]["hasActiveRun"] = False
+            await self.silent_abort()
+            abort.assert_not_called()
+
+    async def test_silent_visible_id_forbids_session_abort(self):
+        from unittest.mock import AsyncMock, patch
+        await self.silent_setup()
+        self.conn.session_history.return_value["activeRunIds"] = ["person"]
+        with patch.object(pipe,"_run_request",AsyncMock()) as abort:
+            await self.silent_abort()
+            abort.assert_not_called()
+
+    async def test_silent_recovery_and_send_both_orders(self):
+        import asyncio
+        from unittest.mock import patch
+        await self.silent_setup()
+        entered,release = asyncio.Event(),asyncio.Event()
+        order = []
+        async def abort(*args,**kwargs):
+            entered.set()
+            await release.wait()
+            order.append("abort")
+            return {"aborted":True}
+        async def send():
+            async with pipe._thread_send_guard(self.instance.valves,self.link.chat):
+                self.assertIsNone(self.root.store.stop_intent(self.link))
+                order.append("send")
+        with patch.object(pipe,"_run_request",abort):
+            first=asyncio.create_task(self.silent_abort())
+            await asyncio.wait_for(entered.wait(),2)
+            second=asyncio.create_task(send())
+            await asyncio.sleep(0)
+            self.assertFalse(second.done())
+            release.set()
+            await asyncio.gather(first,second)
+            self.assertEqual(order,["abort","send"])
+            self.conn.connection_epoch += 1
+            self.root.store.stop_intent(self.link,"start")
+            await send()
+            await self.silent_abort()
+            self.assertEqual(order,["abort","send","send"])
 
     async def test_stop_intent_restart_and_clear_before_send(self):
         from unittest.mock import AsyncMock, patch

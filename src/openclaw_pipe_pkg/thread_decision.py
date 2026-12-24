@@ -12,16 +12,28 @@ _THREAD_REASON = {_THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown"
 
 
 def _thread_reply_history(messages, chat, spawn):
-    """Only the spawn's reply. Internal notices and wake turns are not new questions."""
-    start = 0
+    """A person owns one turn, not the rest of the session. Keep subsequent wakes."""
+    task = []
+    question = False
     prefix = f"msg-{chat}-"
-    for index, message in enumerate(messages):
+    owners = {}
+    for message in messages:
         run = _history_user_run_id(message)
-        if run and run == spawn:
-            start = index
-        elif run and run.startswith(prefix) and not run.startswith(prefix + "resume-"):
-            return messages[start:index]
-    return messages[start:]
+        if run:
+            question = run != spawn and run.startswith(prefix) and not run.startswith(prefix + "resume-")
+            owners[run] = question
+        # A delayed closer can be committed after another question. Its ID
+        # overrides position for that answer only, not for the next turn.
+        person = question
+        if isinstance(message, dict) and message.get("role") == _ASSISTANT_ROLE:
+            for key in _idempotency_keys(message):
+                identity = key.removeprefix("cli-assistant:")
+                if identity in owners:
+                    person = owners[identity]
+                    break
+        if not person:
+            task.append(message)
+    return task
 
 
 _THREAD_PAUSED = "paused"
@@ -69,6 +81,7 @@ class _ThreadDecision:
     need: str | None = None
     messages: tuple = ()
     active: bool = False
+    silent: bool = False
 
     @property
     def stopped(self):
@@ -95,17 +108,13 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
     status = row.get("status")
     active = bool(listed.get("hasActiveRun") or row.get("hasActiveRun"))
     paused = _thread_paused(row) or _thread_paused(listed)
-    if later:
-        # Legacy replay of a reply with a later person turn.
-        paused = False
-        if row.get("lastRunId") not in (None, spawn):
-            status = _THREAD_UNKNOWN
     if adopted:
         status = listed.get("status")
         active = active or status in ("running", "queued")
     if active or paused:
         return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
-                               active=True)
+                               active=True, silent=bool(stopping and active and not paused
+                                                        and not listed.get("activeRunIds")))
     if adopted:
         if not status and not listed.get("endedAt"):
             return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)

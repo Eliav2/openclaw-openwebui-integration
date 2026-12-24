@@ -3500,12 +3500,18 @@ class _GatewayConnection:
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
 
-    async def abort(self, session_key: str, run_id: str, *, wait: bool = False, owner: bool | None = None):
-        """Ordinary cancellation is best effort. A thread needs the receipt before reporting Stop."""
+    async def abort(self, session_key: str, run_id: str | None, *, wait: bool = False,
+                    owner: bool | None = None, admit_once=None):
+        """A session-only abort needs explicit one-shot admission under the thread send lock."""
+        params = dict(sessionKey=session_key)
+        if run_id:
+            params["runId"] = run_id
+        elif not (run_id is None and wait and admit_once):
+            raise ValueError("An exact run ID or a recovery admission is required")
         try:
-            result = await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
-                                        wait=wait, owner=owner)
-            pipe_log(f"  sent chat.abort for run {run_id[:20]}...")
+            options = {"admit_once": admit_once} if admit_once else {}
+            result = await _run_request(self, RUN_ABORT, params, wait=wait, owner=owner, **options)
+            pipe_log(f"  sent chat.abort for run {(run_id or 'recovery')[:20]}...")
             return result
         except Exception as e:
             if wait:

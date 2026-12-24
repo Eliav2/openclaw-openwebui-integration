@@ -2818,9 +2818,10 @@ class _PipeTurn:
             try:
                 for resend in (False, True):
                     try:
-                        send_resp = await _run_request(self.conn, RUN_SEND, send_params,
-                                                       timeout=30, started=send_started,
-                                                       before_send=self._before_direct_send)
+                        async with _thread_send_guard(self.pipe.valves, self.chat_id):
+                            send_resp = await _run_request(self.conn, RUN_SEND, send_params,
+                                                           timeout=30, started=send_started,
+                                                           before_send=self._before_direct_send)
                         break
                     except GatewayError as ex:
                         if resend or not is_unpublished_input(ex):

@@ -79,7 +79,15 @@ A failed check is not confirmation.
 
 The receipt stores a pending Stop and the attempted wake IDs. A new
 message clears the request before dispatch. Recording an outcome clears
-it too. Recovery checks the owner, ancestry and exact run again. A
+it too. Recovery checks ownership and ancestry again and uses the exact run ID
+when available. A projected run can be active without a visible ID in
+the session row or chat history. Only after restart or reconnect, with
+a stored Stop and fresh evidence of activity, the Pipe may issue one
+session-scoped abort per connection for that child. The same per-thread
+lock guards user sends and the Stop check. A new user message clears
+the request before dispatch. An agent-initiated run in this narrow
+window can still be interrupted. An acknowledgement alone is not proof
+of termination. A
 request already made can finish after disablement, but this does not
 authorize new tasks or sends. Cancellation cannot undo work performed
 during downtime.
