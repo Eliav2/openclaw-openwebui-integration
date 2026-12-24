@@ -927,7 +927,7 @@ class Pipe:
         # watchers after an Open WebUI restart or redeploy.
         _ensure_composer_watcher(lambda: self.valves)
         _ensure_orphan_reconcile(lambda: self.valves)
-        if getattr(self.valves, "NATIVE_THREADS", False):
+        if getattr(self.valves, "NATIVE_THREADS", False) or _ThreadStore(self.valves.STATE_DIR).path.exists():
             spawn_background(_thread_recover(self))
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
@@ -3783,6 +3783,7 @@ class _PipeTurn:
         tail, the terminal snapshot, the title, and a textless reply's retry."""
         pipe_log(f"DONE -- {self.event_count} events processed, "
                  f"text yielded: {self.text_yielded}")
+        _thread_schedule(getattr(self, "conn", None))
         if self.steered_into and not self.text_yielded and not self.aborted:
             # A later message was steered in first: the answer is in its reply.
             note = ui_text("sent_with_next", self.lang)

@@ -632,6 +632,17 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("parentId", patch_row)
         self.assertNotIn("childrenIds", patch_row)
 
+    def test_stopping_is_visible_with_tools_and_not_restored_as_agent_text(self):
+        renderer = pipe._TurnRenderer("en")
+        tool = {"type": "function_call", "id": "task"}
+        renderer.output.append(tool)
+        row = pipe._thread_output(renderer, False, "thread_stopping", "en")
+        self.assertEqual(len(row["output"]), 2)
+        self.assertEqual(row["output"][-1]["content"][0]["text"], "Stopping…")
+        self.assertEqual(renderer.output, [tool])
+        self.assertEqual(pipe._thread_saved_output(row), [tool])
+        self.assertEqual(pipe._thread_saved_output({"output": row["output"]}), row["output"])
+
     def test_recovery_omits_only_the_pipe_disconnect_notice(self):
         renderer = pipe._TurnRenderer("en")
         renderer.text = "Partial answer."
@@ -642,7 +653,9 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
     def test_first_delivery_upgrades_existing_preview_receipts(self):
         import sqlite3
-        store = self.root.store
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = pipe._ThreadStore(tmp.name)
         with sqlite3.connect(store.path) as db:
             db.execute("""CREATE TABLE anchors(chat TEXT PRIMARY KEY, anchor TEXT NOT NULL,
                         reply TEXT NOT NULL, label TEXT NOT NULL)""")
@@ -703,6 +716,104 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             t.cancel()
         await asyncio.gather(*self.instance._thread_retries.values(), return_exceptions=True)
 
+    async def test_compare_and_event_share_one_birth(self):
+        for n, first in enumerate((None, "original")):
+            key = f"child{n}"
+            store = self.root.store
+            link = replace(self.link, key=key, chat=f"chat{n}", run=pipe._thread_birth(key, 101))
+            self.assertTrue(store.reserve(link, anchor="a", reply="b", label="Task", spawn=first))
+            for run in ("announce:other", "original", "later"):
+                store.bind_spawn(link, run)
+            self.assertEqual(store.spawn_id(link), "original")
+            self.assertEqual(store.by_key(key), link)
+            self.assertFalse(store.reserve(replace(link, chat="other")))
+            self.assertEqual(store.destination(link), ("chat", "a", "Task"))
+
+    async def test_adopted_stop_uses_only_exact_parent_result(self):
+        from unittest.mock import AsyncMock
+        import json
+        link = replace(self.link, run=pipe._thread_birth("child", 21))
+        self.root.store.reserve(link, anchor="a", reply="r", label="Task")
+        def result(key, run):
+            return dict(role="toolResult", toolName="sessions_spawn", content=json.dumps(
+                dict(status="accepted", childSessionKey=key, runId=run)))
+        self.conn.session_history = AsyncMock(return_value={"messages":[result("other", "bad"), result("child","right")]})
+        self.assertEqual(await pipe._thread_stop_id(self.root, link, self.conn), "right")
+        self.conn.session_history.assert_awaited_once_with("root", limit=pipe._THREAD_HISTORY)
+        self.assertEqual(self.root.store.spawn_id(link), "right")
+
+    async def test_adopted_stop_no_result_never_guesses(self):
+        from unittest.mock import AsyncMock
+        link = replace(self.link, run=pipe._thread_birth("child", 21))
+        self.root.store.reserve(link, anchor="a", reply="r", label="Task")
+        for response in (TimeoutError(), {"messages": []}):
+            self.conn.session_history = AsyncMock(side_effect=[response])
+            self.assertIsNone(await pipe._thread_stop_id(self.root, link, self.conn))
+            self.conn.abort.assert_not_awaited()
+
+    async def test_adopted_terminal_has_no_history_or_later_turn_text(self):
+        from unittest.mock import AsyncMock, patch
+        self.link = replace(self.link, run=pipe._thread_birth("child", 21))
+        self.root.store.reserve(self.link, anchor="a", reply="r", label="Task")
+        self.conn.session_history = AsyncMock(return_value={"messages": [{"role":"assistant","content":"Later answer"}]})
+        self.queue.listed = {"status": "done", "createdAt": 21, "lastRunId": "announce:other"}
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.finish()
+            self.assertNotIn("Later answer", final["content"])
+            self.conn.session_history.assert_not_called()
+            finish.assert_awaited_once_with(self.root, self.link, self.conn, pipe._THREAD_UNKNOWN)
+
+    async def test_shared_compare_adopts_only_new_children_without_history(self):
+        from unittest.mock import AsyncMock, patch
+        parent = pipe._owui_session_key("main", "u", "chat")
+        self.conn.parse_owui_session_key = lambda key: ("u", "chat") if key == parent else None
+        self.conn._thread_parents[parent] = replace(self.root, key=parent)
+        cutoff = self.root.store.activation({"u"}, 100)["u"]
+        rows = [dict(key="agent:main:subagent:" + k, createdAt=t, spawnedBy=parent,
+                     status="done", lastRunId="announce:wrong") for k,t in (("old", cutoff - 1), ("new", cutoff + 1))]
+        self.conn.send_request = AsyncMock(return_value={"sessions": rows})
+        self.conn.session_history = AsyncMock()
+        with patch.object(pipe, "_thread_create", AsyncMock()) as create:
+            await pipe._thread_compare(self.conn)
+            create.assert_awaited_once()
+            self.assertEqual(create.await_args.args[3], "agent:main:subagent:new")
+            self.assertIsNone(create.await_args.args[-1].get("runId"))
+        self.conn.send_request.assert_awaited_once()
+        self.conn.session_history.assert_not_awaited()
+
+    def test_reconcile_cutoff_persists_and_never_backfills_disabled_period(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = pipe._ThreadStore(tmp.name)
+        self.assertEqual(store.activation({"u"}, 100), {"u": 100})
+        fresh = pipe._ThreadStore(store.directory)
+        self.assertEqual(fresh.activation({"u", "v"}, 150), {"u": 100, "v": 150})
+        self.assertEqual(fresh.activation(set(), 200), {})
+        self.assertEqual(store.activation({"u"}, 300), {"u": 300})
+
+    async def test_fast_grandchild_waits_for_parent_insert(self):
+        import asyncio
+        from unittest.mock import patch
+        entered, release = asyncio.Event(), asyncio.Event()
+        created = []
+        async def create(conn, root, parent, key, task, receipt):
+            if parent == "root":
+                entered.set()
+                await release.wait()
+            created.append(key)
+            conn._thread_parents[key] = root
+        self.conn.parse_owui_session_key = lambda key: None
+        with patch.object(pipe, "_thread_create", create):
+            pipe._thread_event(self.conn, {}, ("root", "rail", "Rail", {"runId":"one"}))
+            await entered.wait()
+            pipe._thread_event(self.conn, {}, ("rail", "fares", "Fares", {"runId":"two"}))
+            await asyncio.sleep(0)
+            self.assertFalse(created)
+            release.set()
+            for _ in range(10):
+                await asyncio.sleep(0)
+        self.assertEqual(created, ["rail", "fares"])
+
     async def test_creation_failure_preserves_unlinked_delivery(self):
         from unittest.mock import patch
         self.insert.side_effect = RuntimeError("database is locked")
@@ -712,6 +823,80 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         link = self.root.store.by_key("child")
         self.assertFalse(self.root.store.created(link))
         self.assertEqual(len(self.root.store.outstanding()), 1)
+
+    async def test_stop_intent_restart_and_clear_before_send(self):
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        link = replace(self.link, chat="oc-thread-a")
+        store.reserve(link, anchor="a", reply="reply", label="Task")
+        store.stop_intent(link, "start")
+        fresh = pipe._ThreadStore(store.directory)
+        self.assertEqual(fresh.stop_intent(link), [])
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")):
+            await pipe._thread_target(self.instance.valves, link.chat, "u", "u", self.rpc)
+        self.assertIsNone(store.stop_intent(link))
+        self.assertIsNone(fresh.stop_intent(link, "claim", "run"))
+
+    async def test_new_send_during_recovery_cancels_pending_abort(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        link = replace(self.link, chat="oc-thread-a")
+        store = self.root.store
+        store.reserve(link, anchor="a", reply="reply", label="Task")
+        store.reserve(replace(link, parent="child", key="helper", chat="b", run="second"))
+        store.stop_intent(link, "start")
+        self.queue.stopping = self.queue.durable_stop = True
+        started, release = asyncio.Event(), asyncio.Event()
+        async def verifying(*args):
+            started.set()
+            await release.wait()
+        store.verify.side_effect = verifying
+        task = asyncio.create_task(pipe._thread_abort_wake(
+            self.root, link, self.conn, self.queue, "announce:requester-settle:main:child:second:yield-1"))
+        await asyncio.wait_for(started.wait(), 2)
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")):
+            await pipe._thread_target(self.instance.valves, link.chat, "u", "u", self.rpc)
+        release.set()
+        await task
+        self.conn.abort.assert_not_called()
+
+    async def test_stop_save_failure_still_aborts_without_confirmation(self):
+        from unittest.mock import patch
+        self.active = True
+        with patch.object(self.root.store, "stop_intent", side_effect=OSError()):
+            final = await self.cancel_mirror()
+        self.conn.abort.assert_awaited_once()
+        self.assertIn("Stop not confirmed", final["content"])
+        self.assertFalse(final["done"])
+
+    async def test_switch_off_finishes_only_outstanding_stop(self):
+        from unittest.mock import patch
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        store.stop_intent(self.link, "start")
+        self.queue.durable_stop = self.queue.stopping = True
+        self.instance.valves.NATIVE_THREADS = False
+        self.status = "killed"
+        with patch.object(pipe, "_thread_retry"):
+            final = await self.finish()
+        self.assertTrue(final["done"])
+        self.assertIsNone(store.stop_intent(self.link))
+        self.assertEqual(store.outcome(self.link), "killed")
+
+    async def test_stop_recovery_only_matches_bound_wake(self):
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        store.reserve(replace(self.link, parent="child", key="helper", chat="b", run="second"))
+        store.stop_intent(self.link, "start")
+        self.queue.stopping = True
+        self.queue.durable_stop = True
+        for suffix in ("other:second", "child:wrong", "child:second"):
+            await pipe._thread_abort_wake(self.root, self.link, self.conn, self.queue,
+                                          "announce:requester-settle:main:" + suffix + ":yield-1")
+        self.conn.abort.assert_awaited_once_with("child", "announce:requester-settle:main:child:second:yield-1",
+                                                wait=True, owner=False)
+        store.delivered(self.link)
+        self.assertIsNone(store.stop_intent(self.link))
 
     async def test_wake_abort_timeout_is_not_a_stop(self):
         self.queue.stopping = True

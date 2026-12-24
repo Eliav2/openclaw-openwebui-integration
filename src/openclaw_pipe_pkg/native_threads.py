@@ -5,6 +5,8 @@ import sqlite3
 _THREAD_DISCONNECTED = "thread_disconnected"
 _THREAD_SESSION = "session"
 _THREAD_CREATED = "created"
+_THREAD_INTENT = "stop_intent"
+_STOP_READ, _STOP_CLEAR, _STOP_START, _STOP_CLAIM = "read", "clear", "start", "claim"
 _THREAD_OUTCOME = "outcome"
 _THREAD_ANCHOR_LANG = "lang"
 _THREAD_STOPPED = "thread_stopped"
@@ -30,6 +32,14 @@ async def _thread_db(operation, *args, **kwargs):
     # Cancelling to_thread does not stop its SQLite transaction. Let it
     # release the connection before shutdown or a successor takes over.
     return await _uncancellable(asyncio.to_thread(operation, *args, **kwargs))
+
+
+_THREAD_BIRTH = "birth:"
+_THREAD_SPAWN_ID = "spawn_run"
+
+
+def _thread_birth(key, created):
+    return f"{_THREAD_BIRTH}{key}:{created}"
 
 
 class _ThreadStore:
@@ -66,6 +76,68 @@ class _ThreadStore:
         if _THREAD_CREATED not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
             db.execute("ALTER TABLE anchors ADD COLUMN created INTEGER NOT NULL DEFAULT 1")
 
+        if _THREAD_INTENT not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
+            db.execute("ALTER TABLE anchors ADD COLUMN stop_intent TEXT")
+
+        if _THREAD_SPAWN_ID not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
+            db.execute("ALTER TABLE anchors ADD COLUMN spawn_run TEXT")
+
+    def spawn_id(self, link):
+        if not link.run.startswith(_THREAD_BIRTH):
+            return link.run
+        with self.connect() as db:
+            row = db.execute("SELECT spawn_run FROM anchors WHERE chat=?", (link.chat,)).fetchone()
+            return row[0] if row else None
+
+    def bind_spawn(self, link, run):
+        if not isinstance(run, str) or not run or run.startswith("announce:"):
+            return
+        with self.connect() as db:
+            db.execute("""UPDATE anchors SET spawn_run=COALESCE(spawn_run,?) WHERE chat=?
+                AND EXISTS (SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
+                       (run, link.chat, link.run, link.owner))
+
+    def known_keys(self):
+        with self.connect() as db:
+            return {row[0] for row in db.execute("SELECT key FROM bindings")}
+
+    def activation(self, allowed, now):
+        """Remember when each allowlist entry first became eligible, not process start."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS activation (principal TEXT PRIMARY KEY, since INTEGER NOT NULL)")
+            previous = dict(db.execute("SELECT principal,since FROM activation"))
+            for principal in previous.keys() - allowed:
+                db.execute("DELETE FROM activation WHERE principal=?", (principal,))
+            for principal in allowed - previous.keys():
+                db.execute("INSERT INTO activation VALUES (?,?)", (principal, now))
+            return {principal: previous.get(principal, now) for principal in allowed}
+
+    def stop_intent(self, link, action=_STOP_READ, run=None):
+        # A new user turn invalidates even a previously queued recovery callback.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._upgrade_anchors(db)
+            row = db.execute("""SELECT stop_intent FROM anchors WHERE chat=? AND delivered=0
+                AND EXISTS (SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
+                             (link.chat, link.run, link.owner)).fetchone()
+            if not row:
+                return None
+            attempts = json.loads(row[0]) if row[0] else None
+            if action == _STOP_READ:
+                return attempts
+            if action == _STOP_CLEAR:
+                attempts = None
+            elif action == _STOP_START:
+                attempts = attempts or []
+            elif attempts is None or run in attempts or len(attempts) >= _THREAD_STOP_ROUNDS:
+                return None
+            else:
+                attempts.append(run)
+            db.execute("UPDATE anchors SET stop_intent=? WHERE chat=?",
+                       (None if attempts is None else json.dumps(attempts), link.chat))
+            return attempts
+
     def created(self, link):
         with self.connect() as db:
             row = db.execute("SELECT created FROM anchors WHERE chat=?", (link.chat,)).fetchone()
@@ -86,7 +158,7 @@ class _ThreadStore:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._upgrade_anchors(db)
-            db.execute("UPDATE anchors SET outcome=COALESCE(outcome,?) WHERE chat=? AND delivered=0",
+            db.execute("UPDATE anchors SET outcome=COALESCE(outcome,?), stop_intent=NULL WHERE chat=? AND delivered=0",
                        (status, link.chat))
 
     def outcome(self, link):
@@ -108,11 +180,11 @@ class _ThreadStore:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             self._upgrade_anchors(db)
-            db.execute("""UPDATE anchors SET delivered=1 WHERE chat=? AND EXISTS
+            db.execute("""UPDATE anchors SET delivered=1, stop_intent=NULL WHERE chat=? AND EXISTS
                 (SELECT 1 FROM bindings WHERE chat=anchors.chat AND run=? AND owner=?)""",
                        (link.chat, link.run, link.owner))
 
-    def reserve(self, link, *, anchor=None, reply=None, label=None, lang="en", created=True):
+    def reserve(self, link, *, anchor=None, reply=None, label=None, lang="en", created=True, spawn=None):
         if not all(vars(link).values()) or link.key in (link.root_key, link.parent):
             raise PermissionError("Invalid receipt")
         with self.connect() as db:
@@ -122,8 +194,8 @@ class _ThreadStore:
 
             if added and anchor and reply and label:
                 self._upgrade_anchors(db)
-                db.execute("INSERT INTO anchors(chat,anchor,reply,label,lang,created) VALUES(?,?,?,?,?,?)",
-                           (link.chat, anchor, reply, label, lang, created))
+                db.execute("INSERT INTO anchors(chat,anchor,reply,label,lang,created,spawn_run) VALUES(?,?,?,?,?,?,?)",
+                           (link.chat, anchor, reply, label, lang, created, spawn))
             return added
 
     def reply(self, chat):
@@ -150,6 +222,9 @@ class _ThreadStore:
         with self.connect() as db:
             row = db.execute("SELECT * FROM bindings WHERE key=?", (key,)).fetchone()
         return _ThreadLink(*row) if row else None
+
+    def child_runs(self, link):
+        return [(key, self.spawn_id(self.by_key(key))) for key, _ in self.children(link)]
 
     def children(self, link):
         with self.connect() as db:
@@ -273,7 +348,9 @@ async def _thread_target(valves, chat, caller, owner, rpc):
     link = await _thread_db(store.find, chat)
     if not link:
         raise PermissionError("Missing binding")
-    return await store.verify(link, caller, valves.AGENT_ID, Chats.get_chat_metadata_by_id, rpc)
+    target = await store.verify(link, caller, valves.AGENT_ID, Chats.get_chat_metadata_by_id, rpc)
+    await _thread_db(store.stop_intent, link, _STOP_CLEAR)
+    return target
 
 
 @dataclass(frozen=True)
@@ -303,10 +380,15 @@ _THREAD_REASON = {_THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", 
 async def _thread_recover(pipe, conn=None, only=None):
     """Resume only this Pipe's unfinished spawn receipts, never a new chat turn."""
     valves = pipe.valves
-    if not getattr(valves, "NATIVE_THREADS", False) or not await asyncio.to_thread(_thread_compatible):
+    if not await asyncio.to_thread(_thread_compatible):
         return
     store = _ThreadStore(valves.STATE_DIR)
+    await _thread_activation(valves, store)
     pending = await _thread_db(store.outstanding)
+    if not valves.NATIVE_THREADS:
+        pending = [entry for entry in pending if await _thread_db(store.stop_intent, entry[0]) is not None]
+        if not pending:
+            return
     if conn is None:
         try:
             conn = await _get_gateway_connection(lambda: pipe.valves)
@@ -319,6 +401,8 @@ async def _thread_recover(pipe, conn=None, only=None):
     conn._recover_threads = functools.partial(_thread_recover, pipe)
     parents = conn.__dict__.setdefault("_thread_parents", {})
     queues = conn.__dict__.setdefault("_thread_queues", {})
+    if not only and valves.NATIVE_THREADS:
+        _thread_schedule(conn)
     if not pending:
         return
     from open_webui.main import app
@@ -328,10 +412,17 @@ async def _thread_recover(pipe, conn=None, only=None):
         if only and link.root != only:
             continue
         token = (link.key, link.run)
-        if token in queues or not await _thread_enabled(pipe.valves, link.owner):
+        intent = await _thread_db(store.stop_intent, link)
+        if token in queues:
+            if intent is not None:
+                _thread_signal(queues[token])
+            continue
+        if intent is None and not await _thread_enabled(pipe.valves, link.owner):
             continue
         try:
             if not await _thread_db(store.created, link):
+                if intent is not None:
+                    continue
                 await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_metadata_by_id,
                                    conn.send_request, unborn=True)
                 parent = await Chats.get_chat_metadata_by_id(link.root)
@@ -377,7 +468,7 @@ async def _thread_recover(pipe, conn=None, only=None):
                 # text, or report the later run's result as the original one.
                 row = await _thread_edge(link, conn.send_request)
                 status = row.get("status")
-                if row.get("lastRunId") not in (None, link.run):
+                if row.get("lastRunId") not in (None, await _thread_db(store.spawn_id, link)):
                     status = _THREAD_UNKNOWN
                 if status not in _THREAD_ENDED or row.get("hasActiveRun"):
                     _thread_retry(pipe, conn, link.root)
@@ -390,8 +481,8 @@ async def _thread_recover(pipe, conn=None, only=None):
                     # The process can die between the parent commit and the last
                     # child upsert. Restore that message only, never a later turn.
                     renderer = _TurnRenderer(lang)
-                    renderer.restore(message.get("output") or [], _thread_saved_text(message))
-                    if status != _THREAD_UNKNOWN:
+                    renderer.restore(_thread_saved_output(message), _thread_saved_text(message))
+                    if status != _THREAD_UNKNOWN and await _thread_db(store.spawn_id, link):
                         try:
                             await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_metadata_by_id,
                                                conn.send_request)
@@ -413,15 +504,21 @@ async def _thread_recover(pipe, conn=None, only=None):
             if await _owui_run_ids_by_chat(app.state.redis, link.chat):
                 _thread_retry(pipe, conn, link.root)
                 continue
-            if token in queues or not await _thread_enabled(pipe.valves, link.owner):
+            if token in queues or (intent is None and not await _thread_enabled(pipe.valves, link.owner)):
                 continue
             queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
+            queue.spawn_id = await _thread_db(store.spawn_id, link)
+            if not queue.spawn_id:
+                queue.listed = {}
+            if intent is not None:
+                queue.stopping = queue.durable_stop = queue.recovering_stop = True
+                queue.wake_attempts = set(intent)
             installed = False
             try:
                 await conn.ensure_message_subscription(link.key)
                 parents[link.key] = root
                 renderer = _TurnRenderer(lang)
-                renderer.restore(message.get("output") or [], _thread_saved_text(message))
+                renderer.restore(_thread_saved_output(message), _thread_saved_text(message))
                 await create_run(app.state.redis, _thread_mirror(root, link, reply, conn, queue, renderer),
                                  id=link.chat, run_id=str(uuid.uuid4()))
                 installed = True
@@ -462,6 +559,7 @@ async def _thread_register(turn):
     root = _ThreadRoot(chat.user_id, chat.id, turn.session_key, (turn.__metadata__ or {}).get("message_id"),
                        turn.body["model"], valves.AGENT_ID, turn.__request__.app, turn.pipe,
                        _ThreadStore(valves.STATE_DIR), turn.lang)
+    await _thread_activation(valves, root.store)
     turn.conn._thread_pipe = turn.pipe
     turn.conn._thread_changed = _thread_changed
     turn.conn._thread_event = _thread_event
@@ -472,7 +570,89 @@ async def _thread_register(turn):
         parents.pop(next(iter(parents)))
 
 
+async def _thread_activation(valves, store):
+    raw = getattr(valves, "NATIVE_THREAD_USERS", "") or ""
+    allowed = _parse_owner_users(raw) if valves.NATIVE_THREADS else frozenset()
+    if _THREAD_ALL in allowed and raw.strip() != _THREAD_ALL:
+        allowed = frozenset()
+    if not allowed and not store.path.exists():
+        return {}
+    return await _thread_db(store.activation, allowed, int(time.time() * 1000))
+
+
+def _thread_schedule(conn):
+    pipe = getattr(conn, "_thread_pipe", None)
+    if not pipe or not pipe.valves.NATIVE_THREADS or getattr(conn, "_thread_scan", None):
+        return
+
+    async def scan():
+        try:
+            await asyncio.sleep(_THREAD_BATCH_SECONDS)
+            await _thread_compare(conn)
+        except Exception as ex:
+            pipe_log(f"Thread comparison deferred: {type(ex).__name__}")
+        finally:
+            conn._thread_scan = None
+
+    conn._thread_scan = spawn_background(scan())
+
+
+async def _thread_compare(conn):
+    valves = conn._thread_pipe.valves
+    store = _ThreadStore(valves.STATE_DIR)
+    since = await _thread_activation(valves, store)
+    if not since:
+        return
+    result = await conn.send_request("sessions.list", {"limit": _SESSIONS_PAGE, "search": "subagent:"}, timeout=15)
+    rows = {r["key"]: r for r in result.get("sessions", []) if isinstance(r.get("key"), str)}
+    for (key, _), queue in list(conn._thread_queues.items()):
+        if key in rows and getattr(queue, "listed", None) is not None:
+            queue.listed = rows[key]
+            _thread_signal(queue)
+    known = await _thread_db(store.known_keys)
+    parents = conn._thread_parents
+    seen = set()
+
+    async def adopt(key):
+        if key in seen:
+            return
+        seen.add(key)
+        row = rows[key]
+        parent = row.get("spawnedBy") or row.get("parentSessionKey")
+        born = row.get("createdAt")
+        if (not parent or not isinstance(born, int) or born < min(since.values())
+                or not key.startswith(f"agent:{valves.AGENT_ID}:subagent:")):
+            return
+        if parent in rows:
+            await adopt(parent)
+        if key in known:
+            return
+        root = parents.get(parent)
+        if not root and parent in known:
+            ancestor = await _thread_db(store.by_key, parent)
+            if ancestor:
+                root = parents.get(ancestor.root_key)
+        parsed = conn.parse_owui_session_key(root.key if root else parent)
+        if not parsed or not await _thread_enabled(valves, parsed[0]):
+            return
+        cutoff = since.get(_THREAD_ALL, since.get(parsed[0].lower()))
+        if cutoff is None:
+            cutoff = since.get((await _user_email(parsed[0]) or "").lower())
+        if cutoff is None or born < cutoff:
+            return
+        receipt = {"createdAt": born, "label": row.get("label"), "listed": row}
+        if root:
+            await _thread_create(conn, root, parent, key, None, receipt)
+        else:
+            await _thread_autonomous(conn, parent, key, None, receipt)
+
+    for key in rows:
+        if key not in known:
+            await adopt(key)
+
+
 def _thread_changed(conn, key):
+    _thread_schedule(conn)
     for (session, _), queue in list(getattr(conn, "_thread_queues", {}).items()):
         if session == key:
             _thread_signal(queue)
@@ -486,6 +666,9 @@ def _thread_event(conn, payload, spawned):
     queue = getattr(conn, "_thread_queues", {}).get((session, run))
     # A subagent wake is a new announce run. Never adopt another chat's
     # event or an unrelated user turn on this same session.
+    if queue is None and isinstance(run, str):
+        queue = next((q for (key, _), q in getattr(conn, "_thread_queues", {}).items()
+                      if key == session and getattr(q, "spawn_id", None) == run), None)
     if queue is None and isinstance(run, str) and (
             run.startswith(_THREAD_WAKE_PREFIX) or parse_announce_run_id(run)):
         queue = next((q for (key, _), q in getattr(conn, "_thread_queues", {}).items() if key == session), None)
@@ -497,12 +680,30 @@ def _thread_event(conn, payload, spawned):
             spawn_background(_thread_late_wake(conn, session, run))
     if queue is not None and not queue.full():
         queue.put_nowait(payload)
-    if spawned and spawned[0] in parents and spawned[3]:
-        root = parents[spawned[0]]
-        if root.pipe.valves.NATIVE_THREADS:
-            spawn_background(_thread_create(conn, root, *spawned))
-    elif spawned and spawned[3] and getattr(conn, "_thread_pipe", None):
-        spawn_background(_thread_autonomous(conn, *spawned))
+    if not spawned or not spawned[3]:
+        return
+    _thread_schedule(conn)
+    parent, key, _, _ = spawned
+    creating = conn.__dict__.setdefault("_thread_creating", {})
+    if key in creating:
+        if spawned[3].get("runId"):
+            creating[key].add_done_callback(lambda _: _thread_event(conn, {}, spawned))
+        return
+    predecessor = creating.get(parent)
+
+    async def create():
+        try:
+            if predecessor:
+                await asyncio.shield(predecessor)
+            root = parents.get(parent)
+            if root and root.pipe.valves.NATIVE_THREADS:
+                await _thread_create(conn, root, *spawned)
+            elif not root and getattr(conn, "_thread_pipe", None):
+                await _thread_autonomous(conn, *spawned)
+        finally:
+            creating.pop(key, None)
+
+    creating[key] = spawn_background(create())
 
 
 async def _thread_autonomous(conn, parent, key, task, receipt):
@@ -537,13 +738,37 @@ async def _thread_create(conn, root, parent, key, task, receipt):
     from open_webui.models.chats import Chats
     from open_webui.runs import create_run
 
+    spawn = receipt.get("runId")
+    if spawn and spawn.startswith("announce:"):
+        return
+    born = receipt.get("createdAt")
+    if not born:
+        try:
+            session = await conn.send_request("sessions.describe", {"key": key}, timeout=10)
+            born = (session.get("session") or {}).get("createdAt")
+        except Exception as ex:
+            pipe_log(f"Thread metadata deferred: {type(ex).__name__}")
+            return
+    identity = _thread_birth(key, born) if born else spawn
+    if not identity:
+        return
     link = _ThreadLink(root.owner, root.chat, _THREAD_PREFIX + uuid.uuid4().hex,
-                       root.key, parent, key, receipt["runId"])
+                       root.key, parent, key, identity)
     queues = conn.__dict__.setdefault("_thread_queues", {})
     token = (key, link.run)
+    previous = await _thread_db(root.store.by_key, key)
+    if previous:
+        if (previous.run == identity and previous.parent == parent and previous.owner == root.owner
+                and previous.root_key == root.key and spawn):
+            await _thread_db(root.store.bind_spawn, previous, spawn)
+            if token in queues:
+                queues[token].spawn_id = await _thread_db(root.store.spawn_id, previous)
+        return
     if token in queues:
         return
     queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
+    queue.spawn_id = spawn
+    queue.listed = receipt.get("listed")
     installed = reserved = False
     try:
         if not await Chats.is_chat_owner(root.chat, root.owner):
@@ -559,7 +784,7 @@ async def _thread_create(conn, root, parent, key, task, receipt):
         reply, delegation = str(uuid.uuid4()), str(uuid.uuid4())
         label = _thread_label(receipt.get("label"), root.lang)
         if not anchor or not await _thread_db(root.store.reserve, link, anchor=anchor,
-                                                      reply=reply, label=label, lang=root.lang, created=False):
+                                                      reply=reply, label=label, lang=root.lang, created=False, spawn=spawn):
             return
         reserved = True
         conn._thread_parents[key] = root
@@ -747,6 +972,7 @@ def _thread_sweep(conn):
     conn._thread_timer = None
     queues = list(conn._thread_queues.values())
     if queues:
+        _thread_schedule(conn)
         for queue in queues:
             _thread_signal(queue)
         conn._thread_timer = asyncio.get_running_loop().call_later(_THREAD_SWEEP_SECONDS, _thread_sweep, conn)
@@ -755,7 +981,7 @@ def _thread_sweep(conn):
 def _thread_retry(pipe, conn, chat=None):
     retries = pipe.__dict__.setdefault("_thread_retries", {})
     delays = pipe.__dict__.setdefault("_thread_delays", {})
-    if chat in retries or not pipe.valves.NATIVE_THREADS:
+    if chat in retries or (not pipe.valves.NATIVE_THREADS and not chat):
         return
 
     async def later():
@@ -895,14 +1121,46 @@ async def _thread_stop_ready(root, link, conn, queue):
     return _thread_clock() - queue.quiet_since >= _THREAD_WAKE_GRACE
 
 
+async def _thread_stop_id(root, link, conn):
+    run = await _thread_db(root.store.spawn_id, link)
+    if run:
+        return run
+    try:
+        history = await conn.session_history(link.parent, limit=_THREAD_HISTORY)
+        for message in history.get("messages") or []:
+            if message.get("role") != _THREAD_TOOL_RESULT or message.get("isError"):
+                continue
+            result = _spawned_child(dict(stream="tool", sessionKey=link.parent, data=dict(
+                phase="result", name=message.get("toolName"), result=message.get("content"))))
+            if result and result[1] == link.key and result[2]:
+                await _thread_db(root.store.bind_spawn, link, result[2])
+                return await _thread_db(root.store.spawn_id, link)
+    except Exception as ex:
+        pipe_log(f"Thread Stop identity unavailable: {type(ex).__name__}")
+    return None
+
+
 async def _thread_abort_wake(root, link, conn, queue, run):
     if not getattr(queue, "stopping", False) or not isinstance(run, str):
         return
-    if not run.startswith(_THREAD_WAKE_PREFIX):
+    original = await _thread_db(root.store.spawn_id, link)
+    if getattr(queue, "durable_stop", False):
+        children = await _thread_db(root.store.child_runs, link)
+        if run.startswith(_THREAD_WAKE_PREFIX):
+            prefix = f"{_THREAD_WAKE_PREFIX}{root.agent}:{link.key}:"
+            if not any(run.startswith(f"{prefix}{child_run}:yield-") for _, child_run in children):
+                return
+        elif run == original and getattr(queue, "recovering_stop", False):
+            pass
+        elif not parse_announce_run_id(run):
+            return
+    if not run.startswith(_THREAD_WAKE_PREFIX) and run != original:
         announce = parse_announce_run_id(run)
         if not announce or (announce["child_session"], announce["child_run"]) not in await _thread_db(
-                root.store.children, link):
+                root.store.child_runs, link):
             return
+    if run == original and not getattr(queue, "recovering_stop", False):
+        return
     seen = queue.__dict__.setdefault("wake_attempts", set())
     if run in seen:
         return
@@ -912,6 +1170,11 @@ async def _thread_abort_wake(root, link, conn, queue, run):
         from open_webui.models.chats import Chats
         await root.store.verify(link, root.owner, root.agent, Chats.get_chat_metadata_by_id, conn.send_request)
         owner = await _sender_is_owner(conn, root.key)
+        if getattr(queue, "durable_stop", False):
+            if await _thread_db(root.store.stop_intent, link, _STOP_CLAIM, run) is None:
+                queue.stopping = False
+                queue.stop_uncertain = True
+                return
         try:
             receipt = await conn.abort(link.key, run, wait=True, owner=owner)
         except Exception as ex:
@@ -932,7 +1195,7 @@ async def _thread_late_wake(conn, session, run):
         return
     if not run.startswith(_THREAD_WAKE_PREFIX):
         child = parse_announce_run_id(run)
-        if not child or (child["child_session"], child["child_run"]) not in await _thread_db(store.children, link):
+        if not child or (child["child_session"], child["child_run"]) not in await _thread_db(store.child_runs, link):
             return
     try:
         await store.verify(link, link.owner, pipe.valves.AGENT_ID, Chats.get_chat_metadata_by_id, conn.send_request)
@@ -948,7 +1211,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
 
     async def verify():
         if not await _thread_enabled(root.pipe.valves, link.owner):
-            raise _ThreadDisabled()
+            if not getattr(queue, "durable_stop", False) or await _thread_db(root.store.stop_intent, link) is None:
+                raise _ThreadDisabled()
         return await root.store.verify(link, root.owner, root.agent, Chats.get_chat_metadata_by_id, conn.send_request)
 
     async def notify():
@@ -968,9 +1232,25 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         await verify()
         row = await _thread_edge(link, conn.send_request)
         snapshot.clear()
+        listed = getattr(queue, "listed", None)
+        if listed and not getattr(queue, "spawn_id", None) and not getattr(queue, "stopping", False):
+            snapshot.update(listed)
+            status = listed.get("status")
+            if listed.get("hasActiveRun") or status in ("running", "queued"):
+                return status, True
+            if listed.get("hasActiveSubagentRun") or listed.get("yieldWaitReasons"):
+                return status, True
+            if not status and not listed.get("endedAt"):
+                raise _ThreadReadUnavailable()
+            last = listed.get("lastRunId")
+            if status not in _THREAD_ENDED or (last and str(last).startswith("announce:")):
+                return _THREAD_UNKNOWN, False
+            return status, False
         active = await _session_list_active(conn, link.key, missing=None, snapshot=snapshot)
         if active is None:
             raise _ThreadReadUnavailable()
+        if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
+            snapshot["activeRunIds"] = [row["lifecycleRunId"]]
         return row.get("status"), active
 
     async def read_history():
@@ -991,6 +1271,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 return _THREAD_WAITING
         if await children_running():
             return _THREAD_WAITING
+        if link.run.startswith(_THREAD_BIRTH) and not await _thread_db(root.store.spawn_id, link):
+            return reason or "thread_done"
         try:
             history = await _thread_read(read_history)
         except _ThreadReadUnavailable:
@@ -1028,12 +1310,18 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         status, active = await _thread_read(describe)
         if not active and status in _THREAD_ENDED:
             return None
+        original = await _thread_stop_id(root, link, conn)
+        if original:
+            queue.spawn_id = original
+        if not original:
+            queue.stop_uncertain = True
+            return None
         if getattr(queue, "wake_run", None):
             return queue.wake_run
         ids = snapshot.get("activeRunIds") or []
         if len(ids) == 1 and isinstance(ids[0], str) and ids[0].startswith(_THREAD_WAKE_PREFIX):
             return ids[0]
-        return link.run
+        return original
 
     async def resume():
         # Stock removes the cancelled task and awaits its exit. Give the
@@ -1096,6 +1384,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             if active or status not in _THREAD_ENDED:
                 queue.quiet_since = None
                 if getattr(queue, "stopping", False):
+                    if not snapshot.get("activeRunIds") and not getattr(queue, "wake_run", None):
+                        await publish(False, _THREAD_GAP_STOP)
                     for run in snapshot.get("activeRunIds") or []:
                         await _thread_abort_wake(root, link, conn, queue, run)
                     if getattr(queue, "stop_uncertain", False):
@@ -1129,6 +1419,12 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             await _thread_read(verify)
             target = result = None
             try:
+                saved = await _thread_db(root.store.stop_intent, link, _STOP_START)
+                queue.durable_stop = saved is not None
+            except Exception as ex:
+                pipe_log(f"Stop intent not saved: {type(ex).__name__}")
+                queue.stop_uncertain = True
+            try:
                 target = await stop_target()
                 if target:
                     owner = await _sender_is_owner(conn, root.key)
@@ -1137,6 +1433,11 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 raise
             except Exception as ex:
                 pipe_log(f"Native thread Stop not confirmed: {type(ex).__name__}")
+            if getattr(queue, "stop_uncertain", False):
+                reason = _THREAD_GAP_STOP
+                await resume()
+                transferred = True
+                raise asyncio.CancelledError
             # An exact abort receipt acknowledges the request, not quiescence.
             # A concurrent natural finish must keep its real result.
             status, active = await _thread_read(describe)
@@ -1154,6 +1455,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     done = True
                     posted = await post_finish(status)
             if active:
+                if getattr(queue, "durable_stop", False):
+                    queue.stopping = True
                 await resume()
                 transferred = True
         except PermissionError:
@@ -1199,6 +1502,14 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 await notify()
 
 
+def _thread_saved_output(message):
+    items = message.get("output") or []
+    notice = message.get("openclaw_thread_notice")
+    if notice and items and items[-1].get("id") == _NOTE_ITEM_PREFIX + "thread_notice":
+        return items[:-1]
+    return items
+
+
 def _thread_saved_text(message):
     text = message.get("content") or ""
     notice = message.get("openclaw_thread_notice")
@@ -1218,4 +1529,7 @@ def _thread_output(renderer, done, reason, lang):
             data["error"] = {"content": text}
         else:
             data["openclaw_thread_notice"] = text
+            # Open WebUI renders structured output instead of content for tool replies.
+            if data["output"]:
+                data["output"].append({**_turn_note_item(text), "id": _NOTE_ITEM_PREFIX + "thread_notice"})
     return data

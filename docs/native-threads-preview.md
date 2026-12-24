@@ -10,7 +10,7 @@
    readable but refuses a new send when disabled. The next model-list
    load after re-enabling recovers pending finishes. A prefix or a copied
    chat marker never authorizes access.
-2. **Private state.** STATE_DIR/native-threads.sqlite3 stores only server receipts,
+2. **Private state.** STATE_DIR/native-threads.sqlite3 stores activation times and server receipts,
    including owner, root, real parent, child and run IDs, the task label, language, delivery flag and two message anchors. Persist the volume
    across installs and repairs. No fallback to temporary storage. Archive keeps
    the link. Stock parent deletion cascades to internal children. Missing owners,
@@ -72,6 +72,13 @@ for settlement, then checks the task and descendants again. Only a killed
 task with no active run and no running descendants can be confirmed stopped.
 A failed check is not confirmation.
 
+The receipt stores a pending Stop and the attempted wake IDs. A new
+message clears the request before dispatch. Recording an outcome clears
+it too. Recovery checks the owner, ancestry and exact run again. A
+request already made can finish after disablement, but this does not
+authorize new tasks or sends. Cancellation cannot undo work performed
+during downtime.
+
 The mirror attempts to abort at most three distinct verified wake runs on
 the same session. This bounds repeated cancellation if settlement keeps
 restarting work. A refusal, failed abort or further wake shows **Stop not
@@ -120,3 +127,26 @@ The Pipe leaves passive messages out of its title input and copied-chat
 context. It skips Open WebUI's title, tag and suggestion requests. Open
 WebUI itself controls the contents of cloned chats and requests it sends
 to any separately configured model. This preview does not change them.
+
+### Finding missed spawns
+
+Creation waits for the immediate parent's insert. A shared metadata scan
+also checks the Gateway list after reconnect, turn completion and child
+events, and during the existing ten-second sweep while mirrors are open.
+The activation time for each configured principal is stored separately
+from process startup. Tasks created before activation are excluded.
+
+A child key and its creation timestamp identify the spawn. The original
+run ID can arrive later. A wake ID is not the spawn ID. A user Stop on
+a task missing its run ID can look for the exact accepted spawn result in
+the parent's history. Failure to establish that identity is not permission
+to abort the session. The comparison itself does not fetch transcripts.
+
+In Gateway 2026.12.16 the default list page is 100 rows
+(`session-utils-list-Dlkb5VFY.mjs:12`). The Pipe requests one page of
+500 matching rows. A missing event outside that page is not covered by
+this check. The recent-ended child window is 30 minutes
+(`subagent-run-liveness-YA_RBydA.mjs:9`, used by
+`session-utils-core-DHV5RLWu.mjs:3`). This affects the child projection;
+it is not a guarantee that a global search retains a session for exactly
+30 minutes. An archived or removed session may no longer be discoverable.
