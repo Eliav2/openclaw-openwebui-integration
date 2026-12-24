@@ -25,7 +25,7 @@ def api(path, body=None):
 
 v = "functions/id/openclaw_gateway/valves"
 settings = api(v)
-api(v + "/update", {**settings, "NATIVE_THREADS": True})
+api(v + "/update", {**settings, "NATIVE_THREADS": True, "NATIVE_THREAD_USERS": "*"})
 assert api(v).get("NATIVE_THREADS") is True
 with sync_playwright() as pw:
     b = pw.chromium.launch()

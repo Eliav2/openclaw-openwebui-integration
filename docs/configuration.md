@@ -40,7 +40,7 @@ Show new sub-agent runs as native child chats on the reviewed single-process Ope
 
 Type: `str`. Default: empty.
 
-Open WebUI user ids or emails, comma-separated, allowed to use native threads. Empty means all users when NATIVE_THREADS is on. Does not grant Gateway rights.
+Open WebUI user ids or emails, comma-separated, allowed to use native threads. Empty or malformed means nobody. Use * alone for everyone. Does not grant Gateway rights.
 
 ### STATE_DIR
 

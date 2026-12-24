@@ -204,6 +204,7 @@ UI_TEXT = {
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_stopping": {"en": "Stopping…", "he": "מפסיק…"},
     "thread_gap_stop": {
         "en": "Stop not confirmed. This task may continue while it waits for another task. "
               "Stop the other task first, then stop this one again when it runs.",

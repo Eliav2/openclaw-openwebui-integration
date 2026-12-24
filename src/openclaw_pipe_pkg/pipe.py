@@ -645,7 +645,7 @@ class Pipe:
         NATIVE_THREAD_USERS: str = Field(
             default="",
             description="Open WebUI user ids or emails, comma-separated, allowed to use native threads. "
-                        "Empty means all users when NATIVE_THREADS is on. Does not grant Gateway rights."
+                        "Empty or malformed means nobody. Use * alone for everyone. Does not grant Gateway rights."
         )
         STATE_DIR: str = Field(
             default="/data/openclaw-bridge",

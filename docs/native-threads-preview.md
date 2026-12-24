@@ -2,8 +2,8 @@
 
 1. **Rollout and rollback.** Install this build with `NATIVE_THREADS` off.
    Set `NATIVE_THREAD_USERS` to a comma-separated list of Open WebUI account
-   IDs or email addresses before enabling it. An empty list allows everyone
-   when enabled. This setting grants no extra Gateway permissions.
+   IDs or email addresses before enabling it. Only `*` alone allows everyone.
+   An empty list, empty entry or invalid list allows nobody. This setting grants no extra Gateway permissions.
    To roll back, turn the switch off, **do not install an older Pipe**.
    A child chat ID begins with `oc-thread-`. Older versions can mistake
    such a chat for an independent session. This build keeps its history
@@ -64,27 +64,22 @@ This is a bound on waiting, not a claim that work finished. On expiry the
 reply warns that work may still be running. Stock can group it under Done
 once no mirror remains registered. A later wake is not mirrored.
 
-Stock cancellation removes the task and awaits its exit. When Stop is not
-confirmed and work continues, the mirror registers a successor with a new
-stock run ID. An ended task gets its real reply instead. During a yield,
-stop the other task from the same list, then stop the waiting task again
-if it resumes. The preview does not schedule a later Stop or issue a
-cascade of its own. On stock 0.14.3 with Gateway 2026.12.16, stopping
-the child woke the waiting parent. Without a second Stop the parent finished.
-In the two-step check it woke after 464 ms, and a second Stop targeted the
-resumed run. Both sessions then recorded a killed state. The separate
-post-wake check left the child completed and only the parent stopped.
-Run `e2e/native_threads_yield.py` on a fresh disposable depth-two stack
-to repeat these checks; it changes the test Pipe's valves.
+Stock cancellation removes the Open WebUI run. If the outcome is pending,
+a successor continues listening in the same thread. An ended task gets its
+real reply. A waiting task with helpers shows **Stopping…**, with no finish
+line. After the last known descendant ends, the mirror allows 60 seconds
+for settlement, then checks the task and descendants again. Only a killed
+task with no active run and no running descendants can be confirmed stopped.
+A failed check is not confirmation.
 
-**Waiting tasks:** Stop does not promise to prevent a later wake. On stock
-2026.12.16 a session abort can acknowledge the original run and kill its
-helper, yet the helper's settlement can start another run. The preview
-reports an unconfirmed Stop in the gap. A separate experiment suppressing
-delivery on the dormant kill path is not part of this Pipe. Work already
-accepted before cancellation may still execute. A follow-up without an
-explicit yield can also start under a new announce ID not tracked by the
-original mirror. Failed creation can leave a pending receipt.
+The mirror attempts to abort at most three distinct verified wake runs on
+the same session. This bounds repeated cancellation if settlement keeps
+restarting work. A refusal, failed abort or further wake shows **Stop not
+confirmed**. The actual outcome determines the finish. A late tracked wake
+can correct the original line in place. Work already accepted before an
+abort can still execute. The Pipe does not assume a modified Gateway.
+Run `e2e/native_threads_yield.py` only on a fresh disposable depth-two
+stack; it changes the test Pipe's valves.
 
 ### Completion messages
 
