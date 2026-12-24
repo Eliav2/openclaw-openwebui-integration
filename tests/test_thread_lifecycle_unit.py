@@ -154,6 +154,9 @@ class World:
             return {"sessions": [dict(row) for row in self.rows.values()]}
         if method == "agent.wait":
             assert params["runId"] == "resumed"
+            if self.rpc_counts[method] == 1:
+                self.now += 61
+                return {"status": "timeout"}
             self.histories[self.main].append(self.pending_answer)
             return {"status": "ok"}
         if method == "sessions.get":
@@ -423,7 +426,7 @@ class World:
         link = self.store.by_key(self.main)
         turn = len(self.histories[self.main])
         run = f"owui-steer:{link.chat}:{turn}" if steer else f"msg-{link.chat}-{turn}"
-        async with p._thread_send_guard(self.valves, link.chat):
+        async with p._thread_send_guard(self.valves, link.chat, run, self.conn):
             assert self.store.stop_intent(link) is None, "send left a Stop armed"
             self.histories[self.main].extend(
                 [
@@ -553,8 +556,7 @@ class World:
                 self.check(self.main, label)
         for run in (
             question,
-            "unassigned",
-            f"msg-{self.store.by_key(self.main).chat}-resume-1",
+            None,
         ):
             self.rows[self.main].update(
                 status=self.r.choice(["done", "failed", "timeout"]), lastRunId=run
@@ -716,10 +718,94 @@ class World:
         await self.compare()
         self.check(self.main, "Done.")
         text = self.reply(self.main)["content"]
-        assert "Answer to the question" not in text, text
+        if shared != "restart-only":
+            assert "Answer to the question" in text, text
         assert text.count("Final " + self.main + "!") == int(
             shared != "question-before-output"
         ), text
+
+    async def boundary(self, source, identified, seen):
+        key = self.add(self.key)
+        self.main = key
+        await p._thread_create(self.conn, self.root, *self.event(key))
+        row = self.rows[key]
+        link = self.store.by_key(key)
+        self.events.extend([source, "with-id" if identified else "no-id"])
+        run = "spawn0" if source == "spawn" else source + "-opaque"
+        question = "msg-" + link.chat + "-q"
+        history = self.histories[key]
+        if source in ("resume", "command"):
+            history.extend(
+                [{"role": "toolResult", "content": "ok"} for _ in range(121)]
+            )
+
+        def end():
+            history.append(
+                dict(
+                    role="assistant",
+                    content="Task result",
+                    stopReason="stop",
+                    __openclaw={"runId": run},
+                )
+            )
+            row.update(
+                status="done",
+                hasActiveRun=False,
+                hasActiveSubagentRun=False,
+                endedAt=101,
+            )
+            if identified:
+                row["lastRunId"] = run
+            if seen:
+                p._thread_event(
+                    self.conn,
+                    dict(
+                        sessionKey=key,
+                        runId=run,
+                        stream="lifecycle",
+                        data={"phase": "end"},
+                    ),
+                    None,
+                )
+
+        if source in ("person", "steered"):
+            async with p._thread_send_guard(
+                self.valves, link.chat, question, self.conn
+            ):
+                self.events.append("end-seen" if seen else "end-missed")
+                if source == "person":
+                    end()
+                history.append(
+                    dict(
+                        role="user",
+                        content="question",
+                        idempotencyKey=question + ":user",
+                        __openclaw={"steerTargetRunId": run}
+                        if source == "steered"
+                        else {},
+                    )
+                )
+                if source == "person":
+                    history.append(
+                        dict(
+                            role="assistant",
+                            content="Personal answer",
+                            stopReason="stop",
+                            __openclaw={"runId": question},
+                        )
+                    )
+                    row.update(
+                        status="failed", lastRunId=question if identified else None
+                    )
+                else:
+                    self.now += 95
+                    end()
+        else:
+            end()
+        await self.compare()
+        self.check(key, "Done.")
+        assert "Task result" in self.reply(key)["content"], self.reply(key)
+        assert not self.store.outstanding()
 
     async def play(self):
         await self.spawn()
@@ -849,6 +935,37 @@ class LifecycleTests(unittest.TestCase):
             finally:
                 await w.shutdown()
 
+    def test_recorded_continuations(self):
+        scenes = json.loads(
+            (
+                Path(__file__).parent
+                / "fixtures/native-thread-continuations-12.16.json"
+            ).read_text()
+        )
+        for scene, frames in scenes.items():
+            for offset, sample in frames:
+                with self.subTest(scene=scene, offset=offset):
+                    row = dict(sample)
+                    if row.get("lastRunId"):
+                        row["lastRunId"] = "opaque-continuation"
+                    if row.get("endedAt"):
+                        row["endedAt"] = offset
+                    self.assertEqual(normalized(row), sample)
+                    verdict = p._thread_decide(
+                        row,
+                        listed=row,
+                        chat="child",
+                        session="session",
+                        history=[dict(role="assistant", content="Result")],
+                        people={"msg-child-q": None} if scene == "Fares" else {},
+                        stopping=scene == "Cancel" and offset == frames[-1][0],
+                    )
+                    self.assertEqual(verdict.settle, offset == frames[-1][0])
+                    if verdict.settle:
+                        self.assertEqual(
+                            verdict.outcome, "killed" if scene == "Cancel" else "done"
+                        )
+
     def test_recorded_frames(self):
         asyncio.run(self.replay())
 
@@ -883,6 +1000,71 @@ class LifecycleTests(unittest.TestCase):
                             self.assertEqual(result.outcome, ends.get(name, "done"))
                         if name == "silent" and index == 3:
                             self.assertTrue(result.silent)
+
+    def test_adopted_question_and_unknown_backoff(self):
+        asyncio.run(self.adopted_question())
+
+    async def adopted_question(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
+            w = World(directory, 33)
+            w.ports(ctx)
+            try:
+                key = w.main = w.add(w.key)
+                await w.compare()
+                self.assertFalse(w.store.spawn_id(w.store.by_key(key)))
+                w.replace_state(key, frame("agent-kill", 1))
+                await w.compare()
+                w.now += 11
+                await w.compare()
+                w.check(key, "Interrupted; it may continue.")
+                await w.person(False)
+                question = w.histories[key][-2]["idempotencyKey"][:-5]
+                w.rows[key].update(status="failed", lastRunId=question)
+                await w.compare()
+                w.check(key, "Interrupted; it may continue.")
+                w.rpc_counts.clear()
+                w.now += 10
+                await w.compare()
+                self.assertEqual(w.rpc_counts, {"sessions.list": 1})
+                w.now += 11
+                await w.compare()
+                self.assertEqual(w.rpc_counts["sessions.get"], 1)
+                w.check(key, "Interrupted; it may continue.")
+                w.rows[key].update(status="done", lastRunId="sessions-send")
+                await w.compare()
+                w.check(key, "Done.")
+            finally:
+                await w.shutdown()
+
+    def test_run_sources(self):
+        async def matrix():
+            for source in (
+                "spawn",
+                "wake",
+                "sessions_send",
+                "resume",
+                "command",
+                "late-steer",
+                "person",
+                "steered",
+            ):
+                for identified in (True, False):
+                    for seen in (True, False):
+                        with (
+                            self.subTest(
+                                source=source, identified=identified, seen=seen
+                            ),
+                            tempfile.TemporaryDirectory() as directory,
+                            ExitStack() as ctx,
+                        ):
+                            w = World(directory, 0)
+                            w.ports(ctx)
+                            try:
+                                await w.boundary(source, identified, seen)
+                            finally:
+                                await w.shutdown()
+
+        asyncio.run(matrix())
 
     def test_orders(self):
         asyncio.run(self.orders())

@@ -37,6 +37,8 @@ async def _thread_db(operation, *args, **kwargs):
 
 _THREAD_BIRTH = "birth:"
 _THREAD_SPAWN_ID = "spawn_run"
+_THREAD_PEOPLE = "people"
+_THREAD_WAIT_TIMEOUT = "timeout"
 _THREAD_OWN_STATE = "task_state"
 
 
@@ -86,6 +88,23 @@ class _ThreadStore:
 
         if _THREAD_OWN_STATE not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
             db.execute("ALTER TABLE anchors ADD COLUMN task_state TEXT")
+
+        if _THREAD_PEOPLE not in {row[1] for row in db.execute("PRAGMA table_info(anchors)")}:
+            db.execute("ALTER TABLE anchors ADD COLUMN people TEXT")
+
+    def people(self, link, run=None, before=None):
+        with self.connect() as db:
+            if run:
+                db.execute("BEGIN IMMEDIATE")
+            self._upgrade_anchors(db)
+            row = db.execute("SELECT people FROM anchors WHERE chat=?", (link.chat,)).fetchone()
+            people = json.loads(row[0]) if row and row[0] else {}
+            if run:
+                if not row:
+                    raise PermissionError("Missing receipt")
+                people[run] = before
+                db.execute("UPDATE anchors SET people=? WHERE chat=?", (json.dumps(people), link.chat))
+            return people
 
     def task_state(self, link, state=None):
         with self.connect() as db:
@@ -371,7 +390,7 @@ def _thread_send_lock(chat):
 
 
 @contextlib.asynccontextmanager
-async def _thread_send_guard(valves, chat):
+async def _thread_send_guard(valves, chat, run=None, conn=None):
     if not _thread_chat(chat):
         yield
         return
@@ -380,6 +399,10 @@ async def _thread_send_guard(valves, chat):
         link = await _thread_db(store.find, chat)
         if not link:
             raise PermissionError("Missing binding")
+        if run:
+            row = await _thread_edge(link, conn.send_request)
+            prior = _thread_decide(row, chat=chat, session=link.key, history=None, people=await _thread_db(store.people, link))
+            await _thread_db(store.people, link, run, prior.outcome)
         await _thread_db(store.stop_intent, link, _STOP_CLEAR)
         yield
 
@@ -410,8 +433,13 @@ async def _thread_steered_reply(turn):
                        if _history_user_run_id(m) == turn.our_run_id), None)
         if not isinstance(target, str) or not target:
             return ""
-        await turn.conn.send_request("agent.wait", {"runId": target, "timeoutMs": _THREAD_STEER_WAIT_MS},
+        while True:
+            result = await turn.conn.send_request("agent.wait", {"runId": target, "timeoutMs": _THREAD_STEER_WAIT_MS},
                                      timeout=_THREAD_STEER_WAIT_MS / 1000 + 5)
+            if result.get("status") != _THREAD_WAIT_TIMEOUT:
+                break
+            await store.verify(link, turn.owui_origin_user_id, valves.AGENT_ID, Chats.get_chat_metadata_by_id,
+                               turn.conn.send_request)
         raw = await transcript()
         return _thread_steered_text(raw.get("messages") or [], turn.our_run_id, turn.lang)
     except Exception as ex:
@@ -773,6 +801,9 @@ async def _thread_compare(conn):
             _thread_absence(queue, False)
             if not getattr(queue, "stopping", False):
                 continue
+        if (row and not getattr(queue, "stopping", False) and getattr(queue, "retry_at", 0) > _thread_clock()
+                and getattr(queue, "retry_run", None) == row.get("lastRunId")):
+            continue
         if row and getattr(queue, "listed", None) is not None:
             queue.listed = row
         # One shared idle check. Only potential ends and outstanding Stops
@@ -861,6 +892,13 @@ def _thread_event(conn, payload, spawned):
     if session in getattr(conn, "_thread_lost", ()) and payload.get("stream") == _THREAD_LIFECYCLE:
         _thread_schedule(conn)
     queue = getattr(conn, "_thread_queues", {}).get((session, run))
+    if isinstance(run, str) and payload.get("stream") == _THREAD_LIFECYCLE:
+        observer = next((q for (key, _), q in conn._thread_queues.items() if key == session), None)
+        if observer is not None:
+            if (payload.get("data") or {}).get("phase") == _PHASE_START:
+                observer.executing = run
+            elif (payload.get("data") or {}).get("phase") in ("end", "error") and getattr(observer, "executing", None) == run:
+                observer.executing = None
     # A subagent wake is a new announce run. Never adopt another chat's
     # event or an unrelated user turn on this same session.
     if queue is None and isinstance(run, str):
@@ -1503,36 +1541,34 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         row = await _thread_edge(link, conn.send_request)
         snapshot.clear()
         listed = getattr(queue, "listed", None)
-        if listed and not getattr(queue, "spawn_id", None) and not getattr(queue, "stopping", False):
+        adopted = bool(listed and not getattr(queue, "spawn_id", None) and not getattr(queue, "stopping", False))
+        if adopted:
             snapshot.update(listed)
-            verdict = _thread_decide(row, listed=listed, adopted=True)
-            if verdict.need == _THREAD_NEED_ROW:
+            row = listed
+        else:
+            active = await _session_list_active(conn, link.key, missing=None, snapshot=snapshot)
+            if active is None:
                 raise _ThreadReadUnavailable()
-            return verdict
-        active = await _session_list_active(conn, link.key, missing=None, snapshot=snapshot)
-        if active is None:
-            raise _ThreadReadUnavailable()
-        if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
-            snapshot["activeRunIds"] = [row["lifecycleRunId"]]
-        if _THREAD_LAST_RUN in snapshot:
-            row = {**row, "lastRunId": snapshot["lastRunId"]}
-        facts = dict(listed=snapshot, stopping=getattr(queue, "stopping", False),
+            if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
+                snapshot["activeRunIds"] = [row["lifecycleRunId"]]
+            if _THREAD_LAST_RUN in snapshot:
+                row = {**row, "lastRunId": snapshot["lastRunId"]}
+        facts = dict(listed=snapshot, people=await _thread_db(root.store.people, link), stopping=getattr(queue, "stopping", False),
                      previous=getattr(queue, "own_state", None), session=link.key,
                      spawn=await _thread_db(root.store.spawn_id, link), chat=link.chat)
         verdict = _thread_decide(row, **facts)
         if verdict.need == _THREAD_NEED_OWNER:
-            run = row.get("lastRunId")
-            if run and not _person_run(link.chat, run):
-                await verify()
-                result = await conn.send_request("sessions.get", {"key": link.key, "limit": _THREAD_HISTORY}, timeout=10)
-                verdict = _thread_decide(row, evidence=result.get("messages"), **facts)
-                if verdict.need != _THREAD_NEED_OWNER:
-                    queue.resumed_run = run
-                    queue.steer_targets = {_history_user_run_id(m): m["__openclaw"]["steerTargetRunId"]
-                                           for m in result.get("messages") or [] if _history_user_run_id(m)
-                                           and (m.get("__openclaw") or {}).get("steerTargetRunId")}
-        if verdict.need == _THREAD_NEED_OWNER:
-            return verdict
+            await verify()
+            result = await conn.send_request("sessions.get", {"key": link.key, "limit": _THREAD_HISTORY}, timeout=10)
+            verdict = _thread_decide(row, evidence=result.get("messages"), **facts)
+            if verdict.need == _THREAD_NEED_OWNER:
+                queue.retry_delay = min((getattr(queue, "retry_delay", 0) or _THREAD_SWEEP_SECONDS) * 2, 300)
+                queue.retry_at = _thread_clock() + queue.retry_delay
+                queue.retry_run = row.get("lastRunId")
+                return verdict
+        queue.retry_at = queue.retry_delay = 0
+        if verdict.settle:
+            return _thread_decide({"status": verdict.outcome}, recorded=True)
         if verdict.state == _THREAD_PAUSE and not getattr(queue, "interim", False) and facts["previous"] != verdict.state:
             queue.own_state = await _thread_db(root.store.task_state, link, verdict.state)
         # The second projection in finish() adds descendants, guard and history.
@@ -1540,13 +1576,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
 
     async def read_history():
         await verify()
-        history = await conn.session_history(link.key, limit=_THREAD_HISTORY)
-        targets = getattr(queue, "steer_targets", {})
-        for message in history.get("messages") or []:
-            target = targets.get(_history_user_run_id(message))
-            if target:
-                message["__openclaw"] = {**(message.get("__openclaw") or {}), "steerTargetRunId": target}
-        return history
+        return await conn.session_history(link.key, limit=_THREAD_HISTORY)
 
     async def finish(verdict):
         nonlocal renderer
@@ -1558,7 +1588,6 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 guarded = False
         spawn = await _thread_db(root.store.spawn_id, link)
         facts = dict(chat=link.chat, spawn=spawn, guarded=guarded, stopping=verdict.stopped,
-                     resumed=getattr(queue, "resumed_run", None),
                      streamed=bool(renderer.text or renderer.output),
                      children=await children_running())
         row = {"status": verdict.outcome}
@@ -1600,6 +1629,10 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         if not original:
             queue.stop_uncertain = True
             return None
+        current = getattr(queue, "executing", None)
+        if current and snapshot.get("hasActiveRun") and not snapshot.get("activeRunIds"):
+            if not _person_run(link.chat, current) and current not in await _thread_db(root.store.people, link):
+                return current
         if getattr(queue, "wake_run", None):
             return queue.wake_run
         ids = snapshot.get("activeRunIds") or []

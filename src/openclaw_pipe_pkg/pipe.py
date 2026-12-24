@@ -2818,7 +2818,7 @@ class _PipeTurn:
             try:
                 for resend in (False, True):
                     try:
-                        async with _thread_send_guard(self.pipe.valves, self.chat_id):
+                        async with _thread_send_guard(self.pipe.valves, self.chat_id, idempotency_key, self.conn):
                             send_resp = await _run_request(self.conn, RUN_SEND, send_params,
                                                            timeout=30, started=send_started,
                                                            before_send=self._before_direct_send)
