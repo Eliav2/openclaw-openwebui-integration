@@ -175,7 +175,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             self.describe_count += 1
             if self.describe_count <= self.fail_describe:
                 raise TimeoutError()
-            return {"session": {"spawnedBy": "root", "status": "done"}}
+            return {"session": {"spawnedBy": "root", "status": getattr(self, "status", "done")}}
         if method == "sessions.list":
             active = getattr(self, "active", False)
             if active is None:
@@ -377,7 +377,11 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         await self.cancel_mirror()
         self.assertEqual(len(tasks), 1)
         await asyncio.sleep(0)
-        self.conn.abort.return_value = {"aborted": True, "runIds": ["announce:requester-settle:wake"]}
+        async def stop(key, run, **kwargs):
+            self.active = False
+            self.status = "killed"
+            return {"aborted": True, "runIds": [run]}
+        self.conn.abort.side_effect = stop
         tasks[0].cancel()
         with self.assertRaises(asyncio.CancelledError):
             await tasks[0]
@@ -443,6 +447,50 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         final = await self.cancel_mirror()
         self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
         self.assertFalse(final["done"])
+
+    async def test_late_stop_posts_actual_finish(self):
+        from unittest.mock import AsyncMock, patch
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror(reading=True)
+            self.assertEqual(final["content"], "Complete.")
+            finish.assert_awaited_once_with(self.root, self.link, self.conn, "done")
+
+    async def test_matching_receipt_still_active_is_not_a_finish(self):
+        from unittest.mock import AsyncMock, patch
+        self.active = True
+        self.conn.abort.return_value = {"aborted": True, "runIds": ["announce:requester-settle:wake"]}
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror()
+            self.assertFalse(final["done"])
+            self.assertIn("may still be running", final["content"])
+            finish.assert_not_called()
+
+    async def test_stale_abort_receipt_cannot_claim_a_terminal_wake(self):
+        from unittest.mock import AsyncMock, patch
+        self.active = True
+        async def stop(key, run, **kwargs):
+            self.active = False
+            self.status = "killed"
+            return {"aborted": True, "runIds": [self.link.run]}
+        self.conn.abort.side_effect = stop
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror()
+            self.assertFalse(final["done"])
+            self.assertIn("may still be running", final["content"])
+            finish.assert_not_called()
+
+    async def test_confirmed_stop_posts_one_finish(self):
+        from unittest.mock import AsyncMock, patch
+        self.active = True
+        async def stop(key, run, **kwargs):
+            self.active = False
+            self.status = "killed"
+            return {"aborted": True, "runIds": [run]}
+        self.conn.abort.side_effect = stop
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror()
+            self.assertIn("stopped", final["content"])
+            finish.assert_awaited_once_with(self.root, self.link, self.conn, "killed")
 
 
 class FinishRows(unittest.TestCase):

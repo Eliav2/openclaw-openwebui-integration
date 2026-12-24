@@ -20653,6 +20653,12 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         children = await asyncio.to_thread(root.store.children, link)
         return any(token in conn._thread_queues for token in children)
 
+    async def post_finish(status):
+        try:
+            await _thread_finish(root, link, conn, status)
+        except Exception as ex:
+            pipe_log(f"Native finish row not saved: {type(ex).__name__}")
+
     async def stop_target():
         # Resolve only inside the immutable receipt's verified session.
         status, active = await _thread_read(describe)
@@ -20712,10 +20718,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     break
                 continue
             done = True
-            try:
-                await _thread_finish(root, link, conn, status)
-            except Exception as ex:
-                pipe_log(f"Native finish row not saved: {type(ex).__name__}")
+            await post_finish(status)
             break
     except asyncio.CancelledError:
         shutdown = owui_shutting_down()
@@ -20726,29 +20729,33 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         done, reason = False, "thread_stop_uncertain"
         try:
             await _thread_read(verify)
+            target = result = None
             try:
                 target = await stop_target()
-                result = None
                 if target:
-                    result = await conn.abort(link.key, target, wait=True, owner=await _sender_is_owner(conn, root.key))
+                    owner = await _sender_is_owner(conn, root.key)
+                    result = await conn.abort(link.key, target, wait=True, owner=owner)
             except PermissionError:
                 raise
             except Exception as ex:
                 pipe_log(f"Native thread Stop not confirmed: {type(ex).__name__}")
-                result = None
-            if result and result.get("aborted") and target in (result.get("runIds") or []):
-                done, reason = True, "thread_stopped"
-            else:
-                status, active = await _thread_read(describe)
-                if not active and status in _THREAD_ENDED:
-                    done = True
-                    reason = await finish(status)
+            # An exact abort receipt acknowledges the request, not quiescence.
+            # A concurrent natural finish must keep its real result.
+            status, active = await _thread_read(describe)
+            accepted = result and result.get("aborted") and target in (result.get("runIds") or [])
+            if not active and status in _THREAD_ENDED:
+                if target and _THREAD_REASON.get(status) == "thread_stopped" and not accepted:
+                    raise _ThreadReadUnavailable()
+                reason = await finish(status)
                 if reason == _THREAD_WAITING:
-                    done, reason = False, _THREAD_GAP_STOP
+                    reason = _THREAD_GAP_STOP
                     active = True
-                if active:
-                    await resume()
-                    transferred = True
+                else:
+                    done = True
+                    await post_finish(status)
+            if active:
+                await resume()
+                transferred = True
         except PermissionError:
             done, reason = True, "thread_unavailable"
         except Exception as ex:
