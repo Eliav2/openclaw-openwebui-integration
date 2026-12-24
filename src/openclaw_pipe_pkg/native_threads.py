@@ -4,6 +4,7 @@ import sqlite3
 
 _THREAD_ANCHOR_LANG = "lang"
 _THREAD_STOPPED = "thread_stopped"
+_THREAD_TIMEOUT = "timeout"
 _THREAD_LIMIT = 20
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -235,6 +236,7 @@ async def _thread_recover(pipe, conn=None):
     if conn is None:
         conn = await _get_gateway_connection(lambda: pipe.valves)
     conn._thread_event = _thread_event
+    conn._recover_threads = functools.partial(_thread_recover, pipe)
     parents = conn.__dict__.setdefault("_thread_parents", {})
     queues = conn.__dict__.setdefault("_thread_queues", {})
     for link, anchor, reply, lang in pending:
@@ -286,6 +288,7 @@ async def _thread_register(turn):
                        turn.body["model"], valves.AGENT_ID, turn.__request__.app, turn.pipe,
                        _ThreadStore(valves.STATE_DIR), turn.lang)
     turn.conn._thread_event = _thread_event
+    turn.conn._recover_threads = functools.partial(_thread_recover, turn.pipe)
     parents = turn.conn.__dict__.setdefault("_thread_parents", {})
     parents[root.key] = root
     while len(parents) > _THREAD_ROOT_LIMIT:
@@ -435,10 +438,19 @@ def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang
     if any(c not in messages or messages[c].get("parentId") != parent for c in children):
         return {}
     reason = _THREAD_REASON.get(status, "thread_done")
-    content = " ".join(label.split()) + ": " + ui_text(reason, lang)
+    # Stock SubagentResultRow parses the report body, not message metadata.
+    # Only the server receipt may select the tab. Never put a label in Markdown.
+    badge = {_THREAD_STOPPED: "interrupted", "thread_done": "completed"}.get(reason, "failed")
+    title = " ".join(label.split()).replace("--- RESULT ---", "RESULT").replace("Duration:", "Duration")
+    detail = ui_text(reason, lang)
+    task = title
+    if status == _THREAD_TIMEOUT:
+        title += ": " + detail
+    content = (f"Status: {badge}\nSubagent chat: {chat}\nTitle: {title}\nOriginal task: {task}\n"
+               f"--- RESULT ---\n{detail}")
     row = dict(id=mid, role="user", user_id=owner, parentId=parent, childrenIds=list(children),
                content=content, timestamp=int(time.time()),
-               meta=dict(internal=True, type=_THREAD_TYPE, status="completed",
+               meta=dict(internal=True, type=_THREAD_TYPE, status=badge,
                          subagent_chat_id=chat, openclaw_finish=True))
     changed = {mid: row, parent: {**messages[parent], "childrenIds": [mid]}}
     for child in children:
@@ -473,7 +485,11 @@ async def _thread_finish(root, link, conn, status):
             await ChatMessages.upsert_message(mid, chat_id, message.get("user_id") or root.owner, message, db=db)
         _owui_keep_locked_history(chat, history)
         chat.updated_at = int(time.time())
-    await _introduce_turn_message(chat_id, root.owner, changed, history["currentId"])
+    # Chat.svelte merges childrenIds by union on chat:messages. A splice
+    # must replace the old edge, or the live tab keeps a phantom sibling.
+    from open_webui.socket.main import sio
+    await sio.emit("events", {"chat_id": chat_id, "message_id": anchor,
+                              "data": {"type": CHAT_RELOAD_EVENT}}, room=f"user:{root.owner}")
     return True
 
 

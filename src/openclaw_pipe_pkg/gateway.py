@@ -3995,8 +3995,9 @@ class _GatewayConnection:
         # The event loop renews subscriptions: their responses need it reading.
         # Never spawn the event loop here; `_reconnect` calls this from inside it.
         self._subscriptions_stale = not self.requests_only
-        if self.connection_epoch > 1 and self is _gateway_connection and getattr(valves, "NATIVE_THREADS", False):
-            spawn_background(_thread_recover(Pipe._instance, self))
+        recover_threads = getattr(self, "_recover_threads", None)
+        if self.connection_epoch > 1 and recover_threads:
+            spawn_background(recover_threads(self))
 
     def _identity_path(self, valves):
         return os.path.join(_state_dir(getattr(valves, "STATE_DIR", "")), f"{self._identity_name}.json")
