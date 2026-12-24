@@ -65,18 +65,27 @@ def token():
 
 
 @pytest.fixture(scope="module")
-def page(token):
+def shared_page(token):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         pg = capture.signed_in_page(browser, token, capture.DESKTOP)
+        loads = capture.SessionLoads(pg.context)
         # Before any page script, on every load (a reload too): every text
         # each reply shows, from every DOM change, so a state the user saw
         # cannot fall between two polls.
         pg.context.add_init_script(record_texts.record_texts(_owui_version()))
         pg.reload()
         pg.wait_for_selector("#chat-input", timeout=60_000)
-        yield pg
+        yield pg, loads
         browser.close()
+
+
+@pytest.fixture
+def page(shared_page, token):
+    """The module's page, on a session that has page loads left for this test (ELI-728)."""
+    pg, loads = shared_page
+    loads.renew(pg, token)
+    return pg
 
 
 def _last_assistant_js(body: str) -> str:
