@@ -1,0 +1,173 @@
+# Native task state and reply projection. No I/O or persisted mutations.
+_THREAD_DISCONNECTED = "thread_disconnected"
+_THREAD_STOPPED = "thread_stopped"
+_THREAD_STOPPING = "thread_stopping"
+_THREAD_GAP_STOP = "thread_gap_stop"
+_THREAD_DONE = "thread_done"
+_THREAD_LOST = "lost"
+_THREAD_UNKNOWN = "missing"
+_THREAD_ENDED = {_THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
+_THREAD_REASON = {_THREAD_LOST: "thread_lost", _THREAD_UNKNOWN: "thread_unknown", "failed": "thread_failed", "error": "thread_failed", "timeout": "thread_timeout",
+                  "killed": _THREAD_STOPPED, "cancelled": _THREAD_STOPPED, "aborted": _THREAD_STOPPED}
+
+
+def _thread_reply_history(messages, chat, spawn):
+    """Only the spawn's reply. Internal notices and wake turns are not new questions."""
+    start = 0
+    prefix = f"msg-{chat}-"
+    for index, message in enumerate(messages):
+        run = _history_user_run_id(message)
+        if run and run == spawn:
+            start = index
+        elif run and run.startswith(prefix) and not run.startswith(prefix + "resume-"):
+            return messages[start:index]
+    return messages[start:]
+
+
+_THREAD_PAUSED = "paused"
+
+
+def _thread_paused(row):
+    return bool(row.get("subagentRunState") == _THREAD_PAUSED or row.get("yieldWaitReasons")
+                or row.get("waitingForBackgroundProcess") or row.get("hasActiveSubagentRun"))
+
+
+def _thread_yielded(messages):
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == _THREAD_TOOL_RESULT:
+            return _yield_acknowledgment(message.get("toolName") or "",
+                                          _tool_result_text(message.get("content")),
+                                          bool(message.get("isError"))) is not None
+        if message.get("role") == _ASSISTANT_ROLE:
+            return _ends_with_accepted_yield(message)
+    return False
+
+
+_THREAD_UNAVAILABLE = "thread_unavailable"
+_THREAD_UNREAD = "thread_unread"
+_THREAD_UNCONFIRMED = "thread_stop_uncertain"
+_THREAD_LOST_TEXT = "thread_lost"
+_THREAD_UNKNOWN_TEXT = "thread_unknown"
+_THREAD_NEED_HISTORY = "history"
+_THREAD_NEED_GUARD = "descendants"
+_THREAD_NEED_ROW = "state"
+_THREAD_NEED_SWEEP = "sweep"
+_THREAD_ACTIVE = "running"
+_THREAD_PAUSE = "waiting"
+_THREAD_NEED = "pending"
+_THREAD_NO_HISTORY = object()
+
+
+@dataclass(frozen=True)
+class _ThreadDecision:
+    """Only an outcome may be posted. Missing evidence is never a label."""
+    state: str
+    outcome: str | None = None
+    reason: str | None = None
+    need: str | None = None
+    messages: tuple = ()
+    active: bool = False
+
+    @property
+    def stopped(self):
+        return self.reason == _THREAD_STOPPED
+
+    @property
+    def provisional(self):
+        return self.outcome == _THREAD_LOST
+
+    @property
+    def settle(self):
+        return self.outcome is not None and not self.active
+
+
+def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
+                   chat=None, children=False, guarded=None, history=_THREAD_NO_HISTORY,
+                   streamed=False, stopping=False, absent=False):
+    """Pure: project verified Gateway facts into a task state and required next read.
+
+    A saved outcome or a bare row can be projected without fetching history.
+    Supplying a chat requests the reply decision, including transcript ownership.
+    """
+    listed = listed or {}
+    status = row.get("status")
+    active = bool(listed.get("hasActiveRun") or row.get("hasActiveRun"))
+    paused = _thread_paused(row) or _thread_paused(listed)
+    if later:
+        # Legacy replay of a reply with a later person turn.
+        paused = False
+        if row.get("lastRunId") not in (None, spawn):
+            status = _THREAD_UNKNOWN
+    if adopted:
+        status = listed.get("status")
+        active = active or status in ("running", "queued")
+    if active or paused:
+        return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
+                               active=True)
+    if adopted:
+        if not status and not listed.get("endedAt"):
+            return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
+        if status not in _THREAD_ENDED or str(listed.get("lastRunId") or "").startswith(ANNOUNCE_RUN_PREFIX):
+            status = _THREAD_UNKNOWN
+    if status not in _THREAD_ENDED:
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
+    reason = _THREAD_REASON.get(status)
+    state = reason or _THREAD_DONE
+    if chat is None:
+        return _ThreadDecision(state, status, reason)
+    if reason == _THREAD_STOPPED and guarded is False:
+        return _ThreadDecision(_THREAD_STOPPING, need=_THREAD_NEED_GUARD)
+    if children:
+        return _ThreadDecision(_THREAD_PAUSE, need=_THREAD_NEED_GUARD)
+    if status == _THREAD_LOST:
+        return (_ThreadDecision(state, status, reason) if absent else
+                _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP))
+    if adopted:
+        return _ThreadDecision(state, status, state)
+    if history is _THREAD_NO_HISTORY:
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_HISTORY)
+    if not isinstance(history, list):
+        return _ThreadDecision(state, status, reason or _THREAD_UNREAD)
+    messages = _thread_reply_history(history, chat, spawn)
+    if not reason and (_thread_yielded(messages) or not (messages or streamed)):
+        if absent:
+            return _ThreadDecision(_THREAD_LOST_TEXT, _THREAD_LOST, _THREAD_LOST_TEXT)
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP)
+    return _ThreadDecision(state, status, reason, messages=tuple(messages))
+
+
+def _thread_render_decision(decision, renderer, lang):
+    """Render only selected messages; keep a fuller live stream on truncation."""
+    if not decision.messages:
+        return renderer, decision.reason
+    cut = any((m.get("__openclaw") or {}).get("truncated") for m in decision.messages if isinstance(m, dict))
+    complete = _history_renderer(list(decision.messages), lang)
+    if not cut and len(complete.text) >= len(renderer.text) and (complete.text or complete.output):
+        renderer = complete
+    elif cut and not renderer.text and not decision.reason:
+        return renderer, _THREAD_UNREAD
+    return renderer, decision.reason
+
+
+def _thread_output(renderer, done, reason, lang):
+    data = dict(content=renderer.text, output=list(renderer.output), done=done, openclaw_thread_notice=None)
+    if done and not reason and not renderer.text.strip() and not renderer.output:
+        reason = "thread_empty"
+    if reason:
+        text = ui_text(reason, lang)
+        data["content"] = (renderer.text + "\n\n" + text).strip()
+        if done and reason != _THREAD_DONE:
+            data["error"] = {"content": text}
+        else:
+            if not done:
+                data["openclaw_thread_notice"] = text
+            # Open WebUI renders structured output instead of content for tool replies.
+            if data["output"]:
+                data["output"].append({**_turn_note_item(text), "id": _NOTE_ITEM_PREFIX + "thread_notice"})
+    return data
+
+
+def _thread_revisit(row):
+    return not _thread_paused(row) and bool(row.get("hasActiveRun") or row.get("endedAt") or row.get("lastRunId"))
