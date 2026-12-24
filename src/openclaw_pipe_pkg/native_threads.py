@@ -6,7 +6,7 @@ import sqlite3
 _THREAD_SESSION = "session"
 _THREAD_CREATED = "created"
 _THREAD_INTENT = "stop_intent"
-_STOP_READ, _STOP_CLEAR, _STOP_START, _STOP_CLAIM = "read", "clear", "start", "claim"
+_STOP_READ, _STOP_START, _STOP_CLAIM = "read", "start", "claim"
 _THREAD_OUTCOME = "outcome"
 _THREAD_ANCHOR_LANG = "lang"
 
@@ -140,9 +140,7 @@ class _ThreadStore:
             attempts = json.loads(row[0]) if row[0] else None
             if action == _STOP_READ:
                 return attempts
-            if action == _STOP_CLEAR:
-                attempts = None
-            elif action == _STOP_START:
+            if action == _STOP_START:
                 attempts = attempts or []
             elif attempts is None or run in attempts or len(attempts) >= _THREAD_STOP_ROUNDS:
                 return None
@@ -501,7 +499,7 @@ async def _thread_recover(pipe, conn=None, only=None):
             if await _owui_run_ids_by_chat(app.state.redis, link.chat):
                 _thread_retry(pipe, conn, link.root)
                 continue
-            if token in queues or (intent is None and not await _thread_enabled(pipe.valves, link.owner)):
+            if (intent is None and not await _thread_enabled(pipe.valves, link.owner)) or token in queues:
                 continue
             queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
             queue.spawn_id = await _thread_db(store.spawn_id, link)
@@ -700,8 +698,7 @@ async def _thread_compare(conn):
             continue
         if not await _thread_enabled(valves, link.owner):
             continue
-        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat,
-                               await _thread_db(store.spawn_id, link), link.key):
+        if not _thread_revisit(row, await _thread_db(store.outcome, link), link.chat):
             continue
         if await _thread_db(store.resume_lost, link):
             await _thread_recover(conn._thread_pipe, conn, only=link.root)
@@ -774,7 +771,6 @@ def _thread_event(conn, payload, spawned):
         queue = next((q for (key, _), q in getattr(conn, "_thread_queues", {}).items() if key == session), None)
         if queue is not None:
             queue.wake_run = run
-            queue.wait_since = None
         elif (getattr(conn, "_thread_pipe", None) and payload.get("stream") == _THREAD_LIFECYCLE
               and (payload.get("data") or {}).get("phase") == _PHASE_START):
             spawn_background(_thread_late_wake(conn, session, run))
@@ -1415,8 +1411,6 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                 raise _ThreadReadUnavailable()
             if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
                 snapshot["activeRunIds"] = [row["lifecycleRunId"]]
-            if _THREAD_LAST_RUN in snapshot:
-                row = {**row, "lastRunId": snapshot["lastRunId"]}
         return _thread_decide(row, listed=snapshot, stopping=getattr(queue, "stopping", False))
 
     async def read_history():
@@ -1431,8 +1425,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             if guarded and not (await describe()).stopped:
                 queue.quiet_since = None
                 guarded = False
-        spawn = await _thread_db(root.store.spawn_id, link)
-        facts = dict(chat=link.chat, spawn=spawn, guarded=guarded, stopping=verdict.stopped,
+        facts = dict(chat=link.chat, guarded=guarded, stopping=verdict.stopped,
                      streamed=bool(renderer.text or renderer.output),
                      children=await children_running())
         row = {"status": verdict.outcome}

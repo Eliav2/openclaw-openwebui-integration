@@ -5556,7 +5556,7 @@ class _GatewayConnection:
 
     async def abort(self, session_key: str, run_id: str | None, *, wait: bool = False,
                     owner: bool | None = None, admit_once=None):
-        """A session-only abort needs explicit one-shot admission under the thread send lock."""
+        """A session-only abort needs explicit one-shot admission after fresh activity checks."""
         params = dict(sessionKey=session_key)
         if run_id:
             params["runId"] = run_id

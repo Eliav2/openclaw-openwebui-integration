@@ -9,7 +9,6 @@ _THREAD_UNKNOWN = "missing"
 _THREAD_GONE = "gone"
 _THREAD_INTERIM = "interim"
 _THREAD_INTERRUPTED = "interrupted"
-_THREAD_LAST_RUN = "lastRunId"
 _THREAD_NEED_RESTART = "restart"
 _THREAD_REPLACEABLE = ("thread_lost", "thread_unknown", "thread_gone", "thread_interim", _THREAD_STOPPED, _THREAD_STOPPING, "thread_stop_uncertain")
 _THREAD_ENDED = {_THREAD_GONE, _THREAD_LOST, _THREAD_UNKNOWN, "done", "completed", "failed", "error", "timeout", "killed", "cancelled", "aborted"}
@@ -78,21 +77,18 @@ class _ThreadDecision:
         return self.outcome is not None and not self.active
 
 
-def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
+def _thread_decide(row, *, listed=None,
                    chat=None, children=False, guarded=None, history=_THREAD_NO_HISTORY,
-                   streamed=False, stopping=False, absent=False, recorded=False, session=None):
+                   streamed=False, stopping=False, recorded=False):
     """Pure: project verified Gateway facts into a task state and required next read.
 
     A saved outcome or a bare row can be projected without fetching history.
-    Supplying a chat requests the reply decision, including transcript ownership.
+    Supplying a chat requests the reply decision, including child activity and the Stop guard.
     """
     listed = listed or {}
     status = row.get("status")
     active = bool(listed.get("hasActiveRun") or row.get("hasActiveRun"))
     paused = _thread_paused(row) or _thread_paused(listed)
-    if adopted:
-        status = listed.get("status")
-        active = active or status in ("running", "queued")
     if active or paused:
         return _ThreadDecision(_THREAD_STOPPING if stopping else _THREAD_PAUSE if paused else _THREAD_ACTIVE,
                                active=True, silent=bool(stopping and active and not paused
@@ -105,9 +101,6 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
     if recorded and status in (_THREAD_INTERIM, _THREAD_STOPPING, _THREAD_UNCONFIRMED):
         return _ThreadDecision(_THREAD_NEED, reason="thread_interim" if status == _THREAD_INTERIM else status,
                                need=_THREAD_NEED_RESTART)
-    if adopted:
-        if status not in _THREAD_ENDED:
-            return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
     if status not in _THREAD_ENDED:
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_ROW)
     reason = _THREAD_REASON.get(status)
@@ -119,18 +112,13 @@ def _thread_decide(row, *, listed=None, adopted=False, later=False, spawn=None,
     if children:
         return _ThreadDecision(_THREAD_PAUSE, need=_THREAD_NEED_GUARD)
     if status == _THREAD_LOST:
-        return (_ThreadDecision(state, status, reason) if absent else
-                _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP))
-    if adopted:
-        return _ThreadDecision(state, status, state)
+        return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP)
     if history is _THREAD_NO_HISTORY:
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_HISTORY)
     if not isinstance(history, list):
         return _ThreadDecision(state, status, reason or _THREAD_UNREAD)
     messages = history
     if not reason and (_thread_yielded(messages) or not (messages or streamed)):
-        if absent:
-            return _ThreadDecision(_THREAD_LOST_TEXT, _THREAD_LOST, _THREAD_LOST_TEXT)
         return _ThreadDecision(_THREAD_NEED, need=_THREAD_NEED_SWEEP)
     return _ThreadDecision(state, status, reason, messages=tuple(messages))
 
@@ -166,9 +154,9 @@ def _thread_output(renderer, done, reason, lang):
     return data
 
 
-def _thread_revisit(row, previous=_THREAD_LOST, chat=None, spawn=None, session=None):
+def _thread_revisit(row, previous=_THREAD_LOST, chat=None):
     if previous != _THREAD_LOST:
-        decision = _thread_decide(row, chat=chat, spawn=spawn, session=session, history=[], streamed=True)
+        decision = _thread_decide(row, chat=chat, history=[], streamed=True)
         return decision.settle and decision.outcome not in (_THREAD_UNKNOWN, _THREAD_LOST)
 
     return not _thread_paused(row) and bool(row.get("hasActiveRun") or row.get("endedAt") or row.get("lastRunId"))

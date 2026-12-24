@@ -1318,6 +1318,90 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(self.write.await_count, 5)
         self.assertIn("x" * 30, final["content"])
 
+    async def test_concurrent_recovery_waits_for_email_before_claim(self):
+        import asyncio
+        import sys
+        from unittest.mock import AsyncMock, patch
+
+        self.instance.valves.NATIVE_THREAD_USERS = "reader@example.org"
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_message_by_id_and_message_id = AsyncMock(return_value=dict(model="m", done=False))
+        pending = set()
+        barrier = asyncio.Event()
+
+        async def lookup(user):
+            # Pause both recoveries at their last eligibility check.
+            if asyncio.current_task() in ready:
+                pending.add(asyncio.current_task())
+                if len(pending) == 2:
+                    barrier.set()
+                await asyncio.wait_for(barrier.wait(), 3)
+            return "reader@example.org"
+
+        ready = set()
+        async def idle(*args):
+            ready.add(asyncio.current_task())
+            return []
+
+        async def install(redis, coro, **kwargs):
+            coro.close()
+
+        run = AsyncMock(side_effect=install)
+        with patch.object(pipe, "_user_email", lookup), patch.object(pipe, "_owui_run_ids_by_chat", idle), \
+             patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(sys.modules["open_webui.runs"], "create_run", run):
+            await asyncio.gather(*(pipe._thread_recover(self.instance, self.conn, only="chat") for _ in range(2)))
+        self.assertEqual(len(pending), 2)
+        run.assert_awaited_once()
+
+    async def test_stop_requires_current_unambiguous_evidence(self):
+        from unittest.mock import AsyncMock, patch
+        self.active = True
+        async def rpc(method, params, timeout):
+            result = await self.rpc(method, params, timeout)
+            if method == "sessions.list":
+                result["sessions"][0]["activeRunIds"] = ["a", "b"]
+            return result
+        self.conn.send_request = rpc
+        admitted = []
+        async def abort(key, run, **kwargs):
+            admitted.append(bool(run) or await kwargs["admit_once"]())
+            self.active = False
+            return {"aborted": False}
+        self.conn.abort.side_effect = abort
+        with patch.object(pipe, "_thread_finish", AsyncMock()):
+            await self.cancel_mirror()
+        self.assertEqual(admitted, [False])
+
+    async def test_history_only_id_requires_matching_receipt(self):
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        from unittest.mock import AsyncMock, patch
+        self.active = True
+        async def rpc(method, params, timeout):
+            result = await self.rpc(method, params, timeout)
+            if method == "sessions.list":
+                result["sessions"][0].pop("activeRunIds")
+            return result
+        self.conn.send_request = rpc
+        self.conn.session_history = AsyncMock(return_value={"activeRunIds": ["continued"]})
+        async def abort(key, run, **kwargs):
+            self.active = False
+            self.status = "killed"
+            return {"aborted": False, "runIds": []}
+        self.conn.abort.side_effect = abort
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror()
+        self.assertEqual(self.conn.abort.await_args.args, ("child", "continued"))
+        self.assertFalse(final["done"])
+        finish.assert_not_called()
+
+    async def test_body_only_thread_refused(self):
+        from unittest.mock import patch
+        with patch.object(pipe, "remember_owui_server", side_effect=AssertionError("entered setup")):
+            result = [x async for x in pipe.Pipe.pipe(self.instance, {"chat_id": "oc-thread-a"}, None)]
+        self.assertEqual(result, [pipe.ui_text("thread_read_only", "en")])
+
     async def test_stop_uses_fresh_id_and_rechecks_changed_target(self):
         self.active = True
         self.queue.executing = "stale"
@@ -1539,7 +1623,7 @@ class ThreadDecisionRecovery(unittest.TestCase):
         for state in ("interrupted", "future-state"):
             with self.subTest(state=state):
                 row = dict(status=state, endedAt=123, hasActiveRun=False)
-                result = pipe._thread_decide(row, listed=row, adopted=True)
+                result = pipe._thread_decide(row, listed=row)
                 self.assertFalse(result.settle)
                 self.assertIsNone(result.reason)
                 self.assertTrue(result.need)
@@ -1547,10 +1631,9 @@ class ThreadDecisionRecovery(unittest.TestCase):
 
     def test_restart_kill_is_not_a_user_stop(self):
         row=dict(status="killed", subagentRunState="historical", hasActiveRun=False, hasActiveSubagentRun=False)
-        for adopted in (True, False):
-            decision=pipe._thread_decide(row,listed=row,adopted=adopted)
-            self.assertFalse(decision.settle)
-            self.assertIsNone(decision.reason)
+        decision = pipe._thread_decide(row, listed=row)
+        self.assertFalse(decision.settle)
+        self.assertIsNone(decision.reason)
         self.assertTrue(pipe._thread_decide(row,stopping=True).stopped)
 
     def test_unknown_line_accepts_one_real_correction(self):
@@ -1569,7 +1652,7 @@ class ThreadDecisionRecovery(unittest.TestCase):
             {"role":"assistant","content":"Person reply","__openclaw":{"runId":"msg-c-q"}},
             {"role":"assistant","content":"Task result","__openclaw":{"runId":"announce:requester-settle:child"}},
         ]
-        decision = pipe._thread_decide({"status":"done"},chat="c",spawn="spawn",history=history)
+        decision = pipe._thread_decide({"status":"done"},chat="c",history=history)
         self.assertEqual(decision.outcome,"done")
         self.assertEqual([m["content"] for m in decision.messages if m["role"]=="assistant"],["Person reply","Task result"])
 

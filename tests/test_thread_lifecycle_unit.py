@@ -785,7 +785,6 @@ class LifecycleTests(unittest.TestCase):
                         row,
                         listed=row,
                         chat="child",
-                        session="session",
                         history=[dict(role="assistant", content="Result")],
                         stopping=scene == "Cancel" and offset == frames[-1][0],
                     )

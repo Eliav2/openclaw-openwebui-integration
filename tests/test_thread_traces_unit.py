@@ -48,7 +48,6 @@ class Scenario:
         self.expected = {"task": []}
         self.row = dict(key="agent:main:subagent:rail", spawnedBy="root", createdAt=101)
         self.owner = "task"
-        self.later = False
         self.stop = False
         self.enabled = self.connected = True
         self.visible = dict(
@@ -68,9 +67,7 @@ class Scenario:
             return
         verdict = pipe._thread_decide(
             self.row,
-            later=self.later,
-            spawn=self.spawn,
-            chat="child", session="child",
+            chat="child",
             history=self.history,
             stopping=self.stop,
         )
@@ -341,7 +338,7 @@ class Scenario:
             elif event == "restart":
                 self.row = dict(self.row)
                 self.history = list(self.history)
-                assert not pipe._thread_decide(self.row, spawn=self.spawn).settle, "restart closed waiting task"
+                assert not pipe._thread_decide(self.row).settle, "restart closed waiting task"
             elif event in ("list-failure", "drop"):
                 continue
             self.check()
