@@ -474,6 +474,33 @@ def new_session_context(browser, token: str, stored=(), **options):
     return ctx
 
 
+# Every page load renews the browser's session, and Open WebUI 0.14.3 allows one session 30 renewals (routers/sessions.py,
+# `limiter`), counted over the current clock minute and the whole one before. The next one is a 429 and the page lands on /auth.
+SESSION_LOAD_LIMIT = 30
+SESSION_REFRESH_PATH = "/api/v1/auths/sessions/refresh/browser"
+
+
+class SessionLoads:
+    """Counts what a context's pages use of their session's limit, and signs in again, as a new session, before it runs out."""
+
+    def __init__(self, context):
+        self.used = 0
+        context.on("request", self._count)
+
+    def _count(self, request) -> None:
+        if SESSION_REFRESH_PATH in request.url:
+            self.used += 1
+
+    def renew(self, page: Page, token: str) -> None:
+        """A new session for `page`'s context once half of the limit is used, so a test that starts now has the other half."""
+        if self.used < SESSION_LOAD_LIMIT // 2:
+            return
+        page.context.clear_cookies()
+        sign_in_through_form(page, token)
+        page.wait_for_selector("#chat-input", timeout=60_000)
+        self.used = 0
+
+
 def signed_in_page(browser, token: str, device: dict, ui_locale: str | None = None) -> Page:
     """A page in a new context that starts signed in, in the light theme.
     `ui_locale` (`he-IL`) is Open WebUI's UI language, which it keeps in the browser."""

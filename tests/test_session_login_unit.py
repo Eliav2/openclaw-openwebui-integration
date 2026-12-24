@@ -129,6 +129,45 @@ class SessionLoginTests(unittest.TestCase):
         self.assertEqual(browser.kwargs["locale"], "he-IL")
 
 
+class SessionLoadsTests(unittest.TestCase):
+    """Open WebUI 0.14.3 refuses a session's 31st page load in two clock minutes and the page lands on /auth (ELI-728)."""
+
+    def setUp(self):
+        capture.LOGINS.clear()
+        self.addCleanup(capture.LOGINS.clear)
+        capture.remember_login("tok", "a@e2e.invalid", "pw1")
+        self.page = FakePage()
+        self.listeners = []
+        self.page.context = types.SimpleNamespace(
+            on=lambda event, fn: self.listeners.append((event, fn)),
+            clear_cookies=lambda: self.page.calls.append(("clear_cookies",)))
+        self.loads = capture.SessionLoads(self.page.context)
+
+    def load(self, times, path=capture.SESSION_REFRESH_PATH):
+        [(event, seen)] = self.listeners
+        self.assertEqual(event, "request")
+        for _ in range(times):
+            seen(types.SimpleNamespace(url=capture.BASE + path))
+
+    def test_the_session_is_kept_while_more_than_half_of_its_loads_are_left(self):
+        self.load(14)
+        self.load(40, "/api/v1/chats/")
+        self.loads.renew(self.page, "tok")
+        self.assertEqual(self.page.calls, [])
+
+    def test_a_session_with_half_of_its_loads_used_is_replaced_and_counted_from_zero(self):
+        self.load(15)
+        self.loads.renew(self.page, "tok")
+        calls = self.page.calls
+        self.assertLess(calls.index(("clear_cookies",)), calls.index(("goto", capture.BASE + "/auth")))
+        self.assertIn(("fill", "#email", "a@e2e.invalid"), calls)
+        self.assertEqual(calls[-1], ("wait_for_selector", "#chat-input"))
+        before = len(calls)
+        self.load(14)
+        self.loads.renew(self.page, "tok")
+        self.assertEqual(len(calls), before)
+
+
 class FakeResponse:
     def __init__(self, body):
         self.body = body
