@@ -553,11 +553,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("unbounded wait")
             return {"stream": "lifecycle", "data": {"phase": "end"}}
         self.queue.get = end
-        with patch.object(pipe, "_THREAD_WAKE_GRACE", 0, create=True):
+        with patch.object(pipe, "_thread_clock", side_effect=[0, 10]):
             await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
         final = self.write.await_args.args[2]
         self.assertFalse(final["done"])
-        self.assertIn("may still be running", final["content"])
+        self.assertIn("result unknown", final["content"])
+        self.assertEqual(self.history_count, 2)
 
     async def test_waiting_stop_explains_both_steps(self):
         self.messages = [{"role": "toolResult", "toolName": "sessions_yield", "content": '{"status":"yielded"}'}]
@@ -597,11 +598,67 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             schedule.assert_called_once()
             self.assertTrue(all(q.empty() for q in queues.values()))
 
+    async def test_gateway_wait_reasons_outlive_any_deadline(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        for flag in [{"subagentRunState":"paused"}, *[{"yieldWaitReasons":[r]} for r in
+                     ("children","background-command","message")]]:
+            with self.subTest(flag=flag):
+                self.queue = asyncio.Queue()
+                self.messages = [dict(role="toolResult", toolName="sessions_yield",content='{"status":"yielded"}')]
+                calls = []
+                async def read(method, params, timeout):
+                    result = await self.rpc(method, params, timeout)
+                    if method == "sessions.list" and len(calls) <= 3:
+                        result["sessions"][0].update(flag)
+                    return result
+                async def tick():
+                    calls.append(1)
+                    if len(calls)==4:
+                        self.messages = [dict(role="assistant", content="Build completed")]
+                    return pipe._THREAD_TICK
+                self.conn.send_request = read
+                self.queue.get = tick
+                with patch.object(pipe, "_THREAD_WAKE_GRACE", 0), patch.object(pipe, "_thread_finish", AsyncMock()) as post:
+                    result = await self.finish()
+                    self.assertEqual(result["content"], "Build completed")
+                    self.assertEqual(len(calls), 4)
+                    self.assertEqual(post.await_args.args[-1], "done")
+
+    async def test_busy_and_posted_lost_reopen_on_reconnect(self):
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="reply", label="Rail")
+        self.conn.send_request = AsyncMock(return_value={"sessions":[dict(key="child",status="done",
+                                          spawnedBy="root",lastRunId="exec-wake",endedAt=123)]})
+        for delivered in (False, True):
+            store.record(self.link, "lost")
+            if delivered:
+                store.delivered(self.link)
+            with patch.object(pipe, "_thread_recover", AsyncMock()) as recover:
+                await pipe._thread_compare(self.conn)
+                recover.assert_awaited_once()
+                self.assertIsNone(store.outcome(self.link))
+                self.assertEqual(len(store.outstanding()), 1)
+
+    async def test_gateway_outage_resets_absence_evidence(self):
+        from unittest.mock import patch
+        with patch.object(pipe, "_thread_clock", return_value=1):
+            self.assertFalse(pipe._thread_absence(self.queue, True))
+        with patch.object(pipe, "_thread_clock", return_value=95):
+            self.assertFalse(pipe._thread_absence(self.queue, False))
+            self.assertFalse(pipe._thread_absence(self.queue, True))
+        with patch.object(pipe, "_thread_clock", return_value=105):
+            self.assertTrue(pipe._thread_absence(self.queue, True))
+
     async def test_review_lost_wake_posts_unknown(self):
         from unittest.mock import patch, AsyncMock
         self.messages = [dict(role="toolResult", toolName="sessions_yield", content='{"status":"yielded"}')]
-        with patch.object(pipe, "_THREAD_WAKE_GRACE", 0), patch.object(pipe, "_thread_finish", AsyncMock()) as post:
+        self.queue.put_nowait(pipe._THREAD_TICK)
+        self.queue.put_nowait(pipe._THREAD_TICK)
+        with patch.object(pipe, "_thread_clock", side_effect=[1, 8, 11]), patch.object(pipe, "_thread_finish", AsyncMock()) as post:
             await self.finish()
+            self.assertEqual(self.history_count, 3)
             post.assert_awaited_once_with(self.root, self.link, self.conn, "lost")
 
     async def test_review_passive_line_is_not_a_user_turn_on_restart(self):
@@ -1138,11 +1195,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_child_is_unknown_not_success(self):
         from unittest.mock import AsyncMock, patch
         self.root.store.verify.side_effect = pipe._ThreadGone()
-        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+        self.queue.put_nowait(pipe._THREAD_TICK)
+        with patch.object(pipe, "_thread_clock", side_effect=[1, 11]), patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
             data = await self.finish()
         self.assertIn("result unknown", data["content"])
         self.assertNotIn("Done.", data["content"])
-        finish.assert_awaited_once_with(self.root, self.link, self.conn, pipe._THREAD_UNKNOWN)
+        finish.assert_awaited_once_with(self.root, self.link, self.conn, pipe._THREAD_LOST)
         self.assertEqual(self.history_count, 0)
 
     def test_stale_unfinished_assistant_does_not_block_a_line(self):

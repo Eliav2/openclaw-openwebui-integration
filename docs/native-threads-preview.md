@@ -58,13 +58,16 @@ checks the last accepted yield in history and waits for all direct child
 mirrors. A missing receipt is not evidence
 of completion: an outstanding yield still holds the thread open.
 
-In ten synthetic runs, the interval from the last child's recorded end to
-the first requester-settle event in its parent's Gateway trajectory was
-464, 489, 509, 607, 734, 761, 796, 854, 905 and 1,133 ms. A wake event is handled immediately. After no
-known child remains active, the preview allows 60 seconds (over 50 times the longest observation) for delayed settlement.
-This is a bound on waiting, not a claim that work finished. On expiry the
-reply warns that work may still be running. Stock can group it under Done
-once no mirror remains registered. A later wake is not mirrored.
+A paused task, or a task waiting for children, a background command or
+a message, has no time limit. The Pipe needs two successful observations
+at least one sweep (10 seconds) apart showing no active run, wait or
+result, or confirming absence, before reporting lost contact. An outage
+is not evidence of completion. A later verified end can replace that
+provisional line in place, including after reconnect.
+
+The 60-second guard below applies only to Stop. In ten synthetic runs
+the last helper's end preceded the first wake by 464 to 1,133 ms. The
+guard is a margin, not a Gateway guarantee.
 
 Stock cancellation removes the Open WebUI run. If the outcome is pending,
 a successor continues listening in the same thread. An ended task gets its

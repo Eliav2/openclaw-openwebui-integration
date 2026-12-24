@@ -147,6 +147,17 @@ class _ThreadStore:
         with self.connect() as db:
             db.execute("UPDATE anchors SET created=1 WHERE chat=?", (link.chat,))
 
+    def lost_keys(self):
+        with self.connect() as db:
+            self._upgrade_anchors(db)
+            return {row[0] for row in db.execute("""SELECT b.key FROM bindings b
+                JOIN anchors a ON b.chat=a.chat WHERE a.outcome='lost'""")}
+
+    def resume_lost(self, link):
+        with self.connect() as db:
+            return db.execute("""UPDATE anchors SET delivered=0,outcome=NULL
+                WHERE chat=? AND outcome='lost'""", (link.chat,)).rowcount == 1
+
     def reopen_stop(self, link):
         with self.connect() as db:
             return db.execute("""UPDATE anchors SET delivered=0, outcome=NULL
@@ -484,7 +495,7 @@ async def _thread_recover(pipe, conn=None, only=None):
                 try:
                     await store.verify(link, link.owner, valves.AGENT_ID, Chats.get_chat_metadata_by_id, conn.send_request)
                 except _ThreadGone:
-                    status = _THREAD_UNKNOWN
+                    pass  # Let the mirror confirm absence across two sweeps.
             later = await _thread_has_user_turn(link.chat, message)
             if not status and later:
                 # A later turn owns the thread. Never restore or overwrite its
@@ -500,7 +511,7 @@ async def _thread_recover(pipe, conn=None, only=None):
                 if _THREAD_REASON.get(status) == _THREAD_STOPPED and not await _thread_descendants_idle(root, link, conn):
                     _thread_retry(pipe, conn, link.root)
                     continue
-                if message.get("done") is False and not later:
+                if message.get("done") is False and not later and status != _THREAD_LOST:
                     # The process can die between the parent commit and the last
                     # child upsert. Restore that message only, never a later turn.
                     renderer = _TurnRenderer(lang)
@@ -609,7 +620,12 @@ async def _thread_activation(valves, store):
 
 def _thread_schedule(conn):
     pipe = getattr(conn, "_thread_pipe", None)
-    if not pipe or not pipe.valves.NATIVE_THREADS or getattr(conn, "_thread_scan", None):
+    if not pipe or getattr(conn, "_thread_scan", None):
+        return
+    if not pipe.valves.NATIVE_THREADS:
+        for queue in getattr(conn, "_thread_queues", {}).values():
+            if getattr(queue, "durable_stop", False):
+                _thread_signal(queue)
         return
 
     async def scan():
@@ -617,6 +633,8 @@ def _thread_schedule(conn):
             await asyncio.sleep(_THREAD_BATCH_SECONDS)
             await _thread_compare(conn)
         except Exception as ex:
+            for queue in getattr(conn, "_thread_queues", {}).values():
+                _thread_absence(queue, False)
             pipe_log(f"Thread comparison deferred: {type(ex).__name__}")
         finally:
             conn._thread_scan = None
@@ -634,6 +652,10 @@ async def _thread_compare(conn):
     rows = {r["key"]: r for r in result.get("sessions", []) if isinstance(r.get("key"), str)}
     for (key, _), queue in list(conn._thread_queues.items()):
         row = rows.get(key)
+        if row and (row.get("hasActiveRun") or _thread_paused(row)):
+            _thread_absence(queue, False)
+            if not getattr(queue, "stopping", False):
+                continue
         if row and getattr(queue, "listed", None) is not None:
             queue.listed = row
         # One shared idle check. Only potential ends and outstanding Stops
@@ -642,6 +664,22 @@ async def _thread_compare(conn):
                 or (row and _subagent_ended(row))
                 or (not row and not result.get("hasMore") and len(rows) < _SESSIONS_PAGE)):
             _thread_signal(queue)
+    lost = conn._thread_lost = await _thread_db(store.lost_keys)
+    for key in lost.intersection(rows):
+        row = rows[key]
+        if _thread_paused(row) or not (row.get("hasActiveRun") or row.get("endedAt") or row.get("lastRunId")):
+            continue
+        link = await _thread_db(store.by_key, key)
+        if not link or (link.key, link.run) in conn._thread_queues:
+            continue
+        if (row.get("spawnedBy") or row.get("parentSessionKey")) != link.parent:
+            continue
+        if link.run.startswith(_THREAD_BIRTH) and _thread_birth(key, row.get("createdAt")) != link.run:
+            continue
+        if not await _thread_enabled(valves, link.owner):
+            continue
+        if await _thread_db(store.resume_lost, link):
+            await _thread_recover(conn._thread_pipe, conn, only=link.root)
     known = await _thread_db(store.known_keys)
     parents = conn._thread_parents
     seen = set()
@@ -685,6 +723,8 @@ async def _thread_compare(conn):
 
 
 def _thread_changed(conn, key):
+    if key in getattr(conn, "_thread_lost", ()):
+        _thread_schedule(conn)
     for (session, _), queue in list(getattr(conn, "_thread_queues", {}).items()):
         if session == key:
             _thread_schedule(conn)
@@ -696,6 +736,8 @@ def _thread_event(conn, payload, spawned):
     if parents is None:
         return
     session, run = payload.get("sessionKey"), payload.get("runId")
+    if session in getattr(conn, "_thread_lost", ()) and payload.get("stream") == _THREAD_LIFECYCLE:
+        _thread_schedule(conn)
     queue = getattr(conn, "_thread_queues", {}).get((session, run))
     # A subagent wake is a new announce run. Never adopt another chat's
     # event or an unrelated user turn on this same session.
@@ -892,7 +934,7 @@ async def _thread_read(read):
 
 _THREAD_TOOL_RESULT = "toolResult"
 _THREAD_WAITING = "thread_waiting"
-_THREAD_WAKE_GRACE = 60  # No wake observed after the last child: give up, never infer success.
+_THREAD_WAKE_GRACE = 60  # Stop only: verify quiet descendants again after this guard.
 _THREAD_GAP_STOP = "thread_gap_stop"
 _THREAD_WAKE_PREFIX = "announce:requester-settle:"
 
@@ -999,6 +1041,24 @@ _THREAD_RETRY_MAX = 30
 _THREAD_SWEEP_SECONDS = 10
 _THREAD_FLUSH_SECONDS = 0.5
 _THREAD_TICK = object()
+
+
+_THREAD_PAUSED = "paused"
+
+
+def _thread_paused(row):
+    return bool(row.get("subagentRunState") == _THREAD_PAUSED or row.get("yieldWaitReasons")
+                or row.get("waitingForBackgroundProcess") or row.get("hasActiveSubagentRun"))
+
+
+def _thread_absence(queue, absent):
+    if not absent:
+        queue.absent_since = None
+        return False
+    if getattr(queue, "absent_since", None) is None:
+        queue.absent_since = _thread_clock()
+        return False
+    return _thread_clock() - queue.absent_since >= _THREAD_SWEEP_SECONDS
 
 
 def _thread_signal(queue):
@@ -1275,6 +1335,15 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             await emit({"type": "chat:completion", "data": data})
 
     async def describe():
+        try:
+            return await read_state()
+        except _ThreadGone:
+            return _THREAD_LOST, False
+        except Exception:
+            _thread_absence(queue, False)
+            raise
+
+    async def read_state():
         await verify()
         row = await _thread_edge(link, conn.send_request)
         snapshot.clear()
@@ -1284,7 +1353,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
             status = listed.get("status")
             if listed.get("hasActiveRun") or status in ("running", "queued"):
                 return status, True
-            if listed.get("hasActiveSubagentRun") or listed.get("yieldWaitReasons"):
+            if _thread_paused(listed) or _thread_paused(row):
                 return status, True
             if not status and not listed.get("endedAt"):
                 raise _ThreadReadUnavailable()
@@ -1295,6 +1364,8 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         active = await _session_list_active(conn, link.key, missing=None, snapshot=snapshot)
         if active is None:
             raise _ThreadReadUnavailable()
+        if _thread_paused(row) or _thread_paused(snapshot):
+            return row.get("status"), True
         if active and not snapshot.get("activeRunIds") and row.get("lifecycleRunId"):
             snapshot["activeRunIds"] = [row["lifecycleRunId"]]
         return row.get("status"), active
@@ -1329,7 +1400,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
         if await children_running():
             queue.wait_since = None
             return _THREAD_WAITING
-        if not reason and _thread_yielded(messages):
+        if not reason and (_thread_yielded(messages) or not (messages or renderer.text or renderer.output)):
             return _THREAD_WAITING
         cut = any((m.get("__openclaw") or {}).get("truncated") for m in messages if isinstance(m, dict))
         complete = _history_renderer(messages, root.lang)
@@ -1387,7 +1458,10 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
     reason = "thread_unavailable"
     posted = done = shutdown = transferred = False
     try:
-        await _thread_read(verify)
+        try:
+            await _thread_read(verify)
+        except _ThreadGone:
+            pass  # A second verified absence, a sweep later, is required.
         emit = await get_event_emitter(dict(chat_id=link.chat, message_id=reply, user_id=root.owner, internal=True),
                                        update_db=False)
         await notify()
@@ -1429,6 +1503,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     continue
             status, active = await _thread_read(describe)
             if active or status not in _THREAD_ENDED:
+                _thread_absence(queue, False)
                 queue.quiet_since = None
                 if getattr(queue, "stopping", False):
                     if not snapshot.get("activeRunIds") and not getattr(queue, "wake_run", None):
@@ -1438,21 +1513,18 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     if getattr(queue, "stop_uncertain", False):
                         await publish(False, _THREAD_GAP_STOP)
                 continue
-            reason = await finish(status)
+            reason = _THREAD_WAITING if status == _THREAD_LOST else await finish(status)
             if reason == _THREAD_WAITING:
                 if _THREAD_REASON.get(status) == _THREAD_STOPPED:
                     await publish(False, _THREAD_GAP_STOP if getattr(queue, "stop_uncertain", False)
                                   else _THREAD_STOPPING)
                     continue
-                if await children_running():
-                    queue.wait_since = None
-                elif getattr(queue, "wait_since", None) is None:
-                    queue.wait_since = time.monotonic()
-                if queue.wait_since is not None and time.monotonic() - queue.wait_since >= _THREAD_WAKE_GRACE:
-                    reason = _THREAD_DISCONNECTED
-                    posted = await post_finish(_THREAD_LOST)
-                    break
-                continue
+                if not _thread_absence(queue, not await children_running()):
+                    continue
+                reason = "thread_lost"
+                conn.__dict__.setdefault("_thread_lost", set()).add(link.key)
+                posted = await post_finish(_THREAD_LOST)
+                break
             done = True
             posted = await post_finish(status)
             break
@@ -1539,7 +1611,7 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     await publish(done, reason)
                     if posted:
                         await _thread_db(root.store.delivered, link)
-                    elif done or reason in (_THREAD_DISCONNECTED, _THREAD_GAP_STOP, "thread_stop_uncertain"):
+                    elif done or reason in ("thread_lost", _THREAD_DISCONNECTED, _THREAD_GAP_STOP, "thread_stop_uncertain"):
                         _thread_retry(root.pipe, conn, link.root)
                 except Exception as ex:
                     pipe_log(f"Native child save deferred: {type(ex).__name__}")
