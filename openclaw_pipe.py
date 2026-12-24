@@ -205,6 +205,7 @@ UI_STATUS_MAX_CHARS = 44
 UI_TEXT = {
     "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
                         "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_done": {"en": "Done.", "he": "המשימה הושלמה."},
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
@@ -20230,9 +20231,11 @@ class _ThreadStore:
                 root_key TEXT NOT NULL, parent TEXT NOT NULL,
                 key TEXT UNIQUE NOT NULL, run TEXT UNIQUE NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS by_root ON bindings(owner, root)")
+            db.execute("""CREATE TABLE IF NOT EXISTS anchors(
+                chat TEXT PRIMARY KEY, anchor TEXT NOT NULL, reply TEXT NOT NULL, label TEXT NOT NULL)""")
             yield db
 
-    def reserve(self, link):
+    def reserve(self, link, *, anchor=None, reply=None, label=None):
         if not all(vars(link).values()) or link.key in (link.root_key, link.parent):
             raise PermissionError("Invalid receipt")
         with self.connect() as db:
@@ -20241,8 +20244,25 @@ class _ThreadStore:
                                 (link.owner, link.root)).fetchone()
             if count >= _THREAD_LIMIT:
                 return False
-            return db.execute("INSERT OR IGNORE INTO bindings VALUES(?,?,?,?,?,?,?)",
+            added = db.execute("INSERT OR IGNORE INTO bindings VALUES(?,?,?,?,?,?,?)",
                               tuple(vars(link).values())).rowcount == 1
+
+            if added and anchor and reply and label:
+                db.execute("INSERT INTO anchors VALUES(?,?,?,?)", (link.chat, anchor, reply, label))
+            return added
+
+    def reply(self, chat):
+        with self.connect() as db:
+            row = db.execute("SELECT reply FROM anchors WHERE chat=?", (chat,)).fetchone()
+            return row[0] if row else None
+
+    def destination(self, link):
+        chain = self.chain(link)
+        with self.connect() as db:
+            row = db.execute("SELECT anchor,label FROM anchors WHERE chat=?", (link.chat,)).fetchone()
+        if row:
+            return (chain[1].chat if len(chain) > 1 else link.root, *row)
+        return None
 
     def find(self, chat):
         if not self.path.exists():
@@ -20426,17 +20446,21 @@ async def _thread_create(conn, root, parent, key, task, receipt):
     try:
         if not await Chats.is_chat_owner(root.chat, root.owner):
             return
+        anchor = root.message
         if parent != root.key:
             ancestor = await asyncio.to_thread(root.store.by_key, parent)
             if not ancestor or ancestor.root != root.chat:
                 return
             await root.store.verify(ancestor, root.owner, root.agent, Chats.get_chat_by_id, conn.send_request)
+            anchor = await asyncio.to_thread(root.store.reply, ancestor.chat)
         await _thread_edge(link, conn.send_request)
-        if not await asyncio.to_thread(root.store.reserve, link):
+        user, reply, delegation = (str(uuid.uuid4()) for _ in range(3))
+        label = receipt.get("label") or ui_text("thread_task", root.lang)
+        if not anchor or not await asyncio.to_thread(root.store.reserve, link, anchor=anchor,
+                                                      reply=reply, label=label):
             return
         conn._thread_parents[key] = root
         await conn.ensure_message_subscription(key)
-        user, reply, delegation = (str(uuid.uuid4()) for _ in range(3))
         stamp = int(time.time())
         prompt = task or ui_text("thread_task", root.lang)
         messages = {
@@ -20445,7 +20469,7 @@ async def _thread_create(conn, root, parent, key, task, receipt):
             reply: dict(id=reply, role="assistant", parentId=user, childrenIds=[], model=root.model,
                         user_id=root.owner, timestamp=stamp, content="", done=False, meta={"run_id": delegation}),
         }
-        form = ChatForm(chat=dict(id=link.chat, title=receipt.get("label") or ui_text("thread_task", root.lang),
+        form = ChatForm(chat=dict(id=link.chat, title=label,
                                   models=[root.model], messages=[{"role": "user", "content": prompt}],
                                   history=dict(currentId=reply, messages=messages)))
         if not root.pipe.valves.NATIVE_THREADS:
@@ -20503,6 +20527,68 @@ def _thread_yielded(messages):
         if message.get("role") == _ASSISTANT_ROLE:
             return _ends_with_accepted_yield(message)
     return False
+
+
+_THREAD_FINISH = "openclaw_finish"
+
+
+def _thread_insert_finish(history, anchor, owner, chat, run, label, status, lang):
+    """Splice a passive stock row after the spawn, never replacing the active leaf."""
+    messages = history["messages"]
+    mid = row_message_id(f"thread:{chat}:{run}")
+    if status not in _THREAD_ENDED or mid in messages or anchor not in messages:
+        return {}
+    parent = anchor
+    seen = set()
+    while True:
+        if parent in seen:
+            return {}
+        seen.add(parent)
+        children = messages[parent].get("childrenIds") or []
+        if len(children) != 1 or not (messages.get(children[0], {}).get("meta") or {}).get(_THREAD_FINISH):
+            break
+        parent = children[0]
+    if any(c not in messages or messages[c].get("parentId") != parent for c in children):
+        return {}
+    reason = _THREAD_REASON.get(status, "thread_done")
+    content = " ".join(label.split()) + ": " + ui_text(reason, lang)
+    row = dict(id=mid, role="user", user_id=owner, parentId=parent, childrenIds=list(children),
+               content=content, timestamp=int(time.time()),
+               meta=dict(internal=True, type=_THREAD_TYPE, status="completed",
+                         subagent_chat_id=chat, openclaw_finish=True))
+    changed = {mid: row, parent: {**messages[parent], "childrenIds": [mid]}}
+    for child in children:
+        changed[child] = {**messages[child], "parentId": mid}
+    messages.update(changed)
+    if history.get("currentId") == parent:
+        history["currentId"] = mid
+    return changed
+
+
+async def _thread_finish(root, link, conn, status):
+    from open_webui.models.chats import Chats
+    from open_webui.models.chat_messages import ChatMessages
+
+    if not root.pipe.valves.NATIVE_THREADS:
+        return
+    destination = await asyncio.to_thread(root.store.destination, link)
+    if not destination:
+        return
+    chat_id, anchor, label = destination
+    await root.store.verify(link, root.owner, root.agent, Chats.get_chat_by_id, conn.send_request)
+    async with Chats._chat_transaction(chat_id) as (db, chat):
+        if not chat or chat.user_id != root.owner:
+            return
+        history = await _owui_locked_history(db, chat)
+        changed = _thread_insert_finish(history, anchor, root.owner, link.chat, link.run,
+                                        label, status, root.lang)
+        if not changed:
+            return
+        for mid, message in changed.items():
+            await ChatMessages.upsert_message(mid, chat_id, message.get("user_id") or root.owner, message, db=db)
+        _owui_keep_locked_history(chat, history)
+        chat.updated_at = int(time.time())
+    await _introduce_turn_message(chat_id, root.owner, changed, history["currentId"])
 
 
 async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
@@ -20626,6 +20712,10 @@ async def _thread_mirror(root, link, reply, conn, queue, renderer=None):
                     break
                 continue
             done = True
+            try:
+                await _thread_finish(root, link, conn, status)
+            except Exception as ex:
+                pipe_log(f"Native finish row not saved: {type(ex).__name__}")
             break
     except asyncio.CancelledError:
         shutdown = owui_shutting_down()

@@ -25,6 +25,7 @@ UI_STATUS_MAX_CHARS = 44
 UI_TEXT = {
     "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
                         "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_done": {"en": "Done.", "he": "המשימה הושלמה."},
     "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
     "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
     "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},

@@ -195,6 +195,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         await pipe._thread_mirror(self.root, self.link, "reply", self.conn, self.queue)
         return self.write.await_args.args[2]
 
+    async def test_terminal_mirror_writes_finish_without_announce(self):
+        from unittest.mock import AsyncMock, patch
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            await self.finish()
+            finish.assert_awaited_once_with(self.root, self.link, self.conn, "done")
+
     async def test_shutdown_is_not_stop(self):
         import asyncio
         self.shutdown = True
@@ -280,6 +286,36 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         return self.write.await_args.args[2]
+
+    async def test_finish_transaction_replay_and_ownership_change(self):
+        import contextlib
+        import sys
+        from unittest.mock import AsyncMock, patch
+
+        chat = SimpleNamespace(id="chat", user_id="u", current_message_id="anchor")
+        history = dict(currentId="anchor", messages={"anchor": dict(id="anchor", childrenIds=[])})
+        @contextlib.asynccontextmanager
+        async def transaction(cid):
+            self.assertEqual(cid, "chat")
+            yield object(), chat
+
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats._chat_transaction = transaction
+        chats._without_history = True
+        messages = SimpleNamespace(get_messages_map_by_chat_id=AsyncMock(return_value=history["messages"]),
+                                   upsert_message=AsyncMock())
+        with patch.dict(sys.modules, {"open_webui.models.chat_messages": SimpleNamespace(ChatMessages=messages)}), \
+             patch.object(pipe, "_introduce_turn_message", AsyncMock()) as show:
+            self.root.store.reserve(self.link, anchor="anchor", reply="reply", label="Rail")
+            chat.user_id = "different"
+            await pipe._thread_finish(self.root, self.link, self.conn, "done")
+            messages.upsert_message.assert_not_called()
+            chat.user_id = "u"
+            for _ in range(2):
+                await pipe._thread_finish(self.root, self.link, self.conn, "killed")
+            self.assertEqual(messages.upsert_message.await_count, 2)
+            show.assert_awaited_once()
+            self.assertIn("stopped", history["messages"][chat.current_message_id]["content"])
 
     async def test_stop_raced_completion(self):
         self.conn.abort.return_value = {"aborted": False}
@@ -407,3 +443,57 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         final = await self.cancel_mirror()
         self.assertEqual(self.conn.abort.await_args.args, ("child", self.queue.wake_run))
         self.assertFalse(final["done"])
+
+
+class FinishRows(unittest.TestCase):
+    def setUp(self):
+        self.messages = {"anchor": dict(id="anchor", role="assistant", childrenIds=[])}
+        self.history = dict(messages=self.messages, currentId="anchor")
+
+    def insert(self, run="run", status="done"):
+        return pipe._thread_insert_finish(self.history, "anchor", "user", "oc-thread-"+run,
+                                          run, "Research", status, "en")
+
+    def test_one_line_after_replay_and_multiple_finishes(self):
+        self.insert()
+        self.insert()
+        self.insert("two", "failed")
+        self.assertEqual(len(self.messages), 3)
+        first, = self.messages["anchor"]["childrenIds"]
+        second, = self.messages[first]["childrenIds"]
+        self.assertEqual(self.history["currentId"], second)
+        for mid, end, chat in [(first, "done", "oc-thread-run"), (second, "failed", "oc-thread-two")]:
+            m = self.messages[mid]
+            self.assertIn(end, m["content"].lower())
+            self.assertIn("Research", m["content"])
+            self.assertEqual(m["meta"]["subagent_chat_id"], chat)
+            self.assertTrue(m["meta"]["internal"])
+            self.assertNotIn(m["meta"].get("status"), (None, "pending"))
+
+    def test_busy_branch_preserved(self):
+        self.messages["anchor"]["childrenIds"] = ["question"]
+        self.messages["question"] = dict(id="question", parentId="anchor", childrenIds=["busy"], role="user")
+        self.messages["busy"] = dict(id="busy", parentId="question", childrenIds=[], role="assistant", done=False)
+        self.history["currentId"] = "busy"
+        self.insert(status="timeout")
+        self.assertEqual(self.history["currentId"], "busy")
+        self.assertFalse(self.messages["busy"]["done"])
+        line = self.messages[self.messages["question"]["parentId"]]
+        self.assertIn("timed out", line["content"].lower())
+        self.assertEqual(line["childrenIds"], ["question"])
+
+    def test_no_line_for_unknown_or_missing_anchor(self):
+        self.insert(status="running")
+        self.assertEqual(set(self.messages), {"anchor"})
+        self.messages.clear()
+        self.insert()
+        self.assertFalse(self.messages)
+
+    def test_grandchild_anchor_survives_reopen(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = pipe._ThreadStore(d)
+            parent = pipe._ThreadLink("u","main","research","root","root","child","r")
+            child = pipe._ThreadLink("u","main","prices","root","child","grandchild","g")
+            self.assertTrue(store.reserve(parent, anchor="original", reply="research-reply", label="Research"))
+            self.assertTrue(store.reserve(child, anchor="research-reply", reply="prices-reply", label="Prices"))
+            self.assertEqual(pipe._ThreadStore(d).destination(child), ("research","research-reply","Prices"))

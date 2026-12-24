@@ -10,7 +10,7 @@
    first ship a refusal-only baseline recognizing this prefix, before enabling
    creation anywhere. Keep that version as the rollback floor.
 2. **Private state.** STATE_DIR/native-threads.sqlite3 stores only server receipts,
-   including owner, root, real parent, child, and run IDs. Persist the volume
+   including owner, root, real parent, child and run IDs, the task label and the two message anchors. Persist the volume
    across installs and repairs. No fallback to temporary storage. Archive keeps
    the link. Stock parent deletion cascades to internal children. Missing owners,
    chats, receipts or Gateway ancestry deny routing. Before a production release,
@@ -82,3 +82,16 @@ again? No supported operation with that guarantee was found on 2026.12.16.
 A session-scoped abort in the gap reported no aborted runs, the child
 continued, and the parent woke. Failed creation can leave a registry entry
 and a reserved slot; reclaiming them belongs with Stage 2 reconciliation.
+
+### Completion rows
+
+A terminal observation by the child mirror writes a short internal subagent
+row after the spawning reply, in the actual parent chat. The Threads list
+itself stays flat. The existing chat transaction protects the branch and
+the deterministic row ID makes a repeated write a no-op. An explicit
+completed status keeps the row out of the stock pending-message queue.
+No model call is requested. A later agent answer is a separate reply.
+
+This is not yet a restart guarantee. Replaying a saved receipt, verifying
+Stop on the Gateway and checking native links in the browser are separate
+acceptance checks. An unconfirmed Stop is not proof of completion.
