@@ -41,6 +41,7 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
     "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",

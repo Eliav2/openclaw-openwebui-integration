@@ -2589,6 +2589,9 @@ class _GatewayConnection:
             # On any change: 2026.10.10 announces a cron wake's idle with
             # `status: done` and no `hasActiveRun` (`reason: cron-binding`).
             self._wake_session_waiters(key)
+            changed = getattr(self, "_thread_changed", None)
+            if changed and (_subagent_ended(payload) or payload.get("hasActiveRun") is False):
+                changed(self, key)
             if "hasActiveRun" in payload:
                 self.row_to_consumers(key, payload)
             if payload.get("hasActiveRun") is False:

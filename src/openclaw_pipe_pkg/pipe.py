@@ -640,7 +640,12 @@ class Pipe:
         NATIVE_THREADS: bool = Field(
             default=False,
             description="Show new sub-agent runs as native child chats on the reviewed single-process "
-                        "Open WebUI version. Up to 20 per chat. Other runs remain in Status."
+                        "Open WebUI version. Disable to stop creating threads without removing saved chats."
+        )
+        NATIVE_THREAD_USERS: str = Field(
+            default="",
+            description="Open WebUI user ids or emails, comma-separated, allowed to use native threads. "
+                        "Empty means all users when NATIVE_THREADS is on. Does not grant Gateway rights."
         )
         STATE_DIR: str = Field(
             default="/data/openclaw-bridge",
@@ -987,7 +992,7 @@ class Pipe:
             return
 
         user_msgs = [m for m in messages if m.get("role") == "user"]
-        assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
+        assistant_msgs = [m for m in messages if m.get("role") == _ASSISTANT_ROLE and not _thread_is_finish(m)]
         if not user_msgs:
             return
         # Without Open WebUI's file context (`<details>`) and images: what the user typed.

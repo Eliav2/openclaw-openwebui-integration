@@ -466,6 +466,19 @@ _SEED_WHY = {
 }
 
 
+def _thread_is_finish(message):
+    """Copied prompts may retain text but lose stock message metadata."""
+    if message.get("role") != _ASSISTANT_ROLE:
+        return False
+    if (message.get("meta") or {}).get("openclaw_finish"):
+        return True
+    text = _coerce_text(message.get("content"))
+    if f"/c/{_THREAD_PREFIX}" not in text:
+        return False
+    return all(re.fullmatch(r"\*\*.+\*\*: .+ \[.+\]\(/c/oc-thread-[0-9a-f]{32}\)", line.strip())
+               for line in text.splitlines())
+
+
 def _history_seed(messages: list, side_by_side: bool = False, kind: str | None = None) -> str:
     """Earlier messages for a new session, newest kept first within the cap.
     `side_by_side`: a new model column rather than a copied chat; `kind` names
@@ -473,6 +486,8 @@ def _history_seed(messages: list, side_by_side: bool = False, kind: str | None =
     entries = []
     for m in messages:
         role = m.get("role")
+        if _thread_is_finish(m):
+            continue
         if role not in ("user", "assistant"):
             continue
         text = _DETAILS_BLOCK.sub("", _coerce_text(m.get("content"))).strip()

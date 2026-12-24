@@ -1541,7 +1541,7 @@ class _TurnWriter:
                 saved = {}
                 pipe_log(f"  turn writer: reading M's status lines failed: {ex!r}")
             if (self._claim and self.message_id in self._claim["messages"] and saved.get("parentId")
-                    and parse_announce_run_id(self.run_id)):
+                    and parse_announce_run_id(self.run_id) and await _thread_writer_enabled(self)):
                 # The child can settle between claim and final push.
                 self._claim["parent"] = saved["parentId"]
                 self._claim["messages"][self.message_id]["parentId"] = saved["parentId"]
@@ -1605,8 +1605,9 @@ class _TurnWriter:
             await emit({"type": "chat:active", "data": {"active": False}})
             # A passive finish may have been inserted after this claim.
             # A delayed repeat updates the reply, never its old tree edges.
-            message.pop("parentId", None)
-            message.pop("childrenIds", None)
+            if await _thread_writer_enabled(self):
+                message.pop("parentId", None)
+                message.pop("childrenIds", None)
             await _introduce_turn_message(self.chat_id, self.user_id, {self.message_id: message},
                                           None, self.message_id)
             pipe_log(f"  turn writer: {self.message_id[:8]}...'s end repeated for tabs that joined since")

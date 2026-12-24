@@ -605,7 +605,7 @@ def _append_turn_assistant(history, parent, message_id, user_id, model, model_na
     }
     changed = {message_id: msgs[message_id]}
     if parent:
-        leaf = msgs[parent]
+        leaf = msgs.get(parent) or {}
         msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
         changed[parent] = msgs[parent]
     history["currentId"] = message_id

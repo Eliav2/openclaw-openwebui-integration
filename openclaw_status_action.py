@@ -215,6 +215,7 @@ UI_TEXT = {
                       "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
     "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
                             "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
     "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
     "thread_task": {"en": "Background task", "he": "משימה ברקע"},
     "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
@@ -1437,7 +1438,7 @@ def _append_turn_assistant(history, parent, message_id, user_id, model, model_na
     }
     changed = {message_id: msgs[message_id]}
     if parent:
-        leaf = msgs[parent]
+        leaf = msgs.get(parent) or {}
         msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
         changed[parent] = msgs[parent]
     history["currentId"] = message_id
@@ -4626,6 +4627,9 @@ class _GatewayConnection:
             # On any change: 2026.10.10 announces a cron wake's idle with
             # `status: done` and no `hasActiveRun` (`reason: cron-binding`).
             self._wake_session_waiters(key)
+            changed = getattr(self, "_thread_changed", None)
+            if changed and (_subagent_ended(payload) or payload.get("hasActiveRun") is False):
+                changed(self, key)
             if "hasActiveRun" in payload:
                 self.row_to_consumers(key, payload)
             if payload.get("hasActiveRun") is False:

@@ -34,7 +34,13 @@ Type: `str`. Default: empty.
 
 Type: `bool`. Default: `False`.
 
-Show new sub-agent runs as native child chats on the reviewed single-process Open WebUI version. Up to 20 per chat. Other runs remain in Status.
+Show new sub-agent runs as native child chats on the reviewed single-process Open WebUI version. Disable to stop creating threads without removing saved chats.
+
+### NATIVE_THREAD_USERS
+
+Type: `str`. Default: empty.
+
+Open WebUI user ids or emails, comma-separated, allowed to use native threads. Empty means all users when NATIVE_THREADS is on. Does not grant Gateway rights.
 
 ### STATE_DIR
 

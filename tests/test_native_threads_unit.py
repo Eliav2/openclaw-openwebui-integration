@@ -37,15 +37,65 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
     async def check(self, link, user="u"):
         return await self.store.verify(link, user, "main", self.read, self.describe)
 
+    def test_writer_matches_main_with_missing_rows_or_no_current_id(self):
+        for current, rows, parent in [
+            ("absent", {}, "absent"),
+            ("a", {"a": {"childrenIds": ["absent"]}}, "absent"),
+            ("a", {"a": {"parentId": "gone", "childrenIds": []}}, "a"),
+            (None, {}, None),
+        ]:
+            with self.subTest(current=current, parent=parent):
+                h = dict(messages=rows, currentId=current)
+                leaf = pipe._deepest_leaf_id(rows, current)
+                changed = pipe._append_turn_assistant(h, leaf, "reply", "u", "m", "model", {})
+                self.assertEqual(h["currentId"], "reply")
+                self.assertEqual(changed["reply"]["parentId"], parent)
+                self.assertFalse(changed["reply"]["done"])
+                if parent:
+                    self.assertEqual(changed[parent]["childrenIds"], ["reply"])
+
+    async def test_named_users_by_id_or_stored_email(self):
+        from unittest.mock import AsyncMock, patch
+        v = SimpleNamespace(NATIVE_THREADS=True, NATIVE_THREAD_USERS="u, second@example.invalid")
+        with patch.object(pipe, "_user_email", AsyncMock(return_value="other@example.invalid")) as email:
+            self.assertTrue(await pipe._thread_enabled(v, "u"))
+            self.assertFalse(await pipe._thread_enabled(v, "other"))
+            email.return_value = "SECOND@example.invalid"
+            self.assertTrue(await pipe._thread_enabled(v, "two"))
+            v.NATIVE_THREADS = False
+            self.assertFalse(await pipe._thread_enabled(v, "u"))
+
+    def test_history_seeds_omit_passive_lines_only(self):
+        messages = [{"role": "assistant", "content": "answer"},
+                    {"role": "assistant", "content": "private line", "meta": {"openclaw_finish": ["key"]}}]
+        for kind in (pipe.SEED_COPY, pipe.SEED_TEMPORARY, pipe.SEED_COLUMN):
+            seed = pipe._history_seed(messages, kind=kind)
+            self.assertNotIn("private line", seed)
+            self.assertIn("answer", seed)
+
+    def test_seed_and_title_filter_when_metadata_is_stripped(self):
+        line = "**Ferry**: Done. [Open thread](/c/oc-thread-" + "a"*32 + ")"
+        msg = {"role": "assistant", "content": line}
+        self.assertEqual(pipe._history_seed([msg]), "")
+        self.assertTrue(pipe._thread_is_finish(msg))
+        self.assertFalse(pipe._thread_is_finish(dict(msg, role="user")))
+        self.assertFalse(pipe._thread_is_finish(dict(msg, content="Example: " + line)))
+
+    def test_long_name_ends_cleanly(self):
+        title = pipe._thread_label("Travel  " * 500, "en")
+        self.assertLessEqual(len(title), 80)
+        self.assertTrue(title.endswith("Travel…"))
+        self.assertEqual(pipe._thread_label("A   trip", "en"), "A trip")
+
     def test_default_off(self):
         self.assertFalse(pipe.Pipe.Valves().NATIVE_THREADS)
 
-    def test_durable_unique_and_bounded(self):
+    def test_durable_unique_beyond_twenty(self):
         self.assertEqual(pipe._ThreadStore(self.store.directory).find("b"), self.b)
         self.assertFalse(self.store.reserve(replace(self.a, chat="dup")))
-        for i in range(2, pipe._THREAD_LIMIT + 1):
+        for i in range(2, 26):
             item = replace(self.a, chat=str(i), key="key"+str(i), run="run"+str(i))
-            self.assertEqual(self.store.reserve(item), i < pipe._THREAD_LIMIT)
+            self.assertTrue(self.store.reserve(item))
 
     async def test_flat_display_does_not_shorten_real_chain(self):
         self.assertEqual(await self.check(self.b), self.b.key)
@@ -141,12 +191,12 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.link = pipe._ThreadLink("u", "chat", "a", "root", "root", "child", "run")
         valves = SimpleNamespace(STATE_DIR=tmp.name, NATIVE_THREADS=True, AGENT_ID="main")
         self.instance = SimpleNamespace(valves=valves)
-        chats = SimpleNamespace(get_chat_by_id=AsyncMock(return_value=SimpleNamespace(id="chat", user_id="u", meta={})),
+        chats = SimpleNamespace(get_chat_metadata_by_id=AsyncMock(return_value=SimpleNamespace(id="chat", user_id="u", meta={})),
                                 is_chat_owner=AsyncMock(return_value=True), insert_new_chat=AsyncMock(return_value=None))
         self.insert = chats.insert_new_chat
         modules = owui_modules(sio=AsyncMock(), get_event_emitter=AsyncMock(return_value=AsyncMock()))
         modules["open_webui.models.chats"] = SimpleNamespace(Chats=chats, ChatForm=SimpleNamespace)
-        modules["open_webui.runs"] = SimpleNamespace(create_run=AsyncMock())
+        modules["open_webui.runs"] = SimpleNamespace(create_run=AsyncMock(), list_run_ids_by_item_id=AsyncMock(return_value=[]))
         modules["open_webui.main"] = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None)))
         self.write = AsyncMock()
         self.shutdown = False
@@ -498,13 +548,19 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
     async def test_delayed_writer_repeat_cannot_undo_a_finish_splice(self):
         from unittest.mock import AsyncMock, patch
         writer = SimpleNamespace(chat_id="chat", user_id="u", message_id="wake", newer_run=False,
-                                 conn=SimpleNamespace(_turn_writers={}), _map_pages=lambda _: [],
+                                 conn=SimpleNamespace(_turn_writers={}, _valves=lambda: self.instance.valves), _map_pages=lambda _: [],
                                  _emitter=AsyncMock(return_value=AsyncMock()),
                                  _claim={"messages": {"wake": {"id": "wake", "parentId": "old",
                                                                "childrenIds": []}}})
         with patch.object(pipe, "FINAL_RESEND_DELAY_S", 0), \
              patch.object(pipe, "_owui_chat_has_task", AsyncMock(return_value=False)), \
              patch.object(pipe, "_introduce_turn_message", AsyncMock()) as show:
+            for enabled, users in [(False, ""), (True, "other")]:
+                self.instance.valves.NATIVE_THREADS = enabled
+                self.instance.valves.NATIVE_THREAD_USERS = users
+                await pipe._TurnWriter._resend_final(writer, "answer", [], [])
+                self.assertEqual(show.await_args.args[2]["wake"]["parentId"], "old")
+            self.instance.valves.NATIVE_THREAD_USERS = "u"
             await pipe._TurnWriter._resend_final(writer, "answer", [], [])
         patch_row = show.await_args.args[2]["wake"]
         self.assertEqual(patch_row["content"], "answer")
@@ -571,6 +627,122 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(final["done"])
             self.assertIn("may still be running", final["content"])
             finish.assert_not_called()
+
+    async def test_locked_final_child_save_schedules_recovery(self):
+        import sqlite3
+        from unittest.mock import AsyncMock, patch
+        self.write.side_effect = sqlite3.OperationalError("database is locked")
+        with patch.object(pipe, "_thread_finish", AsyncMock(return_value=True)), \
+             patch.object(pipe, "_thread_retry") as retry:
+            await self.finish()
+            retry.assert_called_once_with(self.instance, self.conn)
+
+    async def test_pending_stop_rechecks_descendants_before_replay(self):
+        import sys
+        from unittest.mock import AsyncMock, patch
+        self.root.store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        self.root.store.record(self.link, "killed")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_message_by_id_and_message_id = AsyncMock(return_value={"model": "m", "done": True})
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe, "_thread_descendants_idle", AsyncMock(return_value=False)), \
+             patch.object(pipe, "_thread_finish", AsyncMock()) as post, \
+             patch.object(pipe, "_thread_retry") as retry:
+            await pipe._thread_recover(self.instance, self.conn)
+            post.assert_not_awaited()
+            retry.assert_called_once()
+        self.assertEqual(len(self.root.store.outstanding()), 1)
+
+    async def test_lock_retries_saved_outcome_without_overwriting_later_reply(self):
+        import asyncio
+        import sqlite3
+        import sys
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        store.record(self.link, "failed")
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats.get_message_by_id_and_message_id = AsyncMock(return_value={"model": "m", "childrenIds": ["new"]})
+        self.instance._thread_delay = 0.01
+        hits = []
+        async def batch(chat, items, conn):
+            hits.append(items[0][2])
+            if len(hits) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return {self.link.run}
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe, "_THREAD_BATCH_SECONDS", 0), patch.object(pipe, "_thread_batch", batch):
+            await pipe._thread_recover(self.instance, self.conn)
+            await asyncio.wait_for(self.instance._thread_retry_task, 2)
+        self.assertEqual(hits, ["failed", "failed"])
+        self.assertEqual(store.outstanding(), [])
+        self.write.assert_not_awaited()
+        self.conn.ensure_message_subscription.assert_not_awaited()
+
+    async def test_deleted_chat_retires_receipt_after_locked_read(self):
+        import contextlib
+        import sys
+        from unittest.mock import AsyncMock, patch
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="reply", label="Task")
+        @contextlib.asynccontextmanager
+        async def transaction(cid):
+            yield object(), None if cid == self.link.chat else self.root
+        chats = sys.modules["open_webui.models.chats"].Chats
+        chats._chat_transaction = transaction
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(side_effect=PermissionError())):
+            await pipe._thread_recover(self.instance, self.conn)
+        self.assertEqual(store.outstanding(), [])
+        self.write.assert_not_awaited()
+
+    async def test_missing_child_is_unknown_not_success(self):
+        from unittest.mock import AsyncMock, patch
+        self.root.store.verify.side_effect = pipe._ThreadGone()
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            data = await self.finish()
+        self.assertIn("result unknown", data["content"])
+        self.assertNotIn("Done.", data["content"])
+        finish.assert_awaited_once_with(self.root, self.link, self.conn, pipe._THREAD_UNKNOWN)
+        self.assertEqual(self.history_count, 0)
+
+    def test_stale_unfinished_assistant_does_not_block_a_line(self):
+        h = dict(currentId="dead", messages={"dead": dict(id="dead", role="assistant", done=False)})
+        pipe._thread_insert_finish(h, "dead", "u", "child", "run", "Task", "done", "en")
+        self.assertNotEqual(h["currentId"], "dead")
+        self.assertFalse(h["messages"]["dead"]["done"])
+
+    async def test_killed_with_live_helper_is_not_stopped(self):
+        from unittest.mock import AsyncMock, patch
+        import asyncio
+        self.active = True
+        helper = replace(self.link, parent="child", key="helper", chat="b", run="second")
+        self.root.store.reserve(helper)
+        self.conn._thread_queues[("helper", "second")] = asyncio.Queue()
+        async def stop(key, run, **kwargs):
+            self.active = False
+            self.status = "killed"
+            return {"aborted": True, "runIds": [run]}
+        self.conn.abort.side_effect = stop
+        with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
+            final = await self.cancel_mirror()
+            self.assertFalse(final["done"])
+            self.assertIn("Stop not confirmed", final["content"])
+            finish.assert_not_called()
+
+    def test_recorded_end_survives_before_any_chat_write(self):
+        store = self.root.store
+        store.reserve(self.link, anchor="a", reply="m", label="Task")
+        store.record(self.link, "failed")
+        reopened = pipe._ThreadStore(store.directory)
+        self.assertEqual(reopened.outcome(self.link), "failed")
+        self.assertEqual(len(reopened.outstanding()), 1)
+
+    async def test_stream_burst_is_coalesced_before_terminal_flush(self):
+        for i in range(30):
+            self.queue.put_nowait({"stream": "assistant", "data": {"text": "x" * (i+1), "delta": "x"}})
+        final = await self.finish()
+        self.assertLess(self.write.await_count, 5)
+        self.assertIn("x" * 30, final["content"])
 
     async def test_confirmed_stop_posts_one_finish(self):
         from unittest.mock import AsyncMock, patch
@@ -656,6 +828,14 @@ class FinishRows(unittest.TestCase):
         self.assertIn("(/c/real)", text)
         self.assertIn("המשימה הופסקה.", text)
         self.assertEqual(len(text.splitlines()), 1)
+
+    def test_idle_user_tail_keeps_question_last(self):
+        self.messages["anchor"]["childrenIds"] = ["queued"]
+        self.messages["queued"] = dict(role="user", id="queued", parentId="anchor", childrenIds=[])
+        self.history["currentId"] = "queued"
+        self.insert()
+        self.assertEqual(self.history["currentId"], "queued")
+        self.assertIn("Done.", self.messages[self.messages["queued"]["parentId"]]["content"])
 
     def test_no_line_for_unknown_or_missing_anchor(self):
         self.insert(status="running")

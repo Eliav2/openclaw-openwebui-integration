@@ -1,14 +1,15 @@
 # Native child chats: single-process preview
 
-1. **Recognition and rollback.** A child has a permanent server-issued chat ID
-   beginning with `oc-thread-` and the stock server metadata
-   `internal: true, type: subagent, openclaw_thread: v1`. The ID alone suffices
-   to refuse a send; neither ID nor metadata authorizes it. No deferred sends.
-   With the feature off, history stays readable. A missing model is not a guard:
-   0.14.3 chose the default model when a retired model was removed.
-   Restore the isolated snapshot on preview rollback. Stage 2 release plan only:
-   first ship a refusal-only baseline recognizing this prefix, before enabling
-   creation anywhere. Keep that version as the rollback floor.
+1. **Rollout and rollback.** Install this build with `NATIVE_THREADS` off.
+   Set `NATIVE_THREAD_USERS` to a comma-separated list of Open WebUI account
+   IDs or email addresses before enabling it. An empty list allows everyone
+   when enabled. This setting grants no extra Gateway permissions.
+   To roll back, turn the switch off, **do not install an older Pipe**.
+   A child chat ID begins with `oc-thread-`. Older versions can mistake
+   such a chat for an independent session. This build keeps its history
+   readable but refuses a new send when disabled. The next model-list
+   load after re-enabling recovers pending finishes. A prefix or a copied
+   chat marker never authorizes access.
 2. **Private state.** STATE_DIR/native-threads.sqlite3 stores only server receipts,
    including owner, root, real parent, child and run IDs, the task label, language, delivery flag and two message anchors. Persist the volume
    across installs and repairs. No fallback to temporary storage. Archive keeps
@@ -26,9 +27,9 @@
 5. **Notifications.** Only the main response owns notifications. Project child
    output using message upserts and owner-room updates, not a second completion
    request or an extra parent announcement.
-6. **Bound.** Reserve at most 20 distinct child sessions per owner/root,
-   counting completed threads too. No eviction or backfill. Further children
-   still run in the Gateway and remain accessible through Status.
+6. **Capacity.** There is no per-chat lifetime limit. Each distinct child
+   session keeps its private receipt. Task labels are limited to 80 characters.
+   Keep enough space for the thread chats and the receipt database.
 
 These are preview constraints, not crash-recovery or multi-process guarantees.
 
@@ -52,14 +53,13 @@ These are preview constraints, not crash-recovery or multi-process guarantees.
 A task waiting for its children can report both an ended status and no
 active run on Gateway 2026.12.16. Neither proves completion. The mirror
 checks the last accepted yield in history and waits for all direct child
-mirrors. A missing receipt (for instance, beyond the cap) is not evidence
+mirrors. A missing receipt is not evidence
 of completion: an outstanding yield still holds the thread open.
 
 In ten synthetic runs, the interval from the last child's recorded end to
 the first requester-settle event in its parent's Gateway trajectory was
 464, 489, 509, 607, 734, 761, 796, 854, 905 and 1,133 ms. A wake event is handled immediately. After no
-known child remains active, the preview allows 60 seconds (30 normal poll
-intervals, over 50 times the longest observation) for delayed settlement.
+known child remains active, the preview allows 60 seconds (over 50 times the longest observation) for delayed settlement.
 This is a bound on waiting, not a claim that work finished. On expiry the
 reply warns that work may still be running. Stock can group it under Done
 once no mirror remains registered. A later wake is not mirrored.
@@ -84,7 +84,7 @@ reports an unconfirmed Stop in the gap. A separate experiment suppressing
 delivery on the dormant kill path is not part of this Pipe. Work already
 accepted before cancellation may still execute. A follow-up without an
 explicit yield can also start under a new announce ID not tracked by the
-original mirror. Failed creation can leave a reserved slot.
+original mirror. Failed creation can leave a pending receipt.
 
 ### Completion messages
 
@@ -102,9 +102,26 @@ line. The agent may read the result on its next turn. The line itself is
 not sent as a new prompt. Stock may show Continue or Regenerate on this
 message. Neither can resume the task. Send a new message in its thread.
 
-A receipt is marked delivered after the parent write and child save.
-Recovery checks the owner and ancestry again, skips active mirrors, and
-uses the saved keys to avoid a second line if the first write committed.
-This covers tested single-process restarts, not arbitrary crashes, deleted
-history, switch-off draining, or multiple server processes. Preserve the private
-state volume. A missing binding must not be reconstructed from chat text.
+The Pipe records the verified outcome on the private receipt before
+posting. A single writer groups finishes by destination for 400 ms.
+It waits behind an active reply, not a stale unfinished flag. A locked
+database or a busy chat is retried automatically with exponential backoff
+up to 30 seconds between tries, with no limit on attempts. A later message
+in the child does not have to be overwritten to deliver a pending line.
+
+Gateway lifecycle and session-end events trigger the checks. One shared
+10-second sweep runs only while mirrors are open, to catch a missed
+event without reading the parent transcript. Live text is coalesced for
+up to 500 ms before starting a save. That bounds the batching delay, not
+disk latency or event backlog. A restart reads the Gateway history again;
+missing or truncated history can limit what is recoverable.
+
+A confirmed deleted chat retires its receipt. A permissions change defers
+access until the next model-list load or Gateway reconnect. A missing or
+inaccessible Gateway session yields “Task unavailable; result unknown.”
+A Stop is not confirmed while a known descendant is still active.
+
+The Pipe leaves passive messages out of its title input and copied-chat
+context. It skips Open WebUI's title, tag and suggestion requests. Open
+WebUI itself controls the contents of cloned chats and requests it sends
+to any separately configured model. This preview does not change them.
