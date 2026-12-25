@@ -197,6 +197,37 @@ UI_LANG_VAR = "{{USER_LANGUAGE}}"
 UI_STATUS_MAX_CHARS = 44
 
 UI_TEXT = {
+    "thread_controls": {"en": "Open Claw in the main chat to use these controls.",
+                        "he": "כדי להשתמש בפקדים האלה יש לפתוח את Claw בשיחה הראשית."},
+    "thread_open": {"en": "Open thread", "he": "פתיחת השרשור"},
+    "thread_done": {"en": "Done.", "he": "המשימה הושלמה."},
+    "thread_failed": {"en": "The task failed.", "he": "המשימה נכשלה."},
+    "thread_stopped": {"en": "The task was stopped.", "he": "המשימה הופסקה."},
+    "thread_timeout": {"en": "The task timed out.", "he": "תם הזמן לביצוע המשימה."},
+    "thread_stopping": {"en": "Stopping…", "he": "מפסיק…"},
+    "thread_gap_stop": {
+        "en": "Stop not confirmed. This task may continue while it waits for another task. "
+              "Stop the other task first, then stop this one again when it runs.",
+        "he": "העצירה לא אושרה. המשימה עשויה להמשיך אחרי ההמתנה למשימה אחרת. "
+              "יש לעצור קודם את המשימה האחרת, ואז לעצור שוב את זו כשהיא חוזרת לפעול."},
+    "thread_read_only": {
+        "en": "This thread only shows the task's progress. To send it something, write in the main chat.",
+        "he": "השרשור הזה רק מציג את התקדמות המשימה. כדי לכתוב לה, כתבו בצ'אט הראשי.",
+    },
+    "thread_stop_uncertain": {"en": "The task could not be stopped. It may still be running.",
+                              "he": "לא ניתן היה לעצור את המשימה. ייתכן שהיא עדיין פועלת."},
+    "thread_unread": {"en": "The task ended, but its result could not be read.",
+                      "he": "המשימה הסתיימה, אך לא ניתן לקרוא את התוצאה."},
+    "thread_disconnected": {"en": "Lost contact with the task. It may still be running.",
+                            "he": "הקשר עם המשימה נותק. ייתכן שהיא עדיין פועלת."},
+    "thread_interim": {"en": "Interrupted; it may continue.", "he": "המשימה נקטעה; ייתכן שתמשיך."},
+    "thread_gone": {"en": "Ended; result unknown.", "he": "המשימה הסתיימה; התוצאה אינה ידועה."},
+    "thread_lost": {"en": "Lost contact; result unknown.", "he": "הקשר אבד. התוצאה לא ידועה."},
+    "thread_unknown": {"en": "Task unavailable; result unknown.", "he": "המשימה אינה זמינה. התוצאה לא ידועה."},
+    "thread_empty": {"en": "The task ended without a reply.", "he": "המשימה הסתיימה ללא תשובה."},
+    "thread_task": {"en": "Background task", "he": "משימה ברקע"},
+    "thread_unavailable": {"en": "This thread is unavailable. Return to the main chat.",
+                           "he": "השרשור אינו זמין. יש לחזור לשיחה הראשית."},
     "status_state_running": {"en": "Running", "he": "פועל"},
     "status_state_queued": {"en": "Queued", "he": "בתור"},
     "status_state_completed": {"en": "Done", "he": "הושלם"},
@@ -706,6 +737,15 @@ def _session_chat_ids(session) -> list | None:
                 ids[cid] = None
     return list(ids)
 
+# Persistent recognition contract: even a build with the feature disabled must
+# never route these identifiers as new root sessions. Neither marker grants access.
+_THREAD_PREFIX = "oc-thread-"
+_THREAD_MARK = "v1"
+
+
+def _thread_chat(chat):
+    return isinstance(chat, str) and chat.startswith(_THREAD_PREFIX)
+
 
 # --- owui_runs -------------------------------------------------------------
 
@@ -824,10 +864,18 @@ PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
 
 
+def _message_prefix(chat):
+    return f"msg-{chat}-"
+
+
+def _steer_prefix(chat):
+    return f"owui-steer:{chat}:"
+
+
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:
     """Run id for a pipe run writing into `message_id`; `_run_id_sent_at` reads the trailing time.
     `at` is the send time: a message kept for later sends again under its first id (ELI-504)."""
-    return f"msg-{chat_id}-{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
+    return f"{_message_prefix(chat_id)}{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
 
 
 def parse_pipe_run_id(run_id: str) -> dict | None:
@@ -1396,6 +1444,23 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
         return True
 
 
+def _append_turn_assistant(history, parent, message_id, user_id, model, model_name, meta, *, text=None):
+    """Append under the writer's chat transaction. Passive rows are complete at birth."""
+    msgs = history["messages"]
+    msgs[message_id] = {
+        "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
+        "content": text or "", "output": [], "done": text is not None, "model": model,
+        "modelName": model_name, "timestamp": int(time.time()), "meta": meta, "user_id": user_id,
+    }
+    changed = {message_id: msgs[message_id]}
+    if parent:
+        leaf = msgs.get(parent) or {}
+        msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
+        changed[parent] = msgs[parent]
+    history["currentId"] = message_id
+    return changed
+
+
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
                               writer_id: str, takeover: bool = False, check=None,
                               row: dict | None = None) -> dict:
@@ -1461,17 +1526,8 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                     changed[parent] = msgs[parent]
                 parent, leaf = row["id"], msgs[row["id"]]
                 changed[parent] = leaf
-            msgs[message_id] = {
-                "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
-                "content": "", "output": [], "done": False, "model": model,
-                "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
-            }
-            changed[message_id] = msgs[message_id]
-            if parent:
-                msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
-                changed[parent] = msgs[parent]
-            history["currentId"] = message_id
+            changed.update(_append_turn_assistant(history, parent, message_id, user_id, model, model_name,
+                                                  {"openclaw_run": run_id, "openclaw_writer": writer_id}))
             chat.current_message_id = message_id
             how, was_done = "new", False
         _owui_keep_locked_history(chat, history)
@@ -4587,6 +4643,9 @@ class _GatewayConnection:
             # On any change: 2026.10.10 announces a cron wake's idle with
             # `status: done` and no `hasActiveRun` (`reason: cron-binding`).
             self._wake_session_waiters(key)
+            changed = getattr(self, "_thread_changed", None)
+            if changed and (_subagent_ended(payload) or payload.get("hasActiveRun") is False):
+                changed(self, key)
             if "hasActiveRun" in payload:
                 self.row_to_consumers(key, payload)
             if payload.get("hasActiveRun") is False:
@@ -5241,6 +5300,9 @@ class _GatewayConnection:
         payload = msg.get("payload", {})
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
+        thread_event = getattr(self, "_thread_event", None)
+        if thread_event:
+            thread_event(self, payload, spawned)
         if spawned:
             # The Status dialog's child index (state.py), off the loop.
             parent, child, task, run = spawned
@@ -5492,13 +5554,22 @@ class _GatewayConnection:
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
 
-    async def abort(self, session_key: str, run_id: str):
-        """Send chat.abort for an active run."""
+    async def abort(self, session_key: str, run_id: str | None, *, wait: bool = False,
+                    owner: bool | None = None, admit_once=None):
+        """A session-only abort needs explicit one-shot admission after fresh activity checks."""
+        params = dict(sessionKey=session_key)
+        if run_id:
+            params["runId"] = run_id
+        elif not (run_id is None and wait and admit_once):
+            raise ValueError("An exact run ID or a recovery admission is required")
         try:
-            await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
-                               wait=False)
-            pipe_log(f"  sent chat.abort for run {run_id[:20]}...")
+            options = {"admit_once": admit_once} if admit_once else {}
+            result = await _run_request(self, RUN_ABORT, params, wait=wait, owner=owner, **options)
+            pipe_log(f"  sent chat.abort for run {(run_id or 'recovery')[:20]}...")
+            return result
         except Exception as e:
+            if wait:
+                raise
             pipe_log(f"  abort send failed: {e}")
 
     async def _abort_cancelled_run(self, session_key: str, run_id: str,
@@ -5987,6 +6058,9 @@ class _GatewayConnection:
         # The event loop renews subscriptions: their responses need it reading.
         # Never spawn the event loop here; `_reconnect` calls this from inside it.
         self._subscriptions_stale = not self.requests_only
+        recover_threads = getattr(self, "_recover_threads", None)
+        if self.connection_epoch > 1 and recover_threads:
+            spawn_background(recover_threads(self))
 
     def _identity_path(self, valves):
         return os.path.join(_state_dir(getattr(valves, "STATE_DIR", "")), f"{self._identity_name}.json")
@@ -6507,7 +6581,7 @@ def _run_closed_by(message) -> str | None:
     return None
 
 
-def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
+def _deepest_leaf_id(messages: dict, start_id: str | None, *, existing_only=False) -> str | None:
     """Walk `childrenIds` (newest child) from `start_id` to the leaf.
 
     OWUI's `history.currentId` is only a view pointer and can point at an
@@ -6520,10 +6594,11 @@ def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
             break
         seen.add(node_id)
         node = messages.get(node_id) or {}
-        children = node.get("childrenIds") or []
-        if not children:
+        child = next((mid for mid in reversed(node.get("childrenIds") or [])
+                      if not existing_only or mid in messages), None)
+        if child is None:
             break
-        node_id = children[-1]
+        node_id = child
     return node_id
 
 
@@ -10202,6 +10277,18 @@ class Action:
             return {"code": _STATUS_BUNDLE, "digest": "b94b074553b369406358bbe18a220f446561be8b8cbca3d0731c58fe97d9efff"}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
+        # Native child tabs are not separate root sessions. The ordinary
+        # Status controls (especially Compact) must not create one here.
+        if _thread_chat(body.get("chat_id")):
+            note = ui_text("thread_controls", ui_lang_of((__user__ or {}).get("id")))
+            if __event_emitter__:
+                if body.get("open_id"):
+                    code = ("(()=>{const p=window.__openclawComposerBtn?.opening?.();"
+                            f"if(p?.valid()&&p.id==={_json_for_js(body['open_id'])})p.close();"
+                            "})();")
+                    await __event_emitter__({"type": "execute", "data": {"code": code}})
+                await __event_emitter__({"type": "notification", "data": {"type": "info", "content": note}})
+            return {"status": "error", "detail": note}
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)

@@ -1,0 +1,337 @@
+{
+  "question-done": [
+    [
+      0,
+      {
+        "status": "running",
+        "hasActiveRun": true,
+        "activeRunIds": [
+          "active"
+        ]
+      }
+    ],
+    [
+      456,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      2756,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      3215,
+      {
+        "status": "killed",
+        "hasActiveRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      25065,
+      {
+        "status": "running",
+        "hasActiveRun": true,
+        "activeRunIds": [
+          "active"
+        ],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      25533,
+      {
+        "status": "running",
+        "hasActiveRun": true,
+        "activeRunIds": [
+          "active"
+        ]
+      }
+    ],
+    [
+      26895,
+      {
+        "status": "done",
+        "hasActiveRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "msg-"
+      }
+    ]
+  ],
+  "question-failed": [
+    [
+      0,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      2291,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      2745,
+      {
+        "status": "killed",
+        "hasActiveRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      24106,
+      {
+        "status": "running",
+        "hasActiveRun": true,
+        "activeRunIds": [
+          "active"
+        ]
+      }
+    ],
+    [
+      24592,
+      {
+        "status": "failed",
+        "hasActiveRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "msg-"
+      }
+    ]
+  ],
+  "restart-steer-0": [
+    [
+      0,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      20904,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      22001,
+      {
+        "status": "running",
+        "subagentRunState": "historical",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": false,
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      23984,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      24937,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      26853,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ],
+  "restart-steer-1": [
+    [
+      0,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      20704,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      22171,
+      {
+        "status": "running",
+        "subagentRunState": "historical",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": false,
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      24185,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      24689,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      26596,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ],
+  "restart-steer-2": [
+    [
+      0,
+      {
+        "status": "running",
+        "subagentRunState": "interrupted",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [
+          "active"
+        ]
+      }
+    ],
+    [
+      468,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      19746,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      21305,
+      {
+        "status": "running",
+        "subagentRunState": "historical",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": false,
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      22773,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      23715,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      25675,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ]
+}

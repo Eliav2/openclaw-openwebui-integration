@@ -23,10 +23,18 @@ PIPE_RUN_REPLY = "reply"
 _PIPE_RUN_RE = re.compile(rf"^msg-(?P<chat>{_UUID_RE})-(?P<message>{_UUID_RE})-(?P<rest>.+)$")
 
 
+def _message_prefix(chat):
+    return f"msg-{chat}-"
+
+
+def _steer_prefix(chat):
+    return f"owui-steer:{chat}:"
+
+
 def pipe_run_id(chat_id: str, message_id: str, kind: str | None = None, at: float | None = None) -> str:
     """Run id for a pipe run writing into `message_id`; `_run_id_sent_at` reads the trailing time.
     `at` is the send time: a message kept for later sends again under its first id (ELI-504)."""
-    return f"msg-{chat_id}-{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
+    return f"{_message_prefix(chat_id)}{message_id}-{kind + '-' if kind else ''}{time.time() if at is None else at}"
 
 
 def parse_pipe_run_id(run_id: str) -> dict | None:
@@ -595,6 +603,23 @@ async def _owui_upsert_message_with_statuses_now(chat_id: str, message_id: str, 
         return True
 
 
+def _append_turn_assistant(history, parent, message_id, user_id, model, model_name, meta, *, text=None):
+    """Append under the writer's chat transaction. Passive rows are complete at birth."""
+    msgs = history["messages"]
+    msgs[message_id] = {
+        "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
+        "content": text or "", "output": [], "done": text is not None, "model": model,
+        "modelName": model_name, "timestamp": int(time.time()), "meta": meta, "user_id": user_id,
+    }
+    changed = {message_id: msgs[message_id]}
+    if parent:
+        leaf = msgs.get(parent) or {}
+        msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
+        changed[parent] = msgs[parent]
+    history["currentId"] = message_id
+    return changed
+
+
 async def _claim_turn_message(chat_id: str, user_id: str, message_id: str, run_id: str,
                               writer_id: str, takeover: bool = False, check=None,
                               row: dict | None = None) -> dict:
@@ -660,17 +685,8 @@ async def _claim_turn_message_now(chat_id: str, user_id: str, message_id: str, r
                     changed[parent] = msgs[parent]
                 parent, leaf = row["id"], msgs[row["id"]]
                 changed[parent] = leaf
-            msgs[message_id] = {
-                "id": message_id, "parentId": parent, "childrenIds": [], "role": "assistant",
-                "content": "", "output": [], "done": False, "model": model,
-                "modelName": model_name, "timestamp": int(time.time()),
-                "meta": {"openclaw_run": run_id, "openclaw_writer": writer_id}, "user_id": user_id,
-            }
-            changed[message_id] = msgs[message_id]
-            if parent:
-                msgs[parent] = {**leaf, "childrenIds": [*(leaf.get("childrenIds") or []), message_id]}
-                changed[parent] = msgs[parent]
-            history["currentId"] = message_id
+            changed.update(_append_turn_assistant(history, parent, message_id, user_id, model, model_name,
+                                                  {"openclaw_run": run_id, "openclaw_writer": writer_id}))
             chat.current_message_id = message_id
             how, was_done = "new", False
         _owui_keep_locked_history(chat, history)

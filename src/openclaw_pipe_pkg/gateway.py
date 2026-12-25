@@ -2589,6 +2589,9 @@ class _GatewayConnection:
             # On any change: 2026.10.10 announces a cron wake's idle with
             # `status: done` and no `hasActiveRun` (`reason: cron-binding`).
             self._wake_session_waiters(key)
+            changed = getattr(self, "_thread_changed", None)
+            if changed and (_subagent_ended(payload) or payload.get("hasActiveRun") is False):
+                changed(self, key)
             if "hasActiveRun" in payload:
                 self.row_to_consumers(key, payload)
             if payload.get("hasActiveRun") is False:
@@ -3243,6 +3246,9 @@ class _GatewayConnection:
         payload = msg.get("payload", {})
         self._note_run_failed(payload)
         spawned = self._spawn_seen(payload) if payload.get("stream") == "tool" else None
+        thread_event = getattr(self, "_thread_event", None)
+        if thread_event:
+            thread_event(self, payload, spawned)
         if spawned:
             # The Status dialog's child index (state.py), off the loop.
             parent, child, task, run = spawned
@@ -3494,13 +3500,22 @@ class _GatewayConnection:
             hist["messages"] = _transcript_commit_order(_transcript_roles(hist["messages"]))
         return hist
 
-    async def abort(self, session_key: str, run_id: str):
-        """Send chat.abort for an active run."""
+    async def abort(self, session_key: str, run_id: str | None, *, wait: bool = False,
+                    owner: bool | None = None, admit_once=None):
+        """A session-only abort needs explicit one-shot admission after fresh activity checks."""
+        params = dict(sessionKey=session_key)
+        if run_id:
+            params["runId"] = run_id
+        elif not (run_id is None and wait and admit_once):
+            raise ValueError("An exact run ID or a recovery admission is required")
         try:
-            await _run_request(self, RUN_ABORT, dict(sessionKey=session_key, runId=run_id),
-                               wait=False)
-            pipe_log(f"  sent chat.abort for run {run_id[:20]}...")
+            options = {"admit_once": admit_once} if admit_once else {}
+            result = await _run_request(self, RUN_ABORT, params, wait=wait, owner=owner, **options)
+            pipe_log(f"  sent chat.abort for run {(run_id or 'recovery')[:20]}...")
+            return result
         except Exception as e:
+            if wait:
+                raise
             pipe_log(f"  abort send failed: {e}")
 
     async def _abort_cancelled_run(self, session_key: str, run_id: str,
@@ -3989,6 +4004,9 @@ class _GatewayConnection:
         # The event loop renews subscriptions: their responses need it reading.
         # Never spawn the event loop here; `_reconnect` calls this from inside it.
         self._subscriptions_stale = not self.requests_only
+        recover_threads = getattr(self, "_recover_threads", None)
+        if self.connection_epoch > 1 and recover_threads:
+            spawn_background(recover_threads(self))
 
     def _identity_path(self, valves):
         return os.path.join(_state_dir(getattr(valves, "STATE_DIR", "")), f"{self._identity_name}.json")
@@ -4509,7 +4527,7 @@ def _run_closed_by(message) -> str | None:
     return None
 
 
-def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
+def _deepest_leaf_id(messages: dict, start_id: str | None, *, existing_only=False) -> str | None:
     """Walk `childrenIds` (newest child) from `start_id` to the leaf.
 
     OWUI's `history.currentId` is only a view pointer and can point at an
@@ -4522,10 +4540,11 @@ def _deepest_leaf_id(messages: dict, start_id: str | None) -> str | None:
             break
         seen.add(node_id)
         node = messages.get(node_id) or {}
-        children = node.get("childrenIds") or []
-        if not children:
+        child = next((mid for mid in reversed(node.get("childrenIds") or [])
+                      if not existing_only or mid in messages), None)
+        if child is None:
             break
-        node_id = children[-1]
+        node_id = child
     return node_id
 
 

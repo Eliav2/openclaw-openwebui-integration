@@ -609,6 +609,7 @@ def owui_version() -> tuple:
     """Open WebUI's version, as (major, minor, patch); () when it does not say."""
     version = str((api("GET", "/api/version") or {}).get("version") or "")
     return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
+NATIVE_THREADS_SCENE = "native-threads"
 LAST_ASSISTANT = "[...document.querySelectorAll('.chat-assistant')].pop()"
 # The last reply, between the top bar and the composer, as a shot's clip.
 LAST_REPLY_CLIP = f"""() => {{
@@ -1007,6 +1008,33 @@ class Scenes:
         set_title(self.token, chat, "Ship forecast-app 1.4")
         self.s.shot(page, "plugin-approval")
         page.locator("section button", has=page.locator("span", has_text="Deny")).first.click()
+
+    def native_threads(self, page: Page) -> None:
+        """Same real spawns with and without the opt-in projection on stock 0.14.3."""
+        old = pipe_valves(self.token, NATIVE_THREADS=False)
+        try:
+            for enabled, name in ((False, "native-threads-before"), (True, NATIVE_THREADS_SCENE)):
+                pipe_valves(self.token, NATIVE_THREADS=enabled)
+                new_chat(page)
+                chat = send(page, "Compare hosting for the forecast app: Fly.io or Render?")
+                wait_js(page, f"() => {LAST_ASSISTANT}?.innerText.includes('side by side')",
+                        "the parent reply")
+                set_title(self.token, chat, "Hosting for the forecast app")
+                page.locator('button[aria-label="Status"]:visible').first.click()
+                if enabled:
+                    for label in ("Fly.io pricing", "Render pricing"):
+                        page.locator("li:visible").filter(has_text=label).get_by_text("Stop", exact=True).wait_for()
+                else:
+                    assert not api("GET", f"/api/v1/chats/{chat}/children", token=self.token)
+                # Stock shows a copyable UUID. Omit just that row in both
+                # public shots; the normal full-page privacy check still runs.
+                id_row = page.get_by_text("Chat ID", exact=True).locator("..")
+                id_row.get_by_text(chat, exact=True).wait_for()
+                id_row.evaluate("row => row.style.display = 'none'")
+                self.s.shot(page, name)
+                page.keyboard.press("Escape")
+        finally:
+            pipe_valves(self.token, **old)
 
     def status_and_drawer(self, page: Page) -> None:
         """#3 status-dialog with two running sub-agents, #4 subagent-drawer."""
@@ -2091,6 +2119,9 @@ def main(argv=None) -> int:
         browser = pw.chromium.launch()
         try:
             page = signed_in_page(browser, token, PHONE)
+            # The default workflow pin predates native Threads. Opt in on 0.14.3.
+            if only and NATIVE_THREADS_SCENE in only:
+                shooter.run(NATIVE_THREADS_SCENE, scenes.native_threads, page)
             shooter.run("hero-tool-cards", scenes.hero, page,
                         needed_by=("tool-card-expanded", "composer-status", "thinking-level",
                                    "thinking-level-desktop", "compact-before", "toolbar-button"))

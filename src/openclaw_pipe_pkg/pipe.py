@@ -637,6 +637,16 @@ class Pipe:
                 "Action reuse this exact device instead of raising a second "
                 "pairing request."
         )
+        NATIVE_THREADS: bool = Field(
+            default=False,
+            description="Show new sub-agent runs as native child chats on the reviewed single-process "
+                        "Open WebUI version. Disable to stop creating threads without removing saved chats."
+        )
+        NATIVE_THREAD_USERS: str = Field(
+            default="",
+            description="Open WebUI user ids or emails, comma-separated, allowed to use native threads. "
+                        "Empty or malformed means nobody. Use * alone for everyone. Does not grant Gateway rights."
+        )
         STATE_DIR: str = Field(
             default="/data/openclaw-bridge",
             description="Directory inside the Open WebUI container where the "
@@ -917,6 +927,8 @@ class Pipe:
         # watchers after an Open WebUI restart or redeploy.
         _ensure_composer_watcher(lambda: self.valves)
         _ensure_orphan_reconcile(lambda: self.valves)
+        if getattr(self.valves, "NATIVE_THREADS", False):
+            spawn_background(_thread_recover(self))
         _ensure_pending_delivery(self)
         _ensure_channel_watcher(lambda: self.valves)
         _ensure_slash_prompts(lambda: self.valves, force=True)
@@ -980,7 +992,7 @@ class Pipe:
             return
 
         user_msgs = [m for m in messages if m.get("role") == "user"]
-        assistant_msgs = [m for m in messages if m.get("role") == "assistant"]
+        assistant_msgs = [m for m in messages if m.get("role") == _ASSISTANT_ROLE and not _thread_is_finish(m)]
         if not user_msgs:
             return
         # Without Open WebUI's file context (`<details>`) and images: what the user typed.
@@ -1133,6 +1145,13 @@ class Pipe:
         """Main entry point: hands a turn admitted by a superseded load of this
         Function to the current load.
         """
+        # The persisted ID remains read-only even after disabling Threads.
+        meta = __metadata__ or {}
+        if any(_thread_chat(source.get(field)) for source in (meta, body, body.get("metadata"))
+               if isinstance(source, dict) for field in ("chat_id", "session_id", "conversation_id")):
+            if not __task__:
+                yield ui_text("thread_read_only", ui_lang(meta))
+            return
         with log_scope(chat_id=(__metadata__ or {}).get("chat_id")):
             remember_owui_server()
             _ensure_no_owui_hold(lambda: self.valves.AUTO_SEND_WHILE_RUNNING)
@@ -1589,7 +1608,7 @@ class _PipeTurn:
             if getattr(self, "session_runtime", None) == _EMBEDDED_RUNTIME and self._queue_active(run):
                 pipe_log("OWUI queue: pending until exec result")
             return
-        idem = f"owui-steer:{chat}:{queued[0]['id']}"
+        idem = f"{_steer_prefix(chat)}{queued[0]['id']}"
         params = self._chat_send_params(message="\n\n".join(m["content"] for m in queued),
                                         thinking=self.resolved_thinking, idempotency_key=idem)
         params.update(queueMode="steer", suppressCommandInterpretation=True)
@@ -2295,6 +2314,11 @@ class _PipeTurn:
                                         self.__metadata__ or {})
             self.session_key = _owui_session_key(self.pipe.valves.AGENT_ID, user_id, self.chat_id,
                                                  self.column)
+        if not self.channel_id and getattr(self.pipe.valves, "NATIVE_THREADS", False):
+            try:
+                await _thread_register(self)
+            except Exception as ex:
+                pipe_log(f"Native threads unavailable: {type(ex).__name__}")
         pipe_log(f"Session key: {self.session_key}")
 
         if self.turn is None:
@@ -2572,7 +2596,7 @@ class _PipeTurn:
         """A message of a saved chat, not a channel mention or an Open WebUI background task."""
         meta = self.__metadata__ or {}
         chat_id = meta.get("chat_id")
-        return bool(chat_id and meta.get("message_id") and not _channel_id_of(chat_id)
+        return bool(chat_id and not _thread_chat(chat_id) and meta.get("message_id") and not _channel_id_of(chat_id)
                     and not self.__task__)
 
     async def defer_for_gateway(self, error, *, sending: bool = False) -> bool:
@@ -2746,7 +2770,7 @@ class _PipeTurn:
                 return (pipe_run_id(self.chat_id, reply_id,
                                     at=None if fresh or self.body.get(THINKING_DROPPED_KEY)
                                     else self.pending_sent_at) if reply_id
-                        else f"msg-{self.chat_id}-{time.time()}")
+                        else f"{_message_prefix(self.chat_id)}{time.time()}")
             idempotency_key = new_run_key()
             # Fit the level to this model's ladder (ELI-652): sent as it is when
             # offered, else not sent, with a note; never replaced by a guess.
@@ -3755,6 +3779,7 @@ class _PipeTurn:
         tail, the terminal snapshot, the title, and a textless reply's retry."""
         pipe_log(f"DONE -- {self.event_count} events processed, "
                  f"text yielded: {self.text_yielded}")
+        _thread_schedule(getattr(self, "conn", None))
         if self.steered_into and not self.text_yielded and not self.aborted:
             # A later message was steered in first: the answer is in its reply.
             note = ui_text("sent_with_next", self.lang)
@@ -4021,7 +4046,7 @@ class _PipeTurn:
         if decision == "wait":
             return None
         if decision == "resume":
-            key = f"msg-{self.chat_id}-resume-{time.time()}"
+            key = f"{_message_prefix(self.chat_id)}resume-{time.time()}"
             resume_queue = self.conn.register_consumer(self.session_key, key)
             try:
                 resp = await _run_request(self.conn, RUN_SEND, self._chat_send_params(

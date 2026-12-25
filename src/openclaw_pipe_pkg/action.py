@@ -1666,6 +1666,18 @@ class Action:
             return {"code": _STATUS_BUNDLE, "digest": "__STATUS_SHA256__"}
         if mode == CHAT_INFO_MODE:   # one per chat opened: no log line, no dialog
             return await self._chat_info(body, __user__)
+        # Native child tabs are not separate root sessions. The ordinary
+        # Status controls (especially Compact) must not create one here.
+        if _thread_chat(body.get("chat_id")):
+            note = ui_text("thread_controls", ui_lang_of((__user__ or {}).get("id")))
+            if __event_emitter__:
+                if body.get("open_id"):
+                    code = ("(()=>{const p=window.__openclawComposerBtn?.opening?.();"
+                            f"if(p?.valid()&&p.id==={_json_for_js(body['open_id'])})p.close();"
+                            "})();")
+                    await __event_emitter__({"type": "execute", "data": {"code": code}})
+                await __event_emitter__({"type": "notification", "data": {"type": "info", "content": note}})
+            return {"status": "error", "detail": note}
         _log_request(mode or "status", body.get("dialogId"))
         if mode == "compact":
             return await self._run_compact(body, __user__, __event_emitter__)

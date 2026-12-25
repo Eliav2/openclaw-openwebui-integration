@@ -509,6 +509,88 @@ def _scripted(user_text: str, messages: list, last_assistant: int, turn: list,
     if scripted is not None:
         return scripted
 
+    if "Create a concise title" in user_text and "Plan a train trip" in user_text:
+        return {"text": TITLE, "kind": "title"}
+    if "sourceTool=subagent_settle" in user_text and "Find a train fare" in str(messages):
+        return {"text": "WAKE_STARTED " + "The lower fare includes a checked bag. " * 12 + "WAKE_FINISHED", "delay": 0.18}
+    if "[Internal task completion event]" not in user_text:
+        if "[Subagent Task]" in user_text and "Find a train fare" in user_text:
+            return {"text": "Checking the rail timetable. " * 10 + "FARE_READY", "delay": 0.27}
+        if "[Subagent Task]" in user_text and "Compare rail tickets" in user_text:
+            if not tool_results:
+                return _call_with("sessions_spawn", {"label": "Fares", "task": "Find a train fare."}, offered)
+            if len(tool_results) == 1:
+                return _call_with("sessions_yield", {"acknowledgment": "Waiting for fares."}, offered)
+            return {"text": "Yield was not accepted."}
+        if "Plan a train trip" in user_text:
+            if not tool_results:
+                return _call_with("sessions_spawn", {"label": "Rail", "task": "Compare rail tickets."}, offered)
+            return {"text": "Rail is comparing tickets."}
+    if "[Internal task completion event]" not in user_text:
+        for kind in ["Failure", "Timeout", "Cancellation", "Long reply"]:
+            if "Run the " + kind + " scenario" in user_text:
+                if not tool_results:
+                    return _call_with(
+                        "sessions_spawn",
+                        {
+                            "label": kind,
+                            "task": "Handle " + kind + " scenario.",
+                            "runTimeoutSeconds": 4 if kind == "Timeout" else 60,
+                        },
+                        offered,
+                    )
+                return {"text": "I delegated this task."}
+            if "Handle " + kind + " scenario" in user_text:
+                if kind == "Long reply":
+                    return {"text": "x" * 11984 + " Final sentence.", "delay": 0.05}
+                if kind == "Failure":
+                    return {
+                        "http_error": 400,
+                        "text": "Unable to complete the research request.",
+                    }
+                return {
+                    "text": "I am looking up travel options and will compare prices across the different routes. "
+                    * 5,
+                    "delay": 1,
+                }
+        if "[Subagent Task]" in user_text and "Check prices for two" in user_text:
+            return {
+                "text": "I’m checking the fares for two adults, including cabin bags and the train from the airport. I’ll compare a Friday morning flight with a Thursday evening flight and include the extra night in the total. The lower fare can be misleading if it means paying for another night near the centre. I’ll list the options side by side so the difference is clear.",
+                "delay": 0.8,
+            }
+        if "[Subagent Task]" in user_text and "Research a weekend" in user_text:
+            if not tool_results:
+                return {
+                    "text": "I’ll check the dates and compare routes.",
+                    **_call_with("get_goal", {}, offered),
+                }
+            if len(tool_results) == 1:
+                return _call_with(
+                    "sessions_spawn",
+                    {
+                        "label": "Check prices",
+                        "task": "Check prices for two people flying to Lisbon in May.",
+                    },
+                    offered,
+                )
+            return {
+                "text": "I’ve narrowed the search to two neighbourhoods near the river."
+                if "briefly" in user_text
+                else "I’m comparing central neighbourhoods with good transport and quiet streets. I’ve asked for a separate price check on flights for two. While that runs, I’ll look at the distance from each hotel to the river, nearby cafés and evening trains. The two strongest options are a smaller hotel near the old town and a riverside apartment close to the market. Both are within walking distance of the main sights.",
+                "delay": 0.8,
+            }
+        if "Plan a weekend in Lisbon" in user_text:
+            if not tool_results:
+                return _call_with(
+                    "sessions_spawn",
+                    {
+                        "label": "Research",
+                        "task": "Research a weekend in Lisbon for two people in May"
+                        + (" briefly." if "brief" in user_text else "."),
+                    },
+                    offered,
+                )
+            return {"text":"I’ll put together a relaxed itinerary for two, starting with the best travel dates. Research is checking neighbourhoods and travel costs while I plan a walking route for the first day. We can start near the river, take the tram uphill and leave time for dinner in the old town. On Sunday I’d keep the morning free for a market visit before heading back to the airport.", "delay":0.95}
     if "Create a concise title" in user_text:
         return {"text": TITLE, "kind": "title"}
 

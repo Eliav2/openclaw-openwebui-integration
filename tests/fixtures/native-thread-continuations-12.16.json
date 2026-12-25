@@ -1,0 +1,273 @@
+{
+  "Continue": [
+    [
+      0,
+      {
+        "hasActiveRun": false,
+        "activeRunIds": []
+      }
+    ],
+    [
+      457,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      1370,
+      {
+        "status": "done",
+        "subagentRunState": "paused",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "yieldWaitReasons": [
+          "message"
+        ],
+        "activeRunIds": [],
+        "endedAt": true
+      }
+    ],
+    [
+      6845,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      7322,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ],
+  "Build": [
+    [
+      0,
+      {
+        "status": "running",
+        "hasActiveRun": true,
+        "activeRunIds": [
+          "active"
+        ]
+      }
+    ],
+    [
+      458,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      1832,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true,
+        "waitingForBackgroundProcess": true,
+        "yieldWaitReasons": [
+          "background-command"
+        ]
+      }
+    ],
+    [
+      2295,
+      {
+        "status": "done",
+        "subagentRunState": "paused",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "waitingForBackgroundProcess": true,
+        "yieldWaitReasons": [
+          "background-command"
+        ],
+        "activeRunIds": [],
+        "endedAt": true
+      }
+    ],
+    [
+      8206,
+      {
+        "status": "done",
+        "subagentRunState": "paused",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true
+      }
+    ],
+    [
+      8667,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      19601,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ],
+  "Fares": [
+    [
+      0,
+      {
+        "hasActiveRun": false,
+        "activeRunIds": []
+      }
+    ],
+    [
+      468,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      20260,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      22175,
+      {
+        "status": "running",
+        "subagentRunState": "historical",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": false,
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      23117,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      24231,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      95362,
+      {
+        "status": "done",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ],
+  "Cancel": [
+    [
+      0,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      1375,
+      {
+        "status": "done",
+        "subagentRunState": "paused",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "yieldWaitReasons": [
+          "message"
+        ],
+        "activeRunIds": [],
+        "endedAt": true
+      }
+    ],
+    [
+      6400,
+      {
+        "status": "running",
+        "subagentRunState": "active",
+        "hasActiveRun": true,
+        "hasActiveSubagentRun": true
+      }
+    ],
+    [
+      7372,
+      {
+        "subagentRunState": "interrupted",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": []
+      }
+    ],
+    [
+      7829,
+      {
+        "status": "killed",
+        "subagentRunState": "historical",
+        "hasActiveRun": false,
+        "hasActiveSubagentRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ],
+    [
+      8743,
+      {
+        "status": "killed",
+        "hasActiveRun": false,
+        "activeRunIds": [],
+        "endedAt": true,
+        "lastRunId": "opaque"
+      }
+    ]
+  ]
+}
