@@ -30,8 +30,9 @@ import argparse
 import difflib
 import sys
 import urllib.error
-import urllib.request
 from pathlib import Path
+
+from owui_fixture_fetch import fetch_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "test_fixture_owui_structured_output.ts"
@@ -101,8 +102,7 @@ def main() -> int:
 
     url = UPSTREAM.format(ref=args.ref)
     try:
-        with urllib.request.urlopen(url, timeout=30) as resp:
-            upstream = extract(resp.read().decode())
+        upstream = extract(fetch_source(url))
     except urllib.error.URLError as exc:
         print(f"could not fetch {url}: {exc}", file=sys.stderr)
         return 2

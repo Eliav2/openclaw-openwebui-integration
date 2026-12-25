@@ -27,9 +27,10 @@ import ast
 import difflib
 import sys
 import urllib.error
-import urllib.request
 from http import HTTPStatus
 from pathlib import Path
+
+from owui_fixture_fetch import fetch_source
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "test_fixture_owui_streaming_handler.py"
@@ -102,8 +103,7 @@ def main() -> int:
     for module in MODULES:
         url = UPSTREAM.format(ref=args.ref, module=module)
         try:
-            with urllib.request.urlopen(url, timeout=30) as resp:
-                upstream_src = resp.read().decode()
+            upstream_src = fetch_source(url)
         except urllib.error.HTTPError as exc:
             if exc.code == HTTPStatus.NOT_FOUND:
                 continue  # an older ref without this module
