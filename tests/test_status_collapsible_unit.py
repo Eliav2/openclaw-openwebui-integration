@@ -14,6 +14,9 @@ CARD = {"id": "call-1", "kind": "tool", "name": "read", "args": "README.md", "re
 _JS = r"""
 const session=()=>window.__openclawStatus.session;
 const settle=()=>new Promise(r=>later(r,30));
+// A mounted trigger can still be below the viewport during sheet entry.
+const entered=()=>Promise.all([...document.querySelectorAll('.claw-drawer')]
+ .flatMap(sheet=>sheet.getAnimations().map(animation=>animation.finished)));
 const until=async(what,test)=>{
  for(let i=0;i<200;i++){if(test())return;await new Promise(r=>later(r,10))}
  throw Error('never: '+what);
@@ -202,6 +205,7 @@ class TapTargetTests(unittest.TestCase):
         for kind in KINDS:
             with self.subTest(kind=kind):
                 seen = page(r"""
+await entered();
 const button=at[input.kind]().getBoundingClientRect(), line=at[input.kind]().parentElement.getBoundingClientRect();
 const hit=x=>at[input.kind]().contains(document.elementFromPoint(x,button.top+button.height/2));
 return {whole:button.width===line.width,tall:button.height>=44,ends:[hit(button.left+2),hit(button.right-2)]};
@@ -234,7 +238,7 @@ return {whole:button.width===line.width,tall:button.height>=44,ends:[hit(button.
             return before, browser_page.evaluate(now)
 
         before, after = page("""
-session().fill('background',{rows:[...Array(40)].map((_,i)=>({...input.command,id:'c'+i}))});await settle();
+session().fill('background',{rows:[...Array(40)].map((_,i)=>({...input.command,id:'c'+i}))});await settle();await entered();
 """, act=drag)
         self.assertEqual((before["open"], before["scrolled"]), ("true", 0))
         self.assertEqual(after["open"], "true")
