@@ -33,6 +33,8 @@
 
 These are preview constraints, not crash-recovery or multi-process guarantees.
 
+Only hidden native subagents under an eligible main chat become threads; visible sessions, ACP sessions and their descendants keep their existing behavior.
+
 ## What the preview does not mirror
 
 - Side-by-side model columns do not create native threads.

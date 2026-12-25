@@ -799,20 +799,26 @@ class LifecycleTests(unittest.TestCase):
 
     async def late_prompt(self):
         from copy import deepcopy
+
         with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
             w = World(directory, 0)
             w.ports(ctx)
             try:
                 first, second = w.add(w.key), w.add(w.key)
+
                 async def event(key, text):
                     parent, _, _, receipt = w.event(key)
                     await p._thread_create(w.conn, w.root, parent, key, text, receipt)
+
                 def prompt(key):
                     messages = w.chats[w.store.by_key(key).chat].history["messages"]
                     return messages[w.reply(key)["parentId"]]
+
                 await event(first, "Plan a river walk.")
                 await w.compare()
-                self.assertEqual(prompt(second)["content"], p.ui_text("thread_task", "en"))
+                self.assertEqual(
+                    prompt(second)["content"], p.ui_text("thread_task", "en")
+                )
                 reply = deepcopy(w.reply(second))
                 await event(second, "Compare train fares.")
                 self.assertEqual(prompt(second)["content"], "Compare train fares.")
@@ -826,6 +832,55 @@ class LifecycleTests(unittest.TestCase):
                 await event(second, "Compare train fares.")
                 self.assertEqual(prompt(second)["content"], "Edited")
                 self.assertEqual(w.lines(second), lines)
+            finally:
+                await w.shutdown()
+
+    def test_only_native_children_on_event_compare_and_recovery(self):
+        for path in ("event", "compare", "recovery"):
+            with self.subTest(path=path):
+                asyncio.run(self.mixed_children(path))
+
+    async def mixed_children(self, path):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
+            w = World(directory, 0)
+            w.ports(ctx)
+            try:
+                native = w.add(w.key)
+                visible = "agent:main:dashboard:t1"
+                acp = "agent:main:acp:t2"
+                for key in (visible, acp):
+                    original = w.add(w.key)
+                    w.rows[key] = dict(w.rows.pop(original), key=key)
+                    w.histories[key] = w.histories.pop(original)
+                nested = w.add(visible)
+                if path == "recovery":
+                    # Simulate receipts from a build without the filter.
+                    for key in (visible, acp):
+                        link = p._ThreadLink(
+                            "u", "main", "bad-" + key, w.key, w.key, key, "old"
+                        )
+                        w.store.reserve(
+                            link, anchor="anchor", reply="reply", label="Excluded"
+                        )
+                    with patch.object(
+                        w.store.__class__,
+                        "stop_intent",
+                        side_effect=AssertionError("recovered excluded child"),
+                    ):
+                        await w.restart()
+                elif path == "event":
+                    for key in (native, visible, acp, nested):
+                        p._thread_event(w.conn, {}, w.event(key))
+                    await w.settle()
+                    self.assertEqual(w.store.known_keys(), {native})
+                await w.compare()
+                self.assertIsNone(w.store.by_key(nested))
+                if path != "recovery":
+                    self.assertEqual(w.store.known_keys(), {native})
+                self.assertEqual(len(w.chats), 2)
+                w.finish(native)
+                await w.compare()
+                w.check(native, "Done.")
             finally:
                 await w.shutdown()
 

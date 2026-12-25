@@ -207,6 +207,7 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
 
 
 class MirrorTests(unittest.IsolatedAsyncioTestCase):
+    child_key = "agent:main:subagent:child"
     async def asyncSetUp(self):
         import asyncio
         import sys
@@ -215,7 +216,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.link = pipe._ThreadLink("u", "chat", "a", "root", "root", "child", "run")
+        self.link = pipe._ThreadLink("u", "chat", "a", "root", "root", self.child_key, "run")
         valves = SimpleNamespace(STATE_DIR=tmp.name, NATIVE_THREADS=True, NATIVE_THREAD_USERS="u", AGENT_ID="main")
         self.instance = SimpleNamespace(valves=valves)
         chats = SimpleNamespace(get_chat_metadata_by_id=AsyncMock(return_value=SimpleNamespace(id="chat", user_id="u", meta={})),
@@ -246,7 +247,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         turn.lang = "en"
         await pipe._thread_register(turn)
         self.root = self.conn._thread_parents["root"]
-        self.root.store.verify = AsyncMock(return_value="child")
+        self.root.store.verify = AsyncMock(return_value=self.child_key)
 
     async def rpc(self, method, params, timeout):
         if method == "sessions.describe":
@@ -358,7 +359,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_switch_off_after_registration(self):
         self.instance.valves = SimpleNamespace(NATIVE_THREADS=False)
-        await pipe._thread_create(self.conn, self.root, "root", "child", "Task", {"runId": "run"})
+        await pipe._thread_create(self.conn, self.root, "root", self.child_key, "Task", {"runId": "run"})
         self.insert.assert_not_awaited()
 
     async def test_short_history_keeps_stream(self):
@@ -534,7 +535,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         tasks[0].cancel()
         with self.assertRaises(asyncio.CancelledError):
             await tasks[0]
-        self.assertEqual(self.conn.abort.await_args.args, ("child", "announce:requester-settle:wake"))
+        self.assertEqual(self.conn.abort.await_args.args, (self.child_key, "announce:requester-settle:wake"))
         self.assertIn("stopped", self.write.await_args.args[2]["content"])
 
     async def test_idle_list_but_last_tool_yielded(self):
@@ -553,8 +554,8 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wait_for_every_direct_child(self):
         import asyncio
-        first = replace(self.link, parent="child", key="one", chat="c1", run="first")
-        last = replace(self.link, parent="child", key="two", chat="c2", run="last")
+        first = replace(self.link, parent=self.child_key, key="one", chat="c1", run="first")
+        last = replace(self.link, parent=self.child_key, key="two", chat="c2", run="last")
         for edge in (first, last):
             self.root.store.reserve(edge)
         self.conn._thread_queues[("two", "last")] = asyncio.Queue()
@@ -596,7 +597,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.queue.wake_run = "announce:requester-settle:one"
         self.conn.abort.return_value = {"aborted": True, "runIds": ["run"]}
         final = await self.cancel_mirror()
-        self.assertEqual(self.conn.abort.await_args.args, ("child", "announce:requester-settle:wake"))
+        self.assertEqual(self.conn.abort.await_args.args, (self.child_key, "announce:requester-settle:wake"))
         self.assertNotEqual(self.conn.abort.await_args.args[1], self.queue.wake_run)
         self.assertFalse(final["done"])
 
@@ -604,7 +605,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
         self.queue.mirror_chat = "rail"
         self.queue.mirror_id = "mirror"
-        self.conn._thread_queues[("child","run")] = self.queue
+        self.conn._thread_queues[(self.child_key,"run")] = self.queue
         with patch.object(pipe, "_owui_redis", return_value=None), patch.object(
             pipe, "_owui_run_ids_by_chat", AsyncMock(side_effect=[["mirror"], ["mirror","person"]])
         ):
@@ -634,7 +635,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
                 "question": dict(role="user", content="Question")}
         chats.get_message_by_id_and_message_id = AsyncMock(side_effect=lambda _, mid: rows[mid])
         self.messages = [dict(role="assistant", content="Task answer.")]
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(pipe, "_thread_finish", AsyncMock(return_value=True)):
             await pipe._thread_recover(self.instance, self.conn)
         self.write.assert_awaited_once()
@@ -672,7 +673,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
         store = self.root.store
         store.reserve(self.link, anchor="a", reply="reply", label="Rail")
-        self.conn.send_request = AsyncMock(return_value={"sessions":[dict(key="child",status="done",
+        self.conn.send_request = AsyncMock(return_value={"sessions":[dict(key=self.child_key,status="done",
                                           spawnedBy="root",lastRunId="exec-wake",endedAt=123)]})
         for delivered in (False, True):
             store.record(self.link, "lost")
@@ -714,7 +715,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         chats.get_message_by_id_and_message_id = AsyncMock(side_effect=lambda _, mid: records[mid])
         async def install(redis, coro, **kwargs):
             coro.close()
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(pipe, "_thread_finish", AsyncMock()) as post, \
              patch.object(sys.modules["open_webui.runs"], "create_run", AsyncMock(side_effect=install)) as run:
             await pipe._thread_recover(self.instance, self.conn)
@@ -779,13 +780,13 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         import sys
         chats = sys.modules["open_webui.models.chats"].Chats
         with patch.object(chats, "is_chat_owner", owner), patch.object(pipe, "_thread_retry"):
-            args = (self.conn, self.root, "root", "child", "Task")
+            args = (self.conn, self.root, "root", self.child_key, "Task")
             task = asyncio.create_task(pipe._thread_create(*args, {"createdAt":123,"label":"Task"}))
             await asyncio.wait_for(entered.wait(), 2)
             await pipe._thread_create(*args, {"createdAt":123,"runId":"real"})
             release.set()
             await task
-        self.assertEqual(self.root.store.spawn_id(self.root.store.by_key("child")), "real")
+        self.assertEqual(self.root.store.spawn_id(self.root.store.by_key(self.child_key)), "real")
 
     def test_review_unrelated_session_does_not_scan(self):
         from unittest.mock import patch
@@ -803,14 +804,14 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         async def register(redis, coroutine, **kwargs):
             coroutine.close()
         run = AsyncMock(side_effect=register)
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(pipe, "_owui_run_ids_by_chat", AsyncMock(return_value=[])), \
              patch.object(sys.modules["open_webui.runs"], "create_run", run):
             for _ in range(2):
                 await pipe._thread_recover(self.instance, self.conn)
             run.assert_awaited_once()
             self.assertEqual(run.await_args.kwargs["id"], self.link.chat)
-            self.assertEqual(self.conn._thread_parents["child"].lang, "he")
+            self.assertEqual(self.conn._thread_parents[self.child_key].lang, "he")
             self.conn._thread_queues.clear()
             store.delivered(self.link)
             await pipe._thread_recover(self.instance, self.conn)
@@ -886,7 +887,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
     def test_restart_keeps_the_nested_destination(self):
         store = self.root.store
         store.reserve(self.link, anchor="anchor", reply="reply", label="Rail")
-        nested = replace(self.link, chat="b", key="nested", parent="child", run="second")
+        nested = replace(self.link, chat="b", key="nested", parent=self.child_key, run="second")
         store.reserve(nested, anchor="reply", reply="next", label="Fares")
         store.delivered(self.link)
         reopened = pipe._ThreadStore(store.directory)
@@ -950,19 +951,19 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
     async def test_adopted_stop_uses_only_exact_parent_result(self):
         from unittest.mock import AsyncMock
         import json
-        link = replace(self.link, run=pipe._thread_birth("child", 21))
+        link = replace(self.link, run=pipe._thread_birth(self.child_key, 21))
         self.root.store.reserve(link, anchor="a", reply="r", label="Task")
         def result(key, run):
             return dict(role="toolResult", toolName="sessions_spawn", content=json.dumps(
                 dict(status="accepted", childSessionKey=key, runId=run)))
-        self.conn.session_history = AsyncMock(return_value={"messages":[result("other", "bad"), result("child","right")]})
+        self.conn.session_history = AsyncMock(return_value={"messages":[result("other", "bad"), result(self.child_key,"right")]})
         self.assertEqual(await pipe._thread_stop_id(self.root, link, self.conn), "right")
         self.conn.session_history.assert_awaited_once_with("root", limit=pipe._THREAD_HISTORY)
         self.assertEqual(self.root.store.spawn_id(link), "right")
 
     async def test_adopted_stop_no_result_never_guesses(self):
         from unittest.mock import AsyncMock
-        link = replace(self.link, run=pipe._thread_birth("child", 21))
+        link = replace(self.link, run=pipe._thread_birth(self.child_key, 21))
         self.root.store.reserve(link, anchor="a", reply="r", label="Task")
         for response in (TimeoutError(), {"messages": []}):
             self.conn.session_history = AsyncMock(side_effect=[response])
@@ -971,7 +972,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_adopted_terminal_loads_result_from_history(self):
         from unittest.mock import AsyncMock, patch
-        self.link = replace(self.link, run=pipe._thread_birth("child", 21))
+        self.link = replace(self.link, run=pipe._thread_birth(self.child_key, 21))
         self.root.store.reserve(self.link, anchor="a", reply="r", label="Task")
         self.conn.session_history = AsyncMock(return_value={"messages": [{"role":"assistant","content":"Later answer"}]})
         self.queue.listed = {"status": "done", "createdAt": 21, "lastRunId": "announce:other"}
@@ -1036,9 +1037,9 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         self.insert.side_effect = RuntimeError("database is locked")
         with patch.object(pipe, "_thread_retry") as retry:
-            await pipe._thread_create(self.conn, self.root, "root", "child", "Task", {"runId":"run"})
+            await pipe._thread_create(self.conn, self.root, "root", self.child_key, "Task", {"runId":"run"})
             retry.assert_called_once()
-        link = self.root.store.by_key("child")
+        link = self.root.store.by_key(self.child_key)
         self.assertFalse(self.root.store.created(link))
         self.assertEqual(len(self.root.store.outstanding()), 1)
 
@@ -1050,7 +1051,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.conn.connection_epoch = 2
         self.conn.abort = pipe._GatewayConnection.abort.__get__(self.conn)
         self.queue.recovering_stop = self.queue.durable_stop = self.queue.stopping = True
-        self.conn.send_request = AsyncMock(return_value={"sessions":[{"key":"child","hasActiveRun":True}]})
+        self.conn.send_request = AsyncMock(return_value={"sessions":[{"key":self.child_key,"hasActiveRun":True}]})
         self.conn.session_history = AsyncMock(return_value={"hasActiveRun":True})
 
     async def silent_abort(self):
@@ -1081,7 +1082,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             await self.silent_abort()
             await self.silent_abort()
             abort.assert_awaited_once()
-            self.assertEqual(abort.await_args.args, (self.conn,pipe.RUN_ABORT,{"sessionKey":"child"}))
+            self.assertEqual(abort.await_args.args, (self.conn,pipe.RUN_ABORT,{"sessionKey":self.child_key}))
             self.assertFalse(abort.await_args.kwargs["owner"])
             self.conn.connection_epoch += 1
             await self.silent_abort()
@@ -1136,14 +1137,14 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
     async def test_stop_recovery_only_matches_bound_wake(self):
         store = self.root.store
         store.reserve(self.link, anchor="a", reply="reply", label="Task")
-        store.reserve(replace(self.link, parent="child", key="helper", chat="b", run="second"))
+        store.reserve(replace(self.link, parent=self.child_key, key="helper", chat="b", run="second"))
         store.stop_intent(self.link, "start")
         self.queue.stopping = True
         self.queue.durable_stop = True
-        for suffix in ("other:second", "child:wrong", "child:second"):
+        for suffix in ("other:second", self.child_key + ":wrong", self.child_key + ":second"):
             await pipe._thread_abort_wake(self.root, self.link, self.conn, self.queue,
                                           "announce:requester-settle:main:" + suffix + ":yield-1")
-        self.conn.abort.assert_awaited_once_with("child", "announce:requester-settle:main:child:second:yield-1",
+        self.conn.abort.assert_awaited_once_with(self.child_key, f"announce:requester-settle:main:{self.child_key}:second:yield-1",
                                                 wait=True, owner=False)
         store.delivered(self.link)
         self.assertIsNone(store.stop_intent(self.link))
@@ -1175,7 +1176,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
                     "announce:requester-settle:b", "announce:requester-settle:c", "announce:requester-settle:d"]:
             await pipe._thread_abort_wake(self.root, self.link, self.conn, self.queue, run)
         self.assertEqual([call.args for call in self.conn.abort.await_args_list],
-                         [("child", "announce:requester-settle:" + x) for x in "abc"])
+                         [(self.child_key, "announce:requester-settle:" + x) for x in "abc"])
         self.assertFalse(self.queue.stopping)
         self.assertTrue(self.queue.stop_uncertain)
 
@@ -1216,7 +1217,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.root.store.record(self.link, "killed")
         chats = sys.modules["open_webui.models.chats"].Chats
         chats.get_message_by_id_and_message_id = AsyncMock(return_value={"model": "m", "done": True})
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(pipe, "_thread_descendants_idle", AsyncMock(return_value=False)), \
              patch.object(pipe, "_thread_finish", AsyncMock()) as post, \
              patch.object(pipe, "_thread_retry") as retry:
@@ -1242,7 +1243,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             if len(hits) == 1:
                 raise sqlite3.OperationalError("database is locked")
             return {self.link.run}
-        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+        with patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(pipe, "_THREAD_BATCH_SECONDS", 0), patch.object(pipe, "_thread_batch", batch):
             await pipe._thread_recover(self.instance, self.conn)
             await asyncio.wait_for(self.instance._thread_retries["chat"], 2)
@@ -1280,7 +1281,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
     def test_stale_unfinished_assistant_does_not_block_a_line(self):
         h = dict(currentId="dead", messages={"dead": dict(id="dead", role="assistant", done=False)})
-        pipe._thread_insert_finish(h, "dead", "u", "child", "run", "Task", "done", "en")
+        pipe._thread_insert_finish(h, "dead", "u", self.child_key, "run", "Task", "done", "en")
         self.assertNotEqual(h["currentId"], "dead")
         self.assertFalse(h["messages"]["dead"]["done"])
 
@@ -1288,7 +1289,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
         import asyncio
         self.active = True
-        helper = replace(self.link, parent="child", key="helper", chat="b", run="second")
+        helper = replace(self.link, parent=self.child_key, key="helper", chat="b", run="second")
         self.root.store.reserve(helper)
         self.conn._thread_queues[("helper", "second")] = asyncio.Queue()
         async def stop(key, run, **kwargs):
@@ -1349,7 +1350,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
 
         run = AsyncMock(side_effect=install)
         with patch.object(pipe, "_user_email", lookup), patch.object(pipe, "_owui_run_ids_by_chat", idle), \
-             patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value="child")), \
+             patch.object(pipe._ThreadStore, "verify", AsyncMock(return_value=self.child_key)), \
              patch.object(sys.modules["open_webui.runs"], "create_run", run):
             await asyncio.gather(*(pipe._thread_recover(self.instance, self.conn, only="chat") for _ in range(2)))
         self.assertEqual(len(pending), 2)
@@ -1392,7 +1393,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
         self.conn.abort.side_effect = abort
         with patch.object(pipe, "_thread_finish", AsyncMock()) as finish:
             final = await self.cancel_mirror()
-        self.assertEqual(self.conn.abort.await_args.args, ("child", "continued"))
+        self.assertEqual(self.conn.abort.await_args.args, (self.child_key, "continued"))
         self.assertFalse(final["done"])
         finish.assert_not_called()
 
@@ -1452,7 +1453,7 @@ class MirrorTests(unittest.IsolatedAsyncioTestCase):
             return {"aborted": True, "runIds": ["continuation"]}
         self.conn.abort.side_effect = stop
         final = await self.cancel_mirror()
-        self.assertEqual(self.conn.abort.await_args.args, ("child", None))
+        self.assertEqual(self.conn.abort.await_args.args, (self.child_key, None))
         self.assertIn("stopped", final["content"])
 
     async def test_confirmed_stop_posts_one_finish(self):

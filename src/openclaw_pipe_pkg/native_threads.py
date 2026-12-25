@@ -39,6 +39,11 @@ _THREAD_SPAWN_ID = "spawn_run"
 _THREAD_OWN_STATE = "task_state"
 
 
+def _thread_native(key):
+    """Only hidden native spawns; visible sessions and ACP keep their own UI."""
+    return isinstance(key, str) and bool(re.fullmatch(r"agent:[^:]+:subagent:[^:]+", key))
+
+
 def _thread_birth(key, created):
     return f"{_THREAD_BIRTH}{key}:{created}"
 
@@ -385,7 +390,8 @@ async def _thread_recover(pipe, conn=None, only=None):
         return
     store = _ThreadStore(valves.STATE_DIR)
     await _thread_activation(valves, store)
-    pending = await _thread_db(store.outstanding)
+    pending = [entry for entry in await _thread_db(store.outstanding)
+               if _thread_native(entry[0].key) and (entry[0].parent == entry[0].root_key or _thread_native(entry[0].parent))]
     if not valves.NATIVE_THREADS:
         pending = [entry for entry in pending if await _thread_db(store.stop_intent, entry[0]) is not None]
         if not pending:
@@ -688,7 +694,7 @@ async def _thread_compare(conn):
     lost = conn._thread_lost = await _thread_db(store.lost_keys)
     for key in lost.intersection(rows):
         row = rows[key]
-        if not _thread_revisit(row):
+        if not _thread_native(key) or not _thread_revisit(row):
             continue
         link = await _thread_db(store.by_key, key)
         if not link or (link.key, link.run) in conn._thread_queues:
@@ -715,7 +721,7 @@ async def _thread_compare(conn):
         parent = row.get("spawnedBy") or row.get("parentSessionKey")
         born = row.get("createdAt")
         if (not parent or not isinstance(born, int) or born < min(since.values())
-                or not re.fullmatch(r"agent:[^:]+:subagent:[^:]+", key)):
+                or not _thread_native(key)):
             return
         if parent in rows:
             await adopt(parent)
@@ -831,6 +837,8 @@ async def _thread_autonomous(conn, parent, key, task, receipt):
 
 
 async def _thread_create(conn, root, parent, key, task, receipt):
+    if not _thread_native(key) or (parent != root.key and not _thread_native(parent)):
+        return
     if not await _thread_enabled(root.pipe.valves, root.owner):
         return
     from open_webui.models.chats import Chats
