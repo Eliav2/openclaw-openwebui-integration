@@ -2397,6 +2397,10 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
         phone.wait_for_selector("[data-testid=openclaw-status-modal-root]", timeout=30_000)
         capture.wait_js(phone, "() => /via pipe/.test(document.querySelector('[data-testid=openclaw-status-modal-root]').innerText)",
                         "the dialog filled", 30_000)
+        # Data can arrive before the sheet has finished sliding into the viewport.
+        phone.locator("[data-testid=openclaw-status-modal-root]").evaluate(
+            "sheet => Promise.all(sheet.getAnimations().map(animation => animation.finished))"
+        )
         for what, sel in (("the dialog", "[data-testid=openclaw-status-modal-root] .claw-sheet-region"),
                           ("its close button", "[data-testid=openclaw-status-modal-root] button.close"),
                           ("its footer", "[data-testid=openclaw-status-modal-root] footer")):
