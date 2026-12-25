@@ -132,7 +132,11 @@ def stack(browser, snap, rtl):
     trace(p)
     root = open_level(1)
     painted = [f for f in finish(p) if f]
-    assert all(near(f, root) for f in painted[2:]), painted[:6]
+    if rtl:
+        assert all(near(f, root) for f in painted[2:]), painted[:6]
+    else:
+        assert any(root[0][0] + 5 < f[0][0] < SIZE["height"] - 5 for f in painted)
+        assert near(painted[-1], root)
     assert abs(root[0][0] - (1 - snap) * SIZE["height"]) < 1, root
     trace(p)
     pair = open_level(2)
@@ -172,8 +176,8 @@ def stack(browser, snap, rtl):
     assert max(f[-1][0] for f in frames) < triple[-1][0] + 70
     trace(p)
     p.keyboard.press("Escape")
-    frames = [f for f in finish(p) if len(f) == 2]
-    assert near(frames[-1], pair)
+    frames = [f[:2] for f in finish(p) if len(f) >= 2]
+    assert near(frames[-1], pair), (frames[-1], pair)
     # Both layers share the transition clock. Compare within a sampled
     # frame, not wall-clock milliseconds, even when the runner drops frames.
     settled = [
@@ -215,8 +219,12 @@ def stack(browser, snap, rtl):
     open_level(2)
     open_level(3)
     for i in [2, 1, 0]:
+        trace(p)
         p.go_back()
         expect(dialogs).to_have_count(i)
+        leaving = [f[-1][0] for f in finish(p) if len(f) == i + 1]
+        if not rtl:
+            assert leaving and max(leaving) - min(leaving) > 20, leaving
     p.get_by_text("Start", exact=True).press("Enter")
     expect(dialogs).to_have_count(1)
     expect(dialogs.first).to_be_focused()

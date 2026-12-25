@@ -90,7 +90,7 @@ function mountFrame(
     window.__openclawStatus = undefined;
     if (identity.dialogId) session.stop();
     dismiss?.();
-    void unmount(app).then(() => {
+    void unmount(app, { outro: true }).then(() => {
       host.remove();
       const target = trigger ? trigger() : opener;
       if (!window.__openclawStatus && target instanceof HTMLElement)

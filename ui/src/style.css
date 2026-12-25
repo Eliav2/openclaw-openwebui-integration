@@ -409,18 +409,18 @@
 }
 /* Indent supplies progress to rear layers only. No opening animation
    to restart after a short swipe: https://github.com/chakra-ui/zag/issues/3855 */
-.claw-drawer[data-stack-child] {
+.claw-drawer {
   transition: transform 200ms ease-out;
 }
-.claw-drawer[data-nested-drawer-open]:not([data-nested-drawer-swiping]) > .claw-popup > [data-part="grabber"] {
+.claw-drawer[data-nested-drawer-open]:not([data-returning]):not([data-nested-drawer-swiping]) > .claw-popup > [data-part="grabber"] {
   opacity: 0;
 }
-.claw-drawer[data-nested-drawer-open] > .claw-popup {
-  --depth: calc(var(--nested-drawers) - var(--drawer-swipe-progress, 0));
-  height: var(--drawer-frontmost-height);
+.claw-drawer[data-nested-drawer-open]:not([data-returning]) > .claw-popup {
+  --depth: calc(var(--nested-drawers) - var(--return-progress, var(--drawer-swipe-progress, 0)));
+  height: var(--return-height, var(--drawer-frontmost-height));
   transform: translateY(calc(-16px * var(--depth) - var(--offset))) scale(max(0, 1 - .05 * var(--depth)));
 }
-.claw-drawer[data-nested-drawer-open] > .claw-popup > .claw-sheet-region {
+.claw-drawer[data-nested-drawer-open]:not([data-returning]) > .claw-popup > .claw-sheet-region {
   margin-bottom: calc(-1 * var(--offset));
 }
 .claw-drawer:is([data-swiping],[data-nested-drawer-swiping]) > .claw-popup > .claw-sheet-region,
@@ -428,5 +428,17 @@
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .claw-drawer[data-stack-child], .claw-popup, .claw-sheet-region { transition: none; }
+  .claw-drawer, .claw-popup, .claw-sheet-region { transition: none; }
+}
+
+.claw-scrim[data-scope="drawer"] {
+  opacity: calc(1 - var(--drawer-swipe-progress, 0));
+  transition: opacity 200ms ease-out;
+}
+.claw-scrim[data-swiping] { transition: none; }
+.claw-drawer[data-leaving] { transform: translateY(100%) !important; }
+.claw-scrim[data-leaving] { opacity: 0; }
+@starting-style {
+  .claw-drawer { transform: translateY(100%) !important; }
+  .claw-scrim[data-scope="drawer"] { opacity: 0; }
 }
