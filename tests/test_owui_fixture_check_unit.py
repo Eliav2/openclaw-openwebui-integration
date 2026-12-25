@@ -6,6 +6,7 @@ import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,7 +16,8 @@ def _load(name):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
-    spec.loader.exec_module(mod)
+    with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        spec.loader.exec_module(mod)
     return mod
 
 
@@ -92,6 +94,38 @@ class FrontendCopies(unittest.TestCase):
         self.assertEqual([p.name for p in sys.modules["check_owui_frontend_fixture"].FIXTURES],
                          ["test_fixture_owui_structured_output.ts",
                           "test_fixture_owui_structured_output_v0.13.4.ts"])
+
+
+class UpstreamReads(unittest.TestCase):
+    scripts = ("check_owui_fixture", "check_owui_frontend_fixture")
+
+    def check_read(self, name, codes, expected, attempts):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        module = _load(name)
+        responses = [HTTPError("https://example.invalid", code, "busy", {}, None) for code in codes]
+        responses.append(BytesIO(module.FIXTURE.read_bytes()))
+        with patch.object(sys, "argv", [name, "--ref", "main"]), \
+             patch("urllib.request.urlopen", side_effect=responses) as get, patch("time.sleep") as pause:
+            self.assertEqual(module.main(), expected)
+            self.assertEqual(get.call_count, attempts)
+            self.assertEqual(pause.call_count, attempts - 1)
+
+    def test_retry_transient_responses(self):
+        for name in self.scripts:
+            with self.subTest(script=name):
+                self.check_read(name, [429, 503], 0, 3)
+
+    def test_server_errors_have_a_limit(self):
+        for name in self.scripts:
+            with self.subTest(script=name):
+                self.check_read(name, [500, 502, 599], 2, 3)
+
+    def test_permanent_errors_return_at_once(self):
+        for name in self.scripts:
+            with self.subTest(script=name):
+                self.check_read(name, [403], 2, 1)
 
 
 if __name__ == "__main__":
