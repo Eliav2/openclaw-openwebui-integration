@@ -440,7 +440,8 @@ async def _thread_recover(pipe, conn=None, only=None):
                 if not existing:
                     try:
                         label = (await _thread_db(store.destination, link))[2]
-                        existing = await _thread_save_chat(root, link, label, label, reply, str(uuid.uuid4()))
+                        task = (await _thread_db(_subagent_tasks, link.parent)).get(link.key)
+                        existing = await _thread_save_chat(root, link, task, label, reply, str(uuid.uuid4()))
                     except Exception as ex:
                         pipe_log(f"Thread insert deferred: {type(ex).__name__}")
                 if not existing:
@@ -858,15 +859,23 @@ async def _thread_create(conn, root, parent, key, task, receipt):
         if (previous.run == identity and previous.parent == parent and previous.owner == root.owner
                 and previous.root_key == root.key and spawn):
             await _thread_db(root.store.bind_spawn, previous, spawn)
-            if token in queues:
-                queues[token].spawn_id = await _thread_db(root.store.spawn_id, previous)
+            queue = queues.get(token)
+            if queue is not None:
+                queue.spawn_id = await _thread_db(root.store.spawn_id, previous)
+                if task:
+                    queue.prompt = task
+            if task and await _thread_db(root.store.created, previous):
+                await _thread_fill_prompt(root, previous, task)
         return
     if token in queues:
         if spawn:
             queues[token].spawn_id = spawn
+            if task:
+                queues[token].prompt = task
         return
     queue = queues[token] = asyncio.Queue(_THREAD_EVENTS)
     queue.spawn_id = spawn
+    queue.prompt = task
     queue.listed = receipt.get("listed")
     installed = reserved = False
     try:
@@ -890,10 +899,13 @@ async def _thread_create(conn, root, parent, key, task, receipt):
             await _thread_db(root.store.bind_spawn, link, queue.spawn_id)
         conn._thread_parents[key] = root
         await conn.ensure_message_subscription(key)
-        row = await _thread_save_chat(root, link, task, label, reply, delegation)
+        prompt = queue.prompt
+        row = await _thread_save_chat(root, link, prompt, label, reply, delegation)
         if not row:
             return
         await _thread_db(root.store.mark_created, link)
+        if not prompt and queue.prompt:
+            await _thread_fill_prompt(root, link, queue.prompt)
         queue.mirror_chat, queue.mirror_id = link.chat, delegation
         await create_run(root.app.state.redis, _thread_mirror(root, link, reply, conn, queue),
                          id=link.chat, run_id=delegation)
@@ -905,6 +917,29 @@ async def _thread_create(conn, root, parent, key, task, receipt):
             queues.pop(token, None)
             if reserved:
                 _thread_retry(root.pipe, conn, link.root)
+
+
+async def _thread_fill_prompt(root, link, task):
+    """A list observation can create the chat before the spawn result arrives."""
+    from open_webui.models.chats import Chats
+    from open_webui.models.chat_messages import ChatMessages
+    from open_webui.socket.main import sio
+
+    await root.store.verify(link, root.owner, root.agent, Chats.get_chat_metadata_by_id, None)
+    reply = await _thread_db(root.store.reply, link.chat)
+    async with Chats._chat_transaction(link.chat) as (db, chat):
+        if not chat or chat.user_id != link.owner or (chat.meta or {}).get("openclaw_thread") != _THREAD_MARK:
+            return
+        messages = (await _owui_locked_history(db, chat))["messages"]
+        mid = (messages.get(reply) or {}).get("parentId")
+        prompt = messages.get(mid) or {}
+        if (not mid or prompt.get("role") != _USER_ROLE or prompt.get("parentId") is not None
+                or prompt.get("content") not in ui_texts("thread_task")):
+            return
+        prompt["content"] = task
+        await ChatMessages.upsert_message(mid, link.chat, link.owner, prompt, db=db)
+    await sio.emit("events", {"chat_id": link.chat, "message_id": mid,
+                              "data": {"type": CHAT_RELOAD_EVENT}}, room=f"user:{link.owner}")
 
 
 async def _thread_save_chat(root, link, task, label, reply, delegation):

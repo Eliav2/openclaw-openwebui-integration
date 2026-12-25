@@ -794,6 +794,41 @@ class LifecycleTests(unittest.TestCase):
                             verdict.outcome, "killed" if scene == "Cancel" else "done"
                         )
 
+    def test_parallel_spawns_late_task_only_replaces_placeholder(self):
+        asyncio.run(self.late_prompt())
+
+    async def late_prompt(self):
+        from copy import deepcopy
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as ctx:
+            w = World(directory, 0)
+            w.ports(ctx)
+            try:
+                first, second = w.add(w.key), w.add(w.key)
+                async def event(key, text):
+                    parent, _, _, receipt = w.event(key)
+                    await p._thread_create(w.conn, w.root, parent, key, text, receipt)
+                def prompt(key):
+                    messages = w.chats[w.store.by_key(key).chat].history["messages"]
+                    return messages[w.reply(key)["parentId"]]
+                await event(first, "Plan a river walk.")
+                await w.compare()
+                self.assertEqual(prompt(second)["content"], p.ui_text("thread_task", "en"))
+                reply = deepcopy(w.reply(second))
+                await event(second, "Compare train fares.")
+                self.assertEqual(prompt(second)["content"], "Compare train fares.")
+                self.assertEqual(prompt(first)["content"], "Plan a river walk.")
+                self.assertEqual(reply, w.reply(second))
+                w.finish(second)
+                await w.compare()
+                lines = w.lines(second)
+                self.assertEqual(len(lines), 1)
+                prompt(second)["content"] = "Edited"
+                await event(second, "Compare train fares.")
+                self.assertEqual(prompt(second)["content"], "Edited")
+                self.assertEqual(w.lines(second), lines)
+            finally:
+                await w.shutdown()
+
     def test_recorded_frames(self):
         asyncio.run(self.replay())
 
