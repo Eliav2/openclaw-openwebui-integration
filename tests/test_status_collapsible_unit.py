@@ -327,3 +327,39 @@ return {tag:at[k]().tagName,closed,open:state(),named};
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeBlockTests(unittest.TestCase):
+    def test_command_is_literal_ltr_and_copies_exactly(self):
+        command = "  echo '<script> & `x`'\n\tprintf שלום  \n"
+        result = page("""
+if(!at.row())at.section().click();
+await until('row',at.row);
+at.row().click();
+await until('command',shows.row);
+const pre=shows.row();
+const copy=pre.parentElement.querySelector('button');
+if(!copy)return 'no copy';
+let copied;
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>{copied=s}}});
+copy.click();
+await settle();
+return [pre.textContent,pre.querySelectorAll('script').length,getComputedStyle(pre).direction,
+ getComputedStyle(pre).textAlign,copied,copy.textContent.trim(),at.row().title];
+""", command={**RUNNING, "command": command}, locale="he", direction="rtl")
+        self.assertEqual(result, [command, 0, "ltr", "left", command, "הועתק", ""])
+
+    def test_tool_copy_refusal_and_cut_output(self):
+        result = page("""
+at.card().click();
+await until('args',shows.card);
+const card=shows.card().closest('[data-openclaw-card]');
+const copy=card.querySelector('button[data-copy]');
+if(!copy)return 'no copy';
+Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied')}}});
+copy.click();
+await settle();
+return [copy.textContent.trim(),card.querySelectorAll('button[data-copy]').length,
+ card.textContent.includes('Truncated')];
+""", kind="card", card={**CARD, "result": "…tail", "truncated": True})
+        self.assertEqual(result, ["Copy failed", 2, True])

@@ -19,6 +19,7 @@
 </script>
 
 <script lang="ts">
+  import CodeBlock from "./CodeBlock.svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { tick, onMount, onDestroy } from "svelte";
   import { t, locale } from "./locale";
@@ -35,6 +36,7 @@
   }: { session: Session; closeDialog: () => void; beforeRewind: () => void; onRemoved?: () => void } = $props();
   onDestroy(() => onRemoved?.());
   const phone = new MediaQuery(phoneQuery);
+  const hover = new MediaQuery("(hover: hover)");
   const groups = {
     background: t("background"),
     scheduled: t("scheduled"),
@@ -440,9 +442,7 @@
         {part.slice(1, part.indexOf("]("))}
       </a>{:else if part.startsWith("**")}<strong>
         {part.slice(2, -2)}
-      </strong>{:else if part.startsWith("```")}<code>
-        {part.slice(3).replace(/```$/, "")}
-      </code>{:else}<code>{part.slice(1, -1)}</code>{/if}{/each}
+      </strong>{:else if part.startsWith("```")}<CodeBlock text={part.slice(3).replace(/^([\w.+-]+)?\r?\n/, "").replace(/\r?\n?```$/, "")} />{:else}<code>{part.slice(1, -1)}</code>{/if}{/each}
 {/snippet}
 
 {#snippet bar(value: number)}
@@ -678,9 +678,9 @@
               {:else if row.command}<Collapsible
                   data-openclaw-bg-row={row.id}
                   label={summary}
-                  trigger={{ class: "claw-row", title: row.command }}
+                  trigger={{ class: "claw-row", title: !phone.current && hover.current ? row.command : undefined }}
                 >
-                  <pre data-openclaw-command dir="auto">{row.command}</pre>
+                  <CodeBlock command text={row.command} />
                 </Collapsible>
               {:else}<div class="claw-row" data-openclaw-bg-row={key === "background" ? row.id : undefined}>{@render summary()}</div>{/if}
             {:else}{#if !source?.pending && !source?.error && source?.available !== false}<small>
@@ -838,9 +838,9 @@
           {#if localAgent && task.task}<blockquote data-kind="user" dir="auto">
               <b>{t("task")}</b> <span>{@render prose(task.task)}</span>
             </blockquote>{/if}
-          {#if task?.result}<p data-kind="text" dir="auto">
+          {#if task?.result}<div class="claw-result" data-kind="text" dir="auto">
               {@render prose(task?.result ?? "")}
-            </p>{/if}
+            </div>{/if}
           {#if s.detail?.earlier}<div data-kind="earlier">
               {t("excluded").replace(
                 "{n}",
@@ -856,9 +856,9 @@
                 trigger={{ "data-openclaw-card-button": "" }}
               >
                 {#snippet label()}{item.name}{/snippet}
-                <pre dir="auto">{item.args}</pre>
+                <CodeBlock text={item.args ?? ""} />
                 {#if item.result == null}<small>{t("result")}</small>
-                {:else}<b>{t("output")}</b><pre dir="auto">{item.result}</pre>{/if}
+                {:else}<b>{t("output")}</b><CodeBlock text={item.result} truncated={item.truncated} />{/if}
               </Collapsible>
             {:else if item.kind === "user"}<blockquote
                 data-kind="user"
@@ -867,13 +867,16 @@
                 <b>{t("user")}</b> <span>{@render prose(item.text ?? "")}</span>
               </blockquote>
             {:else}<div data-kind="text" dir="auto">
-                {#each (item.text ?? "").split("\n\n") as block}
+                {#each (item.text ?? "").split(/(```[\s\S]*?(?:```|$))/) as chunk, n}
+                  {#if n % 2}{@render prose(chunk)}
+                  {:else}{#each chunk.split("\n\n") as block}
                   {#if block.startsWith("- ")}<ul>
                       {#each block.split("\n") as line}<li>
                           {@render prose(line.replace(/^- /, ""))}
                         </li>{/each}
                     </ul>
-                  {:else}<p dir="auto">{@render prose(block)}</p>{/if}
+                  {:else if block}<p dir="auto">{@render prose(block)}</p>{/if}
+                  {/each}{/if}
                 {/each}
               </div>{/if}
           {/each}

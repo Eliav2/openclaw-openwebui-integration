@@ -550,9 +550,73 @@ def replacement(browser, previous):
     print("PASS replacement", flush=True)
 
 
+def command_block(browser, width, dark, bundle=UI / "dist/claw.js"):
+    p = page(browser, dark)
+    try:
+        p.set_viewport_size({"width": width, "height": 780})
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(bundle))
+        p.evaluate(SETUP)
+        p.evaluate("""command => window.__openclawStatus.session.fill('background', {rows:
+          Array.from({length:12},(_,i)=>({id:'cmd'+i,title:'Build '+i,status:'running',command}))})""",
+                   "\n".join("  /" + "x"*400 for _ in range(200)))
+        row = p.locator("[data-openclaw-bg-row=cmd0] button.claw-row")
+        if not row.count():
+            p.locator("[data-openclaw-fold=background]").tap()
+        assert not row.get_attribute("title")
+        row.tap()
+        pre = p.locator("[data-openclaw-command]")
+        pre.wait_for()
+        p.wait_for_timeout(300)
+        pre.evaluate("e=>e.scrollIntoView({block:'center'})")
+        p.wait_for_timeout(100)
+        assert pre.evaluate("""e=>e.scrollWidth>e.clientWidth && e.scrollHeight>e.clientHeight &&
+          e.clientHeight<=innerHeight/2 && e.closest('.claw-body').scrollWidth<=e.closest('.claw-body').clientWidth""")
+        initial = boxes(p)
+        cdp = p.context.new_cdp_session(p)
+
+        def swipe(dx, dy):
+            x, y = pre.evaluate("""e=>{let b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+              if(!e.contains(document.elementFromPoint(x,y))) throw Error('missed code');
+              return [x,y]}""")
+            touch(cdp, "Start", x, y)
+            for i in range(1, 9):
+                touch(cdp, "Move", x + dx*i/8, y + dy*i/8)
+            p.wait_for_timeout(150)
+            assert boxes(p) == initial
+            touch(cdp, "End", x+dx, y+dy)
+            p.wait_for_timeout(250)
+            assert boxes(p) == initial and pre.is_visible()
+
+        swipe(-100, 0)
+        assert pre.evaluate("e=>e.scrollLeft>0")
+        swipe(0, -80)
+        assert pre.evaluate("e=>e.scrollTop>0")
+        top = pre.evaluate("e=>{e.scrollTop=e.scrollHeight;return e.closest('.claw-body').scrollTop}")
+        swipe(0, -80)
+        assert pre.evaluate("e=>e.closest('.claw-body').scrollTop") > top
+        cdp.detach()
+        row.tap()
+        pre.wait_for(state="hidden")
+        row.tap()
+        pre.wait_for()
+        if width < 640:
+            p.set_viewport_size({"width": 844, "height": 390})
+            p.wait_for_timeout(300)
+            expect(p.locator(".claw-window")).to_have_count(1)
+            p.set_viewport_size({"width": width, "height": 780})
+            p.wait_for_timeout(300)
+            expect(p.locator(".claw-window")).to_have_count(1)
+    finally:
+        p.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        for width in (360, 390, 1280):
+            for dark in (False, True):
+                command_block(browser, width, dark)
         for composer in (False, True):
             for detail in (False, True):
                 rotate(browser, composer, detail)

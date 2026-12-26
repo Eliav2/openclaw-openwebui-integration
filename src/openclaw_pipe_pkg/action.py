@@ -1446,7 +1446,8 @@ def _drawer_run_items(messages: list) -> list:
     def flush():
         if not stretch:
             return
-        out = _history_renderer(stretch).output
+        renderer = _history_renderer(stretch)
+        out = renderer.output
         results = {o.get("call_id"): _card_text(o) for o in out if o.get("type") == "function_call_output"}
         for o in out:
             if o.get("type") == "message":
@@ -1457,6 +1458,8 @@ def _drawer_run_items(messages: list) -> list:
                 # A call item's own id is its call id; only its output carries `call_id`.
                 items.append({"kind": "tool", "id": o.get("id"), "name": o.get("name") or "tool",
                               "args": o.get("arguments") or "", "result": results.get(o.get("id"))})
+                if o.get("id") in renderer.truncated_results:
+                    items[-1]["truncated"] = True
         stretch.clear()
 
     for m in messages or []:
@@ -1471,6 +1474,9 @@ def _drawer_run_items(messages: list) -> list:
     return items
 
 
+_RUN_TOOL_KIND = "tool"
+
+
 def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     """The newest items that fit `budget` bytes, and how many did not. The
     last item always stays, cut to its end."""
@@ -1482,10 +1488,12 @@ def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     kept = items[dropped:]
     if total > budget and kept:
         last = dict(kept[-1])
-        field = "result" if last.get("kind") == "tool" else "text"
+        field = "result" if last.get("kind") == _RUN_TOOL_KIND else "text"
         text = last.get(field) or ""
         room = max(0, len(text) - (total - budget) - 64)
         last[field] = "…" + text[len(text) - room:] if room else "…"
+        if last.get("kind") == _RUN_TOOL_KIND:
+            last["truncated"] = True
         kept = kept[:-1] + [last]
     return kept, dropped
 

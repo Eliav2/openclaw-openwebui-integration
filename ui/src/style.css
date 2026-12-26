@@ -233,7 +233,7 @@
 .claw-body [role="alert"] {
   color: #eb5266;
 }
-.claw-body :is(pre, p, [data-openclaw-block-text]) {
+.claw-body :is(p, .claw-result, [data-openclaw-block-text]) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-block: 10px;
@@ -314,8 +314,50 @@
   z-index: 10002;
   background: #0004;
 }
-.claw-window .claw-body pre {
-  text-align: start;
+/* Open WebUI 0.14.3 CodeBlock: themed toolbar and GitHub Dark code surface. */
+.claw-code {
+  display: flow-root;
+  min-width: 0;
+  margin-block: 10px;
+  background: var(--color-base-0, white);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: clip;
+  white-space: normal;
+}
+.dark .claw-code {
+  background: var(--color-base-1000, black);
+}
+.claw-code button[data-copy] {
+  display: block;
+  margin-inline-start: auto;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.claw-code small {
+  float: inline-start;
+  padding: 6px 12px;
+}
+.claw-window .claw-code pre {
+  clear: both;
+  margin: 0;
+  padding: 16px 20px;
+  max-height: 32dvh;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  text-align: left;
+  /* Stock CodeBlock imports github-dark for the pre in both themes. */
+  color: #c9d1d9;
+  background: #0d1117;
+}
+.claw-code pre,
+.claw-code pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .claw-window .claw-body [data-openclaw-block-text] {
   unicode-bidi: plaintext;
