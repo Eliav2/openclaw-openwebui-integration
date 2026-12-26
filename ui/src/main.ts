@@ -66,6 +66,9 @@ export function loading(
   );
 }
 
+// The outgoing portal still owns focus and scroll until its outro finishes.
+let closing: Promise<void> | undefined;
+
 function mountFrame(
   identity: Identity,
   host: HTMLElement = document.createElement("div"),
@@ -85,19 +88,48 @@ function mountFrame(
   session.retry = retry;
   const current = () =>
     window.__openclawStatus?.identity === identity && host.isConnected;
+  let app: ReturnType<typeof mount> | undefined;
+  let rewind: Promise<void> | undefined;
+  function beforeRewind() {
+    rewind = new Promise<void>((resolve) => {
+      // Browsers may ignore a throttled history.go(). Never leave the host
+      // or a subsequent open waiting indefinitely for a missing popstate.
+      function finish() {
+        clearTimeout(fallback);
+        window.removeEventListener("popstate", finish);
+        resolve();
+      }
+      const fallback = setTimeout(finish, 1000);
+      window.addEventListener("popstate", finish);
+    });
+  }
   function closeDialog() {
     if (!current()) return;
     window.__openclawStatus = undefined;
     if (identity.dialogId) session.stop();
     dismiss?.();
-    void unmount(app, { outro: true }).then(() => {
+    if (!app) {
+      host.remove();
+      return;
+    }
+    closing = unmount(app, { outro: true }).then(async () => {
+      await rewind;
+      closing = undefined;
       host.remove();
       const target = trigger ? trigger() : opener;
       if (!window.__openclawStatus && target instanceof HTMLElement)
         target.focus({ preventScroll: true });
     });
   }
-  const app = mount(App, { target: host, props: { session, closeDialog } });
+  function show() {
+    if (current())
+      app = mount(App, {
+        target: host,
+        props: { session, closeDialog, beforeRewind },
+      });
+  }
   window.__openclawStatus = { identity, current, session, closeDialog };
+  if (closing) void closing.then(show);
+  else show();
   return session;
 }
