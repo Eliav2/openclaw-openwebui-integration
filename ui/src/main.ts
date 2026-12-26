@@ -17,6 +17,9 @@ declare global {
     __openclawPageId?: string;
     __openclawComposerBtn?: { opening: () => Pending | undefined };
     __openclawStatus?: Active;
+    // Every inline action loads a new copy. The outgoing portal still owns
+    // focus and scroll until it unmounts, even across bundle instances.
+    __openclawStatusClosing?: Promise<void>;
   }
 }
 export function open(identity: Identity) {
@@ -66,9 +69,6 @@ export function loading(
   );
 }
 
-// The outgoing portal still owns focus and scroll until its outro finishes.
-let closing: Promise<void> | undefined;
-
 function mountFrame(
   identity: Identity,
   host: HTMLElement = document.createElement("div"),
@@ -76,7 +76,9 @@ function mountFrame(
   retry?: () => void,
   trigger?: () => HTMLElement | null,
 ) {
-  window.__openclawStatus?.closeDialog();
+  const previous = window.__openclawStatus;
+  const exitingDetail = previous && history.state?.clawDetail;
+  previous?.closeDialog();
   const opener = document.activeElement;
   if (!host.isConnected) document.body.append(host);
   const style = document.createElement("style");
@@ -89,10 +91,14 @@ function mountFrame(
   const current = () =>
     window.__openclawStatus?.identity === identity && host.isConnected;
   let app: ReturnType<typeof mount> | undefined;
-  const teardown = new AbortController();
+  let teardown: AbortController;
   let rewind: Promise<void> | undefined;
   function beforeRewind() {
-    rewind = new Promise<void>((resolve) => {
+    rewind = nextPop();
+  }
+  function nextPop() {
+    teardown = new AbortController();
+    return new Promise<void>((resolve) => {
       window.addEventListener("popstate", () => resolve(), {
         once: true,
         signal: teardown.signal,
@@ -108,26 +114,31 @@ function mountFrame(
       host.remove();
       return;
     }
+    const finished = (async () => {
+      await unmount(app, { outro: true });
+      await rewind;
+    })();
+    waitForClose(finished, () => {
+      host.remove();
+      const target = trigger ? trigger() : opener;
+      if (!window.__openclawStatus && target instanceof HTMLElement)
+        target.focus({ preventScroll: true });
+    });
+  }
+  function waitForClose(finished: Promise<void>, cleanup?: () => void) {
     // A failed outro can strand unmount itself, before history even runs.
     // Bound both together so later opens never inherit a stuck promise.
     let fallback: ReturnType<typeof setTimeout>;
     const deadline = new Promise<void>((resolve) => {
       fallback = setTimeout(resolve, 1000);
     });
-    const finished = (async () => {
-      await unmount(app, { outro: true });
-      await rewind;
-    })();
-    closing = Promise.race([finished, deadline])
+    window.__openclawStatusClosing = Promise.race([finished, deadline])
       .catch(console.error)
       .then(() => {
         clearTimeout(fallback);
-        teardown.abort();
-        closing = undefined;
-        host.remove();
-        const target = trigger ? trigger() : opener;
-        if (!window.__openclawStatus && target instanceof HTMLElement)
-          target.focus({ preventScroll: true });
+        teardown?.abort();
+        delete window.__openclawStatusClosing;
+        cleanup?.();
       });
   }
   function show() {
@@ -138,6 +149,16 @@ function mountFrame(
       });
   }
   window.__openclawStatus = { identity, current, session, closeDialog };
+  // A detail may have queued Back without publishing a portal promise.
+  // Don't push the new root onto the entry that is about to be popped.
+  if (
+    exitingDetail &&
+    history.state?.clawDetail === exitingDetail &&
+    !window.__openclawStatusClosing
+  ) {
+    waitForClose(nextPop());
+  }
+  const closing = window.__openclawStatusClosing;
   if (closing) void closing.then(show);
   else show();
   return session;

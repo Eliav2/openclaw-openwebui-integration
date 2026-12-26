@@ -197,7 +197,7 @@
     const clock = setInterval(() => (now = Date.now()), second);
     const openedAt = location.href;
     const rootEntry =
-      (s.retry || s.identity.initialTask) && phone.current
+      (s.retry || s.identity.messageId || s.identity.initialTask) && phone.current
         ? uid()
         : undefined;
     if (rootEntry)

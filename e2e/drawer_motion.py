@@ -317,7 +317,7 @@ def reopen(browser, reduced, back):
     p.close()
 
 
-def interrupted_close(browser, detail):
+def interrupted_close(browser, cause):
     p = page(browser)
     p.goto("http://localhost/start")
     p.add_script_tag(path=str(UI / "dist/claw.js"))
@@ -325,7 +325,7 @@ def interrupted_close(browser, detail):
         window.startStatus = () => ClawPreview.loading(
             document.createElement('div'), 'test', () => {}, () => {});
     }""")
-    if detail:
+    if cause == "detail":
         p.evaluate(SETUP)
         p.get_by_role("button", name="done row").tap()
         p.locator(DRAWER).wait_for()
@@ -333,20 +333,25 @@ def interrupted_close(browser, detail):
     else:
         p.evaluate("startStatus()")
         p.wait_for_function("!!history.state?.clawRoot")
-        p.evaluate("""() => {
+        p.evaluate(
+            """cause => {
             history.go = () => {
                 delete history.go;
-                throw Error('history unavailable');
+                if (cause === 'throw') throw Error('history unavailable');
             };
-        }""")
+        }""",
+            cause,
+        )
     p.evaluate("""() => {
         window.__openclawStatus.closeDialog();
+        if (!window.__openclawStatusClosing) throw Error("no shared close");
         startStatus();
     }""")
     # Wait past the old layer's exit and the queued history traversal.
     p.wait_for_timeout(1400)
     expect(p.locator(".claw-drawer")).to_have_count(1, timeout=1000)
     assert p.evaluate("!!history.state?.clawRoot && !history.state.clawDetail")
+    assert p.evaluate("!('__openclawStatusClosing' in window)")
     p.locator(".claw-drawer button.close").tap()
     expect(p.locator(".claw-drawer")).to_have_count(0)
     p.close()
@@ -372,6 +377,61 @@ def cancelled_exit(browser):
     assert not p.locator("[data-leaving],[data-returning],[style*='--return-']").count()
     assert near(boxes(p), before)
     p.close()
+
+
+def inline_replacement(browser, first, second, detail, triple=False):
+    """Each message action evaluates the bundle in a fresh closure."""
+    p = page(browser)
+    errors = []
+    p.on("pageerror", lambda error: errors.append(str(error)))
+    p.goto("http://localhost/chat")
+
+    p.evaluate("history.replaceState({host:true}, '', '/chat')")
+
+    def launch(path):
+        p.add_script_tag(
+            content="(()=>{"
+            + Path(path).read_text()
+            + "\nClawPreview.open({messageId:'message',dialogId:'test',subagentPollMs:350});})();"
+        )
+        p.evaluate(
+            SETUP.replace("history.pushState({host:true}, '', '/chat');", "").replace(
+                "ClawPreview.open({dialogId:'test',subagentPollMs:350});", ""
+            )
+        )
+
+    launch(first)
+    if detail:
+        p.get_by_role("button", name="done row").tap()
+        expect(p.locator(DRAWER)).to_be_focused()
+        p.evaluate("load()")
+    launch(second)
+    if triple:
+        launch(second)
+    p.wait_for_timeout(650)
+    state = """()=>[document.querySelectorAll('[role=dialog]').length,
+      getComputedStyle(document.body).overflow,getComputedStyle(document.body).pointerEvents,
+      !!document.activeElement.closest('[role=dialog]')]"""
+    opened = p.evaluate(state)
+    if triple:
+        p.go_back()
+    else:
+        p.evaluate("window.__openclawStatus?.closeDialog()")
+    p.wait_for_timeout(450)
+    closed = p.evaluate(state)
+    if triple:
+        assert p.evaluate(
+            "location.pathname === '/chat' && history.state?.host && !history.state.clawRoot"
+        )
+    assert p.evaluate("!('__openclawStatusClosing' in window)")
+    hidden = p.locator("[inert],[aria-hidden=true]").count()
+    p.close()
+    assert (
+        not errors
+        and opened == [1, "hidden", "none", True]
+        and closed == [0, "visible", "auto", False]
+        and not hidden
+    ), (errors, opened, closed, hidden)
 
 
 def replacement(browser, previous):
@@ -407,10 +467,15 @@ def replacement(browser, previous):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        bundle = UI / "dist/claw.js"
+        for first in (bundle, *sys.argv[1:]):
+            for detail in (False, True):
+                inline_replacement(browser, first, bundle, detail)
+        inline_replacement(browser, bundle, bundle, False, triple=True)
         if len(sys.argv) > 1:
             replacement(browser, sys.argv[1])
-        for detail in (False, True):
-            interrupted_close(browser, detail)
+        for cause in ("detail", "throw", "timeout"):
+            interrupted_close(browser, cause)
         cancelled_exit(browser)
         for reduced in (False, True):
             for back in (False, True):
