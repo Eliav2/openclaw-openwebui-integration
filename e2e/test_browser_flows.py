@@ -1740,11 +1740,19 @@ def test_a_background_command_reads_by_its_title_and_a_tap_shows_the_command(pag
           "the command in the Background section, by its title", 60_000)
     row = page.locator(f"{section} [data-openclaw-bg-row]", has_text=BG_EXEC_TITLE).first
     assert "Command · sleep 25" in row.inner_text(), row.inner_text()
-    assert row.locator("button").get_attribute("title") == BG_EXEC_COMMAND
+    trigger = row.locator("button.claw-row")
+    assert trigger.get_attribute("title") == BG_EXEC_COMMAND
     assert row.locator("[data-openclaw-command]:visible").count() == 0
-    row.locator("button").click()
+    trigger.click()
     assert row.locator("[data-openclaw-command]").inner_text() == BG_EXEC_COMMAND
-    row.locator("button").click()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=capture.BASE)
+    try:
+        row.get_by_role("button", name="Copy code", exact=True).click()
+        row.get_by_role("button", name="Copied", exact=True).wait_for()
+        assert page.evaluate("navigator.clipboard.readText()") == BG_EXEC_COMMAND
+    finally:
+        page.context.clear_permissions()
+    trigger.click()
     row.locator("[data-openclaw-command]").wait_for(state="detached")   # once it has closed
     page.keyboard.press("Escape")
 

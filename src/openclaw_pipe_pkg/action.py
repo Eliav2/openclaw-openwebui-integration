@@ -1471,6 +1471,9 @@ def _drawer_run_items(messages: list) -> list:
     return items
 
 
+_RUN_TOOL_KIND = "tool"
+
+
 def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     """The newest items that fit `budget` bytes, and how many did not. The
     last item always stays, cut to its end."""
@@ -1482,10 +1485,12 @@ def _cap_run_items(items: list, budget: int) -> tuple[list, int]:
     kept = items[dropped:]
     if total > budget and kept:
         last = dict(kept[-1])
-        field = "result" if last.get("kind") == "tool" else "text"
+        field = "result" if last.get("kind") == _RUN_TOOL_KIND else "text"
         text = last.get(field) or ""
         room = max(0, len(text) - (total - budget) - 64)
         last[field] = "…" + text[len(text) - room:] if room else "…"
+        if last.get("kind") == _RUN_TOOL_KIND:
+            last["truncated"] = True
         kept = kept[:-1] + [last]
     return kept, dropped
 

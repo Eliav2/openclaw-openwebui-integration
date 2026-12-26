@@ -313,6 +313,10 @@ UI_TEXT = {
     "status_working_step": {"en": "Working… (step {n})", "he": "עובד… (שלב {n})"},
     "status_excluded": {"en": "{n} earlier steps not shown", "he": "{n} שלבים קודמים לא מוצגים"},
     "status_earlier": {"en": "Show earlier steps", "he": "הצג שלבים קודמים"},
+    "status_copy_code": {"en": "Copy code", "he": "העתקת קוד"},
+    "status_copied": {"en": "Copied", "he": "הועתק"},
+    "status_copy_failed": {"en": "Copy failed", "he": "ההעתקה נכשלה"},
+    "status_truncated": {"en": "Truncated", "he": "הטקסט קוצר"},
     "status_output": {"en": "Output", "he": "פלט"},
     "status_result": {"en": "No result.", "he": "אין תוצאה."},
     "status_messages": {"en": "No messages.", "he": "אין הודעות."},
@@ -3261,7 +3265,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-9671d7d78ca5fbeb2350da71af56240a63c3e1a32b8ece6aa99c48be34fdb748';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-4a7c91284b59bd0bec512aea5637eefa0c80c0eb886bd237e919d88ffc59bc53';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3545,7 +3549,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "9671d7d78ca5fbeb2350da71af56240a63c3e1a32b8ece6aa99c48be34fdb748";
+const digest = "4a7c91284b59bd0bec512aea5637eefa0c80c0eb886bd237e919d88ffc59bc53";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}

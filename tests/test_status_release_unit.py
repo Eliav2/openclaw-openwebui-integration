@@ -66,6 +66,25 @@ return text(document.body);
       "drawer": action._render_drawer_open_js(_rows()[0]), "fill": _fill(CHILD, _rows()[0])})
         self.assertRegex(result, r"Updated [0-9:]+ via pipe")
 
+    def test_tool_result_cut_is_explicit(self):
+        item = {"kind": "tool", "result": "…" + "x" * 500}
+        self.assertNotIn("truncated", action._cap_run_items([item], 1000)[0][0])
+        self.assertTrue(action._cap_run_items([item], 250)[0][0]["truncated"])
+
+    def test_fenced_code_keeps_empty_lines(self):
+        code = "  first\n\n  <script> & \x60x\x60"
+        result = render("""
+await run(input.drawer);
+await run('const requestId=null;'+input.fill);
+await new Promise(r=>later(r,40));
+const node=document.querySelector('[data-run]');
+return [node.querySelector('pre code')?.textContent,node.querySelectorAll('script').length];
+""", {"open": action._render_modal_open_js(FULL_IDENTITY),
+      "drawer": action._render_drawer_open_js(_rows()[0]),
+      "fill": _fill(CHILD, _rows()[0], [
+          {"kind": "text", "text": "Example\n\n\x60\x60\x60sh\n" + code + "\n\x60\x60\x60"}])})
+        self.assertEqual(result, [code, 0])
+
     def test_safe_prose_and_tool_results(self):
         result = render("""
 await run(input.drawer);
