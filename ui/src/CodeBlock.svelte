@@ -20,7 +20,12 @@
   // Keep native scrolling inside; pass only vertical movement at an edge to Status.
   let previous: Touch | undefined;
   let vertical: boolean | undefined;
-  function start(event: TouchEvent) {
+  function end(event: TouchEvent & { currentTarget: HTMLPreElement }) {
+    previous = undefined;
+    delete event.currentTarget.dataset.touch;
+  }
+  function start(event: TouchEvent & { currentTarget: HTMLPreElement }) {
+    event.currentTarget.dataset.touch = "";
     previous = event.touches.length === 1 ? event.touches[0] : undefined;
     vertical = undefined;
   }
@@ -54,5 +59,5 @@
   <button type="button" data-copy onclick={copy} aria-live="polite">
     {feedback || t("copy_code")}
   </button>
-  <pre ontouchstart={start} ontouchmove={move} dir="ltr" data-openclaw-command={command ? "" : undefined}><code>{text}</code></pre>
+  <pre ontouchstart={start} ontouchmove={move} ontouchend={end} ontouchcancel={end} dir="ltr" data-openclaw-command={command ? "" : undefined}><code>{text}</code></pre>
 </div>

@@ -346,11 +346,14 @@
   padding: 16px 20px;
   max-height: 32dvh;
   overflow: auto;
-  overscroll-behavior-y: contain;
   text-align: left;
   /* Stock CodeBlock imports github-dark for the pre in both themes. */
   color: #c9d1d9;
   background: #0d1117;
+}
+/* Touch hands edge motion to Status in CodeBlock. Wheel input chains natively. */
+.claw-window .claw-code pre[data-touch] {
+  overscroll-behavior-y: contain;
 }
 .claw-code pre,
 .claw-code pre code {
