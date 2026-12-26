@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Show success or failure briefly before restoring the Copy code label.
+  const COPY_FEEDBACK_MS = 2000;
+</script>
+
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { t } from "./locale";
@@ -40,7 +45,7 @@
       feedback = t("copy_failed");
     }
     clearTimeout(timer);
-    timer = setTimeout(() => (feedback = ""), 2000);
+    timer = setTimeout(() => (feedback = ""), COPY_FEEDBACK_MS);
   }
 </script>
 

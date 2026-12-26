@@ -138,7 +138,7 @@ Select a sub-agent to see its details in a sheet on mobile or a centered dialog 
 
 <img src="../img/demos/status-dialog.gif" alt="The Status dialog opened from the composer, two sub-agents running in it; a click on one opens its drawer with its task and its run so far" width="800">
 
-The run is read-only, oldest step first. Expand a tool call to inspect its input and output. Messages sent during the task appear alongside the sub-agent’s replies. A failed task shows its error. If the session was removed, the drawer explains why its history is unavailable.
+The run is read-only, oldest step first. Expand a tool call to see its input and output in separate code blocks. Fenced code in messages uses the same blocks. Scroll sideways to read long lines. **Copy code** copies only the text shown in that block. **Truncated** means part of the tool output was omitted. Messages sent during the task appear alongside the sub-agent’s replies. A failed task shows its error. If the session was removed, the drawer explains why its history is unavailable.
 
 An in-process agent opens the same sheet: its task as the message that started it, and its result as the reply.
 
