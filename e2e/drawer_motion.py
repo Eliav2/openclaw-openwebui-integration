@@ -379,7 +379,86 @@ def cancelled_exit(browser):
     p.close()
 
 
-def inline_replacement(browser, first, second, detail, triple=False):
+def locked(p, count):
+    expect(p.locator("[role=dialog]")).to_have_count(count)
+    assert p.evaluate("""() => getComputedStyle(document.body).overflow === 'hidden'
+        && getComputedStyle(document.body).pointerEvents === 'none'
+        && !!document.activeElement.closest('[role=dialog]')""")
+
+
+def rotate(browser, composer, detail):
+    p = page(browser)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto("http://localhost/chat")
+    p.add_script_tag(path=str(UI / "dist/claw.js"))
+    start = "ClawPreview.open({messageId:'m',dialogId:'test'});"
+    if composer:
+        start = """ClawPreview.loading(document.createElement('div'),'test',()=>{},()=>{});
+          window.__openclawStatus.session.loading=false;"""
+    p.evaluate(
+        SETUP.replace("ClawPreview.open({dialogId:'test',subagentPollMs:350});", start)
+    )
+    p.get_by_role("button", name="done row").wait_for()
+    if detail:
+        p.get_by_role("button", name="done row").tap()
+        p.evaluate("load()")
+    for size in (SIZE, {"width": 844, "height": 390}, SIZE):
+        p.set_viewport_size(size)
+        p.wait_for_timeout(450)
+        locked(p, 2 if detail else 1)
+        if detail:
+            expect(p.locator(DRAWER)).to_be_visible()
+    if detail:
+        p.go_back()
+        locked(p, 1)
+    p.locator(".claw-drawer button.close").tap()
+    expect(p.locator("[role=dialog]")).to_have_count(0)
+    assert not errors, errors
+    p.close()
+
+
+def background_open(browser, mid_exit):
+    # Playwright keeps pages active. Model a hidden tab by suspending the
+    # outgoing Svelte animation clock; leave history and focus traps real.
+    p = page(browser)
+    p.goto("http://localhost/chat")
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    script = (
+        "(()=>{"
+        + (UI / "dist/claw.js").read_text()
+        + "\nClawPreview.open({messageId:'m',dialogId:'test'});})();"
+    )
+    p.add_script_tag(content=script)
+    p.wait_for_timeout(400)
+    locked(p, 1)
+    p.evaluate(
+        """mid => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function(...args) {
+        const a = animate.apply(this,args);
+        a.pause();
+        return a;
+      };
+      if(mid) window.__openclawStatus.closeDialog();
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""",
+        mid_exit,
+    )
+    p.add_script_tag(content=script)
+    p.wait_for_timeout(1400)
+    assert p.locator("[role=dialog]").count() == 1, errors
+    p.evaluate(
+        "delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))"
+    )
+    locked(p, 1)
+    assert not errors, errors
+    p.close()
+
+
+def inline_replacement(browser, first, second, detail, triple=False, composer=False):
     """Each message action evaluates the bundle in a fresh closure."""
     p = page(browser)
     errors = []
@@ -400,7 +479,14 @@ def inline_replacement(browser, first, second, detail, triple=False):
             )
         )
 
-    launch(first)
+    if composer:
+        p.add_script_tag(path=str(first))
+        p.evaluate(
+            "ClawPreview.loading(document.createElement('div'),'test',()=>{},()=>{})"
+        )
+        p.wait_for_function("!!history.state?.clawRoot")
+    else:
+        launch(first)
     if detail:
         p.get_by_role("button", name="done row").tap()
         expect(p.locator(DRAWER)).to_be_focused()
@@ -467,10 +553,16 @@ def replacement(browser, previous):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        for composer in (False, True):
+            for detail in (False, True):
+                rotate(browser, composer, detail)
+        for mid_exit in (False, True):
+            background_open(browser, mid_exit)
         bundle = UI / "dist/claw.js"
         for first in (bundle, *sys.argv[1:]):
             for detail in (False, True):
                 inline_replacement(browser, first, bundle, detail)
+            inline_replacement(browser, first, bundle, False, composer=True)
         inline_replacement(browser, bundle, bundle, False, triple=True)
         if len(sys.argv) > 1:
             replacement(browser, sys.argv[1])

@@ -1,6 +1,6 @@
 import css from "./style.css?inline";
 import { mount, unmount } from "svelte";
-import App from "./App.svelte";
+import Frame from "./Frame.svelte";
 import { Session, type Identity } from "./adapter.svelte";
 type Pending = {
   accept: (identity: Identity) => HTMLElement | null;
@@ -77,7 +77,8 @@ function mountFrame(
   trigger?: () => HTMLElement | null,
 ) {
   const previous = window.__openclawStatus;
-  const exitingDetail = previous && history.state?.clawDetail;
+  const layerKey = () => history.state?.clawDetail ?? history.state?.clawRoot;
+  const exitingLayer = previous && layerKey();
   previous?.closeDialog();
   const opener = document.activeElement;
   if (!host.isConnected) document.body.append(host);
@@ -90,7 +91,7 @@ function mountFrame(
   session.retry = retry;
   const current = () =>
     window.__openclawStatus?.identity === identity && host.isConnected;
-  let app: ReturnType<typeof mount> | undefined;
+  let app: ReturnType<typeof Frame> | undefined;
   let teardown: AbortController;
   let rewind: Promise<void> | undefined;
   function beforeRewind() {
@@ -114,11 +115,21 @@ function mountFrame(
       host.remove();
       return;
     }
+    const frame = app;
+    function dispose() {
+      if (!app) return;
+      app = undefined;
+      document.removeEventListener("visibilitychange", dispose);
+      void unmount(frame);
+    }
+    if (!document.hidden)
+      document.addEventListener("visibilitychange", dispose);
     const finished = (async () => {
-      await unmount(app, { outro: true });
+      await frame.leave();
       await rewind;
     })();
     waitForClose(finished, () => {
+      dispose();
       host.remove();
       const target = trigger ? trigger() : opener;
       if (!window.__openclawStatus && target instanceof HTMLElement)
@@ -143,17 +154,17 @@ function mountFrame(
   }
   function show() {
     if (current())
-      app = mount(App, {
+      app = mount(Frame, {
         target: host,
         props: { session, closeDialog, beforeRewind },
       });
   }
   window.__openclawStatus = { identity, current, session, closeDialog };
-  // A detail may have queued Back without publishing a portal promise.
+  // A previous bundle may have queued Back without publishing a portal promise.
   // Don't push the new root onto the entry that is about to be popped.
   if (
-    exitingDetail &&
-    history.state?.clawDetail === exitingDetail &&
+    exitingLayer &&
+    layerKey() === exitingLayer &&
     !window.__openclawStatusClosing
   ) {
     waitForClose(nextPop());

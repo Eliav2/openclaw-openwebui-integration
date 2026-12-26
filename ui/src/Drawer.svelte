@@ -6,6 +6,7 @@
   import { Drawer as Ark } from "@ark-ui/svelte/drawer";
   import { Portal } from "@ark-ui/svelte/portal";
   import { onDestroy, getContext, setContext, type Snippet } from "svelte";
+  import { phoneQuery } from "./viewport";
   import { direction } from "./locale";
   let {
     open = $bindable(false),
@@ -55,7 +56,14 @@
   // Portal owns a separate Svelte mount. Keep it alive through the
   // parent's outro, including Back and Escape (not just swipe dismiss).
   function leave(_node: HTMLElement) {
-    if (!content || matchMedia("(prefers-reduced-motion: reduce)").matches)
+    // A desktop dialog takes focus immediately. Hidden tabs may never
+    // advance an outro, leaving two focus traps on the same page.
+    if (
+      !content ||
+      document.hidden ||
+      !matchMedia(phoneQuery).matches ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
       return { duration: 0 };
     content.dataset.leaving = "";
     if (backdrop) backdrop.dataset.leaving = "";

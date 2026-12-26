@@ -20,18 +20,21 @@
 
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
-  import { tick, onMount } from "svelte";
+  import { tick, onMount, onDestroy } from "svelte";
   import { t, locale } from "./locale";
   import { uid } from "./adapter.svelte";
   import Collapsible from "./Collapsible.svelte";
   import Layer from "./Layer.svelte";
+  import { phoneQuery } from "./viewport";
   import type { Session, Task } from "./adapter.svelte";
   let {
     session: s,
     closeDialog,
     beforeRewind,
-  }: { session: Session; closeDialog: () => void; beforeRewind: () => void } = $props();
-  const phone = new MediaQuery("(max-width: 639px)");
+    onRemoved,
+  }: { session: Session; closeDialog: () => void; beforeRewind: () => void; onRemoved?: () => void } = $props();
+  onDestroy(() => onRemoved?.());
+  const phone = new MediaQuery(phoneQuery);
   const groups = {
     background: t("background"),
     scheduled: t("scheduled"),
