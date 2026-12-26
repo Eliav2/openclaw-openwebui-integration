@@ -132,7 +132,11 @@ def stack(browser, snap, rtl):
     trace(p)
     root = open_level(1)
     painted = [f for f in finish(p) if f]
-    assert all(near(f, root) for f in painted[2:]), painted[:6]
+    if rtl:
+        assert all(near(f, root) for f in painted[2:]), painted[:6]
+    else:
+        assert any(root[0][0] + 5 < f[0][0] < SIZE["height"] - 5 for f in painted)
+        assert near(painted[-1], root)
     assert abs(root[0][0] - (1 - snap) * SIZE["height"]) < 1, root
     trace(p)
     pair = open_level(2)
@@ -172,8 +176,8 @@ def stack(browser, snap, rtl):
     assert max(f[-1][0] for f in frames) < triple[-1][0] + 70
     trace(p)
     p.keyboard.press("Escape")
-    frames = [f for f in finish(p) if len(f) == 2]
-    assert near(frames[-1], pair)
+    frames = [f[:2] for f in finish(p) if len(f) >= 2]
+    assert near(frames[-1], pair), (frames[-1], pair)
     # Both layers share the transition clock. Compare within a sampled
     # frame, not wall-clock milliseconds, even when the runner drops frames.
     settled = [
@@ -215,8 +219,12 @@ def stack(browser, snap, rtl):
     open_level(2)
     open_level(3)
     for i in [2, 1, 0]:
+        trace(p)
         p.go_back()
         expect(dialogs).to_have_count(i)
+        leaving = [f[-1][0] for f in finish(p) if len(f) == i + 1]
+        if not rtl:
+            assert leaving and max(leaving) - min(leaving) > 20, leaving
     p.get_by_text("Start", exact=True).press("Enter")
     expect(dialogs).to_have_count(1)
     expect(dialogs.first).to_be_focused()
@@ -238,6 +246,73 @@ def stack(browser, snap, rtl):
         boxes(p),
         flush=True,
     )
+    p.close()
+
+
+def reopen(browser, reduced, back):
+    """Reopen through the same composer loading API before the previous outro ends."""
+    p = page(browser)
+    p.emulate_media(reduced_motion="reduce" if reduced else "no-preference")
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto("http://localhost/start")
+    p.add_script_tag(path=str(UI / "dist/claw.js"))
+    p.evaluate("""() => {
+      document.body.style.height = "3200px";
+      history.replaceState({prior:true}, "", "/prior");
+      history.pushState({chat:true}, "", "/chat");
+      scrollTo(0, 640);
+      const trigger = document.createElement("button");
+      trigger.style.cssText = "position:fixed;top:10px;left:10px";
+      trigger.id = "open";
+      trigger.textContent = "Status";
+      document.body.append(trigger);
+      trigger.onclick = () => ClawPreview.loading(document.createElement("div"),
+        "test", () => {}, () => {}, () => trigger);
+      trigger.focus();
+      trigger.click();
+    }""")
+    close = p.locator(".claw-drawer button.close")
+    close.wait_for()
+    p.wait_for_function(
+        "history.state?.clawRoot && document.body.style.overflow === 'hidden'"
+    )
+    p.wait_for_timeout(300)
+    elapsed = p.evaluate(
+        """back => new Promise(resolve => {
+      const start = performance.now();
+      function reopen(){
+        document.querySelector('#open').click();
+        resolve(performance.now()-start);
+      }
+      if(back){
+        addEventListener('popstate', () => requestAnimationFrame(reopen), {once:true});
+        history.back();
+      } else {
+        document.querySelector('.claw-drawer button.close').click();
+        requestAnimationFrame(reopen);
+      }
+    })""",
+        back,
+    )
+    assert elapsed < 200, elapsed
+    p.wait_for_timeout(450)
+    expect(p.locator(".claw-drawer")).to_have_count(1)
+    expect(p.locator(".claw-scrim")).to_have_count(1)
+    expect(close).to_be_enabled()
+    close.tap()
+    expect(p.locator("[role=dialog],.claw-scrim")).to_have_count(0)
+    p.wait_for_timeout(300)
+    state = """() => [scrollY, document.body.style.overflow,document.documentElement.style.overflow,
+        document.querySelectorAll('[inert],[aria-hidden=true]').length,document.activeElement.id,
+        location.pathname, !!history.state?.clawRoot]"""
+    print("reopen", reduced, back, elapsed, p.evaluate(state), flush=True)
+    assert p.evaluate(state) == [640, "", "", 0, "open", "/chat", False]
+    p.go_back()
+    p.wait_for_timeout(300)
+    assert p.evaluate("location.pathname === '/prior' && history.state?.prior")
+    assert not p.locator("[role=dialog],.claw-scrim").count()
+    assert not errors, errors
     p.close()
 
 
@@ -276,6 +351,9 @@ if __name__ == "__main__":
         browser = pw.chromium.launch()
         if len(sys.argv) > 1:
             replacement(browser, sys.argv[1])
+        for reduced in (False, True):
+            for back in (False, True):
+                reopen(browser, reduced, back)
         for position, rtl in [(0.68, False), (0.96, True)]:
             stack(browser, position, rtl)
         browser.close()

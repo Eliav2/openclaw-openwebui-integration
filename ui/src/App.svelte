@@ -29,7 +29,8 @@
   let {
     session: s,
     closeDialog,
-  }: { session: Session; closeDialog: () => void } = $props();
+    beforeRewind,
+  }: { session: Session; closeDialog: () => void; beforeRewind: () => void } = $props();
   const phone = new MediaQuery("(max-width: 639px)");
   const groups = {
     background: t("background"),
@@ -196,7 +197,7 @@
     const clock = setInterval(() => (now = Date.now()), second);
     const openedAt = location.href;
     const rootEntry =
-      (s.loading || s.identity.initialTask) && phone.current
+      (s.retry || s.identity.initialTask) && phone.current
         ? uid()
         : undefined;
     if (rootEntry)
@@ -223,6 +224,7 @@
         history.state?.clawRoot === rootEntry &&
         location.href === openedAt
       ) {
+        beforeRewind();
         history.go(-depth);
       } else {
         rememberClosed(rootEntry, openedAt, entry);

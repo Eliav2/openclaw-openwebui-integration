@@ -5,7 +5,7 @@
 <script lang="ts">
   import { Drawer as Ark } from "@ark-ui/svelte/drawer";
   import { Portal } from "@ark-ui/svelte/portal";
-  import { getContext, setContext, type Snippet } from "svelte";
+  import { onDestroy, getContext, setContext, type Snippet } from "svelte";
   import { direction } from "./locale";
   let {
     open = $bindable(false),
@@ -29,14 +29,42 @@
     class?: string;
     "data-testid"?: string;
   } = $props();
-  const first = !getContext(stackKey);
-  setContext(stackKey, true);
+  const parents = getContext<(() => HTMLElement | null)[]>(stackKey) ?? [];
+  const first = !parents.length;
+  setContext(stackKey, [...parents, () => content]);
+  onDestroy(() => {
+    for (const get of parents) {
+      const node = get();
+      node?.removeAttribute("data-returning");
+      node?.style.removeProperty("--return-height");
+      node?.style.removeProperty("--return-progress");
+    }
+  });
   const dir = direction();
   // Focus the named dialog, not the first input (mobile keyboard).
   let content = $state<HTMLElement | null>(null);
+  let backdrop = $state<HTMLElement | null>(null);
+  // Portal owns a separate Svelte mount. Keep it alive through the
+  // parent's outro, including Back and Escape (not just swipe dismiss).
+  function leave(_node: HTMLElement) {
+    if (!content || matchMedia("(prefers-reduced-motion: reduce)").matches)
+      return { duration: 0 };
+    content.dataset.leaving = "";
+    if (backdrop) backdrop.dataset.leaving = "";
+    const rear = parents.at(-1)?.();
+    if (rear) {
+      rear.dataset.returning = "";
+      for (const get of parents.slice(0, -1)) {
+        get()?.style.setProperty("--return-progress", "1");
+        get()?.style.setProperty("--return-height", rear.offsetHeight + "px");
+      }
+    }
+    return { duration: 200 };
+  }
 </script>
 
 {#snippet layer()}
+  <div out:leave|global></div>
   <Ark.Root
     lazyMount
     unmountOnExit
@@ -47,7 +75,7 @@
     initialFocusEl={() => content}
   >
     <Portal>
-      {#if first}<Ark.Backdrop class="claw-scrim" />{/if}
+      {#if first}<Ark.Backdrop class="claw-scrim" bind:ref={backdrop} />{/if}
       <Ark.Indent>
         <Ark.Positioner>
           <Ark.Content
