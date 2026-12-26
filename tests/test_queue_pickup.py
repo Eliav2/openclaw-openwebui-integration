@@ -330,6 +330,7 @@ class Pickup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.consume.await_args.args[1], {"a", "b"})
         self.assertEqual(t.owui_message_id, self.row.current_message_id)
         self.assertNotEqual(t.owui_message_id, "r")
+        self.assertEqual(self.rows[t.owui_message_id]["meta"]["openclaw_run"], idem)
         self.assertEqual(t.our_run_id, "run")
         self.assertFalse(t.conn._queue_commits)
 

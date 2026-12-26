@@ -1095,7 +1095,7 @@ def test_reload_across_queue_commit(page, token):
 
     try:
         _wait(page, _reply_js(0, "r.text.includes('E2E_HOLD_START') && !r.done"), "host held")
-        queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
+        first = queue_and_claim(f"E2E_HOLD_WRITE {hold}first")
         open(gate, "w").close()
         # Hold A itself. Otherwise OWUI may drain B as an ordinary turn
         # after the host ends, leaving no visibility receipt for B.
@@ -1114,6 +1114,8 @@ def test_reload_across_queue_commit(page, token):
         assert row["role"] == role
         branch.append(mid)
         mid = row["parentId"]
+    for answer, claim in ((branch[2], first), (branch[0], pending)):
+        assert final["messages"][answer]["meta"]["openclaw_run"] == claim["meta"]["request"]
     # Reconstruct the intervening GET from real ids, as on pinned OWUI:
     # pair A complete, input B claimed but not yet replaced by pair B.
     stale = capture.api("GET", path, token=token)

@@ -15739,15 +15739,42 @@ def _run_id_sent_at(run_id: str) -> float | None:
         return None
 
 
-def _stub_turn(history: dict, stub_id: str) -> dict | None:
+_QUEUED_ERROR_STOP = "error"
+
+
+def _queued_on_branch(chat, chat_id: str, stub_id: str, run: str) -> bool:
+    """A copied turn cannot claim another chat's transcript or an inactive branch."""
+    if not run.startswith(_steer_prefix(chat_id)) or run == _steer_prefix(chat_id):
+        return False
+    history = (chat.chat or {}).get("history") or {}
+    messages = history.get("messages") or {}
+    reply = messages.get(stub_id) or {}
+    prompt = messages.get(reply.get("parentId")) or {}
+    # A queue commit creates one pair. Regeneration can copy the metadata.
+    if prompt.get("role") != _USER_ROLE or prompt.get("childrenIds") != [stub_id]:
+        return False
+    current = history.get("currentId")
+    seen = set()
+    while current and current not in seen:
+        if current == stub_id:
+            return True
+        seen.add(current)
+        current = (messages.get(current) or {}).get("parentId")
+    return False
+
+
+def _stub_turn(history: dict, stub_id: str, queued: str | None = None) -> dict | None:
     """The transcript turn a reply stub waited for: {"run_id", "messages",
     "closed"} or None. Found by the message id in the run id only: the same
-    short text can be another message's."""
+    short text can be another message's. A queued pair stores its exact send id."""
     messages = (history or {}).get("messages")
     if not isinstance(messages, list) or not stub_id:
         return None
     starts = [i for i, m in enumerate(messages) if _history_user_run_id(m)]
-    pick = next((i for i in reversed(starts) if f"-{stub_id}-" in _history_user_run_id(messages[i])), None)
+    if queued:
+        pick = next((i for i in starts if _history_user_run_id(messages[i]) == queued), None)
+    else:
+        pick = next((i for i in reversed(starts) if f"-{stub_id}-" in _history_user_run_id(messages[i])), None)
     if pick is None:
         return None
     run_id = _history_user_run_id(messages[pick])
@@ -15885,6 +15912,10 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: marked as waiting but not "
                      "in the chat's list, recovered like any other")
             continue
+        saved_run = (stub.get("meta") or {}).get("openclaw_run")
+        queued = saved_run if isinstance(saved_run, str) and saved_run.startswith("owui-steer:") else None
+        if queued and not _queued_on_branch(chat, chat_id, stub_id, queued):
+            return "skip"
         if _ended_by_stop(stub):
             # Stopped by the user: closed as it is, never rebuilt.
             async with conn._chat_write_lock(chat_id):
@@ -15929,8 +15960,8 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         except Exception as ex:
             pipe_log(f"  orphan stub {stub_id[:8]}...: chat.history failed: {ex!r}")
             return "skip"
-        turn = _stub_turn(hist, stub_id)
-        if turn is None or turn["closed"]:
+        turn = _stub_turn(hist, stub_id, queued)
+        if (turn is None and not queued) or (turn and turn["closed"]):
             break  # no run to wait for, or it is over
         active = await _session_list_active(conn, session_key)
         if active is None:
@@ -15945,6 +15976,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
                      "its run is still going; finishing it when the run settles")
         await changed.wait()
 
+    if queued and (not turn or not turn["closed"] or any(
+            m.get("stopReason") == _QUEUED_ERROR_STOP for m in turn["messages"] if isinstance(m, dict))):
+        turn = None
     run_id = (turn or {}).get("run_id")
     has_content = bool(_coerce_text(stub.get("content")).strip() or stub.get("output"))
     fields: dict = {"done": True}
@@ -15959,8 +15993,14 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             text = rendered.text.strip()
             fields.update(content=text, output=output,
                           **await _embed_fields(conn, session_key, output, stub.get("embeds")))
-    elif not has_content:
+    elif not has_content or queued:
         rendered = _TurnRenderer()
+        if has_content:
+            if stub.get("output"):
+                rendered.restore(stub["output"], stub.get("content") or "")
+            else:
+                rendered._add_text(stub["content"])
+            rendered._add_text("\n\n")
         rendered._add_text(ui_text("orphan_stub", ui_lang_of(shown_to)))
         output, text = rendered.finished_output(), rendered.text
         fields.update(content=text, output=output)
@@ -15974,6 +16014,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             return "skip"  # a turn writer took it over (DESIGN 2.6) and finishes it
         if _owui_request_run_id(current.get("meta")) != task_id:
             return "skip"  # a new request took it while the transcript was read
+        if queued and (_ended_by_stop(current) or (current.get("meta") or {}).get("openclaw_run") != queued
+                       or not _queued_on_branch(chat, chat_id, stub_id, queued)):
+            return "skip"
         claim = f"{session_key}:{run_id}" if run_id else None
         if claim:
             if claim in conn._claimed_runs:
@@ -24084,7 +24127,7 @@ class _PipeTurn:
                     response = {
                         **{k: parent[k] for k in ("model", "modelName", "modelIdx", "user_id") if k in parent},
                         "id": answer, "role": _STEER_ASSISTANT, "parentId": prompt, "childrenIds": [],
-                        "timestamp": now, "meta": meta, "content": "", "done": False, **fields,
+                        "timestamp": now, "meta": {**meta, "openclaw_run": idem}, "content": "", "done": False, **fields,
                     }
                     parent = {**parent, **(correction or {}), "childrenIds": [k for k in children if k not in mids] + [prompt]}
                     if not await ChatMessages.delete_message_ids_by_chat_id(chat, mids, db=db):
