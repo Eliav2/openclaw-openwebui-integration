@@ -278,12 +278,13 @@ def reopen(browser, reduced, back):
         "history.state?.clawRoot && document.body.style.overflow === 'hidden'"
     )
     p.wait_for_timeout(300)
-    elapsed = p.evaluate(
+    leaving = p.evaluate(
         """back => new Promise(resolve => {
-      const start = performance.now();
+      const sheet = document.querySelector(".claw-drawer");
       function reopen(){
+        const exiting = sheet.hasAttribute('data-leaving');
         document.querySelector('#open').click();
-        resolve(performance.now()-start);
+        resolve(exiting);
       }
       if(back){
         addEventListener('popstate', () => requestAnimationFrame(reopen), {once:true});
@@ -295,7 +296,7 @@ def reopen(browser, reduced, back):
     })""",
         back,
     )
-    assert elapsed < 200, elapsed
+    assert leaving == (not reduced)
     p.wait_for_timeout(450)
     expect(p.locator(".claw-drawer")).to_have_count(1)
     expect(p.locator(".claw-scrim")).to_have_count(1)
@@ -306,13 +307,70 @@ def reopen(browser, reduced, back):
     state = """() => [scrollY, document.body.style.overflow,document.documentElement.style.overflow,
         document.querySelectorAll('[inert],[aria-hidden=true]').length,document.activeElement.id,
         location.pathname, !!history.state?.clawRoot]"""
-    print("reopen", reduced, back, elapsed, p.evaluate(state), flush=True)
+    print("reopen", reduced, back, leaving, p.evaluate(state), flush=True)
     assert p.evaluate(state) == [640, "", "", 0, "open", "/chat", False]
     p.go_back()
     p.wait_for_timeout(300)
     assert p.evaluate("location.pathname === '/prior' && history.state?.prior")
     assert not p.locator("[role=dialog],.claw-scrim").count()
     assert not errors, errors
+    p.close()
+
+
+def interrupted_close(browser, detail):
+    p = page(browser)
+    p.goto("http://localhost/start")
+    p.add_script_tag(path=str(UI / "dist/claw.js"))
+    p.evaluate("""() => {
+        window.startStatus = () => ClawPreview.loading(
+            document.createElement('div'), 'test', () => {}, () => {});
+    }""")
+    if detail:
+        p.evaluate(SETUP)
+        p.get_by_role("button", name="done row").tap()
+        p.locator(DRAWER).wait_for()
+        assert p.evaluate("!!history.state.clawDetail && !history.state.clawRoot")
+    else:
+        p.evaluate("startStatus()")
+        p.wait_for_function("!!history.state?.clawRoot")
+        p.evaluate("""() => {
+            history.go = () => {
+                delete history.go;
+                throw Error('history unavailable');
+            };
+        }""")
+    p.evaluate("""() => {
+        window.__openclawStatus.closeDialog();
+        startStatus();
+    }""")
+    # Wait past the old layer's exit and the queued history traversal.
+    p.wait_for_timeout(1400)
+    expect(p.locator(".claw-drawer")).to_have_count(1, timeout=1000)
+    assert p.evaluate("!!history.state?.clawRoot && !history.state.clawDetail")
+    p.locator(".claw-drawer button.close").tap()
+    expect(p.locator(".claw-drawer")).to_have_count(0)
+    p.close()
+
+
+def cancelled_exit(browser):
+    p = page(browser)
+    p.goto("http://localhost/#0.68")
+    p.add_script_tag(path=str(UI / "dist/test/test.js"))
+    for label in ("Start", "Open 1", "Open 2"):
+        p.get_by_text(label, exact=True).tap()
+    p.wait_for_timeout(350)
+    before = boxes(p)
+    assert len(before) == 3
+    p.evaluate("""async () => {
+      const top = document.querySelectorAll('.claw-drawer')[2];
+      dispatchEvent(new PopStateEvent('popstate',{state:{depth:2}}));
+      await new Promise(requestAnimationFrame);
+      if (!top.hasAttribute('data-leaving')) throw Error('exit did not start');
+      dispatchEvent(new PopStateEvent('popstate',{state:{depth:3}}));
+    }""")
+    p.wait_for_timeout(400)
+    assert not p.locator("[data-leaving],[data-returning],[style*='--return-']").count()
+    assert near(boxes(p), before)
     p.close()
 
 
@@ -351,6 +409,9 @@ if __name__ == "__main__":
         browser = pw.chromium.launch()
         if len(sys.argv) > 1:
             replacement(browser, sys.argv[1])
+        for detail in (False, True):
+            interrupted_close(browser, detail)
+        cancelled_exit(browser)
         for reduced in (False, True):
             for back in (False, True):
                 reopen(browser, reduced, back)

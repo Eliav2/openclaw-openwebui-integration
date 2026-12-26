@@ -89,18 +89,14 @@ function mountFrame(
   const current = () =>
     window.__openclawStatus?.identity === identity && host.isConnected;
   let app: ReturnType<typeof mount> | undefined;
+  const teardown = new AbortController();
   let rewind: Promise<void> | undefined;
   function beforeRewind() {
     rewind = new Promise<void>((resolve) => {
-      // Browsers may ignore a throttled history.go(). Never leave the host
-      // or a subsequent open waiting indefinitely for a missing popstate.
-      function finish() {
-        clearTimeout(fallback);
-        window.removeEventListener("popstate", finish);
-        resolve();
-      }
-      const fallback = setTimeout(finish, 1000);
-      window.addEventListener("popstate", finish);
+      window.addEventListener("popstate", () => resolve(), {
+        once: true,
+        signal: teardown.signal,
+      });
     });
   }
   function closeDialog() {
@@ -112,14 +108,27 @@ function mountFrame(
       host.remove();
       return;
     }
-    closing = unmount(app, { outro: true }).then(async () => {
-      await rewind;
-      closing = undefined;
-      host.remove();
-      const target = trigger ? trigger() : opener;
-      if (!window.__openclawStatus && target instanceof HTMLElement)
-        target.focus({ preventScroll: true });
+    // A failed outro can strand unmount itself, before history even runs.
+    // Bound both together so later opens never inherit a stuck promise.
+    let fallback: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<void>((resolve) => {
+      fallback = setTimeout(resolve, 1000);
     });
+    const finished = (async () => {
+      await unmount(app, { outro: true });
+      await rewind;
+    })();
+    closing = Promise.race([finished, deadline])
+      .catch(console.error)
+      .then(() => {
+        clearTimeout(fallback);
+        teardown.abort();
+        closing = undefined;
+        host.remove();
+        const target = trigger ? trigger() : opener;
+        if (!window.__openclawStatus && target instanceof HTMLElement)
+          target.focus({ preventScroll: true });
+      });
   }
   function show() {
     if (current())

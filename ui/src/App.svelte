@@ -215,7 +215,7 @@
       clearInterval(clock);
       window.removeEventListener("popstate", rootBack);
       window.removeEventListener("popstate", onHistory);
-      if (!rootEntry) return releaseEntry();
+      if (!rootEntry) return releaseEntry(true);
       // Never rewind a router navigation. If the router already pushed
       // another chat, skip our stranded layers when Back reaches them.
       const depth = entry && history.state?.clawDetail === entry ? 2 : 1;
@@ -327,10 +327,13 @@
     )
       handedOff = true;
   }
-  function releaseEntry() {
+  function releaseEntry(closing = false) {
     const owned = entry && history.state?.clawDetail === entry;
     entry = undefined;
-    if (owned && !handedOff) history.back();
+    if (owned && !handedOff) {
+      if (closing) beforeRewind();
+      history.back();
+    }
     handedOff = false;
   }
   function onHistory() {

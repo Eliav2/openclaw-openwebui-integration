@@ -32,14 +32,22 @@
   const parents = getContext<(() => HTMLElement | null)[]>(stackKey) ?? [];
   const first = !parents.length;
   setContext(stackKey, [...parents, () => content]);
-  onDestroy(() => {
+  function clearExit() {
+    content?.removeAttribute("data-leaving");
+    backdrop?.removeAttribute("data-leaving");
     for (const get of parents) {
       const node = get();
       node?.removeAttribute("data-returning");
       node?.style.removeProperty("--return-height");
       node?.style.removeProperty("--return-progress");
     }
-  });
+  }
+  onDestroy(clearExit);
+  // A resumed block gets an intro but never ran its destroy callbacks.
+  function resume(_node: HTMLElement) {
+    if (content?.hasAttribute("data-leaving")) clearExit();
+    return { duration: 0 };
+  }
   const dir = direction();
   // Focus the named dialog, not the first input (mobile keyboard).
   let content = $state<HTMLElement | null>(null);
@@ -64,7 +72,7 @@
 </script>
 
 {#snippet layer()}
-  <div out:leave|global></div>
+  <div in:resume|global out:leave|global></div>
   <Ark.Root
     lazyMount
     unmountOnExit
