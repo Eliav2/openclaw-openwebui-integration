@@ -564,10 +564,20 @@ def command_wheel(browser, shape, *, touch_capable=False):
         row = p.locator("[data-openclaw-bg-row=cmd6] button.claw-row")
         if not row.count():
             p.locator("[data-openclaw-fold=background]").click()
+        sheet = p.locator(".claw-window").element_handle()
         row.click()
         pre = p.locator("[data-openclaw-command]")
         pre.wait_for()
-        p.evaluate("Promise.all(document.getAnimations().map(a=>a.finished))")
+        # A cancelled transition rejects Animation.finished. Observe the original
+        # sheet instead, including replacements for animations cancelled mid-frame.
+        p.wait_for_function("""sheet => {
+          const row = sheet.querySelector('[data-openclaw-bg-row=cmd6]');
+          return sheet.isConnected && sheet.dataset.state === 'open' &&
+            document.querySelectorAll('.claw-window').length === 1 &&
+            row?.querySelector('button.claw-row')?.ariaExpanded === 'true' &&
+            row.querySelector('[data-openclaw-command]')?.getBoundingClientRect().height > 0 &&
+            !sheet.getAnimations({subtree:true}).some(a => a.pending || a.playState === 'running');
+        }""", arg=sheet)
         assert pre.evaluate("e=>e.scrollWidth>e.clientWidth") == (shape == "wide")
         assert pre.evaluate("e=>e.scrollHeight>e.clientHeight") == (shape == "tall")
 
