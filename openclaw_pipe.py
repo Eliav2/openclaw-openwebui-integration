@@ -15778,15 +15778,32 @@ def _stub_turn(history: dict, stub_id: str, queued: str | None = None) -> dict |
     if pick is None:
         return None
     run_id = _history_user_run_id(messages[pick])
-    if _history_steered_host(history, run_id) is not None:
+    host = _history_steered_host(history, run_id)
+    if host is not None:
         span = _history_steered_span(history, run_id)
-        return {"run_id": run_id, "messages": span or [], "closed": span is not None}
+        return {"run_id": run_id, "messages": span or [], "closed": span is not None, "host": host}
     end = next((i for i in starts if i > pick), len(messages))
     turn = messages[pick + 1:end]
+    # A native final can be followed by a repair, a fallback answer or a limit notice.
+    closing = f"cli-assistant:{run_id}"
     for j, m in enumerate(turn):
-        if _run_closed_by(m) == run_id:
+        if closing in _idempotency_keys(m):
             return {"run_id": run_id, "messages": turn[:j + 1], "closed": True}
-    return {"run_id": run_id, "messages": turn, "closed": end < len(messages)}
+    return {"run_id": run_id, "messages": turn, "closed": end < len(messages),
+            "final": any(_run_closed_by(m) == run_id for m in turn)}
+
+
+def _queued_answer_complete(turn) -> bool:
+    """Called after the idle check. A later final can supersede a failed attempt."""
+    if not turn or not (turn["closed"] or turn.get("final")):
+        return False
+    run = turn.get("host") or turn["run_id"]
+    for message in reversed(turn["messages"]):
+        if isinstance(message, dict) and message.get("stopReason") == _QUEUED_ERROR_STOP:
+            return False
+        if _run_closed_by(message) == run:
+            return True
+    return True  # delimited by the next input
 
 
 def _owui_message_ts(message: dict) -> float | None:
@@ -15990,8 +16007,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
                      "its run is still going; finishing it when the run settles")
         await changed.wait()
 
-    if queued and (not turn or not turn["closed"] or any(
-            m.get("stopReason") == _QUEUED_ERROR_STOP for m in turn["messages"] if isinstance(m, dict))):
+    if queued and not _queued_answer_complete(turn):
         turn = None
     run_id = (turn or {}).get("run_id")
     has_content = bool(_coerce_text(stub.get("content")).strip() or stub.get("output"))

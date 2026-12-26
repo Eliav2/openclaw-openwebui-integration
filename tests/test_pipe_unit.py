@@ -944,6 +944,48 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
         self.assertNotIn(self.STUB, rows)
 
+    async def _native_sequence(self, first, reason="stop", *, queued=False, warning=False):
+        run = self.RUN
+        if queued:
+            self._queued_history()
+            run = self._stub()["meta"]["openclaw_run"]
+        answer = "⚠️ This reply is incomplete because it reached the output limit." if warning else "Full answer."
+        self.history = {"messages": [
+            {"role": "user", "content": "question", "idempotencyKey": run + ":user"},
+            {"role": "assistant", "content": [{"type": "text", "text": first}] if first else [],
+             "stopReason": reason, "__openclaw": {"runId": run}},
+        ]}
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "wait")
+        self.assertFalse(self._stub()["done"])
+        self.history["messages"].append({
+            "role": "assistant", "content": [{"type": "text", "text": answer}],
+            "stopReason": "stop", "__openclaw": {} if warning else {"runId": run},
+        })
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        content = self._stub()["content"]
+        self.assertEqual(content.count(answer), 1, content)
+        if first:
+            self.assertLess(content.index(first), content.index(answer))
+
+    async def test_native_empty_then_repair(self):
+        await self._native_sequence("")
+
+    async def test_native_fallback_then_answer(self):
+        await self._native_sequence("Model switched from primary to backup.")
+
+    async def test_native_length_then_warning(self):
+        await self._native_sequence("Long part one", "length", warning=True)
+
+    async def test_queued_native_empty_then_repair(self):
+        await self._native_sequence("", queued=True)
+
+    async def test_queued_native_fallback_then_answer(self):
+        await self._native_sequence("Model switched from primary to backup.", queued=True)
+
+    async def test_queued_native_error_then_answer(self):
+        await self._native_sequence("", "error", queued=True)
+
     async def test_queued_error_preserves_the_partial_and_marks_it_unfinished(self):
         host = self._queued_history("Part")
         self.active = False
