@@ -3939,7 +3939,7 @@ def _queued_on_branch(chat, chat_id: str, stub_id: str, run: str) -> bool:
     reply = messages.get(stub_id) or {}
     prompt = messages.get(reply.get("parentId")) or {}
     # A queue commit creates one pair. Regeneration can copy the metadata.
-    if prompt.get("role") != _USER_ROLE or prompt.get("childrenIds") != [stub_id]:
+    if prompt.get("role") != _USER_ROLE or (prompt.get("childrenIds") or [])[:1] != [stub_id]:
         return False
     current = history.get("currentId")
     seen = set()
@@ -3971,9 +3971,8 @@ def _stub_turn(history: dict, stub_id: str, queued: str | None = None) -> dict |
         return {"run_id": run_id, "messages": span or [], "closed": span is not None}
     end = next((i for i in starts if i > pick), len(messages))
     turn = messages[pick + 1:end]
-    closing = f"cli-assistant:{run_id}"
     for j, m in enumerate(turn):
-        if closing in _idempotency_keys(m):
+        if _run_closed_by(m) == run_id:
             return {"run_id": run_id, "messages": turn[:j + 1], "closed": True}
     return {"run_id": run_id, "messages": turn, "closed": end < len(messages)}
 
@@ -4005,11 +4004,13 @@ def _stub_predates_process(stub: dict) -> bool:
     return started is not None and ts is not None and ts < int(started)
 
 
-async def _owui_chat_has_live_task(chat_id: str) -> bool:
+async def _owui_chat_has_live_task(chat_id: str, task_id: str | None = None) -> bool:
     """True while Open WebUI runs a task for `chat_id`, or when unsure."""
     try:
         from open_webui.main import app
-        return bool(await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id))
+        ids = await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id)
+        # A host writer can restart under a new task while its queued reply still needs recovery.
+        return task_id in ids if task_id else bool(ids)
     except Exception as ex:
         pipe_log(f"  orphan stub: cannot read Open WebUI tasks ({ex}); leaving chat {chat_id[:8]}... alone")
         return True
@@ -4102,8 +4103,6 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             continue
         saved_run = (stub.get("meta") or {}).get("openclaw_run")
         queued = saved_run if isinstance(saved_run, str) and saved_run.startswith("owui-steer:") else None
-        if queued and not _queued_on_branch(chat, chat_id, stub_id, queued):
-            return "skip"
         if _ended_by_stop(stub):
             # Stopped by the user: closed as it is, never rebuilt.
             async with conn._chat_write_lock(chat_id):
@@ -4112,6 +4111,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: stopped by the user, "
                      "closed as it was")
             return "done"
+        if queued:
+            stub = copy.deepcopy(stub)  # compare a stable snapshot after the transcript read
+        on_branch = not queued or _queued_on_branch(chat, chat_id, stub_id, queued)
         writer = (stub.get("meta") or {}).get("openclaw_writer")
         if writer and _turn_writer_alive(writer):
             return "skip"
@@ -4136,8 +4138,11 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         # predates this process.
         if not task_id and not _stub_predates_process(stub):
             return "skip"
-        if await _owui_chat_has_live_task(chat_id):
+        if await _owui_chat_has_live_task(chat_id, task_id if queued else None):
             return "skip"  # a live request owns it
+        if not on_branch:
+            turn = None
+            break  # close from this row alone; never fetch a different branch's answer
         if not user_id:
             break
         session_key = _stub_session_key(conn, agent_id, user_id, chat_id, stub_id)
@@ -4155,6 +4160,15 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if active is None:
             return "skip"
         if not active:
+            if queued:
+                # A final may have arrived between chat.history and the idle snapshot.
+                try:
+                    hist = await conn.session_history(session_key, limit=RUN_HISTORY_LIMIT,
+                                                      timeout=ORPHAN_HISTORY_TIMEOUT_S)
+                except Exception as ex:
+                    pipe_log(f"  orphan stub {stub_id[:8]}...: final chat.history failed: {ex!r}")
+                    return "skip"
+                turn = _stub_turn(hist, stub_id, queued)
             break
         if not wait:
             return "wait"
@@ -4203,7 +4217,8 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if _owui_request_run_id(current.get("meta")) != task_id:
             return "skip"  # a new request took it while the transcript was read
         if queued and (_ended_by_stop(current) or (current.get("meta") or {}).get("openclaw_run") != queued
-                       or not _queued_on_branch(chat, chat_id, stub_id, queued)):
+                       or _queued_on_branch(chat, chat_id, stub_id, queued) != on_branch
+                       or any(current.get(k) != stub.get(k) for k in ("content", "output"))):
             return "skip"
         claim = f"{session_key}:{run_id}" if run_id else None
         if claim:
