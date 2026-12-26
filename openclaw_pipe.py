@@ -15469,7 +15469,7 @@ def _history_later_user_turn(history: dict, run_id: str) -> bool:
                for m in (history or {}).get("messages") or [])
 
 
-def _history_steered_span(history: dict, run_id: str) -> list | None:
+def _history_steered_span(history: dict, run_id: str, *, recovering=False) -> list | None:
     """The answer to a steered message: the host run's messages after it, up
     to the next turn or the host's closing message. None if not steered or
     the host has not closed."""
@@ -15488,6 +15488,13 @@ def _history_steered_span(history: dict, run_id: str) -> list | None:
                len(messages))
     last = max((n for n in closers if n < end), default=end - 1)
     span = [m for m in messages[start + 1:min(end, last + 1)] if not _history_wake_prompt(m)]
+    if recovering and not any(f"cli-assistant:{host}" in _idempotency_keys(messages[n]) for n in closers if n < end):
+        # A limit notice can follow the closer, but an unrelated delivery can too.
+        for row in messages[last + 1:end]:
+            meta = row.get("__openclaw") if isinstance(row.get("__openclaw"), dict) else {}
+            if (meta.get("runId") == host or any(k.startswith(host + ":") for k in _idempotency_keys(row))):
+                if not _history_wake_prompt(row):
+                    span.append(row)
     own = [m for m in span if not any(k.startswith("cli-assistant:") for k in _idempotency_keys(m))]
     # The closing copy replaces Claude Code's own record when texts match
     # (cli-session-history mergeCliHistoryRow).
@@ -15739,28 +15746,83 @@ def _run_id_sent_at(run_id: str) -> float | None:
         return None
 
 
-def _stub_turn(history: dict, stub_id: str) -> dict | None:
+_QUEUED_ERROR_STOP = "error"
+_QUEUED_TOOL_STOP = "toolUse"
+_QUEUED_FALLBACK_NOTICE = "model-fallback"
+
+
+def _queued_on_branch(chat, chat_id: str, stub_id: str, run: str) -> bool:
+    """A copied turn cannot claim another chat's transcript or an inactive branch."""
+    if not run.startswith(_steer_prefix(chat_id)) or run == _steer_prefix(chat_id):
+        return False
+    history = (chat.chat or {}).get("history") or {}
+    messages = history.get("messages") or {}
+    reply = messages.get(stub_id) or {}
+    prompt = messages.get(reply.get("parentId")) or {}
+    # A queue commit creates one pair. Regeneration can copy the metadata.
+    if prompt.get("role") != _USER_ROLE or (prompt.get("childrenIds") or [])[:1] != [stub_id]:
+        return False
+    current = history.get("currentId")
+    seen = set()
+    while current and current not in seen:
+        if current == stub_id:
+            return True
+        seen.add(current)
+        current = (messages.get(current) or {}).get("parentId")
+    return False
+
+
+def _stub_turn(history: dict, stub_id: str, queued: str | None = None) -> dict | None:
     """The transcript turn a reply stub waited for: {"run_id", "messages",
     "closed"} or None. Found by the message id in the run id only: the same
-    short text can be another message's."""
+    short text can be another message's. A queued pair stores its exact send id."""
     messages = (history or {}).get("messages")
     if not isinstance(messages, list) or not stub_id:
         return None
     starts = [i for i, m in enumerate(messages) if _history_user_run_id(m)]
-    pick = next((i for i in reversed(starts) if f"-{stub_id}-" in _history_user_run_id(messages[i])), None)
+    if queued:
+        pick = next((i for i in starts if _history_user_run_id(messages[i]) == queued), None)
+    else:
+        pick = next((i for i in reversed(starts) if f"-{stub_id}-" in _history_user_run_id(messages[i])), None)
     if pick is None:
         return None
     run_id = _history_user_run_id(messages[pick])
-    if _history_steered_host(history, run_id) is not None:
-        span = _history_steered_span(history, run_id)
-        return {"run_id": run_id, "messages": span or [], "closed": span is not None}
+    host = _history_steered_host(history, run_id)
+    if host is not None:
+        span = _history_steered_span(history, run_id, recovering=bool(queued))
+        bounded = not queued or _history_later_turn(_ordered_cli_steers(history), run_id)
+        return {"run_id": run_id, "messages": span or [], "closed": bounded and span is not None,
+                "final": span is not None, "host": host}
     end = next((i for i in starts if i > pick), len(messages))
     turn = messages[pick + 1:end]
+    # A native final can be followed by a repair, a fallback answer or a limit notice.
     closing = f"cli-assistant:{run_id}"
     for j, m in enumerate(turn):
         if closing in _idempotency_keys(m):
             return {"run_id": run_id, "messages": turn[:j + 1], "closed": True}
-    return {"run_id": run_id, "messages": turn, "closed": end < len(messages)}
+    return {"run_id": run_id, "messages": turn, "closed": end < len(messages),
+            "final": any(_run_closed_by(m) == run_id for m in turn)}
+
+
+def _queued_answer_complete(turn) -> bool:
+    """Called after the idle check. A later final can supersede a failed attempt."""
+    if not turn or not (turn["closed"] or turn.get("final")):
+        return False
+    run = turn.get("host") or turn["run_id"]
+    saw_fallback = False
+    for message in reversed(turn["messages"]):
+        if not isinstance(message, dict):
+            continue
+        mirror = message.get("openclawDeliveryMirror")
+        if isinstance(mirror, dict) and mirror.get("kind") == _QUEUED_FALLBACK_NOTICE:
+            saw_fallback = True
+            continue
+        reason = message.get("stopReason")
+        if reason == _QUEUED_ERROR_STOP or (reason == _QUEUED_TOOL_STOP and not turn["closed"]):
+            return False
+        if _run_closed_by(message) == run:
+            return True
+    return not saw_fallback  # a later input can delimit a span without a keyed closer
 
 
 def _owui_message_ts(message: dict) -> float | None:
@@ -15790,14 +15852,16 @@ def _stub_predates_process(stub: dict) -> bool:
     return started is not None and ts is not None and ts < int(started)
 
 
-async def _owui_chat_has_live_task(chat_id: str) -> bool:
-    """True while Open WebUI runs a task for `chat_id`, or when unsure."""
+async def _owui_chat_has_live_task(chat_id: str, task_id: str | None = None, *, unknown=True) -> bool:
+    """Assume ownership when unsure, except for the post-save activity event."""
     try:
         from open_webui.main import app
-        return bool(await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id))
+        ids = await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id)
+        # A host writer can restart under a new task while its queued reply still needs recovery.
+        return task_id in ids if task_id else bool(ids)
     except Exception as ex:
-        pipe_log(f"  orphan stub: cannot read Open WebUI tasks ({ex}); leaving chat {chat_id[:8]}... alone")
-        return True
+        pipe_log(f"  orphan stub: cannot read Open WebUI tasks for {chat_id[:8]}... ({ex})")
+        return unknown
 
 
 async def _session_list_active(conn: "_GatewayConnection", session_key: str,
@@ -15885,6 +15949,8 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: marked as waiting but not "
                      "in the chat's list, recovered like any other")
             continue
+        saved_run = (stub.get("meta") or {}).get("openclaw_run")
+        queued = saved_run if isinstance(saved_run, str) and saved_run.startswith("owui-steer:") else None
         if _ended_by_stop(stub):
             # Stopped by the user: closed as it is, never rebuilt.
             async with conn._chat_write_lock(chat_id):
@@ -15893,6 +15959,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: stopped by the user, "
                      "closed as it was")
             return "done"
+        if queued:
+            stub = copy.deepcopy(stub)  # compare a stable snapshot after the transcript read
+        on_branch = not queued or _queued_on_branch(chat, chat_id, stub_id, queued)
         writer = (stub.get("meta") or {}).get("openclaw_writer")
         if writer and _turn_writer_alive(writer):
             return "skip"
@@ -15917,8 +15986,11 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         # predates this process.
         if not task_id and not _stub_predates_process(stub):
             return "skip"
-        if await _owui_chat_has_live_task(chat_id):
+        if await _owui_chat_has_live_task(chat_id, task_id if queued else None):
             return "skip"  # a live request owns it
+        if not on_branch:
+            turn = None
+            break  # close from this row alone; never fetch a different branch's answer
         if not user_id:
             break
         session_key = _stub_session_key(conn, agent_id, user_id, chat_id, stub_id)
@@ -15929,13 +16001,22 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         except Exception as ex:
             pipe_log(f"  orphan stub {stub_id[:8]}...: chat.history failed: {ex!r}")
             return "skip"
-        turn = _stub_turn(hist, stub_id)
-        if turn is None or turn["closed"]:
+        turn = _stub_turn(hist, stub_id, queued)
+        if (turn is None and not queued) or (turn and turn["closed"]):
             break  # no run to wait for, or it is over
         active = await _session_list_active(conn, session_key)
         if active is None:
             return "skip"
         if not active:
+            if queued:
+                # A final may have arrived between chat.history and the idle snapshot.
+                try:
+                    hist = await conn.session_history(session_key, limit=RUN_HISTORY_LIMIT,
+                                                      timeout=ORPHAN_HISTORY_TIMEOUT_S)
+                except Exception as ex:
+                    pipe_log(f"  orphan stub {stub_id[:8]}...: final chat.history failed: {ex!r}")
+                    return "skip"
+                turn = _stub_turn(hist, stub_id, queued)
             break
         if not wait:
             return "wait"
@@ -15945,6 +16026,8 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
                      "its run is still going; finishing it when the run settles")
         await changed.wait()
 
+    if queued and not _queued_answer_complete(turn):
+        turn = None
     run_id = (turn or {}).get("run_id")
     has_content = bool(_coerce_text(stub.get("content")).strip() or stub.get("output"))
     fields: dict = {"done": True}
@@ -15959,8 +16042,14 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             text = rendered.text.strip()
             fields.update(content=text, output=output,
                           **await _embed_fields(conn, session_key, output, stub.get("embeds")))
-    elif not has_content:
+    elif not has_content or queued:
         rendered = _TurnRenderer()
+        if has_content:
+            if stub.get("output"):
+                rendered.restore(stub["output"], stub.get("content") or "")
+            else:
+                rendered._add_text(stub["content"])
+            rendered._add_text("\n\n")
         rendered._add_text(ui_text("orphan_stub", ui_lang_of(shown_to)))
         output, text = rendered.finished_output(), rendered.text
         fields.update(content=text, output=output)
@@ -15974,14 +16063,23 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             return "skip"  # a turn writer took it over (DESIGN 2.6) and finishes it
         if _owui_request_run_id(current.get("meta")) != task_id:
             return "skip"  # a new request took it while the transcript was read
+        if queued and (_ended_by_stop(current) or (current.get("meta") or {}).get("openclaw_run") != queued
+                       or _queued_on_branch(chat, chat_id, stub_id, queued) != on_branch
+                       or any(current.get(k) != stub.get(k) for k in ("content", "output"))):
+            return "skip"
         claim = f"{session_key}:{run_id}" if run_id else None
         if claim:
             if claim in conn._claimed_runs:
                 return "skip"  # another connection finished this run's stub
             conn._claimed_runs[claim] = True
         # Open WebUI returns None silently when the write fails.
-        if await _owui_upsert_message(
-                chat_id, stub_id, fields) is None:
+        try:
+            saved = await _owui_upsert_message(chat_id, stub_id, fields)
+        except BaseException:
+            if claim:
+                conn._claimed_runs.pop(claim, None)
+            raise
+        if saved is None:
             if claim:
                 conn._claimed_runs.pop(claim, None)
             pipe_log(f"  orphan stub {stub_id[:8]}... in chat {chat_id[:8]}...: "
@@ -15989,7 +16087,9 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
             return "skip"
         if run_id:
             conn.mark_delivered_live(session_key, run_id)
-    events = [{"type": "chat:active", "data": {"active": False}}]
+    events = []
+    if not await _owui_chat_has_live_task(chat_id, unknown=False):
+        events.append({"type": "chat:active", "data": {"active": False}})
     if output is not None:
         events.insert(0, {"type": "chat:completion", "data": {"output": output}})
         if fields.get("embeds"):   # a tab replaces its embeds with an event's: the whole list, once saved
@@ -24084,7 +24184,7 @@ class _PipeTurn:
                     response = {
                         **{k: parent[k] for k in ("model", "modelName", "modelIdx", "user_id") if k in parent},
                         "id": answer, "role": _STEER_ASSISTANT, "parentId": prompt, "childrenIds": [],
-                        "timestamp": now, "meta": meta, "content": "", "done": False, **fields,
+                        "timestamp": now, "meta": {**meta, "openclaw_run": idem}, "content": "", "done": False, **fields,
                     }
                     parent = {**parent, **(correction or {}), "childrenIds": [k for k in children if k not in mids] + [prompt]}
                     if not await ChatMessages.delete_message_ids_by_chat_id(chat, mids, db=db):

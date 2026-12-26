@@ -715,7 +715,9 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
             raise AssertionError(method)
         self.conn.send_request = send_request
 
-        async def live(chat_id):
+        self.live_check = openclaw_pipe._owui_chat_has_live_task
+
+        async def live(chat_id, task_id=None, *, unknown=True):
             return test.live_task
         patches = [mock.patch.dict(sys.modules, self.modules),
                    mock.patch("openclaw_pipe._owui_chat_has_live_task", live)]
@@ -734,6 +736,392 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
     def _emits(self, kind):
         return [c.args[1]["data"] for c in self.sio.emit.await_args_list
                 if c.args[0] == "events" and c.args[1]["data"]["type"] == kind]
+
+    def _queued_history(self, partial=""):
+        host = f"msg-{self.CHAT}-previous-1.0"
+        queued = f"owui-steer:{self.CHAT}:queued-input"
+        self._stub().update(content=partial, meta={"run_id": "request", "response_started_at": 1.0, "openclaw_run": queued})
+        self.history = {"messages": [
+            {"role": "user", "content": "first", "idempotencyKey": host + ":user"},
+            {"role": "assistant", "content": "Earlier answer", "idempotencyKey": host},
+            {"role": "user", "content": "next", "idempotencyKey": queued + ":user",
+             "__openclaw": {"steerTargetRunId": host}},
+        ]}
+        return host
+
+    async def _queued_reply(self, partial):
+        host = self._queued_history(partial)
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False),
+                         "wait", self._stub())
+        self.assertIs(self._stub()["done"], False)
+        self.assertEqual(self._stub()["content"], partial)
+        task = asyncio.create_task(_reconcile_stub(self.conn, "main", self.CHAT, self.STUB))
+        await self._spin()
+        self.assertFalse(task.done())
+        self.history["messages"].append({"role": "assistant", "content": "Second answer",
+                                         "idempotencyKey": "cli-assistant:" + host})
+        self.active = False
+        self.conn._on_sessions_changed({"sessionKey": self.sk, "hasActiveRun": False})
+        self.assertEqual(await asyncio.wait_for(task, 2), "done")
+        self.assertEqual(self._stub()["content"], "Second answer")
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+
+    async def test_recover_queued_answer(self):
+        await self._queued_reply("")
+
+    async def test_recover_queued_answer_with_first_words(self):
+        await self._queued_reply("Second")
+
+    async def test_queued_reply_ends_while_away(self):
+        host = self._queued_history("Part")
+        self.active = False
+        self.history["messages"].append({"role": "assistant", "content": "Part two",
+                                         "idempotencyKey": "cli-assistant:" + host})
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Part two")
+
+    async def test_queued_reply_uses_its_own_span(self):
+        host = self._queued_history()
+        second = f"owui-steer:{self.CHAT}:another"
+        self.history["messages"].extend([
+            {"role": "assistant", "content": "First answer", "idempotencyKey": host},
+            {"role": "user", "content": "next", "idempotencyKey": second + ":user",
+             "__openclaw": {"steerTargetRunId": host}},
+            {"role": "assistant", "content": "Second answer", "idempotencyKey": "cli-assistant:" + host},
+        ])
+        self.active = False
+        history = self.chat["history"]
+        msgs = history["messages"]
+        msgs["u2"] = {"role": "user", "parentId": self.STUB, "childrenIds": ["two"]}
+        self._stub()["childrenIds"] = ["u2"]
+        msgs["two"] = {**self._stub(), "parentId": "u2", "childrenIds": [],
+                       "meta": {"openclaw_run": second, "run_id": "request"}}
+        history["currentId"] = "two"
+        for mid in ("two", self.STUB):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, mid), "done")
+        self.assertEqual([msgs[m]["content"] for m in (self.STUB, "two")], ["First answer", "Second answer"])
+
+    async def test_queued_reply_rechecks_current_branch(self):
+        self.active = False
+        host = self._queued_history()
+        self.history["messages"].append({"role": "assistant", "content": "Answer",
+                                         "idempotencyKey": "cli-assistant:" + host})
+        self.on_history = lambda: self.chat["history"].update(currentId="other")
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+        self.assertFalse(self._stub()["done"])
+
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertNotIn("Answer", self._stub()["content"])
+
+    async def test_original_queued_reply_selected_after_regeneration(self):
+        self.active = False
+        host = self._queued_history()
+        rows = self.chat["history"]["messages"]
+        rows["u1"]["childrenIds"].append("variant")
+        rows["variant"] = copy.deepcopy(self._stub())
+        self.history["messages"].append({"role": "assistant", "content": "Answer",
+                                         "idempotencyKey": "cli-assistant:" + host})
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+        self.assertFalse(rows["variant"]["done"])
+
+    async def test_queued_native_standalone(self):
+        self._queued_history()
+        run = self._stub()["meta"]["openclaw_run"]
+        self.history["messages"] = [
+            {"role": "user", "idempotencyKey": run + ":user"},
+            {"role": "assistant", "content": "Answer", "__openclaw": {"runId": run}, "stopReason": "stop"},
+        ]
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+
+    async def test_queued_stopped_on_another_branch(self):
+        self._queued_history("Part")
+        self.chat["history"]["currentId"] = "other"
+        self._stub()["meta"][openclaw_pipe.STOPPED_META] = True
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self.read, [])
+        self.assertEqual(self._stub()["content"], "Part")
+
+    async def test_queued_recovery_with_active_host_writer(self):
+        self.active = False
+        host = self._queued_history()
+        self.history["messages"].append({"role": "assistant", "content": "Answer",
+                                         "idempotencyKey": "cli-assistant:" + host})
+        app = types.SimpleNamespace(state=types.SimpleNamespace(redis=None))
+        with (mock.patch.dict(sys.modules, {"open_webui.main": types.SimpleNamespace(app=app)}),
+              mock.patch("openclaw_pipe._owui_chat_has_live_task", self.live_check),
+              mock.patch("openclaw_pipe._owui_run_ids_by_chat", new_callable=mock.AsyncMock) as ids):
+            ids.return_value = ["request"]
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+            ids.return_value = ["host-writer"]
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+        self.assertFalse(self._emits("chat:active"))
+        self.assertTrue(self._emits("chat:completion"))
+
+    @staticmethod
+    def _native_row(run, text, reason="stop"):
+        return {"role": "assistant", "content": text, "stopReason": reason, "__openclaw": {"runId": run}}
+
+    @staticmethod
+    def _limit_notice(host):
+        key = host + ":truncated-reply"
+        return {"role": "assistant", "content": [{"type": "text", "text": "Limit notice"}],
+                "stopReason": "stop", "idempotencyKey": key, "__openclaw": {"idempotencyKey": key}}
+
+    async def _tool_boundary(self, partial):
+        host = self._queued_history(partial)
+        self.active = False
+        self.history["messages"].extend([
+            self._native_row(host, [{"type": "text", "text": "Checked the first part."},
+                                    {"type": "toolCall", "id": "call-1", "name": "read", "arguments": {}}],
+                             "toolUse"),
+            {"role": "toolResult", "toolCallId": "call-1", "toolName": "read",
+             "content": [{"type": "text", "text": "Result"}]},
+            {"role": "user", "content": "next", "idempotencyKey": f"owui-steer:{self.CHAT}:second:user",
+             "__openclaw": {"steerTargetRunId": host}},
+            self._native_row(host, "Second answer"),
+        ])
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Checked the first part.")
+        self.assertEqual(sum(i["type"] == "function_call" for i in self._stub()["output"]), 1)
+
+    async def test_queue_at_tool_boundary(self):
+        await self._tool_boundary("")
+
+    async def test_queue_at_tool_boundary_with_first_words(self):
+        await self._tool_boundary("Checked")
+
+    async def test_steered_tail_belongs_to_host(self):
+        for foreign in [dict(self._native_row(None, "Cron"), openclawAutomation={"kind": "cron"}),
+                        self._native_row("other", "Another answer"),
+                        dict(self._native_row(None, "Mirror"), model="delivery-mirror")]:
+            with self.subTest(content=foreign["content"]):
+                host = self._queued_history()
+                self.history["messages"].extend([self._native_row(host, "Answer"), foreign])
+                run = self._stub()["meta"]["openclaw_run"]
+                turn = _stub_turn(self.history, self.STUB, run)
+                self.assertEqual([m["content"] for m in turn["messages"]], ["Answer"])
+
+    async def test_queued_completion_when_second_task_read_fails(self):
+        host = self._queued_history()
+        self.active = False
+        self.history["messages"].append(self._native_row(host, "Answer"))
+        app = types.SimpleNamespace(state=types.SimpleNamespace(redis=None))
+        with (mock.patch.dict(sys.modules, {"open_webui.main": types.SimpleNamespace(app=app)}),
+              mock.patch("openclaw_pipe._owui_chat_has_live_task", self.live_check),
+              mock.patch("openclaw_pipe._owui_run_ids_by_chat", side_effect=[[], TimeoutError])):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertTrue(self._emits("chat:active"))
+
+    async def test_steered_native_final_waits_for_repair(self):
+        host = self._queued_history()
+        rows = self.history["messages"]
+        rows.append(self._native_row(host, ""))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "wait")
+        self.active = False
+        rows.append(self._native_row(host, "Repaired"))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Repaired")
+
+    async def test_steered_limit_notice_after_last_closer(self):
+        host = self._queued_history()
+        self.history["messages"].extend([self._native_row(host, "Part", "length"),
+                                         self._limit_notice(host)])
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("Limit notice", self._stub()["content"])
+
+    async def test_two_steers_only_last_waits_for_settlement(self):
+        host = self._queued_history()
+        second = f"owui-steer:{self.CHAT}:two"
+        rows = self.history["messages"]
+        rows.extend([self._native_row(host, "Part", "length"), self._limit_notice(host),
+                     {"role": "user", "content": "next", "idempotencyKey": second + ":user",
+                      "__openclaw": {"steerTargetRunId": host}}, self._native_row(host, "Switching")])
+        h = self.chat["history"]
+        msgs = h["messages"]
+        msgs["u2"] = {"role": "user", "parentId": self.STUB, "childrenIds": ["two"]}
+        self._stub()["childrenIds"] = ["u2"]
+        msgs["two"] = {**self._stub(), "parentId": "u2", "childrenIds": [],
+                       "meta": {"openclaw_run": second, "run_id": "request"}}
+        h["currentId"] = "two"
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "done")
+        self.assertIn("Limit notice", self._stub()["content"])
+        self.assertNotIn("Switching", self._stub()["content"])
+        h["currentId"] = "two"  # the fake moves the pointer on every upsert
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, "two", wait=False), "wait")
+        self.active = False
+        rows.append(self._native_row(host, "Second"))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, "two"), "done")
+        self.assertEqual(msgs["two"]["content"], "Switching\n\nSecond")
+
+    async def test_queued_save_exception_releases_claim(self):
+        host = self._queued_history()
+        self.active = False
+        self.history["messages"].append(self._native_row(host, "Answer"))
+        with mock.patch("openclaw_pipe._owui_upsert_message", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+
+    async def test_steered_fallback_notice_alone_keeps_partial(self):
+        host = self._queued_history("First words")
+        self.history["messages"].append(dict(self._native_row(host, "Switching"),
+                                             openclawDeliveryMirror={"kind": "model-fallback"}))
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("First words", self._stub()["content"])
+        self.assertIn("cut off", self._stub()["content"])
+
+    async def test_steered_tool_in_progress_is_not_final(self):
+        host = self._queued_history()
+        self.history["messages"].extend([self._native_row(host, "Part"), self._native_row(host, "", "toolUse")])
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("cut off", self._stub()["content"])
+
+    async def test_queued_idle_refresh(self):
+        host = self._queued_history()
+        async def idle(*args):
+            self.history["messages"].append({"role": "assistant", "content": "Answer",
+                                             "idempotencyKey": "cli-assistant:" + host})
+            return False
+        with mock.patch("openclaw_pipe._session_list_active", idle):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+
+    async def test_queued_idle_read_retry(self):
+        self._queued_history()
+        self.active = False
+        with mock.patch.object(self.conn, "session_history", side_effect=[self.history, TimeoutError]):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+        self.assertFalse(self._stub()["done"])
+
+    async def test_queued_snapshot_checks_both_fields(self):
+        for field, value in (("content", "More"), ("output", [{"type": "message"}])):
+            with self.subTest(field=field):
+                self._queued_history("Part")
+                self.active = False
+                self.on_history = lambda: self._stub().update({field: value})
+                self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+                self.assertEqual(self._stub()[field], value)
+                self.assertFalse(self._stub()["done"])
+
+    async def test_queued_reply_from_another_chat_is_not_adopted(self):
+        self._queued_history()
+        self._stub()["meta"]["openclaw_run"] = "owui-steer:other:queued-input"
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertTrue(self._stub()["done"])
+        self.assertEqual(self.read, [])
+
+    async def test_queued_reply_without_binding_keeps_previous_behavior(self):
+        self._queued_history("Part")
+        del self._stub()["meta"]["openclaw_run"]
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Part")
+
+    async def test_queued_reply_with_no_remaining_run_keeps_partial_and_notice(self):
+        self._queued_history("Part")
+        self.history = {"messages": []}
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("Part", self._stub()["content"])
+        self.assertIn("cut off", self._stub()["content"])
+
+    async def test_queued_reply_waits_after_a_transcript_read_failure(self):
+        self._queued_history("Part")
+        with mock.patch.object(self.conn, "session_history", side_effect=TimeoutError):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+        self.assertIs(self._stub()["done"], False)
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "wait")
+
+    async def test_queued_reply_respects_stop(self):
+        self._queued_history("Part")
+        self._stub()["meta"][openclaw_pipe.STOPPED_META] = True
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self.read, [])
+        self.assertEqual(self._stub()["content"], "Part")
+
+    async def test_queued_reply_rechecks_binding_before_save(self):
+        self._queued_history("Part")
+        self.active = False
+        self.on_history = lambda: self._stub()["meta"].update(openclaw_run="replacement")
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+        self.assertFalse(self._stub()["done"])
+
+    async def test_regenerated_reply_does_not_inherit_the_queued_answer(self):
+        self._queued_history("Part")
+        self.active = False
+        hist = self.chat["history"]
+        hist["messages"]["another"] = copy.deepcopy(self._stub())
+        hist["messages"]["u1"]["childrenIds"].append("another")
+        hist["currentId"] = "another"
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, "another"), "done")
+        self.assertTrue(hist["messages"]["another"]["done"])
+        self.assertEqual(self.read, [])
+
+    async def test_queued_reply_deleted_during_read_is_not_recreated(self):
+        self._queued_history("Part")
+        self.active = False
+        rows = self.chat["history"]["messages"]
+        self.on_history = lambda: rows.pop(self.STUB)
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "skip")
+        self.assertNotIn(self.STUB, rows)
+
+    async def _native_sequence(self, first, reason="stop", *, queued=False, warning=False):
+        run = self.RUN
+        if queued:
+            self._queued_history()
+            run = self._stub()["meta"]["openclaw_run"]
+        answer = "⚠️ This reply is incomplete because it reached the output limit." if warning else "Full answer."
+        self.history = {"messages": [
+            {"role": "user", "content": "question", "idempotencyKey": run + ":user"},
+            {"role": "assistant", "content": [{"type": "text", "text": first}] if first else [],
+             "stopReason": reason, "__openclaw": {"runId": run}},
+        ]}
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "wait")
+        self.assertFalse(self._stub()["done"])
+        self.history["messages"].append({
+            "role": "assistant", "content": [{"type": "text", "text": answer}],
+            "stopReason": "stop", "__openclaw": {} if warning else {"runId": run},
+        })
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        content = self._stub()["content"]
+        self.assertEqual(content.count(answer), 1, content)
+        if first:
+            self.assertLess(content.index(first), content.index(answer))
+
+    async def test_native_empty_then_repair(self):
+        await self._native_sequence("")
+
+    async def test_native_fallback_then_answer(self):
+        await self._native_sequence("Model switched from primary to backup.")
+
+    async def test_native_length_then_warning(self):
+        await self._native_sequence("Long part one", "length", warning=True)
+
+    async def test_queued_native_empty_then_repair(self):
+        await self._native_sequence("", queued=True)
+
+    async def test_queued_native_fallback_then_answer(self):
+        await self._native_sequence("Model switched from primary to backup.", queued=True)
+
+    async def test_queued_native_error_then_answer(self):
+        await self._native_sequence("", "error", queued=True)
+
+    async def test_queued_error_preserves_the_partial_and_marks_it_unfinished(self):
+        host = self._queued_history("Part")
+        self.active = False
+        self.history["messages"].append({"role": "assistant", "content": [], "stopReason": "error",
+                                         "__openclaw": {"runId": host}})
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("Part", self._stub()["content"])
+        self.assertIn("cut off", self._stub()["content"])
 
     async def test_a_running_run_is_finished_on_the_pushed_settle(self):
         task = asyncio.create_task(_reconcile_stub(self.conn, "main", self.CHAT, self.STUB))

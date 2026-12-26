@@ -1898,7 +1898,7 @@ class _PipeTurn:
                     response = {
                         **{k: parent[k] for k in ("model", "modelName", "modelIdx", "user_id") if k in parent},
                         "id": answer, "role": _STEER_ASSISTANT, "parentId": prompt, "childrenIds": [],
-                        "timestamp": now, "meta": meta, "content": "", "done": False, **fields,
+                        "timestamp": now, "meta": {**meta, "openclaw_run": idem}, "content": "", "done": False, **fields,
                     }
                     parent = {**parent, **(correction or {}), "childrenIds": [k for k in children if k not in mids] + [prompt]}
                     if not await ChatMessages.delete_message_ids_by_chat_id(chat, mids, db=db):
