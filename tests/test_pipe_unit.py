@@ -802,6 +802,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([msgs[m]["content"] for m in (self.STUB, "two")], ["First answer", "Second answer"])
 
     async def test_queued_reply_rechecks_current_branch(self):
+        self.active = False
         host = self._queued_history()
         self.history["messages"].append({"role": "assistant", "content": "Answer",
                                          "idempotencyKey": "cli-assistant:" + host})
@@ -813,6 +814,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Answer", self._stub()["content"])
 
     async def test_original_queued_reply_selected_after_regeneration(self):
+        self.active = False
         host = self._queued_history()
         rows = self.chat["history"]["messages"]
         rows["u1"]["childrenIds"].append("variant")
@@ -843,6 +845,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._stub()["content"], "Part")
 
     async def test_queued_recovery_with_active_host_writer(self):
+        self.active = False
         host = self._queued_history()
         self.history["messages"].append({"role": "assistant", "content": "Answer",
                                          "idempotencyKey": "cli-assistant:" + host})
@@ -855,6 +858,80 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
             ids.return_value = ["host-writer"]
             self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
         self.assertEqual(self._stub()["content"], "Answer")
+        self.assertFalse(self._emits("chat:active"))
+        self.assertTrue(self._emits("chat:completion"))
+
+    @staticmethod
+    def _native_row(run, text, reason="stop"):
+        return {"role": "assistant", "content": text, "stopReason": reason, "__openclaw": {"runId": run}}
+
+    async def test_steered_native_final_waits_for_repair(self):
+        host = self._queued_history()
+        rows = self.history["messages"]
+        rows.append(self._native_row(host, ""))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "wait")
+        self.active = False
+        rows.append(self._native_row(host, "Repaired"))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Repaired")
+
+    async def test_steered_limit_notice_after_last_closer(self):
+        host = self._queued_history()
+        self.history["messages"].extend([self._native_row(host, "Part", "length"),
+                                         self._native_row(None, "Limit notice")])
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("Limit notice", self._stub()["content"])
+
+    async def test_two_steers_only_last_waits_for_settlement(self):
+        host = self._queued_history()
+        second = f"owui-steer:{self.CHAT}:two"
+        rows = self.history["messages"]
+        rows.extend([self._native_row(host, "Part", "length"), self._native_row(None, "Limit notice"),
+                     {"role": "user", "content": "next", "idempotencyKey": second + ":user",
+                      "__openclaw": {"steerTargetRunId": host}}, self._native_row(host, "Switching")])
+        h = self.chat["history"]
+        msgs = h["messages"]
+        msgs["u2"] = {"role": "user", "parentId": self.STUB, "childrenIds": ["two"]}
+        self._stub()["childrenIds"] = ["u2"]
+        msgs["two"] = {**self._stub(), "parentId": "u2", "childrenIds": [],
+                       "meta": {"openclaw_run": second, "run_id": "request"}}
+        h["currentId"] = "two"
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB, wait=False), "done")
+        self.assertIn("Limit notice", self._stub()["content"])
+        self.assertNotIn("Switching", self._stub()["content"])
+        h["currentId"] = "two"  # the fake moves the pointer on every upsert
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, "two", wait=False), "wait")
+        self.active = False
+        rows.append(self._native_row(host, "Second"))
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, "two"), "done")
+        self.assertEqual(msgs["two"]["content"], "Switching\n\nSecond")
+
+    async def test_queued_save_exception_releases_claim(self):
+        host = self._queued_history()
+        self.active = False
+        self.history["messages"].append(self._native_row(host, "Answer"))
+        with mock.patch("openclaw_pipe._owui_upsert_message", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB)
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Answer")
+
+    async def test_steered_fallback_notice_alone_keeps_partial(self):
+        host = self._queued_history("First words")
+        self.history["messages"].append(dict(self._native_row(host, "Switching"),
+                                             openclawDeliveryMirror={"kind": "model-fallback"}))
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("First words", self._stub()["content"])
+        self.assertIn("cut off", self._stub()["content"])
+
+    async def test_steered_tool_in_progress_is_not_final(self):
+        host = self._queued_history()
+        self.history["messages"].extend([self._native_row(host, "Part"), self._native_row(host, "", "toolUse")])
+        self.active = False
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertIn("cut off", self._stub()["content"])
 
     async def test_queued_idle_refresh(self):
         host = self._queued_history()
