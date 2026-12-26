@@ -66,6 +66,17 @@ return text(document.body);
       "drawer": action._render_drawer_open_js(_rows()[0]), "fill": _fill(CHILD, _rows()[0])})
         self.assertRegex(result, r"Updated [0-9:]+ via pipe")
 
+    def test_tool_result_cut_before_drawer_budget(self):
+        for size in (8000, 8001):
+            with self.subTest(size=size):
+                items = action._drawer_run_items([{"role": "assistant", "content": [
+                    {"type": "toolcall", "id": "t1", "name": "read", "arguments": {}},
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "x" * size, "name": "read"},
+                ]}])
+                item = action._cap_run_items(items, 20000)[0][0]
+                self.assertEqual(item["result"], "x" * 8000)
+                self.assertEqual(bool(item.get("truncated")), size > 8000)
+
     def test_tool_result_cut_is_explicit(self):
         item = {"kind": "tool", "result": "…" + "x" * 500}
         self.assertNotIn("truncated", action._cap_run_items([item], 1000)[0][0])

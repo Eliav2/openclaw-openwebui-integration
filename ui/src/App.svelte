@@ -838,7 +838,7 @@
           {#if localAgent && task.task}<blockquote data-kind="user" dir="auto">
               <b>{t("task")}</b> <span>{@render prose(task.task)}</span>
             </blockquote>{/if}
-          {#if task?.result}<div data-kind="text" dir="auto">
+          {#if task?.result}<div class="claw-result" data-kind="text" dir="auto">
               {@render prose(task?.result ?? "")}
             </div>{/if}
           {#if s.detail?.earlier}<div data-kind="earlier">

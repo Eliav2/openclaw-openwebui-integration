@@ -3265,7 +3265,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-4a7c91284b59bd0bec512aea5637eefa0c80c0eb886bd237e919d88ffc59bc53';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-0f7021f2d15aaf85a768e1a7cd71e17071a2aefea3be9ff29e27dd3328f248fa';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3549,7 +3549,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "4a7c91284b59bd0bec512aea5637eefa0c80c0eb886bd237e919d88ffc59bc53";
+const digest = "0f7021f2d15aaf85a768e1a7cd71e17071a2aefea3be9ff29e27dd3328f248fa";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
@@ -6980,6 +6980,9 @@ def _compacted_note(tokens_before, lang: str = UI_LANG_DEFAULT) -> str:
             f"{ui_text('compacted_body', lang)}\n</details>")
 
 
+_TOOL_RESULT_CHARS = 8000
+
+
 def _tool_call_result_event(tool_call_id: str, result_str: str) -> dict:
     """Complete a tool call announced by `_tool_call_started_event`. This item
     keeps `call_id`; see the started event for why that one does not."""
@@ -6990,7 +6993,7 @@ def _tool_call_result_event(tool_call_id: str, result_str: str) -> dict:
             "type": "function_call_output",
             "id": f"fco_{tool_call_id}",
             "call_id": tool_call_id,
-            "output": [{"type": "output_text", "text": result_str[:8000]}],
+            "output": [{"type": "output_text", "text": result_str[:_TOOL_RESULT_CHARS]}],
             "status": "completed",
         },
     }
@@ -7256,7 +7259,7 @@ def _render_tool_result_block(name: str, tool_call_id: str, args_str: str,
         f'id="{_attr(tool_call_id)}" '
         f'name="{_attr(name)}" '
         f'arguments="{_attr(args_str[:3000])}" '
-        f'result="{_attr(result_str[:8000])}" '
+        f'result="{_attr(result_str[:_TOOL_RESULT_CHARS])}" '
         f'meta="{_attr(str(meta)[:500])}" '
         'files="[]" embeds="[]">'
         f'\n<summary>{html.escape(name)}</summary>\n</details>\n'
@@ -7382,6 +7385,7 @@ class _TurnRenderer:
         # A result may carry no tool name (claude-cli's `tool_result`).
         self._active_tool_names: dict[str, str] = {}
         self._tool_items: dict[str, dict] = {}
+        self.truncated_results: set[str] = set()
         self._tool_results: set[str] = set()
         self._prior_open_calls: set[str] = set()
         # A new run continuing the message needs the message break; the
@@ -7792,6 +7796,8 @@ class _TurnRenderer:
                         events.append(_tool_call_error_relabel_event(card_name, tcid, card_args,
                                                                      item.get("display_labels")))
                         result_str = _tool_error_banner(result_str)
+                    if len(result_str) > _TOOL_RESULT_CHARS:
+                        self.truncated_results.add(tcid)
                     event = _tool_call_result_event(tcid, result_str)
                     self.output.append(copy.deepcopy(event["item"]))
                     events.append(event)

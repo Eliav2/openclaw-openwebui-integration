@@ -647,6 +647,18 @@ return {title:[text(drawer().querySelector('header strong'))],chip:[text(drawer(
         self.assertEqual(seen["taskHead"], 0)
         self.assertEqual(seen["fetches"], 0)
 
+    def test_agent_result_preserves_paragraph_breaks(self):
+        agent = {"id": "a", "title": "Research", "state": "returned", "result": "First.\n\nSecond."}
+        seen = _run_page("""
+await run(input.fill); await unfold('agents');
+section('agents').querySelector('.claw-row').click();
+await new Promise(r=>later(r,30));
+return drawer().querySelector('[data-kind=text]').innerText;
+""", {"open": _render_modal_open_js(IDENTITY),
+      "fill": openclaw_status_action._render_agents_fill_js(
+          {"agents": [agent], "total": 1, "fetchedAt": NOW, "error": None})})
+        self.assertEqual(seen, agent["result"])
+
     def test_agent_rows_carry_the_cards_task_and_result(self):
         from test_status_subagents_unit import _agents_chat
         rows = {r["title"]: r for r in openclaw_status_action._agent_call_rows(_agents_chat())}

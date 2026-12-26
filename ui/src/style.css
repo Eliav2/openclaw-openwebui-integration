@@ -233,7 +233,7 @@
 .claw-body [role="alert"] {
   color: #eb5266;
 }
-.claw-body :is(p, [data-openclaw-block-text]) {
+.claw-body :is(p, .claw-result, [data-openclaw-block-text]) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-block: 10px;
