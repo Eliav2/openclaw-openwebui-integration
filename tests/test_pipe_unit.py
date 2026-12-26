@@ -717,7 +717,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
 
         self.live_check = openclaw_pipe._owui_chat_has_live_task
 
-        async def live(chat_id, task_id=None):
+        async def live(chat_id, task_id=None, *, unknown=True):
             return test.live_task
         patches = [mock.patch.dict(sys.modules, self.modules),
                    mock.patch("openclaw_pipe._owui_chat_has_live_task", live)]
@@ -865,6 +865,57 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
     def _native_row(run, text, reason="stop"):
         return {"role": "assistant", "content": text, "stopReason": reason, "__openclaw": {"runId": run}}
 
+    @staticmethod
+    def _limit_notice(host):
+        key = host + ":truncated-reply"
+        return {"role": "assistant", "content": [{"type": "text", "text": "Limit notice"}],
+                "stopReason": "stop", "idempotencyKey": key, "__openclaw": {"idempotencyKey": key}}
+
+    async def _tool_boundary(self, partial):
+        host = self._queued_history(partial)
+        self.active = False
+        self.history["messages"].extend([
+            self._native_row(host, [{"type": "text", "text": "Checked the first part."},
+                                    {"type": "toolCall", "id": "call-1", "name": "read", "arguments": {}}],
+                             "toolUse"),
+            {"role": "toolResult", "toolCallId": "call-1", "toolName": "read",
+             "content": [{"type": "text", "text": "Result"}]},
+            {"role": "user", "content": "next", "idempotencyKey": f"owui-steer:{self.CHAT}:second:user",
+             "__openclaw": {"steerTargetRunId": host}},
+            self._native_row(host, "Second answer"),
+        ])
+        self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertEqual(self._stub()["content"], "Checked the first part.")
+        self.assertEqual(sum(i["type"] == "function_call" for i in self._stub()["output"]), 1)
+
+    async def test_queue_at_tool_boundary(self):
+        await self._tool_boundary("")
+
+    async def test_queue_at_tool_boundary_with_first_words(self):
+        await self._tool_boundary("Checked")
+
+    async def test_steered_tail_belongs_to_host(self):
+        for foreign in [dict(self._native_row(None, "Cron"), openclawAutomation={"kind": "cron"}),
+                        self._native_row("other", "Another answer"),
+                        dict(self._native_row(None, "Mirror"), model="delivery-mirror")]:
+            with self.subTest(content=foreign["content"]):
+                host = self._queued_history()
+                self.history["messages"].extend([self._native_row(host, "Answer"), foreign])
+                run = self._stub()["meta"]["openclaw_run"]
+                turn = _stub_turn(self.history, self.STUB, run)
+                self.assertEqual([m["content"] for m in turn["messages"]], ["Answer"])
+
+    async def test_queued_completion_when_second_task_read_fails(self):
+        host = self._queued_history()
+        self.active = False
+        self.history["messages"].append(self._native_row(host, "Answer"))
+        app = types.SimpleNamespace(state=types.SimpleNamespace(redis=None))
+        with (mock.patch.dict(sys.modules, {"open_webui.main": types.SimpleNamespace(app=app)}),
+              mock.patch("openclaw_pipe._owui_chat_has_live_task", self.live_check),
+              mock.patch("openclaw_pipe._owui_run_ids_by_chat", side_effect=[[], TimeoutError])):
+            self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
+        self.assertTrue(self._emits("chat:active"))
+
     async def test_steered_native_final_waits_for_repair(self):
         host = self._queued_history()
         rows = self.history["messages"]
@@ -878,7 +929,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
     async def test_steered_limit_notice_after_last_closer(self):
         host = self._queued_history()
         self.history["messages"].extend([self._native_row(host, "Part", "length"),
-                                         self._native_row(None, "Limit notice")])
+                                         self._limit_notice(host)])
         self.active = False
         self.assertEqual(await _reconcile_stub(self.conn, "main", self.CHAT, self.STUB), "done")
         self.assertIn("Limit notice", self._stub()["content"])
@@ -887,7 +938,7 @@ class OrphanStubReconcileTests(unittest.IsolatedAsyncioTestCase):
         host = self._queued_history()
         second = f"owui-steer:{self.CHAT}:two"
         rows = self.history["messages"]
-        rows.extend([self._native_row(host, "Part", "length"), self._native_row(None, "Limit notice"),
+        rows.extend([self._native_row(host, "Part", "length"), self._limit_notice(host),
                      {"role": "user", "content": "next", "idempotencyKey": second + ":user",
                       "__openclaw": {"steerTargetRunId": host}}, self._native_row(host, "Switching")])
         h = self.chat["history"]

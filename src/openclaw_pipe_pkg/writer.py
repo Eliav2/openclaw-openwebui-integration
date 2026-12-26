@@ -3675,10 +3675,14 @@ def _history_steered_span(history: dict, run_id: str, *, recovering=False) -> li
     end = next((n for n in range(start + 1, len(messages)) if _history_next_turn(messages[n])),
                len(messages))
     last = max((n for n in closers if n < end), default=end - 1)
-    if recovering and not any(f"cli-assistant:{host}" in _idempotency_keys(messages[n]) for n in closers if n < end):
-        # Native limit notices can follow the last keyed row. Live readers still use the closer.
-        last = end - 1
     span = [m for m in messages[start + 1:min(end, last + 1)] if not _history_wake_prompt(m)]
+    if recovering and not any(f"cli-assistant:{host}" in _idempotency_keys(messages[n]) for n in closers if n < end):
+        # A limit notice can follow the closer, but an unrelated delivery can too.
+        for row in messages[last + 1:end]:
+            meta = row.get("__openclaw") if isinstance(row.get("__openclaw"), dict) else {}
+            if (meta.get("runId") == host or any(k.startswith(host + ":") for k in _idempotency_keys(row))):
+                if not _history_wake_prompt(row):
+                    span.append(row)
     own = [m for m in span if not any(k.startswith("cli-assistant:") for k in _idempotency_keys(m))]
     # The closing copy replaces Claude Code's own record when texts match
     # (cli-session-history mergeCliHistoryRow).
@@ -3931,6 +3935,7 @@ def _run_id_sent_at(run_id: str) -> float | None:
 
 
 _QUEUED_ERROR_STOP = "error"
+_QUEUED_TOOL_STOP = "toolUse"
 _QUEUED_FALLBACK_NOTICE = "model-fallback"
 
 
@@ -4000,7 +4005,8 @@ def _queued_answer_complete(turn) -> bool:
         if isinstance(mirror, dict) and mirror.get("kind") == _QUEUED_FALLBACK_NOTICE:
             saw_fallback = True
             continue
-        if message.get("stopReason") in (_QUEUED_ERROR_STOP, "toolUse"):
+        reason = message.get("stopReason")
+        if reason == _QUEUED_ERROR_STOP or (reason == _QUEUED_TOOL_STOP and not turn["closed"]):
             return False
         if _run_closed_by(message) == run:
             return True
@@ -4034,16 +4040,16 @@ def _stub_predates_process(stub: dict) -> bool:
     return started is not None and ts is not None and ts < int(started)
 
 
-async def _owui_chat_has_live_task(chat_id: str, task_id: str | None = None) -> bool:
-    """True while Open WebUI runs a task for `chat_id`, or when unsure."""
+async def _owui_chat_has_live_task(chat_id: str, task_id: str | None = None, *, unknown=True) -> bool:
+    """Assume ownership when unsure, except for the post-save activity event."""
     try:
         from open_webui.main import app
         ids = await _owui_run_ids_by_chat(getattr(app.state, "redis", None), chat_id)
         # A host writer can restart under a new task while its queued reply still needs recovery.
         return task_id in ids if task_id else bool(ids)
     except Exception as ex:
-        pipe_log(f"  orphan stub: cannot read Open WebUI tasks ({ex}); leaving chat {chat_id[:8]}... alone")
-        return True
+        pipe_log(f"  orphan stub: cannot read Open WebUI tasks for {chat_id[:8]}... ({ex})")
+        return unknown
 
 
 async def _session_list_active(conn: "_GatewayConnection", session_key: str,
@@ -4270,7 +4276,7 @@ async def _reconcile_stub(conn: "_GatewayConnection", agent_id: str,
         if run_id:
             conn.mark_delivered_live(session_key, run_id)
     events = []
-    if not await _owui_chat_has_live_task(chat_id):
+    if not await _owui_chat_has_live_task(chat_id, unknown=False):
         events.append({"type": "chat:active", "data": {"active": False}})
     if output is not None:
         events.insert(0, {"type": "chat:completion", "data": {"output": output}})
