@@ -6,6 +6,7 @@
   import { Drawer as Ark } from "@ark-ui/svelte/drawer";
   import { Portal } from "@ark-ui/svelte/portal";
   import { onDestroy, getContext, setContext, type Snippet } from "svelte";
+  import { phoneQuery } from "./viewport";
   import { direction } from "./locale";
   let {
     open = $bindable(false),
@@ -32,14 +33,22 @@
   const parents = getContext<(() => HTMLElement | null)[]>(stackKey) ?? [];
   const first = !parents.length;
   setContext(stackKey, [...parents, () => content]);
-  onDestroy(() => {
+  function clearExit() {
+    content?.removeAttribute("data-leaving");
+    backdrop?.removeAttribute("data-leaving");
     for (const get of parents) {
       const node = get();
       node?.removeAttribute("data-returning");
       node?.style.removeProperty("--return-height");
       node?.style.removeProperty("--return-progress");
     }
-  });
+  }
+  onDestroy(clearExit);
+  // A resumed block gets an intro but never ran its destroy callbacks.
+  function resume(_node: HTMLElement) {
+    if (content?.hasAttribute("data-leaving")) clearExit();
+    return { duration: 0 };
+  }
   const dir = direction();
   // Focus the named dialog, not the first input (mobile keyboard).
   let content = $state<HTMLElement | null>(null);
@@ -47,7 +56,14 @@
   // Portal owns a separate Svelte mount. Keep it alive through the
   // parent's outro, including Back and Escape (not just swipe dismiss).
   function leave(_node: HTMLElement) {
-    if (!content || matchMedia("(prefers-reduced-motion: reduce)").matches)
+    // A desktop dialog takes focus immediately. Hidden tabs may never
+    // advance an outro, leaving two focus traps on the same page.
+    if (
+      !content ||
+      document.hidden ||
+      !matchMedia(phoneQuery).matches ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
       return { duration: 0 };
     content.dataset.leaving = "";
     if (backdrop) backdrop.dataset.leaving = "";
@@ -64,7 +80,7 @@
 </script>
 
 {#snippet layer()}
-  <div out:leave|global></div>
+  <div in:resume|global out:leave|global></div>
   <Ark.Root
     lazyMount
     unmountOnExit

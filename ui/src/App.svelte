@@ -20,18 +20,21 @@
 
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
-  import { tick, onMount } from "svelte";
+  import { tick, onMount, onDestroy } from "svelte";
   import { t, locale } from "./locale";
   import { uid } from "./adapter.svelte";
   import Collapsible from "./Collapsible.svelte";
   import Layer from "./Layer.svelte";
+  import { phoneQuery } from "./viewport";
   import type { Session, Task } from "./adapter.svelte";
   let {
     session: s,
     closeDialog,
     beforeRewind,
-  }: { session: Session; closeDialog: () => void; beforeRewind: () => void } = $props();
-  const phone = new MediaQuery("(max-width: 639px)");
+    onRemoved,
+  }: { session: Session; closeDialog: () => void; beforeRewind: () => void; onRemoved?: () => void } = $props();
+  onDestroy(() => onRemoved?.());
+  const phone = new MediaQuery(phoneQuery);
   const groups = {
     background: t("background"),
     scheduled: t("scheduled"),
@@ -197,7 +200,7 @@
     const clock = setInterval(() => (now = Date.now()), second);
     const openedAt = location.href;
     const rootEntry =
-      (s.retry || s.identity.initialTask) && phone.current
+      (s.retry || s.identity.messageId || s.identity.initialTask) && phone.current
         ? uid()
         : undefined;
     if (rootEntry)
@@ -215,7 +218,7 @@
       clearInterval(clock);
       window.removeEventListener("popstate", rootBack);
       window.removeEventListener("popstate", onHistory);
-      if (!rootEntry) return releaseEntry();
+      if (!rootEntry) return releaseEntry(true);
       // Never rewind a router navigation. If the router already pushed
       // another chat, skip our stranded layers when Back reaches them.
       const depth = entry && history.state?.clawDetail === entry ? 2 : 1;
@@ -327,10 +330,13 @@
     )
       handedOff = true;
   }
-  function releaseEntry() {
+  function releaseEntry(closing = false) {
     const owned = entry && history.state?.clawDetail === entry;
     entry = undefined;
-    if (owned && !handedOff) history.back();
+    if (owned && !handedOff) {
+      if (closing) beforeRewind();
+      history.back();
+    }
     handedOff = false;
   }
   function onHistory() {
