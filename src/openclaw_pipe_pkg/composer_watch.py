@@ -64,6 +64,9 @@ class _ComposerWatcher:
         self.function_id = function_id
         # (sid, chat_id) -> {"next": monotonic time, "attempts": int, "done": bool}
         self._pairs: dict = {}
+        # Separate from the composer settle/ack lifecycle: one invalidation
+        # per authenticated room membership, including when the button is off.
+        self._thread_pairs: dict = {}
 
     def enabled(self) -> bool:
         try:
@@ -134,14 +137,49 @@ class _ComposerWatcher:
             return "gone"
         return "active" if getattr(fn, "is_active", True) else "inactive"
 
+    async def _refresh_threads(self, sid, chat_id, user_id):
+        from open_webui.socket.main import SESSION_POOL, sio
+
+        if not await _thread_enabled(self.valves_getter(), user_id, retry_missing_email=True):
+            return
+        head = await self._chat_head(chat_id)
+        if not head or head["user_id"] != user_id:
+            return
+        model = head["model"]
+        if not isinstance(model, str) or not any(model.startswith(p) for p in self.prefixes_getter()):
+            return
+        # A switch or disconnect can race the owner lookup. Never emit to
+        # a user room: another tab has its own Threads store and join.
+        current = await asyncio.to_thread(SESSION_POOL.get, sid)
+        if current and current.get("id") == user_id and chat_id in (_session_chat_ids(current) or []):
+            await sio.emit("events", {"chat_id": chat_id, "data": {"type": "chat:children"}}, to=sid)
+
+    async def _thread_join(self, key, now):
+        attempts, due = self._thread_pairs.get(key, (0, now))
+        if attempts >= _COMPOSER_WATCH_ATTEMPTS or now < due:
+            return
+        try:
+            await self._refresh_threads(*key)
+        except Exception:
+            # The same pool scan supplies bounded retries. No per-tab timer.
+            self._thread_pairs[key] = attempts + 1, now + _COMPOSER_WATCH_RETRY_S
+        else:
+            self._thread_pairs[key] = _COMPOSER_WATCH_ATTEMPTS, now
+
     async def tick(self, now=None):
-        if not self.enabled():
+        composer = self.enabled()
+        threads = getattr(self.valves_getter(), "NATIVE_THREADS", False)
+        if not threads:
+            self._thread_pairs.clear()
+        if not composer:
             for key in self._pairs:
                 _chat_tab_left(*key)
             self._pairs.clear()
-            return 0
+            if not threads:
+                return 0
         now = time.monotonic() if now is None else now
         live = set()
+        joined = set()
         due = []
         async for batch in self._session_pool_batches():
             for sid, session in batch:
@@ -149,6 +187,10 @@ class _ComposerWatcher:
                     continue
                 user_id = session.get("id")
                 for chat_id in _session_chat_ids(session) or []:
+                    if threads and user_id:
+                        joined.add((sid, chat_id, user_id))
+                    if not composer:
+                        continue
                     key = (sid, chat_id)
                     live.add(key)
                     st = self._pairs.get(key)
@@ -163,6 +205,10 @@ class _ComposerWatcher:
         for key in [k for k in self._pairs if k not in live]:
             del self._pairs[key]
             _chat_tab_left(*key)
+        for key in self._thread_pairs.keys() - joined:
+            del self._thread_pairs[key]
+        for key in joined:
+            await self._thread_join(key, now)
         if not due:
             return 0
 
@@ -212,7 +258,7 @@ class _ComposerWatcher:
         return "acked" if acked else "retry"
 
     async def run(self):
-        _CHAT_TABS_TRACKED[0] = True
+        _CHAT_TABS_TRACKED[0] = self.enabled()
         last_error = None
         next_liveness = 0.0
         state = "unknown"
@@ -255,7 +301,8 @@ def _ensure_composer_watcher(valves_getter):
     previous deploy's. Returns the task, or None."""
     global _composer_watcher_task
     try:
-        if not bool(getattr(valves_getter(), "COMPOSER_STATUS_BUTTON", True)):
+        valves = valves_getter()
+        if not (getattr(valves, "COMPOSER_STATUS_BUTTON", True) or getattr(valves, "NATIVE_THREADS", False)):
             return None
         if _composer_watcher_task is not None and not _composer_watcher_task.done():
             return _composer_watcher_task

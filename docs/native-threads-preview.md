@@ -22,6 +22,8 @@
    A new chat ID never looks up the original via a copied reference.
 4. **Navigation.** Use the stock Threads list and close the tab to return.
    Only the main chat lists descendants, even after an intermediate child ends.
+   After a reconnect, the open parent refreshes Threads even if all the new
+   tasks finished offline. This also works with the composer button off.
    Internal chats are excluded from ordinary list/search; do not assign them
    a folder (folder counts include unread chats).
 5. **Notifications.** Only the main response owns notifications. Project child
@@ -169,3 +171,19 @@ this check. The recent-ended child window is 30 minutes
 `session-utils-core-DHV5RLWu.mjs:3`). This affects the child projection;
 it is not a guarantee that a global search retains a session for exactly
 30 minutes. An archived or removed session may no longer be discoverable.
+
+
+## Reconnect check
+
+On a fresh isolated 0.14.3 stack, run `e2e/native_threads_reconnect.py` with
+the release Pipe installed. It uses synthetic accounts and changes the disposable
+Pipe's valves. The reader keeps the same chat mounted while another tab starts
+work. The test closes the reader's real WebSocket, verifies a new socket and
+an accepted join, then checks the children request and the visible list.
+
+The existing session-pool watcher observes each new socket/chat membership.
+For an enabled owner's Pipe chat it sends a payload-free `chat:children`
+refresh to that socket only. It does not replay messages. A lookup or send
+error uses the watcher's bounded retry schedule (three attempts per membership).
+If all attempts fail, reopening the chat still loads the list. As elsewhere
+in this preview the check assumes one Open WebUI process.

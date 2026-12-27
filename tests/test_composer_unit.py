@@ -418,6 +418,111 @@ class ComposerWatcherTests(unittest.IsolatedAsyncioTestCase):
             "bobs": _FakeChat("bob", "openclaw_gateway.default", self.history),
         }
 
+    def thread_watcher(self, pool, *, button=False):
+        sio = FakeSio()
+        fake_owui(self, SESSION_POOL=pool, sio=sio)
+        w = _TestWatcher(pool, self.chats, enabled=button, acks=[False, True])
+        w.valves_getter = lambda: types.SimpleNamespace(
+            COMPOSER_STATUS_BUTTON=button, NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice")
+        return w, sio
+
+    async def test_thread_rejoin_only_notifies_the_new_eligible_socket(self):
+        session = {"id": "alice", "rooms": ["chat:oc"]}
+        pool = {"first": session, "foreign": {"id": "bob", "rooms": ["chat:bobs", "chat:oc"]},
+                "other": {"id": "alice", "rooms": ["chat:bobs", "chat:llama"]}}
+        w, sio = self.thread_watcher(pool)
+        with mock.patch.object(openclaw_pipe, "_chat_tab_ready") as ready:
+            await w.tick(now=0)
+            await w.tick(now=1)
+            pool["second"] = session
+            await w.tick(now=2)
+            await w.tick(now=3)
+            del pool["second"]
+            await w.tick(now=4)
+            pool["third"] = session
+            await w.tick(now=5)
+            ready.assert_not_called()
+        self.assertFalse(w.sent)
+        self.assertEqual(sio.emits, [("events", {"chat_id": "oc", "data": {"type": "chat:children"}}, sid)
+                                     for sid in ("first", "second", "third")])
+
+    async def test_thread_refresh_is_independent_of_composer_retry(self):
+        w, sio = self.thread_watcher({"tab": {"id": "alice", "rooms": ["chat:oc"]}}, button=True)
+        await w.tick(now=0)
+        self.assertEqual(len(sio.emits), 1)
+        await w.tick(now=1)
+        await w.tick(now=6)
+        self.assertEqual(len(w.sent), 2)
+        self.assertEqual(len(sio.emits), 1)
+
+    async def test_thread_refresh_rechecks_membership_after_lookup(self):
+        for change in (None, {"id": "bob", "rooms": ["chat:oc"]}, {"id": "alice", "rooms": ["chat:bobs"]}):
+            pool = {"tab": {"id": "alice", "rooms": ["chat:oc"]}}
+            w, sio = self.thread_watcher(pool)
+            head = w._chat_head
+
+            async def switched(chat):
+                pool["tab"] = change
+                return await head(chat)
+
+            w._chat_head = switched
+            await w.tick(now=0)
+            self.assertFalse(sio.emits)
+            self.assertEqual(pool["tab"], change)
+
+    async def test_thread_refresh_retries_transient_lookup_only(self):
+        w, sio = self.thread_watcher({"tab": {"id": "alice", "rooms": ["chat:oc"]}})
+        head = await w._chat_head("oc")
+        w._chat_head = mock.AsyncMock(side_effect=[TimeoutError, head])
+        for now in range(20):
+            await w.tick(now=now)
+        self.assertEqual(w._chat_head.await_count, 2)
+        self.assertEqual(len(sio.emits), 1)
+
+    async def test_thread_refresh_waits_for_verified_email(self):
+        w, sio = self.thread_watcher({"tab": {"id": "alice", "rooms": ["chat:oc"]}})
+        w.valves_getter = lambda: types.SimpleNamespace(
+            COMPOSER_STATUS_BUTTON=False, NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice@example.org")
+        with mock.patch.object(openclaw_pipe, "_user_email", side_effect=[None, "alice@example.org"]) as lookup:
+            await w.tick(now=0)
+            self.assertFalse(sio.emits)
+            for now in range(1, 20):
+                await w.tick(now=now)
+            self.assertEqual(lookup.await_count, 2)
+            self.assertEqual(len(sio.emits), 1)
+
+    async def test_thread_refresh_stops_retrying_until_rejoin(self):
+        pool = {"tab": {"id": "alice", "rooms": ["chat:oc"]}}
+        w, sio = self.thread_watcher(pool)
+        w._chat_head = mock.AsyncMock(side_effect=TimeoutError)
+        for now in range(100):
+            await w.tick(now=now)
+        self.assertEqual(w._chat_head.await_count, openclaw_pipe._COMPOSER_WATCH_ATTEMPTS)
+        self.assertFalse(sio.emits)
+        pool.clear()
+        await w.tick(now=101)
+        pool["fresh"] = {"id": "alice", "rooms": ["chat:oc"]}
+        await w.tick(now=102)
+        self.assertEqual(w._chat_head.await_count, openclaw_pipe._COMPOSER_WATCH_ATTEMPTS + 1)
+
+    async def test_thread_only_cancellation_during_owner_lookup(self):
+        w, sio = self.thread_watcher({"tab": {"id": "alice", "rooms": ["chat:oc"]}})
+        started = asyncio.Event()
+
+        async def paused(chat):
+            started.set()
+            await asyncio.Event().wait()
+
+        w._chat_head = paused
+        task = asyncio.create_task(w.run())
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertFalse(sio.emits)
+
     async def test_chat_rooms_are_per_sid_and_leave_allows_rejoin(self):
         pool = {sid: {"id": "alice", "rooms": ["chat:oc"]} for sid in ("a", "b")}
         w = _TestWatcher(pool, self.chats)
@@ -667,6 +772,16 @@ class EnsureWatcherTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(first, second)
         await asyncio.sleep(0)
         self.assertFalse(first.cancelled())
+
+    async def test_threads_only_start_does_not_track_composer_tabs(self):
+        main = fake_owui(self, SESSION_POOL={})
+        valves = Pipe.Valves(COMPOSER_STATUS_BUTTON=False, NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice")
+        with mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [False]):
+            task = _ensure_composer_watcher(lambda: valves)
+            self.assertIsNotNone(task)
+            await asyncio.sleep(0)
+            self.assertFalse(openclaw_pipe._CHAT_TABS_TRACKED[0])
+            self.assertIs(getattr(main, openclaw_pipe._COMPOSER_WATCH_ATTR), task)
 
     async def test_disabled_valve_does_not_start(self):
         fake_owui(self, SESSION_POOL={})

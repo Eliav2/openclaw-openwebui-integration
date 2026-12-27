@@ -12,6 +12,7 @@ _THREAD_ANCHOR_LANG = "lang"
 
 _THREAD_LABEL_MAX = 80
 _THREAD_ALL = "*"
+_THREAD_EMAIL_SEPARATOR = "@"
 _THREAD_PENDING = "pending"
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -341,7 +342,7 @@ async def _thread_writer_enabled(writer):
     return bool(valves and await _thread_enabled(valves(), writer.user_id))
 
 
-async def _thread_enabled(valves, user):
+async def _thread_enabled(valves, user, *, retry_missing_email=False):
     if not user or not getattr(valves, "NATIVE_THREADS", False):
         return False
     raw = getattr(valves, "NATIVE_THREAD_USERS", None)
@@ -353,8 +354,12 @@ async def _thread_enabled(valves, user):
     if not all(re.fullmatch(r"[\w.+-]+@[\w.-]+\.[\w-]+|[a-zA-Z0-9_-]+", part) for part in parts):
         return False
     allowed = _parse_owner_users(raw)
-    return (user.lower() in allowed
-            or _is_owner_user(allowed, user, await _user_email(user)))
+    if user.lower() in allowed:
+        return True
+    email = await _user_email(user)
+    if retry_missing_email and not email and _THREAD_EMAIL_SEPARATOR in raw:
+        raise LookupError("Thread allowlist lookup unavailable")
+    return _is_owner_user(allowed, user, email)
 
 
 def _thread_label(label, lang):
