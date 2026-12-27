@@ -102,6 +102,7 @@ export type Detail = Source & {
     text?: string;
     args?: string;
     result?: string | null;
+    truncated?: boolean;
   }[];
   note?: string;
   latest?: string;

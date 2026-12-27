@@ -76,7 +76,7 @@ Typing `/compact` in the message box does not compact the session: Open WebUI 0.
 
 The Background section lists what runs for this chat outside a reply, running first, then the five newest that finished:
 
-- **Commands** left running in the background (`exec` with `background`, or one that outlived its wait), named by the title the agent gave the call, with the command's first real step under it while it runs ("python3 ci_wake.py 163", without the `cd ...` before it or an inline script). A command without a title is named by that step. One that exits with a code other than 0 is Failed. Once it ends, the line under it says how: a failure's exit code or the signal that stopped it, and its last line of output ("exit 2 · islands: no such region"). Hover over a command, or tap it, to see the whole command.
+- **Commands** left running in the background (`exec` with `background`, or one that outlived its wait), named by the title the agent gave the call, with the command's first real step under it while it runs ("python3 ci_wake.py 163", without the `cd ...` before it or an inline script). A command without a title is named by that step. One that exits with a code other than 0 is Failed. Once it ends, the line under it says how: a failure's exit code or the signal that stopped it, and its last line of output ("exit 2 · islands: no such region"). Tap a command to open its code block. Swipe sideways to read long lines, or choose **Copy code** to copy the displayed text. On desktop, hovering also shows the command.
 - **Agents**: Claude Code Agent calls started in the background, until the reply they hold open ends. A tap shows the task and the result, as under In-process agents.
 
 Runs of the chat's automations are listed here like any other background task; the automations themselves (what is scheduled, and when it runs next) are under [Scheduled](#scheduled). Sub-agents are listed under Subagents.
@@ -138,7 +138,7 @@ Select a sub-agent to see its details in a sheet on mobile or a centered dialog 
 
 <img src="../img/demos/status-dialog.gif" alt="The Status dialog opened from the composer, two sub-agents running in it; a click on one opens its drawer with its task and its run so far" width="800">
 
-The run is read-only, oldest step first. Expand a tool call to inspect its input and output. Messages sent during the task appear alongside the sub-agent’s replies. A failed task shows its error. If the session was removed, the drawer explains why its history is unavailable.
+The run is read-only, oldest step first. Expand a tool call to see its input and output in separate code blocks. Fenced code in messages uses the same blocks. Scroll sideways to read long lines. **Copy code** copies only the text shown in that block. **Truncated** means part of the tool output was omitted. Messages sent during the task appear alongside the sub-agent’s replies. A failed task shows its error. If the session was removed, the drawer explains why its history is unavailable.
 
 An in-process agent opens the same sheet: its task as the message that started it, and its result as the reply.
 

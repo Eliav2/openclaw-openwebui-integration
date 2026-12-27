@@ -550,9 +550,136 @@ def replacement(browser, previous):
     print("PASS replacement", flush=True)
 
 
+def command_wheel(browser, shape, *, touch_capable=False):
+    p = browser.new_page(viewport={"width": 1280, "height": 780}, has_touch=touch_capable)
+    try:
+        p.route("**/*", lambda r: r.fulfill(content_type="text/html", body=FRAME))
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(UI / "dist/claw.js"))
+        p.evaluate(SETUP)
+        command = {"short": "pwd", "wide": "x" * 400, "tall": "pwd\n" * 200}[shape]
+        p.evaluate("""command => window.__openclawStatus.session.fill('background', {rows:
+          Array.from({length:24},(_,i)=>({id:'cmd'+i,title:'Build '+i,status:'running',command}))})""",
+                   command)
+        row = p.locator("[data-openclaw-bg-row=cmd6] button.claw-row")
+        if not row.count():
+            p.locator("[data-openclaw-fold=background]").click()
+        sheet = p.locator(".claw-window").element_handle()
+        row.click()
+        pre = p.locator("[data-openclaw-command]")
+        pre.wait_for()
+        # A cancelled transition rejects Animation.finished. Observe the original
+        # sheet instead, including replacements for animations cancelled mid-frame.
+        p.wait_for_function("""sheet => {
+          const row = sheet.querySelector('[data-openclaw-bg-row=cmd6]');
+          return sheet.isConnected && sheet.dataset.state === 'open' &&
+            document.querySelectorAll('.claw-window').length === 1 &&
+            row?.querySelector('button.claw-row')?.ariaExpanded === 'true' &&
+            row.querySelector('[data-openclaw-command]')?.getBoundingClientRect().height > 0 &&
+            !sheet.getAnimations({subtree:true}).some(a => a.pending || a.playState === 'running');
+        }""", arg=sheet)
+        assert pre.evaluate("e=>e.scrollWidth>e.clientWidth") == (shape == "wide")
+        assert pre.evaluate("e=>e.scrollHeight>e.clientHeight") == (shape == "tall")
+
+        def wheel(position, delta, inner):
+            before = pre.evaluate("""(e,pos)=>{
+              e.scrollIntoView({block:'center'});
+              e.scrollTop=pos;
+              return [e.scrollTop,e.closest('.claw-body').scrollTop]
+            }""", position)
+            pre.hover()
+            p.mouse.wheel(0, delta)
+            p.wait_for_function("""([before,delta,inner])=>{
+              const e=document.querySelector('[data-openclaw-command]');
+              return ((inner ? e.scrollTop : e.closest('.claw-body').scrollTop) -
+                before[inner ? 0 : 1])*delta>0
+            }""", arg=[before, delta, inner], timeout=1500)
+            after = pre.evaluate("e=>[e.scrollTop,e.closest('.claw-body').scrollTop]")
+            assert after[int(inner)] == before[int(inner)], (shape, before, after)
+            assert pre.is_visible() and p.locator(".claw-window").count() == 1
+            print("wheel", shape, before, after)
+
+        if shape == "tall":
+            wheel(0, 60, True)
+            wheel(120, -60, True)
+        wheel(0, -60, False)
+        wheel(pre.evaluate("e=>e.scrollHeight"), 60, False)
+    finally:
+        p.close()
+
+
+def command_block(browser, width, dark, bundle=UI / "dist/claw.js"):
+    p = page(browser, dark)
+    try:
+        p.set_viewport_size({"width": width, "height": 780})
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(bundle))
+        p.evaluate(SETUP)
+        p.evaluate("""command => window.__openclawStatus.session.fill('background', {rows:
+          Array.from({length:12},(_,i)=>({id:'cmd'+i,title:'Build '+i,status:'running',command}))})""",
+                   "\n".join("  /" + "x"*400 for _ in range(200)))
+        row = p.locator("[data-openclaw-bg-row=cmd0] button.claw-row")
+        if not row.count():
+            p.locator("[data-openclaw-fold=background]").tap()
+        assert not row.get_attribute("title")
+        row.tap()
+        pre = p.locator("[data-openclaw-command]")
+        pre.wait_for()
+        p.wait_for_timeout(300)
+        pre.evaluate("e=>e.scrollIntoView({block:'center'})")
+        p.wait_for_timeout(100)
+        assert pre.evaluate("""e=>e.scrollWidth>e.clientWidth && e.scrollHeight>e.clientHeight &&
+          e.clientHeight<=innerHeight/2 && e.closest('.claw-body').scrollWidth<=e.closest('.claw-body').clientWidth""")
+        initial = boxes(p)
+        cdp = p.context.new_cdp_session(p)
+
+        def swipe(dx, dy):
+            x, y = pre.evaluate("""e=>{let b=e.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+              if(!e.contains(document.elementFromPoint(x,y))) throw Error('missed code');
+              return [x,y]}""")
+            touch(cdp, "Start", x, y)
+            for i in range(1, 9):
+                touch(cdp, "Move", x + dx*i/8, y + dy*i/8)
+            p.wait_for_timeout(150)
+            assert boxes(p) == initial
+            touch(cdp, "End", x+dx, y+dy)
+            p.wait_for_timeout(250)
+            assert boxes(p) == initial and pre.is_visible()
+
+        swipe(-100, 0)
+        assert pre.evaluate("e=>e.scrollLeft>0")
+        swipe(0, -80)
+        assert pre.evaluate("e=>e.scrollTop>0")
+        top = pre.evaluate("e=>{e.scrollTop=e.scrollHeight;return e.closest('.claw-body').scrollTop}")
+        swipe(0, -80)
+        moved = pre.evaluate("e=>e.closest('.claw-body').scrollTop") - top
+        assert 0 < moved <= 81, moved  # one handoff, not native plus manual scrolling
+        assert pre.get_attribute("data-touch") is None
+        cdp.detach()
+        row.tap()
+        pre.wait_for(state="hidden")
+        row.tap()
+        pre.wait_for()
+        if width < 640:
+            p.set_viewport_size({"width": 844, "height": 390})
+            p.wait_for_timeout(300)
+            expect(p.locator(".claw-window")).to_have_count(1)
+            p.set_viewport_size({"width": width, "height": 780})
+            p.wait_for_timeout(300)
+            expect(p.locator(".claw-window")).to_have_count(1)
+    finally:
+        p.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        for shape in ("short", "wide", "tall"):
+            command_wheel(browser, shape)
+        command_wheel(browser, "short", touch_capable=True)
+        for width in (360, 390, 1280):
+            for dark in (False, True):
+                command_block(browser, width, dark)
         for composer in (False, True):
             for detail in (False, True):
                 rotate(browser, composer, detail)
