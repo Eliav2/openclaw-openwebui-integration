@@ -773,6 +773,51 @@ class EnsureWatcherTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertFalse(first.cancelled())
 
+    async def test_reload_with_both_off_retires_threads_watcher(self):
+        await self._disable_threads(reload=True)
+
+    async def test_same_module_disable_retires_threads_watcher(self):
+        await self._disable_threads(reload=False)
+
+    async def _disable_threads(self, reload):
+        pool, sio = {}, FakeSio()
+        main = fake_owui(self, SESSION_POOL=pool, sio=sio)
+        enabled = Pipe.Valves(COMPOSER_STATUS_BUTTON=False, NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice")
+        disabled = Pipe.Valves(COMPOSER_STATUS_BUTTON=False, NATIVE_THREADS=False)
+        slot = openclaw_pipe._composer_watch_slot("openclaw_gateway")
+        other = asyncio.create_task(asyncio.Event().wait())
+        self.addCleanup(other.cancel)
+        setattr(main, openclaw_pipe._composer_watch_slot("other"), other)
+        head = {"user_id": "alice", "model": "openclaw_gateway.default"}
+        with mock.patch.object(openclaw_pipe, "_composer_own_function_id", return_value="openclaw_gateway"), \
+                mock.patch.object(_ComposerWatcher, "_chat_head", return_value=head):
+            old = _ensure_composer_watcher(lambda: enabled)
+            self.addCleanup(old.cancel)
+            await asyncio.sleep(0)
+            if reload:
+                openclaw_pipe._composer_watcher_task = None
+            self.assertIsNone(_ensure_composer_watcher(lambda: disabled))
+            pool["new"] = {"id": "alice", "rooms": ["chat:oc"]}
+            await asyncio.sleep(openclaw_pipe._COMPOSER_WATCH_INTERVAL_S + 0.15)
+            self.assertEqual(sio.emits, [])
+            self.assertTrue(old.cancelled())
+            self.assertIsNone(getattr(main, slot, None))
+            self.assertIsNone(openclaw_pipe._composer_watcher_task)
+            self.assertFalse(other.done())
+            notified = asyncio.Event()
+            emit = sio.emit
+
+            async def record(*args, **kwargs):
+                await emit(*args, **kwargs)
+                notified.set()
+
+            sio.emit = record
+            fresh = _ensure_composer_watcher(lambda: enabled)
+            self.assertIs(getattr(main, slot), fresh)
+            self.assertIsNot(old, fresh)
+            await asyncio.wait_for(notified.wait(), timeout=2)
+            self.assertEqual(sio.emits, [("events", {"chat_id": "oc", "data": {"type": "chat:children"}}, "new")])
+
     async def test_threads_only_start_does_not_track_composer_tabs(self):
         main = fake_owui(self, SESSION_POOL={})
         valves = Pipe.Valves(COMPOSER_STATUS_BUTTON=False, NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice")

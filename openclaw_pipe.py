@@ -4481,23 +4481,30 @@ def _ensure_composer_watcher(valves_getter):
     global _composer_watcher_task
     try:
         valves = valves_getter()
-        if not (getattr(valves, "COMPOSER_STATUS_BUTTON", True) or getattr(valves, "NATIVE_THREADS", False)):
-            return None
-        if _composer_watcher_task is not None and not _composer_watcher_task.done():
+        enabled = getattr(valves, "COMPOSER_STATUS_BUTTON", True) or getattr(valves, "NATIVE_THREADS", False)
+        if enabled and _composer_watcher_task is not None and not _composer_watcher_task.done():
             return _composer_watcher_task
         try:
             import open_webui.socket.main as _owui_socket_main
         except Exception:
             return None
-        _composer_note_model()
         function_id = _composer_own_function_id()
         slot = _composer_watch_slot(function_id)
         stale = getattr(_owui_socket_main, slot, None)
-        if stale is not None and stale is not _composer_watcher_task:
+        # A disabled reload has no local task but still owns the previous
+        # module's slot. Retire it before returning, including on hot disable.
+        if stale is not None and (not enabled or stale is not _composer_watcher_task):
             try:
                 stale.cancel()
             except Exception:
                 pass
+        if not enabled:
+            if stale is not None:
+                delattr(_owui_socket_main, slot)
+            _composer_watcher_task = None
+            _CHAT_TABS_TRACKED[0] = False
+            return None
+        _composer_note_model()
         watcher = _ComposerWatcher(valves_getter, lambda: list(_composer_known_prefixes),
                                    function_id=function_id)
         _composer_watcher_task = asyncio.get_running_loop().create_task(watcher.run())
