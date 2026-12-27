@@ -23,6 +23,9 @@ _COMPOSER_WATCH_ACK_TIMEOUT_S = 4.0
 _COMPOSER_WATCH_RETRY_S = 3.0
 _COMPOSER_WATCH_ATTEMPTS = 3
 _COMPOSER_WATCH_LIVENESS_S = 30.0
+# Bound concurrent DB lookups on mass reconnect. Excess joins stay eligible
+# for the next scan; one batch costs at most one socket ack window.
+_THREAD_JOINS_PER_SCAN = 8
 
 # Kept on `open_webui.socket.main` (see `_STALE_CONN_ATTR` in gateway.py) so a
 # redeploy can cancel the old watcher. One slot per Pipe function id.
@@ -154,17 +157,14 @@ class _ComposerWatcher:
         if current and current.get("id") == user_id and chat_id in (_session_chat_ids(current) or []):
             await sio.emit("events", {"chat_id": chat_id, "data": {"type": "chat:children"}}, to=sid)
 
-    async def _thread_join(self, key, now):
-        attempts, due = self._thread_pairs.get(key, (0, now))
-        if attempts >= _COMPOSER_WATCH_ATTEMPTS or now < due:
-            return
+    async def _thread_join(self, key, attempts, clock):
         try:
-            await self._refresh_threads(*key)
+            await asyncio.wait_for(self._refresh_threads(*key), _COMPOSER_WATCH_ACK_TIMEOUT_S)
         except Exception:
             # The same pool scan supplies bounded retries. No per-tab timer.
-            self._thread_pairs[key] = attempts + 1, now + _COMPOSER_WATCH_RETRY_S
+            self._thread_pairs[key] = attempts + 1, clock() + _COMPOSER_WATCH_RETRY_S
         else:
-            self._thread_pairs[key] = _COMPOSER_WATCH_ATTEMPTS, now
+            self._thread_pairs[key] = _COMPOSER_WATCH_ATTEMPTS, clock()
 
     async def tick(self, now=None):
         composer = self.enabled()
@@ -177,9 +177,10 @@ class _ComposerWatcher:
             self._pairs.clear()
             if not threads:
                 return 0
-        now = time.monotonic() if now is None else now
+        clock = time.monotonic if now is None else lambda: now
+        now = clock()
         live = set()
-        joined = set()
+        joined = {}
         due = []
         async for batch in self._session_pool_batches():
             for sid, session in batch:
@@ -188,7 +189,7 @@ class _ComposerWatcher:
                 user_id = session.get("id")
                 for chat_id in _session_chat_ids(session) or []:
                     if threads and user_id:
-                        joined.add((sid, chat_id, user_id))
+                        joined[sid, chat_id, user_id] = None
                     if not composer:
                         continue
                     key = (sid, chat_id)
@@ -205,16 +206,21 @@ class _ComposerWatcher:
         for key in [k for k in self._pairs if k not in live]:
             del self._pairs[key]
             _chat_tab_left(*key)
-        for key in self._thread_pairs.keys() - joined:
+        for key in self._thread_pairs.keys() - joined.keys():
             del self._thread_pairs[key]
+        joins = []
         for key in joined:
-            await self._thread_join(key, now)
-        if not due:
-            return 0
+            attempts, retry_at = self._thread_pairs.get(key, (0, now))
+            if attempts < _COMPOSER_WATCH_ATTEMPTS and now >= retry_at:
+                joins.append(self._thread_join(key, attempts, clock))
+                if len(joins) == _THREAD_JOINS_PER_SCAN:
+                    break
 
+        if not due and not joins:
+            return 0
         results = await asyncio.gather(
             *(self._push(sid, chat_id, user_id) for (sid, chat_id), user_id in due),
-            return_exceptions=True,
+            *joins, return_exceptions=True,
         )
         pushed = 0
         for ((sid, chat_id), _user_id), result in zip(due, results):
@@ -238,7 +244,8 @@ class _ComposerWatcher:
         """"acked" (the tab ran it), "skip" (not ours to push), or "retry"."""
         if not user_id:
             return "skip"
-        head = await self._chat_head(chat_id)
+        # The same stalled chat may also have a composer push due next scan.
+        head = await asyncio.wait_for(self._chat_head(chat_id), _COMPOSER_WATCH_ACK_TIMEOUT_S)
         if head is None or head["user_id"] != user_id:
             return "skip"
         prefixes = self.prefixes_getter()
