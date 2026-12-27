@@ -4202,6 +4202,9 @@ _COMPOSER_WATCH_ACK_TIMEOUT_S = 4.0
 _COMPOSER_WATCH_RETRY_S = 3.0
 _COMPOSER_WATCH_ATTEMPTS = 3
 _COMPOSER_WATCH_LIVENESS_S = 30.0
+# Bound concurrent DB lookups on mass reconnect. Excess joins stay eligible
+# for the next scan; one batch costs at most one socket ack window.
+_THREAD_JOINS_PER_SCAN = 8
 
 # Kept on `open_webui.socket.main` (see `_STALE_CONN_ATTR` in gateway.py) so a
 # redeploy can cancel the old watcher. One slot per Pipe function id.
@@ -4243,6 +4246,9 @@ class _ComposerWatcher:
         self.function_id = function_id
         # (sid, chat_id) -> {"next": monotonic time, "attempts": int, "done": bool}
         self._pairs: dict = {}
+        # Separate from the composer settle/ack lifecycle: one invalidation
+        # per authenticated room membership, including when the button is off.
+        self._thread_pairs: dict = {}
 
     def enabled(self) -> bool:
         try:
@@ -4313,14 +4319,47 @@ class _ComposerWatcher:
             return "gone"
         return "active" if getattr(fn, "is_active", True) else "inactive"
 
+    async def _refresh_threads(self, sid, chat_id, user_id):
+        from open_webui.socket.main import SESSION_POOL, sio
+
+        if not await _thread_enabled(self.valves_getter(), user_id, retry_missing_email=True):
+            return
+        head = await self._chat_head(chat_id)
+        if not head or head["user_id"] != user_id:
+            return
+        model = head["model"]
+        if not isinstance(model, str) or not any(model.startswith(p) for p in self.prefixes_getter()):
+            return
+        # A switch or disconnect can race the owner lookup. Never emit to
+        # a user room: another tab has its own Threads store and join.
+        current = await asyncio.to_thread(SESSION_POOL.get, sid)
+        if current and current.get("id") == user_id and chat_id in (_session_chat_ids(current) or []):
+            await sio.emit("events", {"chat_id": chat_id, "data": {"type": "chat:children"}}, to=sid)
+
+    async def _thread_join(self, key, attempts, clock):
+        try:
+            await asyncio.wait_for(self._refresh_threads(*key), _COMPOSER_WATCH_ACK_TIMEOUT_S)
+        except Exception:
+            # The same pool scan supplies bounded retries. No per-tab timer.
+            self._thread_pairs[key] = attempts + 1, clock() + _COMPOSER_WATCH_RETRY_S
+        else:
+            self._thread_pairs[key] = _COMPOSER_WATCH_ATTEMPTS, clock()
+
     async def tick(self, now=None):
-        if not self.enabled():
+        composer = self.enabled()
+        threads = getattr(self.valves_getter(), "NATIVE_THREADS", False)
+        if not threads:
+            self._thread_pairs.clear()
+        if not composer:
             for key in self._pairs:
                 _chat_tab_left(*key)
             self._pairs.clear()
-            return 0
-        now = time.monotonic() if now is None else now
+            if not threads:
+                return 0
+        clock = time.monotonic if now is None else lambda: now
+        now = clock()
         live = set()
+        joined = {}
         due = []
         async for batch in self._session_pool_batches():
             for sid, session in batch:
@@ -4328,6 +4367,10 @@ class _ComposerWatcher:
                     continue
                 user_id = session.get("id")
                 for chat_id in _session_chat_ids(session) or []:
+                    if threads and user_id:
+                        joined[sid, chat_id, user_id] = None
+                    if not composer:
+                        continue
                     key = (sid, chat_id)
                     live.add(key)
                     st = self._pairs.get(key)
@@ -4342,12 +4385,21 @@ class _ComposerWatcher:
         for key in [k for k in self._pairs if k not in live]:
             del self._pairs[key]
             _chat_tab_left(*key)
-        if not due:
-            return 0
+        for key in self._thread_pairs.keys() - joined.keys():
+            del self._thread_pairs[key]
+        joins = []
+        for key in joined:
+            attempts, retry_at = self._thread_pairs.get(key, (0, now))
+            if attempts < _COMPOSER_WATCH_ATTEMPTS and now >= retry_at:
+                joins.append(self._thread_join(key, attempts, clock))
+                if len(joins) == _THREAD_JOINS_PER_SCAN:
+                    break
 
+        if not due and not joins:
+            return 0
         results = await asyncio.gather(
             *(self._push(sid, chat_id, user_id) for (sid, chat_id), user_id in due),
-            return_exceptions=True,
+            *joins, return_exceptions=True,
         )
         pushed = 0
         for ((sid, chat_id), _user_id), result in zip(due, results):
@@ -4371,7 +4423,8 @@ class _ComposerWatcher:
         """"acked" (the tab ran it), "skip" (not ours to push), or "retry"."""
         if not user_id:
             return "skip"
-        head = await self._chat_head(chat_id)
+        # The same stalled chat may also have a composer push due next scan.
+        head = await asyncio.wait_for(self._chat_head(chat_id), _COMPOSER_WATCH_ACK_TIMEOUT_S)
         if head is None or head["user_id"] != user_id:
             return "skip"
         prefixes = self.prefixes_getter()
@@ -4391,7 +4444,7 @@ class _ComposerWatcher:
         return "acked" if acked else "retry"
 
     async def run(self):
-        _CHAT_TABS_TRACKED[0] = True
+        _CHAT_TABS_TRACKED[0] = self.enabled()
         last_error = None
         next_liveness = 0.0
         state = "unknown"
@@ -4434,23 +4487,31 @@ def _ensure_composer_watcher(valves_getter):
     previous deploy's. Returns the task, or None."""
     global _composer_watcher_task
     try:
-        if not bool(getattr(valves_getter(), "COMPOSER_STATUS_BUTTON", True)):
-            return None
-        if _composer_watcher_task is not None and not _composer_watcher_task.done():
+        valves = valves_getter()
+        enabled = getattr(valves, "COMPOSER_STATUS_BUTTON", True) or getattr(valves, "NATIVE_THREADS", False)
+        if enabled and _composer_watcher_task is not None and not _composer_watcher_task.done():
             return _composer_watcher_task
         try:
             import open_webui.socket.main as _owui_socket_main
         except Exception:
             return None
-        _composer_note_model()
         function_id = _composer_own_function_id()
         slot = _composer_watch_slot(function_id)
         stale = getattr(_owui_socket_main, slot, None)
-        if stale is not None and stale is not _composer_watcher_task:
+        # A disabled reload has no local task but still owns the previous
+        # module's slot. Retire it before returning, including on hot disable.
+        if stale is not None and (not enabled or stale is not _composer_watcher_task):
             try:
                 stale.cancel()
             except Exception:
                 pass
+        if not enabled:
+            if stale is not None:
+                delattr(_owui_socket_main, slot)
+            _composer_watcher_task = None
+            _CHAT_TABS_TRACKED[0] = False
+            return None
+        _composer_note_model()
         watcher = _ComposerWatcher(valves_getter, lambda: list(_composer_known_prefixes),
                                    function_id=function_id)
         _composer_watcher_task = asyncio.get_running_loop().create_task(watcher.run())
@@ -20549,6 +20610,7 @@ _THREAD_ANCHOR_LANG = "lang"
 
 _THREAD_LABEL_MAX = 80
 _THREAD_ALL = "*"
+_THREAD_EMAIL_SEPARATOR = "@"
 _THREAD_PENDING = "pending"
 _THREAD_TYPE = "subagent"
 _THREAD_VERSION = "0.14.3"
@@ -20878,7 +20940,7 @@ async def _thread_writer_enabled(writer):
     return bool(valves and await _thread_enabled(valves(), writer.user_id))
 
 
-async def _thread_enabled(valves, user):
+async def _thread_enabled(valves, user, *, retry_missing_email=False):
     if not user or not getattr(valves, "NATIVE_THREADS", False):
         return False
     raw = getattr(valves, "NATIVE_THREAD_USERS", None)
@@ -20890,8 +20952,12 @@ async def _thread_enabled(valves, user):
     if not all(re.fullmatch(r"[\w.+-]+@[\w.-]+\.[\w-]+|[a-zA-Z0-9_-]+", part) for part in parts):
         return False
     allowed = _parse_owner_users(raw)
-    return (user.lower() in allowed
-            or _is_owner_user(allowed, user, await _user_email(user)))
+    if user.lower() in allowed:
+        return True
+    email = await _user_email(user)
+    if retry_missing_email and not email and _THREAD_EMAIL_SEPARATOR in raw:
+        raise LookupError("Thread allowlist lookup unavailable")
+    return _is_owner_user(allowed, user, email)
 
 
 def _thread_label(label, lang):
