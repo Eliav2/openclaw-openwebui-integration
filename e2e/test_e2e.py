@@ -1290,8 +1290,8 @@ def test_two_follow_ups_sent_during_a_tool_each_get_their_own_answer_once(token)
             pytest.fail(f"the tomatoes reply never read as working:\n{page.summary(tomato)}")
         open(say, "w").close()
         # ... and its answer is live under it while the run still works. The
-        # Gateway hands Claude Code the milk message once it took the tomatoes
-        # one in, as live: after the tomatoes answer, in the same run.
+        # milk message can already be buffered or arrive after the tomatoes
+        # answer. In either case Claude Code takes it in during the same run.
         _until("the milk message in the turn", lambda: logged(f"injected {word}: 2"), timeout_s=60, every_s=0.2)
         try:
             _until("the tomatoes answer live under its message", lambda: f"tomatoes-{word}" in _output_text(

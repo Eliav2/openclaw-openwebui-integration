@@ -455,6 +455,8 @@ while True:
         while taken < len(injected) and injected[taken].get("type") != "eof":
             each = injected[taken]
             taken += 1
+            # Count intake here whether the next input arrived before or after go.
+            note(f"injected {token}: {taken}")
             take_in(each)
             # A model answers well after the Gateway recorded the message it
             # took in; the file `say-TOKEN` (or `done-TOKEN`) stands for that.
@@ -463,11 +465,10 @@ while True:
             answer = f"E2E_CLI_STEERED: {text_of(each)}"
             say(answer)
             lifecycle("completed", each.get("uuid"))
-            # The Gateway hands Claude Code the next message once it took this one in.
+            # Wait only if the next input was not already buffered.
             while taken == len(injected) and not os.path.exists(done):
                 try:
                     injected.append(inputs.get(timeout=0.2))
-                    note(f"injected {token}: {len(injected)}")
                 except queue.Empty:
                     continue
         lifecycle("completed", msg.get("uuid"))
