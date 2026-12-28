@@ -734,6 +734,8 @@ def pull_surface(browser):
         snap(.68)
         drag(p, grip, -210)
         snap(.96)
+        # Focusing the previous row on return from details can scroll the list.
+        assert body.evaluate("e=>{e.scrollTop=0;return e.scrollTop}") == 0
         assert pull(body, 190, 10) > top + 100
         snap(.68)
         pull(sheet.locator("header"), 360, steps=8)
