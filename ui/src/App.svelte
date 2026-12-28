@@ -97,12 +97,11 @@
     full = 100,
     second = 1000;
   let expanded = $state<Partial<Record<Group, boolean>>>({});
-  // Leave a threaded group undecided until a running child needs the list.
-  // Once opened, a late thread must not fold it again. Taps always win.
+  // Match stock collapsible(): choose a default on first fill only.
   // Completing a child must not remove the row under a pending tap.
   $effect(() => {
     for (const { key, source, shown } of sections) {
-      if (source && expanded[key] === undefined && (key !== "subagents" || shown))
+      if (source && expanded[key] === undefined)
         expanded[key] = shown;
     }
   });
@@ -608,7 +607,7 @@
                       ? rows.length + " of " + source.total
                       : (source.total ?? rows.length)
                     : t("loading")}
-              {#if key === "subagents" && !shown && rows.some(active)}
+              {#if key === "subagents" && source?.allThreaded && !shown && rows.some(active)}
                 · {t("state_running")}
               {/if}
             </small></span>{/snippet}

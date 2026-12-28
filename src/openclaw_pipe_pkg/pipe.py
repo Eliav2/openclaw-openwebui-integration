@@ -917,24 +917,17 @@ class Pipe:
     def _current_state_dir(cls) -> str:
         return getattr(getattr(cls._instance, "valves", None), "STATE_DIR", "") or ""
 
-    async def _status_all_threaded(self, owner, chat, keys, pending=(), new=()):
-        """Fold only for verified threads or eligible active spawns still being handled."""
+    async def _status_all_threaded(self, owner, chat, keys):
+        """A display hint only. A reservation is not a readable thread."""
         try:
             if not keys or not await _thread_enabled(self.valves, owner):
                 return False
             root = _owui_session_key(self.valves.AGENT_ID, owner, chat)
             store = _ThreadStore(self.valves.STATE_DIR)
             links = await _thread_db(store.status_threads, owner, chat, root)
-            ids = []
-            for key in keys:
-                if not _thread_native(key):
-                    return False
-                if links.get(key):
-                    ids.append(links[key])
-                elif key not in pending and not (key in new and key not in links):
-                    return False
-            if not ids:
-                return True
+            if not all(_thread_native(k) and k in links for k in keys):
+                return False
+            ids = [links[k] for k in keys]
             rows = await _status_thread_rows(owner, ids)
             return all((meta := rows.get(cid)) and meta.get("internal") is True
                        and meta.get("type") == _THREAD_TYPE and meta.get("openclaw_thread") == _THREAD_MARK

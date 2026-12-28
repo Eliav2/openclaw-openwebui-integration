@@ -3265,7 +3265,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-14197cf1430b51f90c29b8c60e61d2e8f258086551b5ede1919ecdf04e83a729';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-0f27c635696dd495ef85617a7af3a988e7af5c909532a486bf886cf590f72f0c';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3549,7 +3549,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "14197cf1430b51f90c29b8c60e61d2e8f258086551b5ede1919ecdf04e83a729";
+const digest = "0f27c635696dd495ef85617a7af3a988e7af5c909532a486bf886cf590f72f0c";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
@@ -20777,8 +20777,8 @@ class _ThreadStore:
             return {}
         with self.connect() as db:
             return dict(db.execute("""
-                SELECT b.key, CASE WHEN a.created=1 THEN b.chat END FROM bindings b JOIN anchors a ON a.chat=b.chat
-                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=?
+                SELECT b.key, b.chat FROM bindings b JOIN anchors a ON a.chat=b.chat
+                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=? AND a.created=1
             """, (owner, root, root_key, root_key)))
 
     def created(self, link):
@@ -21445,11 +21445,6 @@ def _thread_event(conn, payload, spawned):
                 await _thread_autonomous(conn, *spawned)
         finally:
             creating.pop(key, None)
-            # A failed attempt need not have another Gateway event.
-            if not any(child == key for child, _ in vars(conn).get("_thread_queues", {})):
-                waiter = vars(conn).get("_session_child_waiters", {}).pop(parent, None)
-                if waiter is not None:
-                    waiter.set()
 
     creating[key] = spawn_background(create())
 
@@ -23321,24 +23316,17 @@ class Pipe:
     def _current_state_dir(cls) -> str:
         return getattr(getattr(cls._instance, "valves", None), "STATE_DIR", "") or ""
 
-    async def _status_all_threaded(self, owner, chat, keys, pending=(), new=()):
-        """Fold only for verified threads or eligible active spawns still being handled."""
+    async def _status_all_threaded(self, owner, chat, keys):
+        """A display hint only. A reservation is not a readable thread."""
         try:
             if not keys or not await _thread_enabled(self.valves, owner):
                 return False
             root = _owui_session_key(self.valves.AGENT_ID, owner, chat)
             store = _ThreadStore(self.valves.STATE_DIR)
             links = await _thread_db(store.status_threads, owner, chat, root)
-            ids = []
-            for key in keys:
-                if not _thread_native(key):
-                    return False
-                if links.get(key):
-                    ids.append(links[key])
-                elif key not in pending and not (key in new and key not in links):
-                    return False
-            if not ids:
-                return True
+            if not all(_thread_native(k) and k in links for k in keys):
+                return False
+            ids = [links[k] for k in keys]
             rows = await _status_thread_rows(owner, ids)
             return all((meta := rows.get(cid)) and meta.get("internal") is True
                        and meta.get("type") == _THREAD_TYPE and meta.get("openclaw_thread") == _THREAD_MARK

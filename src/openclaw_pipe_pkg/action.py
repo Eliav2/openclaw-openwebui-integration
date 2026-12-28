@@ -329,24 +329,6 @@ _LIVE_SUBAGENT_STATUSES = ("running", "queued")
 _SUBAGENT_LIST_CAP = 20
 
 
-async def _status_thread_coverage(conn, user_id, chat_id, children_seen, new):
-    pipe = vars(conn).get("_thread_pipe")
-    if not children_seen or pipe is None:
-        return False
-    try:
-        # The first list update can precede the spawn event. After that
-        # only an actual in-flight creation keeps an unbound child pending.
-        creating = set(vars(conn).get("_thread_creating", ()))
-        creating.update(key for (key, _), queue in vars(conn).get("_thread_queues", {}).items()
-                        if not getattr(queue, "mirror_chat", None))
-        active = {key for key in new | creating if key in children_seen
-                   and _subagent_status(children_seen[key].get("status")) in _LIVE_SUBAGENT_STATUSES}
-        return await pipe._status_all_threaded(user_id, chat_id, tuple(children_seen),
-                                               active & creating, active & new) is True
-    except Exception:
-        return False
-
-
 def _is_child_of(row, parent_key):
     """A session the parent spawned. `spawnedBy` keeps ended children only 30
     minutes, so the whole list is read (ELI-152)."""
@@ -2144,7 +2126,6 @@ class Action:
                 pipe_log(f"[status-action] sessions.list (children) failed: {ex}")
                 await emit(_render_subagents_fill_js({"error": f"Could not fetch subagents: {ex}"}))
                 return []
-            previous_keys = set(children_seen)
             runs = _subagent_runs(session_key)
             for r in (children_resp or {}).get("sessions") or []:
                 if _is_child_of(r, session_key):
@@ -2175,9 +2156,14 @@ class Action:
             # Skip a refill that matches what the page has: it would undo a
             # failed tap's Retry or the tap's rows (ELI-268).
             sent = {"tasks": tasks, "total": len(children_seen), "pending": pending}
-            new = set() if at_open else children_seen.keys() - previous_keys
-            if await _status_thread_coverage(conn, user_id, chat_id, children_seen, new):
-                sent["allThreaded"] = True
+            # An Action-only connection or an older Pipe has no coverage hint.
+            pipe = getattr(conn, "_thread_pipe", None)
+            if children_seen and pipe is not None:
+                try:
+                    if await pipe._status_all_threaded(user_id, chat_id, tuple(children_seen)) is True:
+                        sent["allThreaded"] = True
+                except Exception:
+                    pass
             if sent == dialog["subagents_sent"]:
                 return running
             dialog["subagents_sent"] = sent

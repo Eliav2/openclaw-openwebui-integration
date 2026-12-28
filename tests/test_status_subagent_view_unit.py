@@ -91,38 +91,41 @@ class EndTimeTests(unittest.TestCase):
 class DialogRowTests(unittest.TestCase):
     """B2, B4, B7: one-line title, a status chip, the time, a 2-line preview."""
 
-    def test_subagent_fold_follows_thread_coverage_until_tapped(self):
-        def fill(rows, covered):
-            return _render_subagents_fill_js({"tasks": rows, "total": len(rows), "allThreaded": covered})
-
+    def test_subagent_fold_uses_first_fill_and_keeps_taps(self):
         done, running = _rows()
-        data = {"open": _render_modal_open_js(IDENTITY), "all": fill([running], True),
-                "mixed": fill([running, done], False), "none": fill([running], False)}
+        data = {"open": _render_modal_open_js(IDENTITY), "empty": _section([]), "done": _section([done]),
+                "error": _render_subagents_fill_js({"error": "unavailable"}),
+                "running": _section([running]), "mixed": _section([running, done]),
+                "all": _render_subagents_fill_js({"tasks": [running], "total": 1, "allThreaded": True})}
+        closed = "false Subagents 1"
+        opened = "true Subagents 1"
+        threaded = "false Subagents 1 · Running"
+        cases = [
+            ("empty running", ["false Subagents 0", closed]),
+            ("done mixed", [closed, "false Subagents 2"]),
+            ("error running", ["false Subagents Error", closed]),
+            ("running done mixed", [opened, opened, "true Subagents 2"]),
+            ("running tap mixed", [opened, closed, "false Subagents 2"]),
+            ("mixed all", ["true Subagents 2", opened]),
+            ("all mixed", [threaded, "false Subagents 2"]),
+            ("empty running running all", ["false Subagents 0", closed, closed, threaded]),
+            ("empty all running all", ["false Subagents 0", threaded, closed, threaded]),
+            ("all tap all tap running all", [threaded, opened, opened, threaded, closed, threaded]),
+        ]
         for width in (390, 1280):
-            with self.subTest(width=width):
-                states = render("""
+            for steps, expected in cases:
+                with self.subTest(width=width, steps=steps):
+                    states = render("""
 const fold=()=>section('subagents').querySelector('button.fold');
-const open=()=>fold().getAttribute('aria-expanded');
-await run(input.all);
-const states=[open(),text(fold())];
-fold().click(); await drawn(); await run(input.all); states.push(open());
-fold().click(); await drawn(); await run(input.mixed); states.push(open());
-return states;
-""", data, width=width)
-                self.assertEqual(states[0], "false")
-                self.assertIn("Running", states[1])
-                self.assertIn("1", states[1])
-                self.assertEqual(states[2:], ["true", "false"])
-        for sequence, expected in [(["all", "mixed"], ["false", "true"]),
-                                   (["none", "all"], ["true", "true"])]:
-            self.assertEqual(render("""
 const states=[];
-for(const name of input.sequence){
- await run(input[name]);
- states.push(section('subagents').querySelector('button.fold').getAttribute('aria-expanded'));
+for (const step of input.stepsList) {
+  if (step==='tap') { fold().click(); await drawn(); }
+  else await run(input[step]);
+  states.push(fold().getAttribute('aria-expanded')+' '+text(fold()));
 }
 return states;
-""", {**data, "sequence": sequence}), expected)
+""", {**data, "stepsList": steps.split()}, width=width)
+                    self.assertEqual(states, expected)
 
     def test_rows_are_one_line_with_a_chip_and_a_clamped_preview(self):
         seen = render(r"""
@@ -383,58 +386,6 @@ class FinalReplyTests(unittest.IsolatedAsyncioTestCase):
             await Action()._run_subagent_detail({"mode": "subagent-detail", "taskId": CHILD}, {"id": DRAWER_USER}, emitter)
         code = [c for c in _emitted_codes(emitted) if "session?.receive(" in c][-1]
         return json.JSONDecoder().raw_decode(code.split("session?.receive(", 1)[1])[0]["items"]
-
-    async def test_status_thread_creation_while_open(self):
-        import tempfile
-        from types import SimpleNamespace
-        import openclaw_pipe as pipe
-
-        with tempfile.TemporaryDirectory() as directory:
-            owner = SimpleNamespace(valves=SimpleNamespace(STATE_DIR=directory, AGENT_ID="main",
-                                    NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice"))
-            root = pipe._owui_session_key("main", "alice", "chat")
-            link = pipe._ThreadLink("alice", "chat", "child", root, root, CHILD, "run")
-            store = pipe._ThreadStore(directory)
-            row = dict(id=CHILD, childSessionKey=CHILD, status="running", title="Walk")
-            conn = SimpleNamespace(_thread_pipe=owner, _thread_creating={}, _thread_queues={})
-            owner._status_all_threaded = pipe.Pipe._status_all_threaded.__get__(owner)
-
-            async def fill(new=False):
-                covered = await openclaw_status_action._status_thread_coverage(
-                    conn, "alice", "chat", {CHILD: row}, {CHILD} if new else set())
-                return _render_subagents_fill_js({"tasks": [row], "total": 1, "allThreaded": covered})
-
-            start = await fill(new=True)
-            conn._thread_creating[CHILD] = object()
-            store.reserve(link, anchor="anchor", reply="reply", label="Walk", created=False)
-            reserved = await fill()
-            mixed = {CHILD: row, OTHER: {"status": "done"}}
-            self.assertFalse(await openclaw_status_action._status_thread_coverage(
-                conn, "alice", "chat", mixed, {OTHER}))
-            self.assertFalse(await openclaw_status_action._status_thread_coverage(
-                conn, "alice", "chat", {"agent:main:acp:x": row}, {"agent:main:acp:x"}))
-            conn._thread_creating.clear()
-            failed = await fill()
-            self.assertEqual(await fill(new=True), failed)  # a failed reservation is not new
-            store.mark_created(link)
-            meta = dict(internal=True, openclaw_thread="v1", type="subagent", parent_chat_id="chat")
-            with mock.patch.object(pipe, "_status_thread_rows", return_value={"child": meta}):
-                created = await fill()
-            for final, tap, expected in [(created, False, "false"), (failed, False, "true"),
-                                         (created, True, "true"), (failed, True, "true"),
-                                         (failed, 2, "false")]:
-                states = render("""
-const fold=()=>section('subagents').querySelector('button.fold');
-const open=()=>fold().dataset.open;
-await run(input.start); const states=[open()];
-await run(input.reserved); states.push(open());
-for(let i=0;i<input.tap;i++){fold().click();await drawn()}
-await run(input.final); states.push(open());
-await run(input.created); states.push(open());
-return states;
-""", {"open": _render_modal_open_js(IDENTITY), "fills": [_section([])], "start": start,
-      "reserved": reserved, "final": final, "created": created, "tap": tap}, width=390)
-                self.assertEqual(states, ["false", "false", expected, expected])
 
     async def test_a_claude_cli_run_ends_with_its_last_turn_not_the_closer(self):
         report = "The baseline won out-of-sample: +48.2%."
