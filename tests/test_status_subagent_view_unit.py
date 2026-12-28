@@ -91,6 +91,39 @@ class EndTimeTests(unittest.TestCase):
 class DialogRowTests(unittest.TestCase):
     """B2, B4, B7: one-line title, a status chip, the time, a 2-line preview."""
 
+    def test_subagent_fold_follows_thread_coverage_until_tapped(self):
+        def fill(rows, covered):
+            return _render_subagents_fill_js({"tasks": rows, "total": len(rows), "allThreaded": covered})
+
+        done, running = _rows()
+        data = {"open": _render_modal_open_js(IDENTITY), "all": fill([running], True),
+                "mixed": fill([running, done], False), "none": fill([running], False)}
+        for width in (390, 1280):
+            with self.subTest(width=width):
+                states = render("""
+const fold=()=>section('subagents').querySelector('button.fold');
+const open=()=>fold().getAttribute('aria-expanded');
+await run(input.all);
+const states=[open(),text(fold())];
+fold().click(); await drawn(); await run(input.all); states.push(open());
+fold().click(); await drawn(); await run(input.mixed); states.push(open());
+return states;
+""", data, width=width)
+                self.assertEqual(states[0], "false")
+                self.assertIn("Running", states[1])
+                self.assertIn("1", states[1])
+                self.assertEqual(states[2:], ["true", "false"])
+        for sequence, expected in [(["all", "mixed"], ["false", "true"]),
+                                   (["none", "all"], ["true", "true"])]:
+            self.assertEqual(render("""
+const states=[];
+for(const name of input.sequence){
+ await run(input[name]);
+ states.push(section('subagents').querySelector('button.fold').getAttribute('aria-expanded'));
+}
+return states;
+""", {**data, "sequence": sequence}), expected)
+
     def test_rows_are_one_line_with_a_chip_and_a_clamped_preview(self):
         seen = render(r"""
 await run(input.fill); await unfold('subagents');

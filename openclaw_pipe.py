@@ -3265,7 +3265,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-6a7701f072890231678d8914c50bc3d354c9f353c731227a8899bf1e54c662d4';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-14197cf1430b51f90c29b8c60e61d2e8f258086551b5ede1919ecdf04e83a729';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3549,7 +3549,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "6a7701f072890231678d8914c50bc3d354c9f353c731227a8899bf1e54c662d4";
+const digest = "14197cf1430b51f90c29b8c60e61d2e8f258086551b5ede1919ecdf04e83a729";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}
@@ -20772,6 +20772,15 @@ class _ThreadStore:
                        (None if attempts is None else json.dumps(attempts), link.chat))
             return attempts
 
+    def status_threads(self, owner, root, root_key):
+        if not self.path.exists():
+            return {}
+        with self.connect() as db:
+            return dict(db.execute("""
+                SELECT b.key, b.chat FROM bindings b JOIN anchors a ON a.chat=b.chat
+                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=? AND a.created=1
+            """, (owner, root, root_key, root_key)))
+
     def created(self, link):
         with self.connect() as db:
             row = db.execute("SELECT created FROM anchors WHERE chat=?", (link.chat,)).fetchone()
@@ -20956,6 +20965,16 @@ def _thread_compatible():
 async def _thread_writer_enabled(writer):
     valves = getattr(writer.conn, "_valves", None)
     return bool(valves and await _thread_enabled(valves(), writer.user_id))
+
+
+async def _status_thread_rows(owner, ids):
+    from sqlalchemy import select
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.chats import Chat
+
+    async with get_async_db_context() as db:
+        rows = await db.execute(select(Chat.id, Chat.meta).where(Chat.user_id == owner, Chat.id.in_(ids)))
+        return dict(rows.all())
 
 
 async def _thread_enabled(valves, user, *, retry_missing_email=False):
@@ -23296,6 +23315,24 @@ class Pipe:
     @classmethod
     def _current_state_dir(cls) -> str:
         return getattr(getattr(cls._instance, "valves", None), "STATE_DIR", "") or ""
+
+    async def _status_all_threaded(self, owner, chat, keys):
+        """A display hint only. A reservation is not a readable thread."""
+        try:
+            if not keys or not await _thread_enabled(self.valves, owner):
+                return False
+            root = _owui_session_key(self.valves.AGENT_ID, owner, chat)
+            store = _ThreadStore(self.valves.STATE_DIR)
+            links = await _thread_db(store.status_threads, owner, chat, root)
+            if not all(_thread_native(k) and k in links for k in keys):
+                return False
+            ids = [links[k] for k in keys]
+            rows = await _status_thread_rows(owner, ids)
+            return all((meta := rows.get(cid)) and meta.get("internal") is True
+                       and meta.get("type") == _THREAD_TYPE and meta.get("openclaw_thread") == _THREAD_MARK
+                       and meta.get("parent_chat_id") == chat for cid in ids)
+        except Exception:
+            return False
 
     async def pipes(self):
         """One model-selector entry per Gateway model, plus 'Default'."""

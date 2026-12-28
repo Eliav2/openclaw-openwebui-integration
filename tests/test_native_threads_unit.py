@@ -37,6 +37,42 @@ class NativeThreads(unittest.IsolatedAsyncioTestCase):
     async def check(self, link, user="u"):
         return await self.store.verify(link, user, "main", self.read, self.describe)
 
+    async def test_status_thread_coverage(self):
+        from unittest import mock
+        valves = SimpleNamespace(STATE_DIR=self.store.directory, AGENT_ID="main",
+                                 NATIVE_THREADS=True, NATIVE_THREAD_USERS="u")
+        owner = SimpleNamespace(valves=valves)
+        keys = [self.a.key]
+
+        async def covered():
+            return await pipe.Pipe._status_all_threaded(owner, "u", "chat", keys)
+
+        with mock.patch.object(pipe, "_status_thread_rows", create=True, new_callable=mock.AsyncMock) as read:
+            read.return_value = {"a": self.chats["a"].meta}
+            self.assertFalse(await covered())  # reservation alone
+            self.store.reserve(replace(self.a, chat="c", key="agent:main:subagent:c", run="run-c"),
+                               anchor="anchor", reply="reply", label="Task", created=False)
+            keys[:] = ["agent:main:subagent:c"]
+            read.return_value = {"c": self.chats["a"].meta}
+            self.assertFalse(await covered())
+            self.store.mark_created(self.store.find("c"))
+            self.assertTrue(await covered())
+            keys.append(self.a.key)
+            self.assertFalse(await covered())
+            keys.pop()
+            valves.NATIVE_THREADS = False
+            self.assertFalse(await covered())
+            valves.NATIVE_THREADS = True
+            valves.NATIVE_THREAD_USERS = "other"
+            with mock.patch.object(pipe, "_user_email", return_value=None):
+                self.assertFalse(await covered())
+            valves.NATIVE_THREAD_USERS = "*"
+            self.assertFalse(await pipe.Pipe._status_all_threaded(owner, "other", "chat", keys))
+            read.return_value = {}
+            self.assertFalse(await covered())  # deleted
+            read.side_effect = OSError
+            self.assertFalse(await covered())
+
     def test_writer_matches_main_with_missing_rows_or_no_current_id(self):
         for current, rows, parent in [
             ("absent", {}, "absent"),

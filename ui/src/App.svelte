@@ -97,19 +97,21 @@
     full = 100,
     second = 1000;
   let expanded = $state<Partial<Record<Group, boolean>>>({});
-  // Match stock collapsible(): choose a default on first fill only.
+  // Leave a threaded group undecided until a running child needs the list.
+  // Once opened, a late thread must not fold it again. Taps always win.
   // Completing a child must not remove the row under a pending tap.
   $effect(() => {
-    for (const { key, source, rows } of sections) {
-      if (source && expanded[key] === undefined)
-        expanded[key] = rows.some(active);
+    for (const { key, source, shown } of sections) {
+      if (source && expanded[key] === undefined && (key !== "subagents" || shown))
+        expanded[key] = shown;
     }
   });
   let sections = $derived(
     keys.map((key) => {
       const source = s.sections[key];
       const rows = source?.rows ?? source?.tasks ?? source?.agents ?? [];
-      return { key, source, rows, shown: expanded[key] ?? rows.some(active) };
+      const autoOpen = rows.some(active) && !(key === "subagents" && source?.allThreaded);
+      return { key, source, rows, shown: expanded[key] ?? autoOpen };
     }),
   );
   let trigger: HTMLElement | undefined;
@@ -606,6 +608,9 @@
                       ? rows.length + " of " + source.total
                       : (source.total ?? rows.length)
                     : t("loading")}
+              {#if key === "subagents" && !shown && rows.some(active)}
+                · {t("state_running")}
+              {/if}
             </small></span>{/snippet}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
                 <button onclick={loadRows}>

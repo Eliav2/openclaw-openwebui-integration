@@ -917,6 +917,24 @@ class Pipe:
     def _current_state_dir(cls) -> str:
         return getattr(getattr(cls._instance, "valves", None), "STATE_DIR", "") or ""
 
+    async def _status_all_threaded(self, owner, chat, keys):
+        """A display hint only. A reservation is not a readable thread."""
+        try:
+            if not keys or not await _thread_enabled(self.valves, owner):
+                return False
+            root = _owui_session_key(self.valves.AGENT_ID, owner, chat)
+            store = _ThreadStore(self.valves.STATE_DIR)
+            links = await _thread_db(store.status_threads, owner, chat, root)
+            if not all(_thread_native(k) and k in links for k in keys):
+                return False
+            ids = [links[k] for k in keys]
+            rows = await _status_thread_rows(owner, ids)
+            return all((meta := rows.get(cid)) and meta.get("internal") is True
+                       and meta.get("type") == _THREAD_TYPE and meta.get("openclaw_thread") == _THREAD_MARK
+                       and meta.get("parent_chat_id") == chat for cid in ids)
+        except Exception:
+            return False
+
     async def pipes(self):
         """One model-selector entry per Gateway model, plus 'Default'."""
         # The first model list after a deploy: with the valve off, close a
