@@ -435,7 +435,7 @@
 
 <!-- Stock Action inline/prose subset: keep code literal and emit only escaped text. -->
 {#snippet prose(text: string)}
-  {#each text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/) as part, i}{#if i % 2 === 0}{part}{:else if part.startsWith("[")}<a
+  {#each text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/) as part, i}{#if i % 2 === 0}{part}{:else if part.startsWith("[")}<a data-no-drag=""
         href={part.slice(part.indexOf("](") + 2, -1)}
         target="_blank"
         rel="noopener noreferrer"
@@ -489,7 +489,7 @@
 {/snippet}
 <Layer mobile={phone.current} close={closeDialog} title="Claw">
   <header>
-    <strong>Claw</strong><button
+    <strong>Claw</strong><button data-no-drag=""
       class="compact"
       disabled={s.busy ||
         s.loading ||
@@ -500,7 +500,7 @@
       onclick={compact}
     >
       {s.busy ? t("compacting") : t("compact")}
-    </button><button
+    </button><button data-no-drag=""
       class="close"
       aria-label={t("close")}
       onclick={closeDialog}
@@ -511,7 +511,7 @@
   <div class="claw-body" id="openclaw-status-sections">
     {#if s.message}<p role="alert">{s.message}</p>{/if}
     {#if s.loading}
-      {#if s.message}<button onclick={s.retry}>{t("retry")}</button>{/if}
+      {#if s.message}<button data-no-drag="" onclick={s.retry}>{t("retry")}</button>{/if}
       <div role="status" class="claw-skeleton">
         <span class="claw-sr">{t("loading_status")}</span>
         {#each [3, 2, 1, 1, 1, 1] as lines}
@@ -612,7 +612,7 @@
               {/if}
             </small></span>{/snippet}
             {#if source?.pending}{#if rowError}<p role="alert">{rowError}</p>
-                <button onclick={loadRows}>
+                <button data-no-drag="" onclick={loadRows}>
                     {t("retry")}
                   </button>{:else}<small>
                   {t("loading")}
@@ -673,7 +673,7 @@
                   </small>
                 {/if}
               {/snippet}
-              {#if row.childSessionKey || row.agent || key === "agents"}<button
+              {#if row.childSessionKey || row.agent || key === "agents"}<button data-no-drag=""
                   class="claw-row" data-openclaw-row={row.id} data-openclaw-bg-row={key === "background" ? row.id : undefined}
                   onclick={(e) => inspect(row, e.currentTarget)}
                 >
@@ -703,7 +703,7 @@
       <section id="openclaw-status-section-thinking">
         {#if !thinking}<span hidden data-openclaw-loading></span>{/if}
         <label class="line">
-          {t("thinking")}<select
+          {t("thinking")}<select data-no-drag=""
             id="openclaw-thinking-default"
             aria-describedby="claw-thinking-note"
             disabled={saving || !thinking?.levels}
@@ -745,14 +745,14 @@
       {s.fetched ? t("updated") + clockTime(s.fetched) : t("loading")}
       {s.source ? t("via") + s.source : ""}
     </small>
-    {#if s.identity.controlUiUrl}<a
+    {#if s.identity.controlUiUrl}<a data-no-drag=""
         href={s.identity.controlUiUrl}
         target="_blank"
         rel="noopener noreferrer"
       >
         {t("open")}
       </a>{/if}
-    <button
+    <button data-no-drag=""
       disabled={s.loading}
       aria-label={t("refresh")}
       onclick={() => void request("status")}
@@ -763,7 +763,7 @@
   {#if task}
     <Layer mobile={phone.current} detail close={back} title={t("details")}>
       <header>
-        <button onclick={back}>{t("back")}</button><strong>
+        <button data-no-drag="" onclick={back}>{t("back")}</button><strong>
           {task?.title ?? t("details")}
         </strong>
       </header>
@@ -777,7 +777,7 @@
             {#if parent}
               {t(task?.model ? "from" : "from_standalone")}
               {#if parent.chatId}
-                <a
+                <a data-no-drag=""
                   data-openclaw-parent="1"
                   class="underline"
                   onclick={followChat}
@@ -786,7 +786,7 @@
                   {parent.title}
                 </a>
               {:else if parent.childKey}
-                <button
+                <button data-no-drag=""
                   type="button"
                   data-openclaw-parent="1"
                   class="underline"
@@ -799,7 +799,7 @@
               {/if}
             {/if}
           </small>
-          {#if s.selected?.controlUiUrl}<a
+          {#if s.selected?.controlUiUrl}<a data-no-drag=""
               href={s.selected.controlUiUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -812,7 +812,7 @@
             <b>{t("task")}</b>
             {#if initialFailure && !s.detail}
               <p role="alert">{t("task_error")}</p>
-              <button onclick={() => void read()}>{t("retry")}</button>
+              <button data-no-drag="" onclick={() => void read()}>{t("retry")}</button>
             {/if}
             {#if task?.task || !initialFailure || s.detail}
               <div
@@ -825,7 +825,7 @@
                 </div>
               </div>
               {#if more || contentHeight > visibleHeight}
-                <button
+                <button data-no-drag=""
                   data-openclaw-more="task"
                   onclick={(e) => {
                     if (more) e.currentTarget.previousElementSibling?.scrollTo(0, 0);
@@ -849,7 +849,7 @@
               {t("excluded").replace(
                 "{n}",
                 String(s.detail.earlier.count),
-              )}<button onclick={() => read(true)}>
+              )}<button data-no-drag="" onclick={() => read(true)}>
                 {t("earlier")}
               </button>
             </div>{/if}

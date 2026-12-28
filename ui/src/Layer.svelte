@@ -108,7 +108,6 @@
       snapToSequentialPoints
       data-testid={testId}
       class={cls}
-      draggable={false}
       grabber={{
         class: "claw-grab",
         style:

@@ -46,6 +46,7 @@
 >
   <!-- Ark's aria-expanded turns false only after the closing animation. -->
   <Collapsible.Trigger
+    data-no-drag=""
     {...trigger}
     {dir}
     class={["claw-trigger", trigger.class]}

@@ -54,7 +54,7 @@
   }
 </script>
 
-<div class="claw-code">
+<div class="claw-code" data-no-drag="">
   {#if truncated}<small>{t("truncated")}</small>{/if}
   <button type="button" data-copy onclick={copy} aria-live="polite">
     {feedback || t("copy_code")}

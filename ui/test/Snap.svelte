@@ -31,7 +31,6 @@
         }
       }
       snapToSequentialPoints
-      draggable={false}
       grabber={{ class: "claw-grab" }}
     >
       {#snippet title()}Level {i}{/snippet}

@@ -219,7 +219,7 @@ return {whole:button.width===line.width,tall:button.height>=44,ends:[hit(button.
                                       kind=kind), 0)
 
     def test_a_drag_that_starts_on_a_header_scrolls_and_does_not_toggle(self):
-        """The sheet moves by its grabber only (Layer.svelte: draggable={false}); a header is part of the list."""
+        """A section toggle is a list control, not a drawer drag surface."""
         now = """()=>({open:document.querySelector('#openclaw-status-section-background button.fold').ariaExpanded,
  scrolled:document.querySelector('.claw-body').scrollTop,
  sheet:document.querySelector('[data-testid=openclaw-status-modal-root]').getBoundingClientRect().top})"""

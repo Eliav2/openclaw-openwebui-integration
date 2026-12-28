@@ -550,6 +550,69 @@ def replacement(browser, previous):
     print("PASS replacement", flush=True)
 
 
+def pull_surface(browser):
+    p = page(browser)
+    try:
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(UI / "dist/claw.js"))
+        p.evaluate(SETUP)
+        p.evaluate("""() => window.__openclawStatus.session.fill('background', {rows:
+          Array.from({length:40},(_,i)=>({id:'cmd'+i,title:'Build '+i,status:'running'}))})""")
+        sheet = p.locator(".claw-window")
+        body = sheet.locator(".claw-body")
+        grip = sheet.locator(".claw-grab")
+        cdp = p.context.new_cdp_session(p)
+
+        def snap(fraction):
+            p.wait_for_function("""f => {
+              const el=document.querySelector('.claw-window')
+              return el && Math.abs(el.getBoundingClientRect().top-innerHeight*(1-f))<1 &&
+                !el.getAnimations().some(a=>a.pending || a.playState==='running')
+            }""", arg=fraction)
+
+        def pull(target, delta, x=100, offset=20, steps=18):
+            y = target.bounding_box()["y"] + offset
+            assert target.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", [x,y])
+            touch(cdp, "Start", x, y)
+            for i in range(1, steps + 1):
+                touch(cdp, "Move", x, y + delta*i/steps)
+            p.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+            held = sheet.bounding_box()["y"]
+            touch(cdp, "End", x, y)
+            return held
+
+        snap(.68)
+        drag(p, grip, -210)
+        snap(.96)
+        top = sheet.bounding_box()["y"]
+        assert pull(sheet.locator("header"), 190) > top + 100
+        snap(.68)
+        # Outside the painted 42x5 bar, within the enlarged target.
+        assert grip.evaluate("e=>document.elementFromPoint(150,e.getBoundingClientRect().y+16)===e")
+        pull(grip, -210, 150, 16)
+        snap(.96)
+        close = sheet.locator("header .close")
+        assert abs(pull(close, 140, close.bounding_box()["x"] + 12) - top) < 1
+        snap(.96)
+        body.evaluate("e=>e.scrollTop=450")
+        assert body.evaluate("e=>e.scrollTop") == 450
+        assert abs(pull(body, 190, 10) - top) < 1
+        assert 0 < body.evaluate("e=>e.scrollTop") < 450
+        # Ark's Scrollable demo hands off during the same gesture at the edge.
+        body.evaluate("e=>e.scrollTop=72")
+        assert pull(body, 190, 10) > top + 100
+        assert body.evaluate("e=>e.scrollTop") == 0
+        snap(.68)
+        drag(p, grip, -210)
+        snap(.96)
+        assert pull(body, 190, 10) > top + 100
+        snap(.68)
+        pull(sheet.locator("header"), 360, steps=8)
+        expect(sheet).to_have_count(0)
+    finally:
+        p.close()
+
+
 def command_wheel(browser, shape, *, touch_capable=False):
     p = browser.new_page(viewport={"width": 1280, "height": 780}, has_touch=touch_capable)
     try:
@@ -674,6 +737,7 @@ def command_block(browser, width, dark, bundle=UI / "dist/claw.js"):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        pull_surface(browser)
         for shape in ("short", "wide", "tall"):
             command_wheel(browser, shape)
         command_wheel(browser, "short", touch_capable=True)
