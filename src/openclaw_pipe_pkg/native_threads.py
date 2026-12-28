@@ -161,8 +161,8 @@ class _ThreadStore:
             return {}
         with self.connect() as db:
             return dict(db.execute("""
-                SELECT b.key, b.chat FROM bindings b JOIN anchors a ON a.chat=b.chat
-                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=? AND a.created=1
+                SELECT b.key, CASE WHEN a.created=1 THEN b.chat END FROM bindings b JOIN anchors a ON a.chat=b.chat
+                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=?
             """, (owner, root, root_key, root_key)))
 
     def created(self, link):
@@ -829,6 +829,11 @@ def _thread_event(conn, payload, spawned):
                 await _thread_autonomous(conn, *spawned)
         finally:
             creating.pop(key, None)
+            # A failed attempt need not have another Gateway event.
+            if not any(child == key for child, _ in vars(conn).get("_thread_queues", {})):
+                waiter = vars(conn).get("_session_child_waiters", {}).pop(parent, None)
+                if waiter is not None:
+                    waiter.set()
 
     creating[key] = spawn_background(create())
 

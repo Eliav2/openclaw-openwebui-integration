@@ -384,6 +384,58 @@ class FinalReplyTests(unittest.IsolatedAsyncioTestCase):
         code = [c for c in _emitted_codes(emitted) if "session?.receive(" in c][-1]
         return json.JSONDecoder().raw_decode(code.split("session?.receive(", 1)[1])[0]["items"]
 
+    async def test_status_thread_creation_while_open(self):
+        import tempfile
+        from types import SimpleNamespace
+        import openclaw_pipe as pipe
+
+        with tempfile.TemporaryDirectory() as directory:
+            owner = SimpleNamespace(valves=SimpleNamespace(STATE_DIR=directory, AGENT_ID="main",
+                                    NATIVE_THREADS=True, NATIVE_THREAD_USERS="alice"))
+            root = pipe._owui_session_key("main", "alice", "chat")
+            link = pipe._ThreadLink("alice", "chat", "child", root, root, CHILD, "run")
+            store = pipe._ThreadStore(directory)
+            row = dict(id=CHILD, childSessionKey=CHILD, status="running", title="Walk")
+            conn = SimpleNamespace(_thread_pipe=owner, _thread_creating={}, _thread_queues={})
+            owner._status_all_threaded = pipe.Pipe._status_all_threaded.__get__(owner)
+
+            async def fill(new=False):
+                covered = await openclaw_status_action._status_thread_coverage(
+                    conn, "alice", "chat", {CHILD: row}, {CHILD} if new else set())
+                return _render_subagents_fill_js({"tasks": [row], "total": 1, "allThreaded": covered})
+
+            start = await fill(new=True)
+            conn._thread_creating[CHILD] = object()
+            store.reserve(link, anchor="anchor", reply="reply", label="Walk", created=False)
+            reserved = await fill()
+            mixed = {CHILD: row, OTHER: {"status": "done"}}
+            self.assertFalse(await openclaw_status_action._status_thread_coverage(
+                conn, "alice", "chat", mixed, {OTHER}))
+            self.assertFalse(await openclaw_status_action._status_thread_coverage(
+                conn, "alice", "chat", {"agent:main:acp:x": row}, {"agent:main:acp:x"}))
+            conn._thread_creating.clear()
+            failed = await fill()
+            self.assertEqual(await fill(new=True), failed)  # a failed reservation is not new
+            store.mark_created(link)
+            meta = dict(internal=True, openclaw_thread="v1", type="subagent", parent_chat_id="chat")
+            with mock.patch.object(pipe, "_status_thread_rows", return_value={"child": meta}):
+                created = await fill()
+            for final, tap, expected in [(created, False, "false"), (failed, False, "true"),
+                                         (created, True, "true"), (failed, True, "true"),
+                                         (failed, 2, "false")]:
+                states = render("""
+const fold=()=>section('subagents').querySelector('button.fold');
+const open=()=>fold().dataset.open;
+await run(input.start); const states=[open()];
+await run(input.reserved); states.push(open());
+for(let i=0;i<input.tap;i++){fold().click();await drawn()}
+await run(input.final); states.push(open());
+await run(input.created); states.push(open());
+return states;
+""", {"open": _render_modal_open_js(IDENTITY), "fills": [_section([])], "start": start,
+      "reserved": reserved, "final": final, "created": created, "tap": tap}, width=390)
+                self.assertEqual(states, ["false", "false", expected, expected])
+
     async def test_a_claude_cli_run_ends_with_its_last_turn_not_the_closer(self):
         report = "The baseline won out-of-sample: +48.2%."
         items = await self._items([
