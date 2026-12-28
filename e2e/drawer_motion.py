@@ -86,8 +86,9 @@ def trace(p):
     }""")
 
 
-def finish(p):
-    p.wait_for_timeout(500)
+def finish(p, count):
+    settled(p, count)
+    p.evaluate("()=>new Promise(requestAnimationFrame)")
     return p.evaluate("() => {cancelAnimationFrame(sampleId);return samples}")
 
 
@@ -131,7 +132,7 @@ def stack(browser, snap, rtl):
 
     trace(p)
     root = open_level(1)
-    painted = [f for f in finish(p) if f]
+    painted = [f for f in finish(p, 1) if f]
     if rtl:
         assert all(near(f, root) for f in painted[2:]), painted[:6]
     else:
@@ -140,7 +141,7 @@ def stack(browser, snap, rtl):
     assert abs(root[0][0] - (1 - snap) * SIZE["height"]) < 1, root
     trace(p)
     pair = open_level(2)
-    finish(p)
+    finish(p, 2)
     check_footer(p)
     assert (
         p.locator(".claw-grab").first.evaluate("e=>getComputedStyle(e).opacity") == "0"
@@ -148,7 +149,7 @@ def stack(browser, snap, rtl):
     assert abs(pair[1][0] - pair[0][0] - 16) < 1
     trace(p)
     middle = drag(p, handle, 300, True)
-    frames = finish(p)
+    frames = finish(p, 2)
     # At 300/640 travel the rear width gains about 9 px. The bounds
     # separate no progress from a whole layer (19.5 px) even on slow CI.
     assert 5 < middle[0][1] - pair[0][1] < 15, middle
@@ -158,7 +159,7 @@ def stack(browser, snap, rtl):
     trace(p)
     p.get_by_text("Steps", exact=True).last.tap()
     p.get_by_text("Step 49", exact=True).last.wait_for()
-    assert all(near(f, pair) for f in finish(p))
+    assert all(near(f, pair) for f in finish(p, 2))
     trigger = p.locator(".claw-trigger").last
     held = drag(p, trigger, 80, True)
     assert abs(held[1][0] - pair[1][0] - 80) < 3
@@ -170,7 +171,7 @@ def stack(browser, snap, rtl):
     assert triple[0][1] < triple[1][1] < triple[2][1]
     trace(p)
     short = drag(p, handle, 60)
-    frames = finish(p)
+    frames = finish(p, 3)
     assert short[0][1] > triple[0][1] + 1 and short[1][1] > triple[1][1] + 1
     assert near(frames[-1], triple)
     if not rtl:
@@ -181,7 +182,7 @@ def stack(browser, snap, rtl):
     assert max(f[-1][0] for f in frames) < triple[-1][0] + 70
     trace(p)
     p.keyboard.press("Escape")
-    frames = [f[:2] for f in finish(p) if len(f) >= 2]
+    frames = [f[:2] for f in finish(p, 2) if len(f) >= 2]
     assert near(frames[-1], pair), (frames[-1], pair)
     # Both layers share the transition clock. Compare within a sampled
     # frame, not wall-clock milliseconds, even when the runner drops frames.
@@ -215,7 +216,7 @@ def stack(browser, snap, rtl):
     assert near(boxes(p), pair)
     trace(p)
     dragged = drag(p, handle, 480)
-    finish(p)
+    finish(p, 1)
     assert abs(dragged[1][0] - pair[1][0] - 480) < 3
     check_footer(p, closed=True)
     expect(dialogs).to_have_count(1)
@@ -227,7 +228,7 @@ def stack(browser, snap, rtl):
         trace(p)
         p.go_back()
         expect(dialogs).to_have_count(i)
-        leaving = [f[-1][0] for f in finish(p) if len(f) == i + 1]
+        leaving = [f[-1][0] for f in finish(p, i) if len(f) == i + 1]
         if not rtl:
             assert leaving and max(leaving) - min(leaving) > 20, leaving
     p.get_by_text("Start", exact=True).press("Enter")
@@ -555,6 +556,108 @@ def replacement(browser, previous):
     print("PASS replacement", flush=True)
 
 
+def settled(p, count=1):
+    p.wait_for_function("""count => {
+      const sheets = document.querySelectorAll('.claw-window');
+      return sheets.length === count && [...sheets].every(el =>
+        !el.matches('[data-dragging],[data-leaving]') &&
+        !el.getAnimations({subtree:true}).some(a => (a.pending || a.playState === 'running')
+          && a.effect.getTiming().iterations !== Infinity))
+    }""", arg=count)
+
+
+def scroll_back(browser, nested, steps):
+    p = page(browser)
+    try:
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(UI / "dist/claw.js"))
+        p.evaluate(SETUP)
+        if nested:
+            p.locator("[data-openclaw-row=done]").tap()
+            p.evaluate("""() => {
+              const {args,resolve} = calls.at(-1);
+              window.__openclawStatus.session.receive({
+                childSessionKey:args.taskId, task:{title:'Run',task:'Read',status:'done'},
+                items:Array.from({length:60},(_,i)=>({kind:'text',id:'i'+i,text:'Step '+i}))
+              }, args.detailRequest);
+              resolve({status:'ok'});
+            }""")
+        else:
+            p.evaluate("""() => window.__openclawStatus.session.fill('background', {rows:
+              Array.from({length:40},(_,i)=>({id:'cmd'+i,title:'Build '+i,status:'running'}))})""")
+        count = 2 if nested else 1
+        settled(p, count)
+        sheet = p.locator(".claw-window").last
+        body = sheet.locator(".claw-body")
+        cdp = p.context.new_cdp_session(p)
+        start = boxes(p)
+        for scroll in (40, 72, 150, 450, 0):
+            assert body.evaluate("(e,n)=>{e.scrollTop=n;return e.scrollTop}", scroll) == scroll
+            x, y = 130, body.bounding_box()["y"] + 28
+            assert body.evaluate("(e,[x,y])=>e.contains(document.elementFromPoint(x,y))", [x,y])
+            trace(p)
+            touch(cdp, "Start", x, y)
+            distance = 200 if scroll else 60
+            for i in range(1, steps + 1):
+                touch(cdp, "Move", x, y + distance * i / steps)
+            p.evaluate("()=>new Promise(requestAnimationFrame)")
+            held = boxes(p)
+            touch(cdp, "End", x, y)
+            if not scroll:
+                assert held[-1][0] > start[-1][0] + 40, held
+                break
+            assert near(start, held), (nested, steps, scroll, start, held)
+            assert all(near(start, frame) for frame in finish(p, count)), (nested, steps, scroll)
+            assert body.evaluate("e=>e.scrollTop") < scroll
+            if scroll <= 150:
+                assert body.evaluate("e=>e.scrollTop") == 0
+    finally:
+        p.close()
+
+
+def mouse_drag(browser, control):
+    p = browser.new_page(viewport=SIZE)
+    try:
+        p.set_default_timeout(4000)
+        p.route("**/*", lambda r: r.fulfill(content_type="text/html", body=FRAME))
+        p.goto("http://localhost/start")
+        p.add_script_tag(path=str(UI / "dist/claw.js"))
+        p.evaluate(SETUP)
+        p.evaluate("""() => {
+          const s=window.__openclawStatus.session;
+          Object.assign(s.identity,{chatId:'c',messageId:'m',sessionId:'s'});
+          s.fill('context',{context:{pct:10,usedTokens:'1',totalTokens:'2'}});
+          window.requests=[];
+          s.ask=async mode=>{requests.push(mode);return {status:'ok'}};
+        }""")
+        settled(p)
+        button = p.locator("header ." + control)
+        expect(button).to_be_enabled()
+        rect = button.bounding_box()
+        x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
+        initial = boxes(p)
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(x, y + 60, steps=15)
+        p.evaluate("()=>new Promise(requestAnimationFrame)")
+        assert boxes(p)[0][0] > initial[0][0] + 40
+        assert button.evaluate("(e,[x,y])=>e.contains(document.elementFromPoint(x,y))", [x,y+60])
+        p.mouse.up()
+        assert "compact" not in p.evaluate("requests")
+        settled(p)
+        assert near(initial, boxes(p))
+        if control == "compact":
+            button.click()
+            expect(button).to_be_enabled()
+            button.press("Enter")
+            assert p.evaluate("requests").count("compact") == 2
+        else:
+            button.click()
+            expect(button).to_have_count(0)
+    finally:
+        p.close()
+
+
 def pull_surface(browser):
     p = page(browser)
     try:
@@ -628,17 +731,6 @@ def pull_surface(browser):
         snap(.96)
         close = sheet.locator("header .close")
         assert pull(close, 140, close.bounding_box()["x"] + 12) > top + 90
-        snap(.68)
-        drag(p, grip, -210)
-        snap(.96)
-        body.evaluate("e=>e.scrollTop=450")
-        assert body.evaluate("e=>e.scrollTop") == 450
-        assert abs(pull(body, 190, 10) - top) < 1
-        assert 0 < body.evaluate("e=>e.scrollTop") < 450
-        # Ark's Scrollable demo hands off during the same gesture at the edge.
-        body.evaluate("e=>e.scrollTop=72")
-        assert pull(body, 190, 10) > top + 100
-        assert body.evaluate("e=>e.scrollTop") == 0
         snap(.68)
         drag(p, grip, -210)
         snap(.96)
@@ -774,6 +866,11 @@ def command_block(browser, width, dark, bundle=UI / "dist/claw.js"):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
+        for nested in (False, True):
+            for steps in (8, 36):
+                scroll_back(browser, nested, steps)
+        for control in ("compact", "close"):
+            mouse_drag(browser, control)
         pull_surface(browser)
         for shape in ("short", "wide", "tall"):
             command_wheel(browser, shape)

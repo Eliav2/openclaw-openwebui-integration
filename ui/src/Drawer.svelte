@@ -53,6 +53,26 @@
   // Focus the named dialog, not the first input (mobile keyboard).
   let content = $state<HTMLElement | null>(null);
   let backdrop = $state<HTMLElement | null>(null);
+  // Decide before Zag handles pointerdown. A scroll owns its entire gesture,
+  // even if the list reaches the top before the finger lifts.
+  let pressedTop: number | undefined;
+  function startPress(event: PointerEvent) {
+    const body = (event.target as Element).closest<HTMLElement>(".claw-body");
+    if (body) body.toggleAttribute("data-no-drag", body.scrollTop > 0);
+    pressedTop = content?.getBoundingClientRect().top;
+  }
+  // A mouse can release over the very button it dragged along with the sheet.
+  // Keyboard activation has no click count. Allow small pointer jitter.
+  const clickSlop = 5;
+  function guardClick(event: MouseEvent) {
+    const start = pressedTop;
+    pressedTop = undefined;
+    if (!event.detail || start === undefined || !content) return;
+    if (Math.abs(content.getBoundingClientRect().top - start) > clickSlop) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
   // Portal owns a separate Svelte mount. Keep it alive through the
   // parent's outro, including Back and Escape (not just swipe dismiss).
   function leave(_node: HTMLElement) {
@@ -101,6 +121,8 @@
             bind:ref={content}
             {dir}
             {draggable}
+            onpointerdowncapture={startPress}
+            onclickcapture={guardClick}
           >
             <div class="claw-popup">
               <Ark.Title class="claw-sr" {dir}>{@render title()}</Ark.Title>
