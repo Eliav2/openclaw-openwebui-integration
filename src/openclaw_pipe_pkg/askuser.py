@@ -1040,6 +1040,19 @@ _CHAT_TABS_TRACKED = [False]
 _UNTRACKED_TAB_POLL_S = 5.0
 
 
+def _track_chat_tabs(enabled: bool) -> None:
+    tracked = _CHAT_TABS_TRACKED[0]
+    _CHAT_TABS_TRACKED[0] = enabled
+    if not enabled:
+        _READY_CHAT_TABS.clear()
+        if tracked:
+            # Cards waiting for an ack must switch to socket lookup now,
+            # not when their question deadline expires.
+            for waiters in _CHAT_TAB_WAITERS.values():
+                for event in waiters:
+                    event.set()
+
+
 def _chat_tab_ready(sid, chat_id) -> None:
     """The composer watcher: socket `sid` shows chat `chat_id` loaded."""
     tabs = _READY_CHAT_TABS.setdefault(chat_id, [])

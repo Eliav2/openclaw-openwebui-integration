@@ -168,12 +168,11 @@ class _ComposerWatcher:
 
     async def tick(self, now=None):
         composer = self.enabled()
+        _track_chat_tabs(composer)
         threads = getattr(self.valves_getter(), "NATIVE_THREADS", False)
         if not threads:
             self._thread_pairs.clear()
         if not composer:
-            for key in self._pairs:
-                _chat_tab_left(*key)
             self._pairs.clear()
             if not threads:
                 return 0
@@ -265,7 +264,14 @@ class _ComposerWatcher:
         return "acked" if acked else "retry"
 
     async def run(self):
-        _CHAT_TABS_TRACKED[0] = self.enabled()
+        _track_chat_tabs(self.enabled())
+        try:
+            await self._watch()
+        finally:
+            if _composer_watcher_task is None or _composer_watcher_task is asyncio.current_task():
+                _track_chat_tabs(False)
+
+    async def _watch(self):
         last_error = None
         next_liveness = 0.0
         state = "unknown"
@@ -277,7 +283,6 @@ class _ComposerWatcher:
                     state = await self.function_state()
                     if state == "gone":
                         pipe_log("[composer] Pipe function deleted; watcher stops")
-                        _CHAT_TABS_TRACKED[0] = False
                         return
                 if state != "inactive":
                     await self.tick()
@@ -330,7 +335,7 @@ def _ensure_composer_watcher(valves_getter):
             if stale is not None:
                 delattr(_owui_socket_main, slot)
             _composer_watcher_task = None
-            _CHAT_TABS_TRACKED[0] = False
+            _track_chat_tabs(False)
             return None
         _composer_note_model()
         watcher = _ComposerWatcher(valves_getter, lambda: list(_composer_known_prefixes),
