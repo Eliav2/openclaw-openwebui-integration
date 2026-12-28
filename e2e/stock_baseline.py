@@ -59,6 +59,10 @@ def swipe_handle(cdp, modal, distance):
         !!document.elementFromPoint(x,y)?.closest('[data-part=grabber]')
     """, arg=[x, y], timeout=12000)
     assert handle.evaluate("(el,[x,y])=>el.contains(document.elementFromPoint(x,y))", [x, y])
+    swipe_at(cdp, x, y, distance)
+
+
+def swipe_at(cdp, x, y, distance):
     for n in range(13):
         cdp.send("Input.dispatchTouchEvent", {
             "type": "touchStart" if n == 0 else "touchMove",
