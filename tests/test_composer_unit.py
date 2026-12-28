@@ -717,6 +717,49 @@ class ComposerWatcherTests(unittest.IsolatedAsyncioTestCase):
         await w.tick(now=5.0)
         self.assertEqual(w.sent, [])
 
+    async def test_button_on_waits_for_existing_tab_ack_with_threads(self):
+        pool = {"tab": {"id": "alice", "rooms": ["chat:oc"]}}
+        watcher, _ = self.thread_watcher(pool)
+        valves = watcher.valves_getter()
+        watcher.valves_getter = lambda: valves
+        with mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [False]), \
+                mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {}):
+            await watcher.tick(now=0)
+            valves.COMPOSER_STATUS_BUTTON = True
+            await watcher.tick(now=1)
+            await watcher.tick(now=2)  # first push not acknowledged
+            self.assertIsNone(openclaw_pipe._agent_card_tab(pool, "alice", "oc", "gone"))
+            await watcher.tick(now=6)
+            self.assertEqual(openclaw_pipe._agent_card_tab(pool, "alice", "oc", "gone"), "tab")
+            valves.COMPOSER_STATUS_BUTTON = False
+            await watcher.tick(now=7)
+            self.assertFalse(openclaw_pipe._READY_CHAT_TABS)
+            self.assertEqual(openclaw_pipe._agent_card_tab(pool, "alice", "oc", "gone"), "tab")
+            valves.COMPOSER_STATUS_BUTTON = True
+            await watcher.tick(now=8)
+            self.assertIsNone(openclaw_pipe._agent_card_tab(pool, "alice", "oc", "gone"))
+            await watcher.tick(now=9)
+            self.assertEqual(openclaw_pipe._agent_card_tab(pool, "alice", "oc", "gone"), "tab")
+
+    async def test_button_off_wakes_a_waiting_card_with_threads(self):
+        pool = {"tab": {"id": "alice", "rooms": ["chat:oc"]}}
+        watcher, sio = self.thread_watcher(pool, button=True)
+        valves = watcher.valves_getter()
+        watcher.valves_getter = lambda: valves
+        with mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [True]), \
+                mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {}), \
+                mock.patch.object(openclaw_pipe, "_side_chat_parent", return_value=None):
+            await watcher.tick(now=0)
+            card = asyncio.create_task(openclaw_pipe._ask_agent_card(
+                "alice", "oc", "a1", "gone", {"data": {}}, openclaw_pipe.time.time() + 30))
+            self.addCleanup(card.cancel)
+            await asyncio.sleep(0)
+            self.assertIn("oc", openclaw_pipe._CHAT_TAB_WAITERS)
+            valves.COMPOSER_STATUS_BUTTON = False
+            await watcher.tick(now=1)
+            await asyncio.wait_for(card, 1)
+            self.assertEqual([sid for _, _, sid, _ in sio.calls], ["tab"])
+
     async def test_a_tab_that_acks_the_push_is_ready_for_an_ask_user_card(self):
         """The ack says the tab shows the chat, so an ask_user card can go there (ELI-216)."""
         openclaw_pipe._READY_CHAT_TABS.clear()
@@ -771,6 +814,14 @@ class WatcherLivenessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._watcher().function_state(), "gone")
         no_id = _ComposerWatcher(lambda: Pipe.Valves(), lambda: [])
         self.assertEqual(await no_id.function_state(), "unknown")
+
+    async def test_deleted_watcher_retires_ready_tabs(self):
+        self._install_functions(None)
+        with mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {"oc": ["old"]}), \
+                mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [True]):
+            await asyncio.wait_for(self._watcher().run(), 2)
+            self.assertFalse(openclaw_pipe._READY_CHAT_TABS)
+            self.assertFalse(openclaw_pipe._CHAT_TABS_TRACKED[0])
 
     async def test_run_stops_when_the_pipe_is_deleted(self):
         self._install_functions(None)
@@ -917,6 +968,18 @@ class EnsureWatcherTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             self.assertFalse(openclaw_pipe._CHAT_TABS_TRACKED[0])
             self.assertIs(getattr(main, openclaw_pipe._COMPOSER_WATCH_ATTR), task)
+
+    async def test_both_off_retire_ready_tabs(self):
+        fake_owui(self, SESSION_POOL={})
+        with mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {}), \
+                mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [False]):
+            old = _ensure_composer_watcher(lambda: Pipe.Valves())
+            await asyncio.sleep(0)
+            openclaw_pipe._chat_tab_ready("old", "oc")
+            self.assertIsNone(_ensure_composer_watcher(lambda: Pipe.Valves(COMPOSER_STATUS_BUTTON=False)))
+            with self.assertRaises(asyncio.CancelledError):
+                await old
+            self.assertFalse(openclaw_pipe._READY_CHAT_TABS)
 
     async def test_disabled_valve_does_not_start(self):
         fake_owui(self, SESSION_POOL={})
