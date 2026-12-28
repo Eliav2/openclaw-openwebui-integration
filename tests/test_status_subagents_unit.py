@@ -80,13 +80,14 @@ def _child(key, status, **kw):
 
 class SubagentListTests(unittest.IsolatedAsyncioTestCase):
 
-    async def _open(self, rows, previews, *, unfold=False, history=None):
+    async def _open(self, rows, previews, *, unfold=False, history=None, pipe=None):
         """Open the dialog (`unfold`: tap Subagents open); return RPCs, events, last fill."""
         calls, emitted, seen, agents = [], [], [], []
 
         emitter = RecordingEmitter(emitted)
 
         conn = mock.AsyncMock()
+        conn._thread_pipe = pipe
         conn.send_request = mock.AsyncMock(side_effect=_list_rpc(rows, previews, calls, history))
         real = openclaw_status_action._render_subagents_fill_js
         real_agents = openclaw_status_action._render_agents_fill_js
@@ -107,6 +108,20 @@ class SubagentListTests(unittest.IsolatedAsyncioTestCase):
                                       __user__={"id": PARENT_USER}, __event_emitter__=emitter)
         self.agents_data = agents[-1] if agents else None
         return calls, emitted, seen[-1]
+
+    async def test_status_thread_signal_preserves_rows_and_total(self):
+        rows = [_child(CHILD_A, "running", label="Trip"), _child(CHILD_B, "done", label="Train")]
+        for covered in (True, False, OSError()):
+            lookup = mock.AsyncMock(return_value=covered)
+            if isinstance(covered, Exception):
+                lookup.side_effect = covered
+            owner = types.SimpleNamespace(_status_all_threaded=lookup)
+            _, _, data = await self._open(rows, {}, pipe=owner)
+            self.assertEqual(data.get("allThreaded", False), covered is True)
+            self.assertEqual(data["total"], 2)
+            self.assertCountEqual([t["id"] for t in data["tasks"]], [CHILD_A, CHILD_B])
+            self.assertTrue(lookup.await_count)
+            self.assertCountEqual(lookup.await_args.args[2], [CHILD_A, CHILD_B])
 
     async def test_lists_every_child_titled_by_its_label_else_its_task_newest_first(self):
         rows = [

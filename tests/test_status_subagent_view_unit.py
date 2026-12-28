@@ -91,6 +91,42 @@ class EndTimeTests(unittest.TestCase):
 class DialogRowTests(unittest.TestCase):
     """B2, B4, B7: one-line title, a status chip, the time, a 2-line preview."""
 
+    def test_subagent_fold_uses_first_fill_and_keeps_taps(self):
+        done, running = _rows()
+        data = {"open": _render_modal_open_js(IDENTITY), "empty": _section([]), "done": _section([done]),
+                "error": _render_subagents_fill_js({"error": "unavailable"}),
+                "running": _section([running]), "mixed": _section([running, done]),
+                "all": _render_subagents_fill_js({"tasks": [running], "total": 1, "allThreaded": True})}
+        closed = "false Subagents 1"
+        opened = "true Subagents 1"
+        threaded = "false Subagents 1 · Running"
+        cases = [
+            ("empty running", ["false Subagents 0", closed]),
+            ("done mixed", [closed, "false Subagents 2"]),
+            ("error running", ["false Subagents Error", closed]),
+            ("running done mixed", [opened, opened, "true Subagents 2"]),
+            ("running tap mixed", [opened, closed, "false Subagents 2"]),
+            ("mixed all", ["true Subagents 2", opened]),
+            ("all mixed", [threaded, "false Subagents 2"]),
+            ("empty running running all", ["false Subagents 0", closed, closed, threaded]),
+            ("empty all running all", ["false Subagents 0", threaded, closed, threaded]),
+            ("all tap all tap running all", [threaded, opened, opened, threaded, closed, threaded]),
+        ]
+        for width in (390, 1280):
+            for steps, expected in cases:
+                with self.subTest(width=width, steps=steps):
+                    states = render("""
+const fold=()=>section('subagents').querySelector('button.fold');
+const states=[];
+for (const step of input.stepsList) {
+  if (step==='tap') { fold().click(); await drawn(); }
+  else await run(input[step]);
+  states.push(fold().getAttribute('aria-expanded')+' '+text(fold()));
+}
+return states;
+""", {**data, "stepsList": steps.split()}, width=width)
+                    self.assertEqual(states, expected)
+
     def test_rows_are_one_line_with_a_chip_and_a_clamped_preview(self):
         seen = render(r"""
 await run(input.fill); await unfold('subagents');

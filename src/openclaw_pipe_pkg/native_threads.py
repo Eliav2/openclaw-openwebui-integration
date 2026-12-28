@@ -156,6 +156,15 @@ class _ThreadStore:
                        (None if attempts is None else json.dumps(attempts), link.chat))
             return attempts
 
+    def status_threads(self, owner, root, root_key):
+        if not self.path.exists():
+            return {}
+        with self.connect() as db:
+            return dict(db.execute("""
+                SELECT b.key, b.chat FROM bindings b JOIN anchors a ON a.chat=b.chat
+                WHERE b.owner=? AND b.root=? AND b.root_key=? AND b.parent=? AND a.created=1
+            """, (owner, root, root_key, root_key)))
+
     def created(self, link):
         with self.connect() as db:
             row = db.execute("SELECT created FROM anchors WHERE chat=?", (link.chat,)).fetchone()
@@ -340,6 +349,16 @@ def _thread_compatible():
 async def _thread_writer_enabled(writer):
     valves = getattr(writer.conn, "_valves", None)
     return bool(valves and await _thread_enabled(valves(), writer.user_id))
+
+
+async def _status_thread_rows(owner, ids):
+    from sqlalchemy import select
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.chats import Chat
+
+    async with get_async_db_context() as db:
+        rows = await db.execute(select(Chat.id, Chat.meta).where(Chat.user_id == owner, Chat.id.in_(ids)))
+        return dict(rows.all())
 
 
 async def _thread_enabled(valves, user, *, retry_missing_email=False):

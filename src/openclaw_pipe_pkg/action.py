@@ -2156,6 +2156,14 @@ class Action:
             # Skip a refill that matches what the page has: it would undo a
             # failed tap's Retry or the tap's rows (ELI-268).
             sent = {"tasks": tasks, "total": len(children_seen), "pending": pending}
+            # An Action-only connection or an older Pipe has no coverage hint.
+            pipe = getattr(conn, "_thread_pipe", None)
+            if children_seen and pipe is not None:
+                try:
+                    if await pipe._status_all_threaded(user_id, chat_id, tuple(children_seen)) is True:
+                        sent["allThreaded"] = True
+                except Exception:
+                    pass
             if sent == dialog["subagents_sent"]:
                 return running
             dialog["subagents_sent"] = sent

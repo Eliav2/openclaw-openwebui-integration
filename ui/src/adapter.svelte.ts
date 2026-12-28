@@ -51,6 +51,7 @@ type Group = Source & {
   total?: number;
   available?: boolean;
   pending?: boolean;
+  allThreaded?: boolean;
   revision?: number;
 };
 export type Sections = {
