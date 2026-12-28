@@ -969,6 +969,49 @@ class EnsureWatcherTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(openclaw_pipe._CHAT_TABS_TRACKED[0])
             self.assertIs(getattr(main, openclaw_pipe._COMPOSER_WATCH_ATTR), task)
 
+    async def test_late_watcher_exit_preserves_replacement_ready_tabs(self):
+        pool = {"old": {"id": "alice", "rooms": ["chat:oc"]}}
+        fake_owui(self, SESSION_POOL=pool)
+        release = asyncio.Event()
+        head = {"user_id": "alice", "model": "openclaw_gateway.default", "message_id": "a1"}
+
+        async def watch(watcher):
+            try:
+                await watcher.tick(now=0)
+                await watcher.tick(now=1)
+                await asyncio.Event().wait()
+            finally:
+                await release.wait()
+
+        async def start():
+            with openclaw_pipe._chat_tab_signal("oc") as ready:
+                task = _ensure_composer_watcher(lambda: Pipe.Valves())
+                await asyncio.wait_for(ready.wait(), 2)
+                return task
+
+        with mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {}), \
+                mock.patch.object(openclaw_pipe, "_CHAT_TABS_TRACKED", [False]), \
+                mock.patch.object(_ComposerWatcher, "_watch", watch), \
+                mock.patch.object(_ComposerWatcher, "_chat_head", return_value=head), \
+                mock.patch.object(_ComposerWatcher, "_call_sid", return_value=True):
+            try:
+                old = await start()
+                _ensure_composer_watcher(lambda: Pipe.Valves(COMPOSER_STATUS_BUTTON=False))
+                pool["new"] = pool.pop("old")
+                await start()
+                self.assertFalse(old.done())
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(old, 2)
+                self.assertTrue(openclaw_pipe._CHAT_TABS_TRACKED[0])
+                self.assertEqual(openclaw_pipe._READY_CHAT_TABS, {"oc": ["new"]})
+            finally:
+                release.set()
+                current = openclaw_pipe._composer_watcher_task
+                if current:
+                    current.cancel()
+                    await asyncio.gather(current, return_exceptions=True)
+
     async def test_both_off_retire_ready_tabs(self):
         fake_owui(self, SESSION_POOL={})
         with mock.patch.object(openclaw_pipe, "_READY_CHAT_TABS", {}), \
