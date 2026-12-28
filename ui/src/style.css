@@ -300,6 +300,10 @@
     cursor: grab;
     flex: none;
   }
+  .claw-window header button {
+    position: relative;
+    z-index: 1;
+  }
   .claw-window .claw-body {
     flex: 1;
   }

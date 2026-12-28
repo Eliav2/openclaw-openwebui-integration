@@ -159,7 +159,12 @@ def stack(browser, snap, rtl):
     p.get_by_text("Steps", exact=True).last.tap()
     p.get_by_text("Step 49", exact=True).last.wait_for()
     assert all(near(f, pair) for f in finish(p))
-    assert near(drag(p, p.locator(".claw-trigger").last, 80), pair)
+    trigger = p.locator(".claw-trigger").last
+    held = drag(p, trigger, 80, True)
+    assert abs(held[1][0] - pair[1][0] - 80) < 3
+    expect(trigger).to_have_attribute("aria-expanded", "true")
+    p.wait_for_timeout(450)
+    assert near(boxes(p), pair)
     triple = open_level(3)
     assert abs(triple[-1][2] - 0.62 * SIZE["height"]) < 1
     assert triple[0][1] < triple[1][1] < triple[2][1]
@@ -581,6 +586,36 @@ def pull_surface(browser):
             touch(cdp, "End", x, y)
             return held
 
+        def corners(button):
+            assert button.evaluate("""e=>{
+              const {left,right,top,bottom}=e.getBoundingClientRect()
+              return [left+5,right-5].every(x=>[top+5,bottom-5].every(y=>
+                e.contains(document.elementFromPoint(x,y))))
+            }"""), button
+
+        snap(.68)
+        fold = p.locator("[data-openclaw-fold=background]")
+        for toggle in (fold, p.locator("[data-openclaw-fold=subagents]")):
+            toggle.tap()
+        body.evaluate("e=>e.scrollTop=0")
+        expect(fold).to_have_attribute("aria-expanded", "false")
+        p.wait_for_function("()=>!document.querySelector('.claw-window').getAnimations({subtree:true}).some(a=>a.playState==='running'&&a.effect.getTiming().iterations!==Infinity)")
+        assert pull(fold, 55) > SIZE["height"] * .32 + 35
+        snap(.68)
+        expect(fold).to_have_attribute("aria-expanded", "false")
+        corners(sheet.locator("header .compact"))
+        corners(sheet.locator("header .close"))
+        p.locator("[data-openclaw-fold=subagents]").tap()
+        p.locator("[data-openclaw-row=done]").tap()
+        p.evaluate("load()")
+        back = p.locator(DRAWER + " header button")
+        expect(back).to_be_visible()
+        back.scroll_into_view_if_needed()
+        corners(back)
+        back.tap()
+        expect(p.locator(DRAWER)).to_have_count(0)
+        fold.tap()
+        expect(fold).to_have_attribute("aria-expanded", "true")
         snap(.68)
         drag(p, grip, -210)
         snap(.96)
@@ -592,7 +627,9 @@ def pull_surface(browser):
         pull(grip, -210, 150, 16)
         snap(.96)
         close = sheet.locator("header .close")
-        assert abs(pull(close, 140, close.bounding_box()["x"] + 12) - top) < 1
+        assert pull(close, 140, close.bounding_box()["x"] + 12) > top + 90
+        snap(.68)
+        drag(p, grip, -210)
         snap(.96)
         body.evaluate("e=>e.scrollTop=450")
         assert body.evaluate("e=>e.scrollTop") == 450
