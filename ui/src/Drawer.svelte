@@ -55,20 +55,23 @@
   let backdrop = $state<HTMLElement | null>(null);
   // Decide before Zag handles pointerdown. A scroll owns its entire gesture,
   // even if the list reaches the top before the finger lifts.
-  let pressedTop: number | undefined;
+  let press: { id: number; x: number; y: number; moved: boolean } | undefined;
   function startPress(event: PointerEvent) {
     const body = (event.target as Element).closest<HTMLElement>(".claw-body");
     if (body) body.toggleAttribute("data-no-drag", body.scrollTop > 0);
-    pressedTop = content?.getBoundingClientRect().top;
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
   }
-  // A mouse can release over the very button it dragged along with the sheet.
-  // Keyboard activation has no click count. Allow small pointer jitter.
+  // Track the pointer, not the moving sheet. Returning to the same button
+  // after a drag is not a click, but a stationary press during a snap is.
   const clickSlop = 5;
+  function trackPress(event: PointerEvent) {
+    if (!press || press.moved || press.id !== event.pointerId || !event.buttons) return;
+    press.moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > clickSlop;
+  }
   function guardClick(event: MouseEvent) {
-    const start = pressedTop;
-    pressedTop = undefined;
-    if (!event.detail || start === undefined || !content) return;
-    if (Math.abs(content.getBoundingClientRect().top - start) > clickSlop) {
+    const moved = press?.moved;
+    press = undefined;
+    if (event.detail && moved) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -122,6 +125,7 @@
             {dir}
             {draggable}
             onpointerdowncapture={startPress}
+            onpointermovecapture={trackPress}
             onclickcapture={guardClick}
           >
             <div class="claw-popup">

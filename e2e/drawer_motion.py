@@ -615,7 +615,7 @@ def scroll_back(browser, nested, steps):
         p.close()
 
 
-def mouse_drag(browser, control):
+def mouse_drag(browser, control, path="down"):
     p = browser.new_page(viewport=SIZE)
     try:
         p.set_default_timeout(4000)
@@ -638,10 +638,21 @@ def mouse_drag(browser, control):
         initial = boxes(p)
         p.mouse.move(x, y)
         p.mouse.down()
+        if path == "stationary":
+            # Advance only the sheet, keeping the mouse over the same control.
+            button.evaluate("""e=>e.closest('.claw-window').style.translate='0 10px'""")
+            assert button.evaluate("(e,[x,y])=>e.contains(document.elementFromPoint(x,y))", [x,y])
+            p.mouse.up()
+            assert p.evaluate("requests").count("compact") == 1
+            return
         p.mouse.move(x, y + 60, steps=15)
         p.evaluate("()=>new Promise(requestAnimationFrame)")
         assert boxes(p)[0][0] > initial[0][0] + 40
         assert button.evaluate("(e,[x,y])=>e.contains(document.elementFromPoint(x,y))", [x,y+60])
+        if path == "return":
+            p.mouse.move(x, y, steps=15)
+            p.evaluate("()=>new Promise(requestAnimationFrame)")
+            assert near(initial, boxes(p))
         p.mouse.up()
         assert "compact" not in p.evaluate("requests")
         settled(p)
@@ -873,6 +884,8 @@ if __name__ == "__main__":
                 scroll_back(browser, nested, steps)
         for control in ("compact", "close"):
             mouse_drag(browser, control)
+        mouse_drag(browser, "compact", "return")
+        mouse_drag(browser, "compact", "stationary")
         pull_surface(browser)
         for shape in ("short", "wide", "tall"):
             command_wheel(browser, shape)
