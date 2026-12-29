@@ -53,6 +53,33 @@
   // Focus the named dialog, not the first input (mobile keyboard).
   let content = $state<HTMLElement | null>(null);
   let backdrop = $state<HTMLElement | null>(null);
+  // Decide before Zag handles pointerdown. A scroll owns its entire gesture,
+  // even if the list reaches the top before the finger lifts.
+  let press: { id: number; x: number; y: number; moved: boolean } | undefined;
+  function startPress(event: PointerEvent) {
+    const body = (event.target as Element).closest<HTMLElement>(".claw-body");
+    if (body) body.toggleAttribute("data-no-drag", body.scrollTop > 0);
+    // Let the browser distinguish touch and pen taps from drags.
+    press =
+      event.pointerType === "mouse"
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+        : undefined;
+  }
+  // Track the pointer, not the moving sheet. Returning to the same button
+  // after a drag is not a click, but a stationary press during a snap is.
+  const clickSlop = 5;
+  function trackPress(event: PointerEvent) {
+    if (!press || press.moved || press.id !== event.pointerId || !event.buttons) return;
+    press.moved = Math.hypot(event.clientX - press.x, event.clientY - press.y) > clickSlop;
+  }
+  function guardClick(event: MouseEvent) {
+    const moved = press?.moved;
+    press = undefined;
+    if (event.detail && moved) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
   // Portal owns a separate Svelte mount. Keep it alive through the
   // parent's outro, including Back and Escape (not just swipe dismiss).
   function leave(_node: HTMLElement) {
@@ -101,6 +128,9 @@
             bind:ref={content}
             {dir}
             {draggable}
+            onpointerdowncapture={startPress}
+            onpointermovecapture={trackPress}
+            onclickcapture={guardClick}
           >
             <div class="claw-popup">
               <Ark.Title class="claw-sr" {dir}>{@render title()}</Ark.Title>

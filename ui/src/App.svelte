@@ -703,7 +703,7 @@
       <section id="openclaw-status-section-thinking">
         {#if !thinking}<span hidden data-openclaw-loading></span>{/if}
         <label class="line">
-          {t("thinking")}<select
+          {t("thinking")}<select data-no-drag=""
             id="openclaw-thinking-default"
             aria-describedby="claw-thinking-note"
             disabled={saving || !thinking?.levels}
@@ -817,6 +817,7 @@
             {#if task?.task || !initialFailure || s.detail}
               <div
                 data-openclaw-block-text
+                data-no-drag={more ? "" : undefined}
                 class={{ more }}
                 bind:clientHeight={visibleHeight}
               >

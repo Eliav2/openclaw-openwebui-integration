@@ -26,8 +26,9 @@ Open WebUI 0.14.3 instance, starts a scripted child and opens the actual Action.
   5.25.4 own modality, portals, focus scope and Escape. Leave part IDs to
   Zag: overriding them breaks element lookup. Use data-testid for probes.
   Window direction follows the page or Hebrew locale. UI_TEXT supplies localized labels.
-  Drawer.Content draggable=false limits swiping to the grabber;
-  native scrolling stays with the body. Restore the external composer
+  Ark drags from the grabber, header or the top of the body. A press in
+  a scrolled body keeps native scrolling until release, even at the top.
+  A drag must not click the control that moved with the drawer. Restore the external composer
   trigger explicitly because it is not a child of the Svelte component.
   Avoid parallel global Escape listeners or an independent focus trap.
 * `src/Collapsible.svelte` is the one way to expand something: sections, background

@@ -3265,7 +3265,7 @@ _COMPOSER_THINKING_CHIP_LABEL = "OpenClaw Thinking"
 
 _COMPOSER_BUTTON_JS_TEMPLATE = r"""
 (function () {
-  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-0f27c635696dd495ef85617a7af3a988e7af5c909532a486bf886cf590f72f0c';
+  const CFG = __OPENCLAW_COMPOSER_CONFIG__; CFG.version += '-96315525f1ccda767f5012c20126af47b1aea55fb739dbc074502beb6380f58a';
   const KEY = '__openclawComposerBtn';
   // Kept across a replacement of this script: a click in flight still finds its page.
   let keptPageId = null;
@@ -3549,7 +3549,7 @@ _COMPOSER_BUTTON_JS_TEMPLATE = r"""
   }
 
 // Inside the composer closure, after the version guard.
-const digest = "0f27c635696dd495ef85617a7af3a988e7af5c909532a486bf886cf590f72f0c";
+const digest = "96315525f1ccda767f5012c20126af47b1aea55fb739dbc074502beb6380f58a";
 function statusCopy(key) {
   let locale = document.documentElement.lang;
   try { locale = localStorage.getItem("locale") || locale; } catch {}

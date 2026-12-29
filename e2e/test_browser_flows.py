@@ -2416,6 +2416,25 @@ def test_at_phone_width_the_status_button_fits_and_opens_the_dialog(page, token)
                           ("its footer", "[data-testid=openclaw-status-modal-root] footer")):
             fits = phone.evaluate(FITS_SETTLED, sel)
             assert fits == "ok", f"{what}: {fits}"
+
+        from stock_baseline import ROOT, assert_snap, swipe_at, swipe_handle
+
+        modal = phone.locator(ROOT)
+        cdp = phone.context.new_cdp_session(phone)
+        mid, expanded, travel = 0.68, 0.96, 180
+        for selector in ("header strong", ".claw-body"):
+            swipe_handle(cdp, modal, -travel)
+            assert_snap(modal, expanded)
+            surface = modal.locator(selector)
+            # Use the list padding, not whichever control the account shows first.
+            x, y = surface.evaluate("""el => {
+                el.scrollTop = 0;
+                const r = el.getBoundingClientRect();
+                return [r.left + 10, r.top + 12];
+            }""")
+            assert surface.evaluate("(el, [x,y]) => el.contains(document.elementFromPoint(x,y))", [x, y])
+            swipe_at(cdp, x, y, travel)
+            assert_snap(modal, mid)
     finally:
         phone.context.close()
 

@@ -283,7 +283,14 @@
     flex: 1;
     min-height: 0;
   }
+  /* A 112 x 44 touch target, without moving the bar or the toast offset. */
+  .claw-window .claw-grab::before {
+    content: "";
+    position: absolute;
+    inset: -11px -35px -28px;
+  }
   .claw-window .claw-grab {
+    position: relative;
     background: var(--muted);
     margin: 11px auto;
     width: 42px;
@@ -292,6 +299,10 @@
     touch-action: none;
     cursor: grab;
     flex: none;
+  }
+  .claw-window header button {
+    position: relative;
+    z-index: 1;
   }
   .claw-window .claw-body {
     flex: 1;
