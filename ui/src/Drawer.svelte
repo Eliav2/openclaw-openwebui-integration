@@ -59,7 +59,11 @@
   function startPress(event: PointerEvent) {
     const body = (event.target as Element).closest<HTMLElement>(".claw-body");
     if (body) body.toggleAttribute("data-no-drag", body.scrollTop > 0);
-    press = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    // Let the browser distinguish touch and pen taps from drags.
+    press =
+      event.pointerType === "mouse"
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
+        : undefined;
   }
   // Track the pointer, not the moving sheet. Returning to the same button
   // after a drag is not a click, but a stationary press during a snap is.

@@ -615,22 +615,67 @@ def scroll_back(browser, nested, steps):
         p.close()
 
 
+def control_setup(p):
+    p.set_default_timeout(4000)
+    p.route("**/*", lambda r: r.fulfill(content_type="text/html", body=FRAME))
+    p.goto("http://localhost/start")
+    p.add_script_tag(path=str(UI / "dist/claw.js"))
+    p.evaluate(SETUP)
+    p.evaluate("""() => {
+      const s=window.__openclawStatus.session;
+      Object.assign(s.identity,{chatId:'c',messageId:'m',sessionId:'s'});
+      s.fill('context',{context:{pct:10,usedTokens:'1',totalTokens:'2'}});
+      window.requests=[];
+      s.ask=async mode=>{requests.push(mode);return {status:'ok'}};
+    }""")
+    settled(p)
+
+
+def touch_control(browser, control):
+    p = page(browser)
+    try:
+        control_setup(p)
+        if control == "fold":
+            p.evaluate("""() => window.__openclawStatus.session.fill('background',
+                {rows:[{id:'cmd',title:'Build',status:'done'}]})""")
+            button = p.locator("[data-openclaw-fold=background]")
+            expect(button).to_have_attribute("aria-expanded", "false")
+        else:
+            button = p.locator("header ." + control)
+        expect(button).to_be_enabled()
+        settled(p)
+        button.evaluate("e => { window.activations=0; e.addEventListener('click',()=>activations++) }")
+        initial = boxes(p)
+        assert drag(p, button, 52)[0][0] > initial[0][0] + 35
+        settled(p)
+        assert near(initial, boxes(p))
+        assert p.evaluate("activations") == 0
+        assert "compact" not in p.evaluate("requests")
+        if control == "fold":
+            expect(button).to_have_attribute("aria-expanded", "false")
+
+        # Chrome still synthesizes a tap with 7 CSS px of finger movement.
+        rect = button.bounding_box()
+        x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
+        cdp = p.context.new_cdp_session(p)
+        touch(cdp, "Start", x, y)
+        touch(cdp, "Move", x, y + 7)
+        touch(cdp, "End", x, y + 7)
+        p.wait_for_function("() => activations === 1")
+        if control == "fold":
+            expect(button).to_have_attribute("aria-expanded", "true")
+        elif control == "compact":
+            assert p.evaluate("requests").count("compact") == 1
+        else:
+            expect(button).to_have_count(0)
+    finally:
+        p.close()
+
+
 def mouse_drag(browser, control, path="down"):
     p = browser.new_page(viewport=SIZE)
     try:
-        p.set_default_timeout(4000)
-        p.route("**/*", lambda r: r.fulfill(content_type="text/html", body=FRAME))
-        p.goto("http://localhost/start")
-        p.add_script_tag(path=str(UI / "dist/claw.js"))
-        p.evaluate(SETUP)
-        p.evaluate("""() => {
-          const s=window.__openclawStatus.session;
-          Object.assign(s.identity,{chatId:'c',messageId:'m',sessionId:'s'});
-          s.fill('context',{context:{pct:10,usedTokens:'1',totalTokens:'2'}});
-          window.requests=[];
-          s.ask=async mode=>{requests.push(mode);return {status:'ok'}};
-        }""")
-        settled(p)
+        control_setup(p)
         button = p.locator("header ." + control)
         expect(button).to_be_enabled()
         rect = button.bounding_box()
@@ -882,6 +927,8 @@ if __name__ == "__main__":
         for nested in (False, True):
             for steps in (8, 36):
                 scroll_back(browser, nested, steps)
+        for control in ("fold", "compact", "close"):
+            touch_control(browser, control)
         for control in ("compact", "close"):
             mouse_drag(browser, control)
         mouse_drag(browser, "compact", "return")
